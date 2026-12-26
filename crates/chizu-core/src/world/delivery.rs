@@ -441,6 +441,27 @@ mod tests {
         assert!(World::from_snapshot(&w.to_snapshot()).expect("読み戻せない") == w);
     }
 
+    /// 停まっている車と回る予定の、片方だけがない街は、開く前に断る。
+    #[test]
+    fn a_state_whose_stopped_van_and_round_do_not_match_is_refused() {
+        let mut w = town();
+        let stop = (0..TICKS_PER_DAY).find_map(|_| {
+            w.step();
+            w.trips().curb_stops().next()
+        });
+        let (id, _) = stop.expect("路肩に停まる車がない");
+        let mut no_round = w.clone();
+        no_round.delivery.out.remove(&id);
+        let mut no_van = w;
+        no_van.trips.drop_curb(id);
+        for broken in [no_round, no_van] {
+            assert_eq!(
+                World::from_snapshot(&broken.to_snapshot()),
+                Err(crate::snapshot::SnapshotError::Inconsistent("宅配の車"))
+            );
+        }
+    }
+
     /// 最高速の一括の計算でも、車は家を回って帰る。途中で速度を変えても、書き出しても、移動と予定は食い違わない。
     #[test]
     fn vans_go_round_at_max_speed_and_survive_switching() {
