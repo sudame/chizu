@@ -956,6 +956,8 @@
       /* 知らせ。上の帯の下に置き、狭い画面では下の道具の上へ積む */
       #notices {
         position: fixed;
+        /* 札の横の空きでは、下の地図を触れるようにする */
+        pointer-events: none;
         top: calc(var(--hudbar-h, 40px) + 24px);
         left: 440px;
         display: flex;
@@ -967,6 +969,7 @@
       #notice-toast,
       #milestone-notice,
       .save-alert {
+        pointer-events: auto;
         margin: 0;
         padding: 8px 16px;
         font-size: 13px;

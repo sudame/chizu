@@ -75,7 +75,7 @@ const STATES: { name: string; open: ((page: Page) => Promise<void>)[]; shown: st
   { name: "収支と検査の欄", open: [finance, inspector], shown: ["#finance", "#inspector"] },
 ];
 
-/** 保存の知らせと、通知が 3 つ並んだ一覧を出す。 */
+/** 人口の節目の知らせと、通知が 3 つ並んだ一覧を出す。 */
 function fillNotices(page: Page): Promise<void> {
   return page.evaluate(() => {
     const notice = document.querySelector<HTMLElement>("#milestone-notice");

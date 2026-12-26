@@ -112,13 +112,13 @@ const FACES: Record<ScoreLevel, string> = {
 };
 
 /**
- * 段階に届いたときの知らせ。goal は届いた人口、slots は増えた土地の枠、gifts は使えるようになったもの。
+ * 段階に届いたときの知らせ。goal は届いた人口（一度に何段階も進み、分からなければ null）、slots は増えた土地の枠、gifts は使えるようになったもの。
  * headline と detail は、読み上げと title に使う文である。
  */
 export type MilestoneNotice = {
   headline: string;
   detail: string;
-  goal: number;
+  goal: number | null;
   slots: number;
   gifts: Gift[];
 };
@@ -128,7 +128,7 @@ export function milestoneNoticeText(
   milestone: number,
   slotsBefore: number,
   slotsNow: number,
-  goal: number,
+  goal: number | null,
 ): MilestoneNotice {
   const gain = Math.max(0, slotsNow - slotsBefore);
   return {
@@ -157,7 +157,8 @@ export class MilestoneTracker {
     if (prev === null || o.milestone <= prev.milestone) {
       return null;
     }
-    return milestoneNoticeText(prev.milestone, o.milestone, prev.slots, o.slots, prev.goal);
+    const goal = o.milestone === prev.milestone + 1 ? prev.goal : null;
+    return milestoneNoticeText(prev.milestone, o.milestone, prev.slots, o.slots, goal);
   }
 }
 
@@ -179,7 +180,7 @@ function showNotice(notice: MilestoneNotice): void {
   const goal = document.createElement("strong");
   goal.className = "gift";
   goal.ariaHidden = "true";
-  goal.append(smallIcon("flag"), n(notice.goal));
+  goal.append(smallIcon("flag"), notice.goal === null ? "" : n(notice.goal));
   el.append(words, goal);
   if (notice.slots > 0) {
     // 増えた枠はすぐ使えるので、押すと土地を買う道具を持つ
@@ -190,7 +191,10 @@ function showNotice(notice: MilestoneNotice): void {
     land.ariaLabel = land.title;
     land.append(smallIcon("land"), `+${n(notice.slots)}`);
     land.addEventListener("click", () => {
-      document.querySelector<HTMLButtonElement>('#toolbar [data-tool="buy"]')?.click();
+      const buy = document.querySelector<HTMLButtonElement>('#toolbar [data-tool="buy"]');
+      buy?.click();
+      // 押したボタンは消えるので、フォーカスを道具のボタンへ移す
+      buy?.focus();
       el.hidden = true;
     });
     el.append(land);
@@ -205,10 +209,16 @@ function showNotice(notice: MilestoneNotice): void {
   }
   el.hidden = false;
   el.dataset.count = String(Number(el.dataset.count ?? 0) + 1);
+  const fade = () => {
+    // フォーカスがあるあいだは消さない。消すとフォーカスが外れる
+    if (el.contains(document.activeElement)) {
+      noticeTimer = setTimeout(fade, NOTICE_MS);
+    } else {
+      el.hidden = true;
+    }
+  };
   clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => {
-    el.hidden = true;
-  }, NOTICE_MS);
+  noticeTimer = setTimeout(fade, NOTICE_MS);
 }
 
 const causeTracker = new HappinessCauseTracker();

@@ -133,6 +133,8 @@ describe("MilestoneTracker", () => {
     const t = new MilestoneTracker();
     t.observe(parseOverview([240, 50, 0, 0, 0, 0, 250, 6, 9]));
     expect(t.observe(at(251, 1, 9))?.goal).toBe(250);
+    // 何段階も進んだら、届いた人口は分からない
+    expect(t.observe(at(1_300, 3, 18))?.goal).toBeNull();
   });
 
   test("人口が減っても段階は戻らないので知らせない", () => {

@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { pickTool } from "../scripts/ui.ts";
 import { ROAD_FOR_UTILITIES, UNTIL_HOMES, WITH_UTILITIES, WITHOUT_UTILITIES } from "./cities.ts";
-import type { Command } from "./city.ts";
+import { buildCity, type Command } from "./city.ts";
 import { expect, test } from "./fixtures.ts";
 
 const notice = (page: Page, id: string) => page.locator(`#notice-list li[data-notice="${id}"]`);
@@ -140,7 +140,7 @@ test("人口の節目に届くと、もらえるものが絵で出て、土地�
       });
     };
   });
-  await game.open([], 1);
+  await game.load(buildCity([], 1));
   await expect(page.locator("#hud")).toHaveAttribute("data-tick", /./);
   const notice = page.locator("#milestone-notice");
   await expect(notice).toBeHidden();
