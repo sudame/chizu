@@ -301,9 +301,8 @@ fn a_line_without_trains_is_not_a_choice() {
     assert!(w.traffic().yesterday.unwrap().drove > 0);
 }
 
-/// 乗っている途中で書き出して読み戻しても、同じ状態ハッシュから同じように進む。
-#[test]
-fn riders_round_trip_through_the_snapshot() {
+/// 列車に乗っている人と駅で待つ人が同時にいるところまで進めた [`rail_town`]。
+pub(crate) fn busy_rail_town() -> World {
     let (mut w, _, _, _) = rail_town(5, 3);
     for _ in 0..3 * crate::TICKS_PER_DAY {
         w.step();
@@ -312,9 +311,66 @@ fn riders_round_trip_through_the_snapshot() {
             .any(|(id, _)| !w.rail().aboard(id).is_empty())
             && w.rail().queues().next().is_some()
         {
-            break;
+            return w;
         }
     }
+    panic!("乗る人と待つ人が同時にいない");
+}
+
+/// 食い違いの名前と、それを作る書き換え。
+type Case<'a> = (&'a str, &'a dyn Fn(&mut Rail));
+
+/// 読み戻した線路の参照の食い違いを見つける。
+#[test]
+fn broken_references_in_the_rail_are_found() {
+    let w = busy_rail_town();
+    let good = w.rail();
+    assert!(good.is_consistent());
+    let train = good.trains().next().unwrap().0;
+    let line = good.lines().next().unwrap().0;
+    let rider = good.riders().next().unwrap().0;
+    let cases: [Case; 11] = [
+        ("乗る人の行がない", &|r| _ = r.riders.remove(rider)),
+        ("待ち行列に載っていない", &|r| r.queues.clear()),
+        ("列車の人が載っていない", &|r| r.aboard.clear()),
+        ("路線がない", &|r| drop(r.lines.remove(line))),
+        ("進路の外の列車", &|r| {
+            let len = r.lines.get(line).unwrap().path.len();
+            r.trains.get_mut(train).unwrap().pos = u32::try_from(len).unwrap();
+        }),
+        ("要素の外の列車", &|r| {
+            r.trains.get_mut(train).unwrap().offset = -1;
+        }),
+        ("折り返す先のない列車", &|r| {
+            let t = r.trains.get_mut(train).unwrap();
+            t.state = TrainState::Turnback { left: 1 };
+            t.ahead = 0;
+        }),
+        ("はてしなく長い線路", &|r| {
+            let t = r.lines.get(line).unwrap().path[0].track;
+            let a = r.tracks[t].a;
+            r.nodes.get_mut(a).unwrap().tile.x = -4_000_000_000_000_000_000;
+        }),
+        ("進路の線路がない", &|r| {
+            let t = r.lines.get(line).unwrap().path[0].track;
+            r.tracks.remove(t);
+        }),
+        ("マスの索引", &|r| drop(r.tiles.pop_first())),
+        ("区間の時間の数", &|r| {
+            r.lines.get_mut(line).unwrap().seg_ticks.pop();
+        }),
+    ];
+    for (what, edit) in cases {
+        let mut r = good.clone();
+        edit(&mut r);
+        assert!(!r.is_consistent(), "{what}");
+    }
+}
+
+/// 乗っている途中で書き出して読み戻しても、同じ状態ハッシュから同じように進む。
+#[test]
+fn riders_round_trip_through_the_snapshot() {
+    let mut w = busy_rail_town();
     assert!(w.rail().rider_count() > 0, "乗る人がいない");
     let mut back = World::from_snapshot(&w.to_snapshot()).unwrap();
     assert_eq!(back.state_hash(), w.state_hash());

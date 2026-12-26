@@ -14,6 +14,8 @@ mod car_pace;
 mod car_tests;
 mod commute;
 mod congestion;
+#[cfg(test)]
+mod consistency_tests;
 pub mod crossing;
 #[cfg(test)]
 mod crossing_tests;
@@ -41,7 +43,7 @@ mod tests;
 mod upgrade_tests;
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use smallvec::SmallVec;
@@ -267,6 +269,41 @@ impl Trip {
         self.route.links[self.leg as usize]
     }
 
+    /// 読み戻した主体の経路、位置、車線が、網 `net` と合うか。
+    fn is_consistent(&self, net: &Network, synced: bool) -> bool {
+        let Some(rest) = self.route.links.get(self.leg as usize..) else {
+            return false;
+        };
+        let Some(link) = rest.first() else {
+            return false;
+        };
+        let ends = |l: LinkId| {
+            let s = net.segment(l.segment)?;
+            Some(match l.dir {
+                Dir::Forward => (s.a, s.b),
+                Dir::Backward => (s.b, s.a),
+            })
+        };
+        // 区間が消えたリンクは、探し直すまでのあいだだけあってよい。
+        let here = match pos::link_geometry(net, *link) {
+            Some((start, step, len)) => {
+                (self.start, self.step, self.link_len) == (start, step, len)
+                    && net.link_lanes(*link).any(|l| l == self.lane)
+            }
+            None => !synced,
+        };
+        // 横断歩道を渡っている人は、リンクの終わりを越えた位置で表す。
+        here && (self.offset <= self.link_len || self.across.is_some())
+            && self.route.links.iter().all(|l| l.mode == self.mode)
+            && rest
+                .iter()
+                .all(|l| !synced || net.segment(l.segment).is_some())
+            && rest.windows(2).all(|w| match (ends(w[0]), ends(w[1])) {
+                (Some((_, a)), Some((b, _))) => a == b,
+                _ => !synced,
+            })
+    }
+
     /// いまのリンクの始まりからの距離。
     pub fn offset(&self) -> LaneOffset {
         self.offset
@@ -347,18 +384,25 @@ impl Trip {
         (Mm(x), Mm(y))
     }
 
-    /// 車の描くための道筋（[`CarPath`]）。歩く人なら `None`。
+    /// 車の描くための道筋（[`CarPath`]）。歩く人と、描いている道筋の区間がなくなった車は `None`。
     fn car_path(&self, net: &Network) -> Option<CarPath> {
         if self.mode != LaneMode::Car {
             return None;
         }
         let mm = |(x, y): (i64, i64)| (Mm(x), Mm(y));
         let link = self.link();
+        let entering = self.bound.map_or(0, |_| 1);
+        if self.route.links[self.leg as usize..]
+            .iter()
+            .take(1 + entering)
+            .any(|l| net.segment(l.segment).is_none())
+        {
+            return None;
+        }
         // 通り抜けの区間に入った車は、次のリンクの道筋の上に描く。入った所のずれから、決めた車線のずれへ移る。
         if let Some(index) = self.bound
             && let Some(&next) = self.route.links.get(self.leg as usize + 1)
             && let Some((_, step, len)) = pos::link_geometry(net, next)
-            && net.segment(link.segment).is_some()
         {
             let lanes = net.link_lanes(next).count();
             let index = usize::from(index).min(lanes.saturating_sub(1));
@@ -422,6 +466,7 @@ impl Trip {
             link: self.link(),
             offset: self.offset,
             len: self.link_len,
+            end: SidewalkPos::along(self.start, self.step, self.link_len),
             lane_shift: (Mm(x), Mm(y)),
             entered,
             from: door.unwrap_or(LaneOffset(0)),
@@ -707,11 +752,17 @@ pub struct Trips {
     /// 駅の出入口に着いて休ませた移動。`World` が同じ tick のうちに取り出すので、書き出さない。
     #[serde(skip)]
     boarding: Vec<Boarding>,
+    /// 網から区間を消す前に控えた、その区間を通る主体の車線の番号と描いていたずれ（[`Trips::note_before_change`]）。
+    /// 次に探し直すときに使って空にする。止めているあいだに書き出しても続きが同じになるよう、状態に入れる。
+    noted: BTreeMap<TripId, Noted>,
 }
 
-/// 網を変える前に控えた、主体ごとのリンクの中の車線の番号と描いていたずれ。[`Trips::note_before_change`] で作る。
-#[derive(Clone, Debug, Default)]
-pub struct Noted(BTreeMap<TripId, (Option<usize>, (i64, i64))>);
+/// 網を変える前に控えた、主体のリンクの中の車線の番号と描いていたずれ。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Noted {
+    lane: Option<u32>,
+    shift: (i64, i64),
+}
 
 /// 消えた移動の結果。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -735,7 +786,8 @@ pub struct Mover {
     /// 描くときに `pos` へ足す、車線や歩道に寄せるずれ（mm）。進む向きの左へずれる。
     /// 描画のためだけの値で、状態にも状態ハッシュにも入らない。
     pub shift: (Mm, Mm),
-    /// 車なら、ノードの前後を曲線でつないで描くための道筋。歩く人は `None`。
+    /// 車なら、ノードの前後を曲線でつないで描くための道筋。歩く人は `None`。車でも、網が変わって
+    /// いま描いている道筋の区間がなくなり、次の `step` で探し直すのを待っているあいだは `None` である。
     pub path: Option<CarPath>,
 }
 
@@ -753,6 +805,8 @@ pub struct WalkPath {
     /// `offset` が `len` を超え、超えた分が渡る腕の横断歩道を順に並べた道のりの上の位置を表す。
     pub offset: LaneOffset,
     pub len: LaneOffset,
+    /// リンクの終わりのノードの位置と、そこへ向かう向き。リンクの区間がなくなっていても求められる。
+    pub end: SidewalkPos,
     /// いまの歩道の、中心線からのずれ。歩道に寄せる移り変わりは含まない。
     pub lane_shift: (Mm, Mm),
     /// 前のリンクからノードを抜けてきたか。出入口から歩き出して、まだ経路の最初のリンクにいるなら `false`。
@@ -1169,6 +1223,11 @@ impl Trips {
         std::mem::take(&mut self.boarding)
     }
 
+    /// 休ませている移動の数。
+    pub(crate) fn suspended_count(&self) -> usize {
+        self.slots.live_count() - self.rows.iter().flatten().count()
+    }
+
     /// 移動 `id` が、駅で休ませている移動か。
     pub fn is_suspended(&self, id: TripId) -> bool {
         self.slots.contains(id.index, id.generation) && self.rows[id.slot()].is_none()
@@ -1451,38 +1510,58 @@ impl Trips {
         arrived
     }
 
-    /// 網が変わったあとに呼ぶ。残りの経路に消えたリンクがある主体を、いまの位置から探し直す。
-    /// いまの位置か行き先が歩道の上になくなったか、つながらなくなった主体は消し、その ID を返す。
-    /// 経路探索が古い網のままなら、先に作り直す。
-    pub fn reroute(&mut self, net: &Network, router: &mut AstarRouter) -> Vec<TripId> {
-        self.reroute_noted(net, router, &Noted::default())
+    /// 読み戻した移動の表、経路、車線、通勤の表のあいだの参照が食い違っていないか。`synced` は、網を変えた
+    /// あとの探し直しが済んでいるかで、済んでいなければ、残りの経路に消えた区間があってもよい。
+    pub(crate) fn is_consistent(&self, net: &Network, synced: bool) -> bool {
+        if !(self.slots.is_consistent() && self.rows.len() == self.slots.len()) {
+            return false;
+        }
+        // 行のない使用中の番号は、駅で待つか列車に乗って休ませている移動である。
+        let rows = self.rows.iter().enumerate().all(|(slot, row)| {
+            row.as_ref()
+                .is_none_or(|t| self.slots.is_live(slot) && t.is_consistent(net, synced))
+        });
+        rows && self
+            .commuters
+            .is_consistent(|id| self.slots.contains(id.index, id.generation))
+            && self
+                .parking
+                .covers(self.rows.iter().flatten().filter_map(|t| t.then.lot()))
     }
 
     /// 網から区間 `segments` を消す前に呼ぶ。その区間を残りの経路に持つ主体の、リンクの中の車線の番号と
     /// 描いていたずれを控える。区間を消したあとの網では、どちらも求められないためである。
-    pub fn note_before_change(&self, net: &Network, segments: &[SegmentId]) -> Noted {
-        let rows = self
+    /// 探し直す前に続けて消すときは、先に控えた値を残す。
+    pub fn note_before_change(&mut self, net: &Network, segments: &BTreeSet<SegmentId>) {
+        if segments.is_empty() {
+            return;
+        }
+        let rows: Vec<(TripId, Noted)> = self
             .iter()
-            .filter(|(_, t)| {
-                t.route.links[t.leg as usize..]
-                    .iter()
-                    .any(|l| segments.contains(&l.segment))
+            .filter(|(id, t)| {
+                !self.noted.contains_key(id)
+                    && t.route.links[t.leg as usize..]
+                        .iter()
+                        .any(|l| segments.contains(&l.segment))
             })
             .map(|(id, t)| {
-                let index = net.link_lanes(t.link()).position(|l| l == t.lane);
-                (id, (index, t.shift_on_leg(net, t.leg as usize)))
+                let lane = net.link_lanes(t.link()).position(|l| l == t.lane);
+                let noted = Noted {
+                    lane: lane.map(|k| u32::try_from(k).expect("車線の番号があふれた")),
+                    shift: t.shift_on_leg(net, t.leg as usize),
+                };
+                (id, noted)
             })
             .collect();
-        Noted(rows)
+        self.noted.extend(rows);
     }
 
-    /// [`Trips::reroute`] と同じく探し直す。`noted` に控えた主体は、控えた車線の番号と描いていたずれを使う。
-    pub fn reroute_noted(
-        &mut self,
-        net: &Network,
-        router: &mut AstarRouter,
-        noted: &Noted,
-    ) -> Vec<TripId> {
+    /// 網が変わったあとに呼ぶ。残りの経路に消えたリンクがある主体を、いまの位置から探し直す。
+    /// いまの位置か行き先が歩道の上になくなったか、つながらなくなった主体は消し、その ID を返す。
+    /// 経路探索が古い網のままなら、先に作り直す。
+    /// [`Trips::note_before_change`] で控えた主体は、控えた車線の番号と描いていたずれを使う。
+    pub fn reroute(&mut self, net: &Network, router: &mut AstarRouter) -> Vec<TripId> {
+        let noted = std::mem::take(&mut self.noted);
         router.sync(net);
         self.finished.clear();
         let broken: Vec<(TripId, LaneMode, SidewalkPos, SidewalkPos)> = self
@@ -1531,8 +1610,8 @@ impl Trips {
                 // 探し直す前の、リンクの中の車線の番号。網が変わると車線の ID も変わるので番号で覚える。
                 // 探し直す前に描いていたずれ。車線や経路が変わっても、そこから少しずつ移す。
                 // いまのリンクの区間が消えていると、どちらも網からは求められないので、控えた値を使う。
-                let (index, shown) = match noted.0.get(&id) {
-                    Some(&(index, shown)) => (index.unwrap_or(0), shown),
+                let (index, shown) = match noted.get(&id) {
+                    Some(n) => (n.lane.unwrap_or(0) as usize, n.shift),
                     None => (
                         net.link_lanes(old.link())
                             .position(|l| l == old.lane)
@@ -1601,6 +1680,15 @@ impl Trips {
         lost
     }
 
+    /// 描くときに位置へ足すずれ。いまのリンクの区間が消えて探し直すのを待っている主体は、網からは
+    /// 求められないので、消える前に控えた値を使う。
+    fn shift_of(&self, net: &Network, id: TripId, t: &Trip) -> (Mm, Mm) {
+        match self.noted.get(&id) {
+            Some(n) if net.segment(t.link().segment).is_none() => (Mm(n.shift.0), Mm(n.shift.1)),
+            _ => t.shift(net),
+        }
+    }
+
     /// ワールド座標の範囲 `[min, max)` にいる移動体を ID の順に返す。
     pub fn movers_in(&self, net: &Network, min: WorldPos, max: WorldPos) -> Vec<Mover> {
         self.iter()
@@ -1613,7 +1701,7 @@ impl Trips {
                     pos,
                     heading: t.step,
                     mode: t.mode,
-                    shift: t.shift(net),
+                    shift: self.shift_of(net, id, t),
                     path: t.car_path(net),
                 })
             })
@@ -1623,7 +1711,12 @@ impl Trips {
     /// 歩く人 `id` の、交差点の前後で歩道の角を回って描くための道筋。車と、交差点の近くにいない人は `None`。
     /// 角の並びを求めるので軽くない。画面に描く人だけに呼ぶ。
     pub fn walk_path(&self, net: &Network, id: TripId) -> Option<WalkPath> {
-        self.get(id)?.walk_path(net)
+        let t = self.get(id)?;
+        let mut path = t.walk_path(net)?;
+        if net.segment(path.link.segment).is_none() {
+            path.lane_shift = self.shift_of(net, id, t);
+        }
+        Some(path)
     }
 }
 
@@ -1724,5 +1817,15 @@ impl StateHash for Trips {
         }
         h.write(&self.counted_since.0);
         h.write(&self.counted_version);
+        // 控えがあるのは、網を変えてから次に進めるまでのあいだだけである。
+        if !self.noted.is_empty() {
+            h.write_len(self.noted.len());
+            for (id, n) in &self.noted {
+                h.write(id);
+                h.write(&n.lane);
+                h.write(&n.shift.0);
+                h.write(&n.shift.1);
+            }
+        }
     }
 }

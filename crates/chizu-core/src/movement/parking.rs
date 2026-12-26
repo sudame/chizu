@@ -385,6 +385,24 @@ pub(super) struct Parking {
 }
 
 impl Parking {
+    /// 建物の駐車場の押さえた台数が、そこへ向かう移動 `heading` の数より少なくないか。少ないと、
+    /// 着いた移動が押さえていない空きを返そうとする。
+    pub(super) fn covers(&self, heading: impl Iterator<Item = LotId>) -> bool {
+        let mut counts = BTreeMap::<BuildingId, u32>::new();
+        for b in heading.filter_map(LotId::building) {
+            *counts.entry(b).or_default() += 1;
+        }
+        counts
+            .iter()
+            .all(|(b, n)| self.lots.get(b).is_none_or(|l| l.reserved >= *n))
+    }
+
+    /// 建物 `b` の押さえた台数を 0 にする。食い違いを作るテストで使う。
+    #[cfg(test)]
+    pub(super) fn clear_reserved(&mut self, b: BuildingId) {
+        self.lots.entry(b).or_default().reserved = 0;
+    }
+
     fn get(&self, b: BuildingId) -> Lot {
         self.lots.get(&b).copied().unwrap_or_default()
     }
