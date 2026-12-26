@@ -587,16 +587,19 @@
       /* 通知センターの一覧。右上の鐘の下に開く */
       #notice-panel {
         position: fixed;
-        top: calc(var(--edge) + 32px + var(--gap));
+        --notice-top: calc(var(--edge) + 32px + var(--gap));
+        top: var(--notice-top);
         right: var(--edge);
         width: min(24em, calc(100vw - 2 * var(--edge)));
-        max-height: calc(100vh - 2 * var(--edge) - 32px - var(--gap) - var(--bar-h, 64px));
+        /* 知らせが多くても、下の道具の帯に重ならない高さまでにする */
+        max-height: calc(100vh - var(--notice-top) - var(--edge) - var(--bar-h, 64px));
+        box-sizing: border-box;
         overflow-y: auto;
         font-size: 13px;
       }
       /* フィードバックのボタンか GitHub へのリンクが鐘の下にあるときは、その下に開く */
       body:has(#feedback-open:not([hidden]), #issue-open) #notice-panel {
-        top: calc(var(--edge) + 2 * (32px + var(--gap)));
+        --notice-top: calc(var(--edge) + 2 * (32px + var(--gap)));
       }
       #notice-empty {
         margin: 0;
@@ -1415,11 +1418,10 @@
         }
         /* 上の帯が右の端まで届くので、通知センターの一覧は帯の下に開く */
         body #notice-panel {
-          top: calc(var(--hudbar-h, 40px) + 2 * var(--edge) + var(--gap));
-          max-height: calc(100vh - var(--hudbar-h, 40px) - 3 * var(--edge) - var(--bar-h, 64px));
+          --notice-top: calc(var(--hudbar-h, 40px) + 2 * var(--edge) + var(--gap));
         }
         body:has(#feedback-open:not([hidden]), #issue-open) #notice-panel {
-          top: max(
+          --notice-top: max(
             calc(var(--hudbar-h, 40px) + 2 * var(--edge) + var(--gap)),
             calc(var(--edge) + 2 * (32px + var(--gap)))
           );
