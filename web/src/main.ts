@@ -378,6 +378,7 @@ let activeLayers: number[] = layersOf(theme);
 // 交通の主題図の線。区間ごとの値か道路網が変わったときだけ作り直す
 const trafficLines = new TrafficLines();
 let trafficBuilds = 0;
+let trafficValues = 0;
 // 需要の主題図と凡例に使う、住宅・商業・工業・オフィスの需要（街の数字の値）
 let demand: number[] | null = null;
 // 電気か水道が届いていない建物の数。街の数字だけを送り直されたときの表示に使う
@@ -1749,6 +1750,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "traffic") {
+    // test:wasm が読む
+    mapCanvas.dataset.trafficValues = String(++trafficValues);
     if (theme === "traffic") {
       trafficLines.setValues(message.revision, new Uint8Array(message.values));
     }
