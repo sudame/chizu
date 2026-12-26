@@ -3447,8 +3447,9 @@ Rust のジョブは `~/.cargo` と `target` をキャッシュする。
 - `--max-memory` は 2GiB にする。100 万人の街を作ったときの線形メモリは約 140〜160MiB で、これで足りる。
   - 共有メモリは、上限の大きさの仮想アドレスを最初に確保する。
   - iOS の Safari では、上限の大きい共有メモリで `WebAssembly.Memory` が作れなかったという報告がある（WebKit の Bug 255103）。そのため、wasm32 で指せる最大の 4GiB にはしない。報告は上限 2GiB のときのものなので、iOS で動かすときに確かめ、だめなら下げる。
-- `target-feature` に `+simd128` を足す。WASM のビルドには専用のプロファイル `wasm-release`（`release` を引き継ぎ、`lto = "fat"` と `codegen-units = 1`）を使い、`build:wasm` と `build:bench-wasm` だけがこれでビルドする。ネイティブの `release` と `bench` は、ビルドが遅くならないように LTO を入れない。`opt-level` は既定の 3 のままにする。
+- `target-feature` に `+simd128` を足す。WASM のビルドには専用のプロファイル `wasm-release`（`release` を引き継ぎ、`lto = "fat"`）を使い、`build:wasm` と `build:bench-wasm` だけがこれでビルドする。ネイティブの `release` と `bench` は、ビルドが遅くならないように LTO を入れない。`opt-level` は既定の 3 のままにする。
   - 負荷の低いときに測ると、両方を入れた WASM は、どちらも入れないものに比べて 1 tick が 1〜3 割速く、大きさが約 2 割小さかった。経路の一括探索は、4 スレッドでは変わらなかった。
+  - `codegen-units` は既定の 16 のままにする。1 にしたものと 4 スレッドで 3 回ずつ測ると、1 tick の時間（10 万人と 100 万人の 1 日、2 万の移動体）も経路の探索も遅くならず、大きさの差は 2.5% だった。ビルドは 96 秒が 51 秒になる。
   - simd128 は、主要なブラウザがすべて対応している（Chrome 91、Firefox 89、Safari 16.4 から）。対応していないブラウザでは WASM を読み込めない。スレッドに要る共有メモリは Safari 15.2 から使えるので、Safari 15.2〜16.3 が新たに外れる。
 
 ## 8. テストの方針
