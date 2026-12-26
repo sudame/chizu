@@ -1,4 +1,6 @@
 import { pickNext, pickStall } from "./growth-notice.ts";
+import { type NoticeLook, noticeLook } from "./notice-look.ts";
+import { drawToolPictures } from "./tool-pictures.ts";
 
 // 通知センター。警告の知らせを、画面の隅の鐘の印と数の印、押すと開く一覧にまとめる。
 // 新しい知らせは、小さな札で 1 回だけ数秒知らせる。解けた知らせは一覧から消え、閉じた知らせは状態が変わるまで出し直さない。
@@ -133,11 +135,49 @@ export function badgeText(count: number): string {
   return count > 9 ? "9+" : String(count);
 }
 
+/** 札に並べる絵の数の上限。 */
+const TOAST_ICONS = 5;
+
 /** 札を出しておく時間（ミリ秒）。 */
 export const TOAST_MS = 6000;
 
+const SVG = "http://www.w3.org/2000/svg";
+function icon(id: string): SVGSVGElement {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(SVG, "use");
+  use.setAttribute("href", `#${id}`);
+  svg.append(use);
+  return svg;
+}
+
+/** 困っていることの絵の札。 */
+function tiles(icons: string[], level: NoticeLook["level"]): HTMLElement {
+  const row = document.createElement("span");
+  row.className = "notice-tiles";
+  row.dataset.level = level;
+  row.append(
+    ...icons.map((id) => {
+      const tile = document.createElement("span");
+      tile.className = "tile";
+      tile.append(icon(id));
+      return tile;
+    }),
+  );
+  return row;
+}
+
+/** 道具の帯にある、その道具のボタン。 */
+const toolButton = (tool: string) =>
+  document.querySelector<HTMLButtonElement>(`#toolstack button[data-tool="${tool}"]`);
+
 type Item = {
   li: HTMLLIElement;
+  tiles: HTMLElement;
+  /** いまの絵と道具。変わったときだけ作り直す */
+  look: string;
+  row: HTMLElement;
   head: HTMLElement;
   details: HTMLElement;
   jump: HTMLButtonElement;
@@ -185,21 +225,34 @@ export function setupNoticeCenter(
   const make = (notice: Notice): Item => {
     const li = document.createElement("li");
     li.className = "notice-item";
+    // 見出しを押すと、理由と対処の文を開く。絵と道具で足りるので、ふだんはたたむ
+    const more = document.createElement("details");
+    const summary = document.createElement("summary");
     const head = document.createElement("strong");
+    head.className = "notice-head";
+    summary.append(head);
     const details = document.createElement("div");
+    more.append(summary, details);
     const row = document.createElement("div");
     row.className = "notice-actions";
     const jumpButton = document.createElement("button");
     jumpButton.type = "button";
-    jumpButton.className = "chip";
+    jumpButton.className = "notice-jump";
+    jumpButton.append(icon("i-service"));
     const close = document.createElement("button");
     close.type = "button";
-    close.className = "chip";
-    close.textContent = "閉じる";
-    row.append(jumpButton, close);
-    li.append(head, details, row);
+    close.className = "notice-close";
+    close.title = "閉じる";
+    close.setAttribute("aria-label", "閉じる");
+    close.append(icon("i-close"));
+    row.append(jumpButton);
+    const marks = tiles([], "low");
+    li.append(marks, more, close, row);
     const item: Item = {
       li,
+      tiles: marks,
+      look: "",
+      row,
       head,
       details,
       jump: jumpButton,
@@ -209,7 +262,7 @@ export function setupNoticeCenter(
       ordered: false,
       notice,
     };
-    jumpButton.addEventListener("click", () => {
+    const go = () => {
       const picked = item.ordered
         ? pickNext(item.targets, item.last)
         : pickStall(item.targets, item.last);
@@ -218,12 +271,52 @@ export function setupNoticeCenter(
       }
       item.last = { x: picked.x, y: picked.y };
       jump(picked.x, picked.y);
+    };
+    jumpButton.addEventListener("click", go);
+    row.addEventListener("click", (event) => {
+      const tool = (event.target as Element).closest<HTMLElement>("[data-fix]")?.dataset.fix;
+      if (tool !== undefined) {
+        // 困っている所を見せてから、道具を持たせる
+        go();
+        toolButton(tool)?.click();
+      }
     });
     close.addEventListener("click", () => {
       memory = dismiss(memory, item.notice, now());
       refresh();
     });
     return item;
+  };
+
+  /** 絵と、直す道具のボタンを、変わったときだけ作り直す。 */
+  const dress = (item: Item, look: NoticeLook) => {
+    const key = JSON.stringify(look);
+    if (item.look === key) {
+      return;
+    }
+    item.look = key;
+    const next = tiles(look.icons, look.level);
+    item.tiles.replaceWith(next);
+    item.tiles = next;
+    for (const old of item.row.querySelectorAll("[data-fix]")) {
+      old.remove();
+    }
+    const buttons = look.tools.map((tool) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "notice-fix";
+      button.dataset.fix = tool;
+      button.dataset.tool = tool;
+      const name =
+        toolButton(tool)
+          ?.textContent?.replace(/[\d,\s]+$/, "")
+          .trim() ?? "";
+      button.title = `${name}の道具を持つ`;
+      button.setAttribute("aria-label", button.title);
+      return button;
+    });
+    drawToolPictures(buttons, null);
+    item.row.prepend(...buttons);
   };
 
   const refresh = () => {
@@ -256,6 +349,7 @@ export function setupNoticeCenter(
         items.set(notice.id, item);
       }
       item.notice = notice;
+      dress(item, noticeLook(notice));
       // 同じ文なら DOM に触らない。触ると読み上げが繰り返され、フォーカスも外れる
       if (item.head.textContent !== notice.headline) {
         item.head.textContent = notice.headline;
@@ -278,8 +372,9 @@ export function setupNoticeCenter(
       }
       item.jump.hidden = notice.jump === null;
       const label = notice.jump?.label ?? "";
-      if (item.jump.textContent !== label) {
-        item.jump.textContent = label;
+      if (item.jump.title !== label) {
+        item.jump.title = label;
+        item.jump.setAttribute("aria-label", label);
       }
       item.li.dataset.notice = notice.id;
     }
@@ -310,7 +405,12 @@ export function setupNoticeCenter(
       bell.dataset.count = String(count);
     }
     if (toast !== null && result.fresh.length > 0 && !isOpen()) {
-      toast.textContent = toastText(result.fresh);
+      const looks = result.fresh.map(noticeLook);
+      const level = looks.some((l) => l.level === "bad") ? "bad" : "low";
+      const icons = [...new Set(looks.flatMap((l) => l.icons))].slice(0, TOAST_ICONS);
+      const text = document.createElement("span");
+      text.textContent = toastText(result.fresh);
+      toast.replaceChildren(tiles(icons, level), text);
       toast.hidden = false;
       toast.dataset.count = String(Number(toast.dataset.count ?? 0) + 1);
       clearTimeout(toastTimer);

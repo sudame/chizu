@@ -1,0 +1,64 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, test } from "vitest";
+import { growthNotices, type Isolated } from "./growth-notice.ts";
+import { noticeLook } from "./notice-look.ts";
+
+const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+const block = (blocked: number, noPower: number, noWater: number) => ({
+  blocked,
+  noPower,
+  noWater,
+});
+const none = [0, 1, 2, 3].map(() => block(0, 0, 0));
+
+describe("noticeLook", () => {
+  test("止まった区画は、足りないほうの絵と施設を出す", () => {
+    const of = (b: ReturnType<typeof block>) => {
+      const [notice] = growthNotices([b, ...none.slice(1)], []);
+      return notice === undefined ? null : noticeLook(notice);
+    };
+    expect(of(block(3, 3, 0))).toEqual({
+      level: "bad",
+      icons: ["i-bolt"],
+      tools: ["service-PowerPlant"],
+    });
+    expect(of(block(3, 0, 3))?.tools).toEqual(["service-WaterPump"]);
+    expect(of(block(3, 3, 3))?.icons).toEqual(["i-bolt", "i-drop"]);
+  });
+
+  test("区画がない知らせは、その種類の区画を塗る道具を出す", () => {
+    const [notice] = growthNotices(none, [], [], [1, 3]);
+    expect(notice && noticeLook(notice).tools).toEqual(["zone-Commercial", "zone-Office"]);
+  });
+
+  test("電気と水道の知らせは、理由に出た施設だけを出す", () => {
+    const details = ["水道が 40 足りない。浄水場を足す"];
+    expect(noticeLook({ id: "utility", key: "short:x", details })).toEqual({
+      level: "bad",
+      icons: ["i-drop"],
+      tools: ["service-WaterPump"],
+    });
+    expect(noticeLook({ id: "utility", key: "low:x", details }).level).toBe("low");
+  });
+
+  test("どの知らせの絵も道具も、index.html にある", () => {
+    const cut: Isolated[] = [{ x: 0, y: 0, kind: 1 }];
+    const ids = [
+      ...growthNotices(none, [], cut, [0, 1, 2, 3]),
+      ...["parking", "carless", "rail-stopped", "rail-halted", "rail-crowded"].map((id) => ({
+        id,
+      })),
+      ...["rail-gave-up", "rail-unused", "rail-overlap", "unknown"].map((id) => ({ id })),
+    ];
+    for (const notice of ids) {
+      const { icons, tools } = noticeLook({ key: "", details: [], ...notice });
+      expect(icons.length, notice.id).toBeGreaterThan(0);
+      for (const icon of icons) {
+        expect(html).toContain(`<symbol id="${icon}"`);
+      }
+      for (const tool of tools) {
+        expect(html).toContain(`data-tool="${tool}"`);
+      }
+    }
+  });
+});

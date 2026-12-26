@@ -895,7 +895,9 @@
         display: contents;
       }
       #notice-toast {
-        display: block;
+        display: flex;
+        gap: 10px;
+        align-items: center;
         font: inherit;
         text-align: left;
         border: 0;
@@ -932,14 +934,85 @@
         padding-top: 8px;
         border-top: 1px solid var(--line);
       }
-      .notice-item > div {
+      /* 困りごとの絵、見出し、閉じる印を 1 行に置き、下に、直す道具と、その場所へ移る印を並べる */
+      .notice-item {
+        display: grid;
+        grid-template-columns: auto 1fr auto;
+        gap: 6px 10px;
+        align-items: start;
+      }
+      .notice-item summary {
+        line-height: 28px;
+        cursor: pointer;
+        list-style: none;
+      }
+      .notice-head {
+        display: block;
+        padding: 4px 0;
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 1.5;
+      }
+      .notice-item details > div {
+        font-size: 12px;
         color: var(--ink-sub);
+      }
+      .notice-tiles {
+        display: flex;
+        gap: 4px;
+      }
+      .notice-tiles .tile {
+        color: var(--fill);
+        background: var(--track);
       }
       .notice-actions {
         display: flex;
         flex-wrap: wrap;
+        grid-column: 1 / -1;
         gap: var(--gap);
-        margin-top: 6px;
+      }
+      .notice-actions:not(:has(> :not([hidden]))) {
+        display: none;
+      }
+      .notice-close,
+      .notice-jump,
+      .notice-fix {
+        display: grid;
+        place-items: center;
+        padding: 0;
+        color: var(--ink-sub);
+        background: none;
+        border: 0;
+        border-radius: var(--r-button);
+        cursor: pointer;
+      }
+      .notice-close {
+        width: 28px;
+        height: 28px;
+      }
+      .notice-jump,
+      .notice-fix {
+        height: 44px;
+        border: 1px solid var(--line);
+      }
+      .notice-jump {
+        width: 44px;
+        color: var(--accent);
+      }
+      .notice-fix {
+        width: 60px;
+      }
+      .notice-close:hover,
+      .notice-jump:hover,
+      .notice-fix:hover {
+        background: var(--hover);
+      }
+      .notice-jump[hidden] {
+        display: none;
+      }
+      .notice-fix svg {
+        width: 52px;
+        height: 37px;
       }
       #save-alerts {
         display: flex;
