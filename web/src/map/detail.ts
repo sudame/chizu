@@ -272,19 +272,24 @@ export const hasStreetTree = (t: Tile) => (t.x + t.y) % 2 === 0;
 /**
  * 歩道のある道路の植え込みのうち `rect` にかかるマスを、道路の両側で 1 つずつ渡す。`cx`、`cy` は植え込みの帯の真ん中、
  * `ux`、`uy` は道路の向きである。高速道路には歩道がなく、斜めの区間には植え込みがないので渡さない。
+ * 踏切のマス（`crossings`、鍵は tileKey）も、踏板の上に木が立たないよう渡さない。
  */
 function eachPlanting(
   net: RoadNet,
   rect: TileRect,
+  crossings: ReadonlySet<string>,
   visit: (t: Tile, kind: number, cx: number, cy: number, ux: number, uy: number) => void,
 ): void {
   const { ends, each } = net;
   // 植え込みの帯がつながるのは、区間の中のマスと、まっすぐ通り抜けるノードのマスである
   const planted = (t: Tile, end: boolean) => {
+    if (crossings.has(tileKey(t))) {
+      return false;
+    }
     if (!end) {
       return true;
     }
-    const node = ends.get(`${t.x},${t.y}`);
+    const node = ends.get(tileKey(t));
     return node !== undefined && isThrough(node);
   };
   const throughDrawn = new Set<string>();
@@ -309,7 +314,8 @@ function eachPlanting(
     }
     const [ux, uy] = [(b.x - a.x) / len, (b.y - a.y) / len];
     const outer = asphaltHalfWidth(kind) + SIDEWALK_WIDTH;
-    const offset = (outer + ROAD_VISUAL_HALF) / 2;
+    // 大きい道路は歩道がマスの縁まであって植え込みの幅がないので、隣のマスにはみ出さないよう歩道の真ん中に立てる
+    const offset = Math.min((outer + ROAD_VISUAL_HALF) / 2, ROAD_VISUAL_HALF - SIDEWALK_WIDTH / 2);
     const tiles = tilesOnLine(a, b);
     for (const [k, t] of tiles.entries()) {
       const end = k === 0 || k === tiles.length - 1;
@@ -318,7 +324,7 @@ function eachPlanting(
       }
       // 通り抜けるノードのマスは、両側の区間で 2 度描かない
       if (end) {
-        const key = `${t.x},${t.y}`;
+        const key = tileKey(t);
         if (throughDrawn.has(key)) {
           continue;
         }
@@ -331,6 +337,11 @@ function eachPlanting(
   });
 }
 
+/** 踏切のマスの集まりの鍵。 */
+export const tileKey = (t: Tile) => `${t.x},${t.y}`;
+
+const NO_TILES: ReadonlySet<string> = new Set();
+
 const tileInRect = (rect: TileRect, t: Tile) =>
   t.x + 1 >= rect.minX && t.x <= rect.maxX && t.y + 1 >= rect.minY && t.y <= rect.maxY;
 
@@ -338,9 +349,13 @@ const tileInRect = (rect: TileRect, t: Tile) =>
 const LARGE_ROAD_CODE = 3;
 
 /** 寄りの段の、大きい道路の街路樹。細部の段の街路樹（streetGeometry）と同じ位置に、六角形で描く。 */
-export function nearTreeGeometry(net: RoadNet, rect: TileRect): Geometry {
+export function nearTreeGeometry(
+  net: RoadNet,
+  rect: TileRect,
+  crossings: ReadonlySet<string> = NO_TILES,
+): Geometry {
   const geometry = new Geometry({ x: Math.floor(rect.minX), y: Math.floor(rect.minY) });
-  eachPlanting(net, rect, (t, kind, cx, cy) => {
+  eachPlanting(net, rect, crossings, (t, kind, cx, cy) => {
     if (kind === LARGE_ROAD_CODE && hasStreetTree(t)) {
       geometry.disc(cx, cy, STREET_TREE_HALF, STREET_TREE_COLOR, undefined, 6);
     }
@@ -360,11 +375,12 @@ export function streetGeometry(
   rect: TileRect,
   withShrubs = true,
   net: RoadNet = roadNet(segments, nodes),
+  crossings: ReadonlySet<string> = NO_TILES,
 ): Geometry {
   const geometry = new Geometry({ x: Math.floor(rect.minX), y: Math.floor(rect.minY) });
   const shrubs: [number, number][] = [];
   const trees: [number, number][] = [];
-  eachPlanting(net, rect, (t, _kind, cx, cy, ux, uy) => {
+  eachPlanting(net, rect, crossings, (t, _kind, cx, cy, ux, uy) => {
     if (hasStreetTree(t)) {
       trees.push([cx, cy]);
     }
@@ -516,6 +532,7 @@ export class DetailCache {
   #segments: Float64Array = new Float64Array();
   #nodes: Float64Array = new Float64Array();
   #lights: Float64Array = new Float64Array();
+  #crossings: ReadonlySet<string> = NO_TILES;
   #rect: TileRect | null = null;
   #dirty = { roofs: true, streets: true, lamps: true };
   #shrubs = false;
@@ -538,6 +555,13 @@ export class DetailCache {
     this.#segments = segments;
     this.#nodes = nodes;
     this.#net = null;
+    this.#dirty.streets = true;
+    this.#nearDirty.nearTrees = true;
+  }
+
+  /** 踏切のマス。街路樹と低木を植えない。 */
+  setCrossings(tiles: readonly Tile[]): void {
+    this.#crossings = new Set(tiles.map(tileKey));
     this.#dirty.streets = true;
     this.#nearDirty.nearTrees = true;
   }
@@ -577,7 +601,14 @@ export class DetailCache {
     }
     if (all || this.#dirty.streets) {
       this.#net ??= roadNet(this.#segments, this.#nodes);
-      out.streets = streetGeometry(this.#segments, this.#nodes, rect, shrubs, this.#net);
+      out.streets = streetGeometry(
+        this.#segments,
+        this.#nodes,
+        rect,
+        shrubs,
+        this.#net,
+        this.#crossings,
+      );
     }
     if (all || this.#dirty.lamps) {
       out.lamps = lampGeometry(this.#lights, rect, shrubs);
@@ -610,7 +641,7 @@ export class DetailCache {
     }
     if (this.#nearDirty.nearTrees) {
       this.#net ??= roadNet(this.#segments, this.#nodes);
-      out.nearTrees = nearTreeGeometry(this.#net, rect);
+      out.nearTrees = nearTreeGeometry(this.#net, rect, this.#crossings);
       this.#nearDirty.nearTrees = false;
     }
     return out.ridges === undefined && out.nearTrees === undefined ? null : out;

@@ -1736,6 +1736,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     railStations = stations;
     const crossings = parseCrossings(message.crossings);
     crossingBase = crossingMeshes(crossings);
+    detail.setCrossings(crossings.map((c) => c.at));
     renderer?.roads.setCrossings(crossingBase);
     crossingInfo = new Map(crossings.map((c) => [`${c.at.x},${c.at.y}`, c]));
     closedKey = null;

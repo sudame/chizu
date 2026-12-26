@@ -474,6 +474,30 @@ describe("寄りの段の描き足し", () => {
     }
   });
 
+  test("街路樹は道路のマスの中に立ち、踏切のマスには立たない", () => {
+    const road = new Float64Array([0, 4, 8, 4, 3]);
+    const nodes = new Float64Array([0, 4, 1, 0, 0, 8, 4, 1, 0, 0]);
+    const net = roadNet(road, nodes);
+    const crossing = new Set(["4,4"]);
+    for (const p of vertices(nearTreeGeometry(net, WIDE))) {
+      expect(p.y).toBeGreaterThan(4);
+      expect(p.y).toBeLessThan(5);
+    }
+    const trees = [
+      nearTreeGeometry(net, WIDE, crossing),
+      streetGeometry(road, nodes, WIDE, false, net, crossing),
+    ];
+    for (const g of trees) {
+      const xs = vertices(g).filter((p) => p.color === f32(STREET_TREE_COLOR) && p.nx === 0);
+      expect(new Set(xs.map((p) => p.x))).toEqual(new Set([2.5, 6.5]));
+    }
+    const cache = new DetailCache();
+    cache.setRoads(road, nodes);
+    const before = cache.updateNear(12, WIDE)?.nearTrees?.vertexCount ?? 0;
+    cache.setCrossings([{ x: 4, y: 4 }]);
+    expect(cache.updateNear(12, WIDE)?.nearTrees?.vertexCount).toBe((before * 2) / 3);
+  });
+
   test("現れる倍率に入ってから作り、範囲か形が変わるまで作り直さない", () => {
     const view = { minX: -5, minY: -3, maxX: 5, maxY: 3 };
     const cache = new DetailCache();
