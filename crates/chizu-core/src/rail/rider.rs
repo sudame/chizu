@@ -43,8 +43,8 @@ pub const INITIAL_FARE: u16 = 5;
 pub const MAX_FARE: u16 = 20;
 
 /// 運賃 1 円を、手段を選ぶ費用の秒に直す基準の重み。世帯ごとの重さは、これに蓄えで決まる倍率
-/// （[`fare_weight_permille`]）を掛ける（設計 3.10 の「釣り合いの決め直し（#342）」）。
-pub const FARE_SECONDS: u64 = 8;
+/// （[`fare_weight_permille`]）を掛ける（設計 3.10 の「釣り合いの決め直し（#342）」と「運賃の重さの決め直し（#421）」）。
+pub const FARE_SECONDS: u64 = 12;
 
 /// 蓄えのない世帯が運賃を感じる倍率（‰）。
 pub const FARE_WEIGHT_POOR_PERMILLE: u64 = 2_000;
