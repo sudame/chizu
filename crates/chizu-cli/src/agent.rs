@@ -41,7 +41,9 @@ use chizu_core::{
 use serde_json::{Map, Value, json};
 
 pub const USAGE: &str = r#"使い方:
-  chizu-cli agent new <dir> <種>             セッションを作る（tick 0、空の記録）
+  chizu-cli agent new <dir>                  画面で新しく始めるのと同じ街のセッションを作る（tick 0、空の記録）
+  chizu-cli agent new <dir> <種>             種を決めてセッションを作る。9223372036854775808（2 の 63 乗）以上の種は、
+                                             画面の新しい街と同じ作り方の地形になる。小さい種は、前の作り方の地形になる
   chizu-cli agent new <dir> --from <fb>      フィードバックのディレクトリ <fb> の種、tick、記録を写してセッションを作る
   chizu-cli agent act <dir> <commands.json> [--verbose]
                                              いまの tick でコマンドを順に適用し、記録に足す
@@ -658,7 +660,8 @@ observe の removedCrosswalks:
       6〜24 秒にあたる（蓄えの少ない世帯ほど重い）。いまの運賃は observe の rail.fare にある。
   {"type":"UpgradeFacility","at":[x,y],"level":2|3}
       マス at を敷地に含む発電所か浄水場を、同じ敷地のまま段 level に上げる。level はいまの段の 1 つ上で書く。
-      供給量が増え、維持費も上がる。発電所の段 3 は騒音と汚染も減る。施設を足すより供給量あたりの費用は高いが、土地も汚染の出どころも増えない。
+      供給量が増え、維持費も上がる。発電所の段 3 は騒音と汚染も減る。1 回に要るお金は足すより大きいが、
+      供給量あたりの費用は高くならず（段 3 では少し安い）、土地も汚染の出どころも増えない。
       段ごとの値と、いま上げられるかは observe の facilityLevels の next にある。人口のマイルストーンに届いていなければ Denied（NotUnlocked）、
       改良できる施設がないか段が 1 つ上でなければ Denied（NoFacilityToUpgrade）。
   {"type":"SetPolicy","policy":"ParkCare"|"QuietRoads"|"CleanIndustry","on":true|false}
@@ -3852,10 +3855,14 @@ pub fn run(args: &[String]) -> Result<String, String> {
             let saved = read_saved(Path::new(from))?;
             Ok(print(&new_session(dir, saved, Some(from))?))
         }
-        ["new", dir, seed] => {
+        ["new", dir, seed @ ..] if seed.len() <= 1 => {
+            let seed = match seed {
+                [seed] => parse_u64(seed, "種")?,
+                _ => chizu_core::NEW_GAME_SEED,
+            };
             let saved = Saved {
                 state: Map::new(),
-                seed: parse_u64(seed, "種")?,
+                seed,
                 tick: 0,
                 log: CommandLog::new(),
             };
