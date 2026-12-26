@@ -536,6 +536,11 @@ impl Network {
         self.lanes.iter()
     }
 
+    /// マス `t` を通る区間を、ID の順に返す。
+    pub(crate) fn segments_on(&self, t: TilePos) -> &[SegmentId] {
+        self.tiles.get(&t).map_or(&[], |s| s.as_slice())
+    }
+
     /// チャンクのマスを通る区間。ID の順に並ぶ。
     pub fn segments_in_chunk(&self, coord: ChunkCoord) -> &[SegmentId] {
         self.index.get(&coord).map_or(&[], Vec::as_slice)

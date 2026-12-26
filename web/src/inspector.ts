@@ -2,9 +2,11 @@
 // 数の読み方と文言は Vitest で確かめられる。
 
 import { lineName } from "./map/lines.ts";
+import { PARK_RADIUS } from "./map/tools.ts";
 import {
   type InspectQuery,
   type InspectTarget,
+  isPark,
   isParking,
   SERVICE_NAMES,
   type ServiceName,
@@ -12,7 +14,7 @@ import {
 } from "./protocol/messages.ts";
 
 /** chizu-wasm の inspect が返す数の個数。 */
-export const INSPECT_LENGTH = 24;
+export const INSPECT_LENGTH = 28;
 
 /** 駅の欄に並べる、止まる路線の数の上限。chizu-wasm の inspect::STATION_LINES と同じ。 */
 export const STATION_LINES = 10;
@@ -34,6 +36,9 @@ export type ResidentsInfo = {
   /** 通勤の所要時間の平均（時計の秒）。職場のある住民がいなければ null。 */
   commuteSeconds: number | null;
 };
+
+/** 建物の場所の環境。どれも 0〜100 で、`score` は騒音と汚染が下げ、緑が上げる。 */
+export type EnvironmentInfo = { score: number; noise: number; pollution: number; green: number };
 
 /** 住宅の車を置く枠の様子。 */
 export type CarPlacesInfo = {
@@ -74,6 +79,8 @@ export type BuildingView = {
   residents: ResidentsInfo | null;
   /** 住宅のときだけ。 */
   carPlaces: CarPlacesInfo | null;
+  /** 建物の場所の環境。 */
+  environment: EnvironmentInfo;
   lot: LotInfo;
 };
 
@@ -213,6 +220,7 @@ export function parseInspect(numbers: ArrayLike<number>): InspectView | null {
       isHome(zone) && at(13) >= 0
         ? { homeSpaces: at(13), home: at(14), shared: at(15), none: at(16) }
         : null,
+    environment: { score: at(22), noise: at(23), pollution: at(24), green: at(25) },
     lot: {
       surface: Math.max(at(18), 0),
       indoor: Math.max(at(19), 0),
@@ -235,6 +243,8 @@ const SERVICE_LABEL: Record<ServiceName, string> = {
   ParkingLot: "平面の駐車場",
   ParkingGarage: "駐車場ビル",
   Station: "駅",
+  SmallPark: "小さな公園",
+  LargePark: "大きな公園",
 };
 
 const n = (v: number) => v.toLocaleString("ja-JP");
@@ -344,6 +354,12 @@ export function describeInspect(view: InspectView, rides: StationRides | null = 
         ],
       };
     }
+    if (isPark(view.service)) {
+      return {
+        title: SERVICE_LABEL[view.service],
+        rows: [{ label: "緑の届く範囲", value: `${PARK_RADIUS[view.service]} マス` }, upkeep],
+      };
+    }
     return {
       title: SERVICE_LABEL[view.service],
       rows: [{ label: "供給量", value: n(view.capacity) }, upkeep],
@@ -381,6 +397,11 @@ export function describeInspect(view: InspectView, rides: StationRides | null = 
   if (r !== null && r.commuteSeconds !== null) {
     rows.push({ label: "通勤の所要時間", value: formatDuration(r.commuteSeconds) });
   }
+  const e = view.environment;
+  rows.push(
+    { label: "環境", value: `${e.score} / ${HAPPINESS_MAX}` },
+    { label: "　騒音・汚染・緑", value: `${e.noise}・${e.pollution}・${e.green}` },
+  );
   const c = view.carPlaces;
   if (c !== null) {
     rows.push(

@@ -155,6 +155,44 @@ pub struct Buildings {
     seed: u64,
 }
 
+/// 建物ごとの数。建物の添え字で引ける並びで持つ。住民や世帯を何万回も数えるときに、`BTreeMap` の代わりに使う。
+#[derive(Clone, Debug)]
+pub struct BuildingCounts<'a> {
+    buildings: &'a Buildings,
+    counts: Vec<u64>,
+}
+
+impl BuildingCounts<'_> {
+    /// `buildings` のどの建物も 0 から数え始める。
+    pub fn new(buildings: &Buildings) -> BuildingCounts<'_> {
+        BuildingCounts {
+            buildings,
+            counts: vec![0; buildings.slots.len()],
+        }
+    }
+
+    /// 建物 `id` に 1 を足す。消えた建物は数えない。
+    pub fn add(&mut self, id: BuildingId) {
+        if self.buildings.slots.contains(id.index, id.generation) {
+            self.counts[id.slot()] += 1;
+        }
+    }
+
+    /// 建物 `id` の数。消えた建物は 0 である。
+    pub fn get(&self, id: BuildingId) -> u64 {
+        if self.buildings.slots.contains(id.index, id.generation) {
+            self.counts[id.slot()]
+        } else {
+            0
+        }
+    }
+
+    /// 建物の添え字ごとの数だけを取り出す。
+    pub(crate) fn into_slots(self) -> Vec<u64> {
+        self.counts
+    }
+}
+
 impl Buildings {
     /// 種 `seed` の街の、空の表。
     pub(crate) fn with_seed(seed: u64) -> Buildings {

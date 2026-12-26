@@ -31,9 +31,9 @@ use chizu_core::{
     ApplyOutcome, BuildingId, CHUNK_SIDE, CarPlace, CarSample, Carless, CarlessReason, ChunkCoord,
     CitizenPlaces, Command, CommandLog, CommuteDistances, CommuteTimes, DailyLotMisses, DayTraffic,
     DenyReason, GameTime, HappinessParts, Heading, Layer, Line, LotMisses, MigrationOutlook,
-    MigrationTotals, NodeControl, NodeId, ParkingTally, Rescues, ServiceKind, SharedLot, SiteBlock,
-    SitePreview, TICKS_PER_DAY, TILE_MM, TilePos, TileRect, TileUse, Traffic, World, Zone,
-    ZoneKind, carless_areas, replay,
+    MigrationTotals, NodeControl, NodeId, ParkingTally, Reading, Rescues, ServiceKind, SharedLot,
+    SiteBlock, SitePreview, TICKS_PER_DAY, TILE_MM, TilePos, TileRect, TileUse, Traffic, World,
+    Zone, ZoneKind, carless_areas, replay,
 };
 use serde_json::{Map, Value, json};
 
@@ -44,7 +44,7 @@ pub const USAGE: &str = r#"使い方:
                                              いまの tick でコマンドを順に適用し、記録に足す
   chizu-cli agent advance <dir> <tick 数>    時間を進める（1 tick はゲーム内の 12 秒、1 日は 7200 tick）
   chizu-cli agent observe <dir>              街の様子を JSON で出す（前の observe からの増減つき）
-  chizu-cli agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail]
+  chizu-cli agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail|noise|pollution|park]
                                              範囲の地図を、1 マス 1 文字のマス目のテキストで出す
   chizu-cli agent export <dir>               セッションの再現手順を、Issue にそのまま貼れる markdown で出す
 
@@ -248,19 +248,30 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  vacantHomes 外の世界と道路でつながった住宅の空き戸数、homelessHouseholds と homelessCitizens 家がなく空き家を待つ世帯と住民、
                  blockedHouseholds 来ようとしても空き家が足りず入れない世帯の数。
                  newcomerHappiness 越してくる人の見込みの幸福度。職があり、電気と水道が届き、通勤が短い人として、
-                 住宅の税率と newcomerParking から決まり、出ていく境目（52）に近いほど wantingHouseholds が減る。
+                 住宅の税率、newcomerParking、newcomerEnvironment から決まり、出ていく境目（52）に近いほど wantingHouseholds が減る。
                  newcomerParking 見込みの駐車場の点。家のある世帯の駐車場の点（population.happinessParts.parking と同じ式）を
                  世帯ごとに平均した値で、車を持てない世帯が多いほど下がる。共同の駐車場を置くと上がる。
+                 newcomerEnvironment 見込みの環境の点。家のある世帯の環境の点（population.happinessParts.environment）を世帯ごとに平均した値である。
                  vacantHomes が 0 なのに wantingHouseholds があるときは、住宅が足りないか、外の世界とつながっていない。
 
 observe の population.happinessParts（幸福度の内訳）:
-  家のある住民の、幸福度の 4 つの要素の点数（0〜100）の平均。commute 通勤（commute.time の時間から決まる）、
-  services 電気と水道、parking 駐車場、wealth 職、世帯の蓄え、住宅の税率。happiness は
-  commute:services:parking:wealth を 1:1:1:4 の重みで足した値の平均で、電気と水道が欠けると上限で抑えられる。
+  家のある住民の、幸福度の 5 つの要素の点数（0〜100）の平均。commute 通勤（commute.time の時間から決まる）、
+  services 電気と水道、parking 駐車場、wealth 職、世帯の蓄え、住宅の税率、environment 家の環境。happiness は
+  commute:services:parking:wealth:environment を 1:1:1:4:1 の重みで足した値の平均で、電気と水道が欠けると上限で抑えられる。
   parking は世帯の全員が同じ点で、自宅の枠があれば 100、車を持てない（parking.households.none）なら 30、
   共同の駐車場を借りていれば 100 から遠さと高さを引く。遠さは家の正面のマスから駐車場の正面のマスまでの直線が
   8 マスまでは 0 で、32 マスで 40 になるまで一様に増える。高さは料金が 0 なら 0 で、世帯の払える上限で 30 になるまで
   一様に増える。上げるには、車を持てない世帯の多い所（parking.carlessAreas）の近くに共同の駐車場を置くか、料金を下げる。
+  environment は世帯の全員が同じ点で、下の「環境」の score である。
+
+observe の environment（環境。騒音、汚染、公園）:
+  score は 60 ＋ 緑 × 0.4 − 騒音 × 0.35 − 汚染 × 0.5 を 0〜100 に収めた点で、騒音、汚染、緑はどれも 0〜100 である。
+  騒音は、工業の建物と発電所と、車の多く通る道路から出て、12 マス先でなくなる。道路の分は 1 日に通る車の数で決まる。
+  汚染は、工業の建物と発電所から出て、24 マス先でなくなる。どちらも、近くにいくつもあると重なって強くなる。
+  緑は公園から出て、小さな公園は 16 マス、大きな公園は 32 マス先でなくなる。300 tick ごとと、施設を置くか、施設か建物を壊すか、土地を買ったときに求め直す。
+  average は家のある世帯ごとの平均、worstHomes は score の低い住宅の上位 10 件（at 建物が占めるマスの最小の座標、households 世帯の数）。
+  上げるには、工業や発電所を住宅から離す、車の多い道路から住宅を離すか車を減らす、住宅の近くに公園を置く。
+  どこがうるさいかは map の --layer noise、--layer pollution、公園の届く範囲は --layer park で見る。
 
 observe の demandFactors（demand の内訳）:
   区画の種類ごとに、demand を足し引きしている要因を [{factor, value}] で並べる。value を足し合わせると demand になる。値が 0 の要因も省かない。
@@ -406,7 +417,8 @@ observe の removedCrosswalks:
   乗りきれず人が残った駅か、待っている人が 100 人以上の駅は、E の代わりに ! を出し、駅の出入口から駅まで歩く範囲（64 マス）の中の、
   ほかに何も載らない空きマスは : にする（画面の「公共交通」の主題図と同じ物差し）。凡例の下に、路線ごとの本数、走っている本数、
   いちばん混んだ列車の乗車率、待っている人、止まっているか走れないかを 1 行ずつ付ける。
-  文字は、「-」空いている、「+」やや混んでいる、「#」混んでいる、「X」詰まっている（車が多く、半分以上が止まっている）。
+  --layer noise、pollution、park を付けると、騒音、汚染、公園の緑の強さを、- + # X の 4 段階で、建物や空きマスの文字の代わりに出す。
+  --layer traffic の文字は、「-」空いている、「+」やや混んでいる、「#」混んでいる、「X」詰まっている（車が多く、半分以上が止まっている）。
   区間の上の車の台数を、その区間に並べる台数（車線ごとに長さを 7m で割った台数の合計。最低 1 台）で割った占有率で決め、向きの違う 2 方向のうち混んでいるほうを取る。
   車が 1 台以下の区間は空いている（1 台しか並べない短い区間で、その 1 台が止まっているときを除く）。高速道路は H のままである。
 
@@ -452,7 +464,7 @@ observe の removedCrosswalks:
       そうでなければ NoZonableTile である。すでに同じ区画が載っているマスは、空きでも建物が建っていても、塗れたものとして数える。
       新しく塗れたマスがなく、塗れなかったマス（道路を除く）もないときは Denied（ZoneUnchanged）である。
       AppliedPartly と、この 2 つの理由と ZoneUnchanged の Denied には、結果に paint が付く（下の「act の結果」）。1 辺は 256 マスまで。
-  {"type":"PlaceBuilding","kind":"PowerPlant"|"WaterPump"|"ParkingLot"|"ParkingGarage"|"Station","at":[x,y],"rotation":0..3}
+  {"type":"PlaceBuilding","kind":"PowerPlant"|"WaterPump"|"ParkingLot"|"ParkingGarage"|"Station"|"SmallPark"|"LargePark","at":[x,y],"rotation":0..3}
       施設を置く。発電所は 4×4 で 60000、浄水場は 2×2 で 25000。
       ParkingLot は平面の共同の駐車場で 2×2、12 台、3000（維持費 1 日 96）。ParkingGarage は駐車場ビルで 4×4、240 台、
       72000（維持費 1 日 2400。料金 10 で満車なら収支が合う）。共同の駐車場は電気も水道も供給しない。自宅の枠のない世帯が枠を借り（月極）、
@@ -465,6 +477,8 @@ observe の removedCrosswalks:
             ##                                                ==
       敷地は、rotation 0 では at から x+ と y+ へ、1 では x- と y+ へ、2 では x- と y- へ、3 では x+ と y- へ延びる。
       発電所（4×4）も同じ向きで、間口が 4 マスになる。間口のすべてのマスの 1 歩先が道路でなければならない。
+      SmallPark は小さな公園で 2×2、6000（維持費 1 日 150）、LargePark は大きな公園で 6×6、80000（維持費 1 日 2000）。
+      まわりの住宅の環境の点を上げる（observe の environment）。電気も水道も使わない。
       Station は鉄道の駅で、間口 10 × 奥行き 3、25000（維持費 1 日 400）。道路の側から、駅舎とホーム、複線の線路、
       ホームの 3 列で、真ん中の列に駅の線路が道路と平行に通る。駅の線路の両端のマス（observe の rail.stations の ends）
       から BuildRail で外へ線路を引いてつなぐ。線路の上には置けない（Occupied）ので、駅を先に置いてから線路をつなぐ。
@@ -1677,13 +1691,67 @@ fn happiness_parts(h: HappinessParts) -> Value {
         services,
         parking,
         wealth,
+        environment,
     } = h;
     json!({
         "commute": commute,
         "services": services,
         "parking": parking,
         "wealth": wealth,
+        "environment": environment,
     })
+}
+
+/// observe の `environment.worstHomes` に並べる住宅の数の上限。
+const WORST_HOMES: usize = 10;
+
+/// 家のまわりの騒音、汚染、公園の緑。平均は世帯ごとに数える。
+fn environment(world: &World) -> Value {
+    let reading_json = |r: Reading| {
+        json!({
+            "score": r.score(),
+            "noise": r.noise,
+            "pollution": r.pollution,
+            "green": r.green,
+        })
+    };
+    let mut households = std::collections::BTreeMap::<BuildingId, u64>::new();
+    let p = world.population();
+    for home in p.household_ids().filter_map(|h| p.home(h).flatten()) {
+        *households.entry(home).or_default() += 1;
+    }
+    let mut sums = [0_u64; 4];
+    let mut homes = Vec::new();
+    for (id, n) in &households {
+        let Some(b) = world.buildings().get(*id) else {
+            continue;
+        };
+        let r = world.environment().at(b.front);
+        for (sum, v) in sums
+            .iter_mut()
+            .zip([r.score(), r.noise, r.pollution, r.green])
+        {
+            *sum += u64::from(v) * n;
+        }
+        homes.push((r.score(), b.area.min.x, b.area.min.y, *n, r));
+    }
+    homes.sort_by_key(|&(score, x, y, ..)| (score, x, y));
+    let total: u64 = homes.iter().map(|h| h.3).sum();
+    let average = (total > 0).then(|| {
+        let [score, noise, pollution, green] = sums.map(|s| s / total);
+        json!({"score": score, "noise": noise, "pollution": pollution, "green": green})
+    });
+    let worst: Vec<Value> = homes
+        .iter()
+        .take(WORST_HOMES)
+        .map(|&(_, x, y, n, r)| {
+            let mut v = reading_json(r);
+            v["at"] = json!([x, y]);
+            v["households"] = json!(n);
+            v
+        })
+        .collect();
+    json!({"average": average, "worstHomes": worst})
 }
 
 fn migration(m: MigrationOutlook, totals: MigrationTotals) -> Value {
@@ -1695,6 +1763,7 @@ fn migration(m: MigrationOutlook, totals: MigrationTotals) -> Value {
         blocked_households,
         newcomer_happiness,
         newcomer_parking,
+        newcomer_environment,
     } = m;
     // 中核に欄が足されたらここで止まり、observe に出すかを決められるよう、`..` なしで分解する。
     let MigrationTotals {
@@ -1721,6 +1790,7 @@ fn migration(m: MigrationOutlook, totals: MigrationTotals) -> Value {
         "blockedHouseholds": blocked_households,
         "newcomerHappiness": newcomer_happiness,
         "newcomerParking": newcomer_parking,
+        "newcomerEnvironment": newcomer_environment,
     })
 }
 
@@ -2142,6 +2212,8 @@ fn observe(world: &World, before: &CarSample) -> Value {
         facility_upkeep,
         // 共同の駐車場の維持費は、facilityUpkeep の駐車場の種類ごとの額の和である。
         parking_upkeep: _,
+        // 公園の維持費も同じく、facilityUpkeep の公園の種類ごとの額の和である。
+        park_upkeep: _,
         rail_upkeep,
         fares,
     } = finances;
@@ -2207,6 +2279,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
             "happiness": happiness,
             "happinessParts": happiness_parts(world.happiness_summary().1),
         },
+        "environment": environment(world),
         "citizenPlaces": citizen_places(world.citizen_places()),
         "traffic": traffic(world, before),
         "parking": parking(world),
@@ -2905,6 +2978,10 @@ const WATCHED: &[&str] = &[
     "/population/happiness",
     "/population/happinessParts/commute",
     "/population/happinessParts/parking",
+    "/population/happinessParts/environment",
+    "/environment/average/noise",
+    "/environment/average/pollution",
+    "/environment/average/green",
     "/commute/time/medianMinutes",
     "/citizenPlaces/homeless",
     "/citizenPlaces/riding",
@@ -2928,6 +3005,7 @@ const WATCHED: &[&str] = &[
     "/migration/blockedHouseholds",
     "/migration/newcomerHappiness",
     "/migration/newcomerParking",
+    "/migration/newcomerEnvironment",
     "/demand/Residential",
     "/demand/Commercial",
     "/demand/Industrial",
@@ -2943,6 +3021,8 @@ const WATCHED: &[&str] = &[
     "/facilities/WaterPump",
     "/facilities/ParkingLot",
     "/facilities/ParkingGarage",
+    "/facilities/SmallPark",
+    "/facilities/LargePark",
     "/utilities/power/main/headroom",
     "/utilities/power/main/headroomPeople",
     "/utilities/power/others/headroom",

@@ -247,12 +247,15 @@ describe("施設", () => {
 
   test("施設の表を読み、置くコマンドを組み立てる", () => {
     const table = parseServiceTable([
-      60000, 4, 4, 0, 25000, 2, 2, 0, 3000, 2, 2, 12, 72000, 4, 4, 240, 40000, 10, 3, 0,
+      60000, 4, 4, 0, 25000, 2, 2, 0, 3000, 2, 2, 12, 72000, 4, 4, 240, 40000, 10, 3, 0, 6000, 2, 2,
+      0, 80000, 6, 6, 0,
     ]);
     expect(table.WaterPump).toEqual({ cost: 25000, width: 2, depth: 2, spaces: 0 });
     expect(table.ParkingLot).toEqual({ cost: 3000, width: 2, depth: 2, spaces: 12 });
     expect(table.ParkingGarage).toEqual({ cost: 72000, width: 4, depth: 4, spaces: 240 });
     expect(table.Station).toEqual({ cost: 40000, width: 10, depth: 3, spaces: 0 });
+    expect(table.SmallPark).toEqual({ cost: 6000, width: 2, depth: 2, spaces: 0 });
+    expect(table.LargePark).toEqual({ cost: 80000, width: 6, depth: 6, spaces: 0 });
     expect(() => parseServiceTable([1, 2])).toThrow();
     expect(placeServiceCommand("PowerPlant", { x: -3, y: 4 }, 2)).toEqual({
       kind: "PlaceBuilding",

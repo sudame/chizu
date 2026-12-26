@@ -233,6 +233,8 @@ export function parseServiceTable(table: ArrayLike<number>): Record<ServiceName,
     ParkingLot: info(2),
     ParkingGarage: info(3),
     Station: info(4),
+    SmallPark: info(5),
+    LargePark: info(6),
   };
 }
 
@@ -284,6 +286,14 @@ export function parkingRangeNote(carless: number | null, spaces: number): string
   return carless === null
     ? `${range}・${lot}`
     : `${range}の中で車を持てない世帯 ${carless.toLocaleString("ja-JP")}・${lot}`;
+}
+
+/** 公園の緑が届く範囲（マス）。敷地の真ん中から測る。chizu-core の ServiceKind::park と同じ。 */
+export const PARK_RADIUS = { SmallPark: 16, LargePark: 32 } as const;
+
+/** 公園を置く前に出す、届く範囲と効き目の説明。 */
+export function parkRangeNote(service: keyof typeof PARK_RADIUS): string {
+  return `範囲 ${PARK_RADIUS[service]} マスの住宅の幸福度（環境）を上げる`;
 }
 
 /** 中核に問い合わせた、向き 0〜3 ごとの置けるか。置けるなら null、置けないなら理由の文。 */

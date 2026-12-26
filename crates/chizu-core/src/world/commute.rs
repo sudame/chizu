@@ -138,23 +138,24 @@ impl World {
     /// 世帯が越してきたり、家をなくしたり、住宅の段階が上がったりしたあとに呼ぶ。
     /// 枠をなくした世帯と、借りた枠から自宅の枠に移った世帯の停めてある車は、駐車場から外す。
     pub(super) fn assign_car_places(&mut self) {
-        let before = self.car_places.clone();
         let p = &self.population;
         let homes: Vec<_> = p
             .household_ids()
             .map(|h| (h, p.home(h).flatten()))
             .collect();
         let buildings = &self.buildings;
-        let lost = self.car_places.assign_homes(homes, |b| {
+        let moved = self.car_places.assign_homes(homes, |b| {
             let spaces = buildings.parking_spaces(b);
             home_spaces_limit().map_or(spaces, |limit| spaces.min(limit))
         });
-        for h in lost {
+        for h in moved.lost {
             self.trips.forget_car(h);
         }
-        self.rent_shared_lots();
+        let mut gained = moved.gained;
+        gained.extend(self.rent_shared_lots());
+        gained.sort_unstable();
         self.sync_rented();
-        self.place_new_cars(&before);
+        self.place_new_cars(&gained);
     }
 
     /// 住民 `citizen` が、車で帰れないまま家に着いたものとされるとき、自分が停めた車が置き去りになるなら、
@@ -183,23 +184,25 @@ impl World {
         }
     }
 
-    /// 枠が `before` から変わった世帯（枠を得たか、借りた枠から自宅の枠に移った世帯）のうち、車を持つ世帯
+    /// 枠の変わった世帯 `gained`（枠を得たか、借りた枠から自宅の枠に移った世帯）のうち、車を持つ世帯
     /// （[`CAR_OWNERSHIP_PERCENT`]）の車を、その枠に停めた状態にする。車がもうどこかにある世帯はそのままにする。
     /// 停めた住民は、世帯の住民で ID のいちばん小さい人とする。車をなくしたまま走っている世帯には置かない。車を持たない世帯は、今までどおり車で出るときに
     /// 出発の建物から車が現れる。世帯の枠を変えて [`Self::sync_rented`] を呼んだあとに呼ぶ。
-    fn place_new_cars(&mut self, before: &CarPlaces) {
+    fn place_new_cars(&mut self, gained: &[HouseholdId]) {
+        if gained.is_empty() {
+            return;
+        }
         // 車をなくしたまま走っている世帯には置かない。走っている車は着いたら消えるので、いま置くと 2 台になる。
         // この世帯の車は、次に車で出るときに出発の建物から現れる。
         let driving = self.trips.households_with_dropped_drive();
         let p = &self.population;
-        let placing: Vec<(HouseholdId, CitizenId, LotId)> = self
-            .car_places
+        let placing: Vec<(HouseholdId, CitizenId, LotId)> = gained
             .iter()
-            .filter(|(h, place)| before.get(*h) != Some(*place))
-            .filter(|(h, _)| {
+            .copied()
+            .filter(|h| {
                 self.owns_car(*h) && self.trips.household_car(*h).is_none() && !driving.contains(h)
             })
-            .filter_map(|(h, _)| {
+            .filter_map(|h| {
                 let by = p.members(h)?.iter().min().copied()?;
                 Some((h, by, self.own_lot(h)?))
             })
@@ -213,10 +216,10 @@ impl World {
     /// [`SHARED_LOT_RADIUS`] マスの中の駐車場を、直線の距離の近い順（同じなら角のマスの順）に試し、
     /// 空きがあって料金が払える上限（[`fee_cap`]）以下なら借りる。どこも借りられなければ枠を持たない。
     /// 面した道路のない駐車場は貸さない。
-    fn rent_shared_lots(&mut self) {
+    fn rent_shared_lots(&mut self) -> Vec<HouseholdId> {
         let lots = self.shared_lot_sites();
         if lots.is_empty() {
-            return;
+            return Vec::new();
         }
         let mut rented = self.car_places.rented_counts();
         let p = &self.population;
@@ -246,9 +249,10 @@ impl World {
                 renting.push((h, c));
             }
         }
-        for (h, c) in renting {
-            self.car_places.rent(h, c);
+        for (h, c) in &renting {
+            self.car_places.rent(*h, *c);
         }
+        renting.into_iter().map(|(h, _)| h).collect()
     }
 
     /// 貸せる共同の駐車場。駐車場ごとに、角のマス、正面のマス、台数を施設を置いた順に並べる。
@@ -276,7 +280,6 @@ impl World {
         if !self.facilities.iter().any(|f| f.kind.is_parking()) {
             return;
         }
-        let before = self.car_places.clone();
         let p = &self.population;
         let fee = i64::from(self.parking_fee);
         let over: Vec<HouseholdId> = self
@@ -292,9 +295,9 @@ impl World {
             self.trips.forget_car(h);
             self.car_places.remove(h);
         }
-        self.rent_shared_lots();
+        let gained = self.rent_shared_lots();
         self.sync_rented();
-        self.place_new_cars(&before);
+        self.place_new_cars(&gained);
     }
 
     /// 取り壊した共同の駐車場 `corner` を借りていた世帯の枠をなくし、停まっていた車も消す。
@@ -1085,6 +1088,7 @@ mod commute_time_tests {
             car_places: &w.car_places,
             facilities: &w.facilities,
             parking_fee: w.parking_fee,
+            environment: &w.environment,
         };
         let p = &w.population;
         let mut measured = 0;
