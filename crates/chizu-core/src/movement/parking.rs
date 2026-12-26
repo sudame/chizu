@@ -1169,18 +1169,11 @@ impl Trips {
         now: Tick,
     ) -> Option<TripId> {
         router.sync(net);
-        // 近い順に試し、車でも歩いても行ける最初の駐車場にする。
-        let candidates =
-            self.parking
-                .candidates((buildings, facilities), (to, buildings.get(to)?), own, home);
-        if candidates.is_empty() {
-            self.parking_tally.lots_full = self.parking_tally.lots_full.saturating_add(1);
-            self.lot_misses.add(to, now.0 / TICKS_PER_DAY, |m| {
-                m.lots_full = m.lots_full.saturating_add(1);
-            });
-            return None;
-        }
-        let (lot, park_at) = candidates.into_iter().find_map(|lot| {
+        // 近い順に試し、車でも歩いても行ける最初の駐車場にする。ふつうは初めに試す駐車場に停められるので、
+        // 近くの駐車場は、そこに停められないときだけ並べる。
+        let sites = (buildings, facilities);
+        let at = (to, buildings.get(to)?);
+        let mut usable = |lot: LotId| {
             let at = match lot {
                 LotId::Building(b) => {
                     reachable_lot_spot(net, router, buildings.get(b)?, buildings.seed())?
@@ -1192,7 +1185,23 @@ impl Trips {
             (reachable(net, router, LaneMode::Car, origin, at)
                 && reachable(net, router, LaneMode::Sidewalk, at, dest))
             .then_some((lot, at))
-        })?;
+        };
+        let first = self.parking.first_choice(sites, at, own, home);
+        let (lot, park_at) = match first.and_then(&mut usable) {
+            Some(found) => found,
+            None => {
+                let candidates = self.parking.candidates(sites, at, own, home);
+                if candidates.is_empty() {
+                    self.parking_tally.lots_full = self.parking_tally.lots_full.saturating_add(1);
+                    self.lot_misses.add(to, now.0 / TICKS_PER_DAY, |m| {
+                        m.lots_full = m.lots_full.saturating_add(1);
+                    });
+                    return None;
+                }
+                let others = candidates.into_iter().filter(|lot| Some(*lot) != first);
+                others.into_iter().find_map(usable)?
+            }
+        };
         let id = self.spawn_many(net, router, &[(door, origin)], now)[0]?;
         let t = self.rows[id.slot()].as_mut().expect("作った主体がない");
         t.then = Then::Drive {

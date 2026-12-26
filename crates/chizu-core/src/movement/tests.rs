@@ -635,3 +635,57 @@ fn walking_commutes_take_the_near_way() {
     // 片側の歩道を一方の向きにしか歩けなかったころは、平均で 750 tick ほどかかっていた。
     assert!(mean <= 500, "平均 {mean} tick");
 }
+
+/// 目印の表で探す組を減らしても、選ぶ経路と向きは、全部の組を探したときと同じになる。
+#[test]
+fn skipping_hopeless_ends_keeps_the_chosen_routes() {
+    let mut n = Network::new();
+    for i in 0..5 {
+        road(&mut n, (0, i * 9), (52, i * 9));
+        road(&mut n, (i * 13, 0), (i * 13, 36));
+    }
+    road(&mut n, (0, 0), (-10, 10));
+    for mode in [LaneMode::Sidewalk, LaneMode::Car] {
+        let links: Vec<LinkId> = n.links().filter(|l| l.mode == mode).collect();
+        let place = |k: usize| {
+            let link = links[k % links.len()];
+            let len = pos::link_geometry(&n, link).unwrap().2.0;
+            (link, LaneOffset(u32::try_from(k * 7_919).unwrap() % len))
+        };
+        let ends: Vec<Ends> = (0..400).map(|k| (place(k), place(k * 31 + 7))).collect();
+        let mut all = AstarRouter::new(&n);
+        let cars = n.links().filter(|l| l.mode == LaneMode::Car);
+        let delays = cars
+            .enumerate()
+            .map(|(i, l)| (l, (i as u64 * 104_729) % 20_000));
+        all.set_delays(&crate::routing::Delays::from_sorted(delays));
+        let mut some = all.clone();
+        some.build_landmarks();
+        let key = |x: &Option<Chosen>| {
+            x.as_ref()
+                .map(|(r, e, w)| (r.links.clone(), *e, w.far, w.far_end, w.jay))
+        };
+        for fixed in [false, true] {
+            for e in &ends {
+                // 目印の表ができないよう、1 件ずつ新しい経路探索で探す。
+                let want = plan(&mut all.clone(), &n, mode, &[*e], fixed);
+                let got = plan(&mut some, &n, mode, &[*e], fixed);
+                assert_eq!(key(&got[0]), key(&want[0]), "{e:?}");
+            }
+        }
+        assert!(some.cached() > 0);
+        let mut every = all.clone().with_bundle_min(usize::MAX);
+        for e in &ends {
+            plan(&mut every.clone(), &n, mode, &[*e], false);
+        }
+        every.build_landmarks();
+        // 下限で除いた組があるので、覚えた数は全部の組の数より少ない。
+        let whole: usize = ends.iter().map(|e| candidates(&n, *e, false).len()).sum();
+        plan(&mut every, &n, mode, &ends, false);
+        assert!(
+            every.cached() * 10 < whole * 9,
+            "{} / {whole}",
+            every.cached()
+        );
+    }
+}

@@ -343,7 +343,7 @@ fn bundles_in_the_direction_that_covers_more_requests() {
         .iter()
         .filter_map(|j| match j {
             Job::Bundle { toward, others, .. } => Some((*toward, others.len())),
-            Job::Single(_) => None,
+            Job::Near { .. } => None,
         })
         .collect();
     assert_eq!(bundled, [(Toward::Forward, 60)]);
@@ -394,7 +394,12 @@ fn mixed_modes_do_not_reallocate_the_scratch() {
     reqs.sort();
     let mut s = Scratches::default();
     for r in &reqs {
-        router.solve(&Job::Single(r.key()), &mut s);
+        let near = Job::Near {
+            mode: r.mode,
+            from: r.from,
+            goals: SmallVec::from_slice(&[r.to]),
+        };
+        router.solve(&near, &mut s);
     }
     assert_eq!((s.car.allocations(), s.walk.allocations()), (1, 1));
 }
@@ -1069,5 +1074,103 @@ fn reach_within_matches_astar_in_both_directions() {
                 }
             }
         }
+    }
+}
+
+/// リンクごとに違う遅れを足した車の費用。
+fn uneven_delays(n: &Network) -> Delays {
+    let cars = n.links().filter(|l| l.mode == LaneMode::Car);
+    Delays::from_sorted(
+        cars.enumerate()
+            .map(|(i, l)| (l, (i as u64 * 7_919) % 9_000)),
+    )
+}
+
+#[test]
+fn landmarks_never_change_the_routes_and_never_exceed_the_cost() {
+    let mut far = grid(6);
+    // 離れた道路と、行き来の向きの限られる高速道路があっても、下限は費用を超えない。
+    road(&mut far, (300, 0), (330, 0), RoadKind::Small);
+    road(&mut far, (300, 0), (300, 20), RoadKind::Large);
+    for n in [far, highway_city(), detour_network()] {
+        let reqs = requests(&n, 600);
+        let mut plain = AstarRouter::new(&n).with_bundle_min(usize::MAX);
+        plain.set_delays(&uneven_delays(&n));
+        let mut guided = plain.clone();
+        guided.build_landmarks();
+        let mut tight = 0;
+        for r in &reqs {
+            // 1 件ずつなら、目印のないほうは表を作らずに探す。
+            plain.landmarks = Guides::default();
+            let want = plain.route_batch(core::slice::from_ref(r)).remove(0);
+            let got = guided.route_batch(core::slice::from_ref(r)).remove(0);
+            assert_eq!(got, want, "{r:?}");
+            let g = guided.graph(r.mode);
+            if let Some(route) = want.filter(|_| r.from != r.to) {
+                let bound = guided.cost_bound(r.mode, r.from, r.to).unwrap();
+                let ends = g.link_cost(r.from).unwrap() + g.link_cost(r.to).unwrap();
+                assert!(bound <= route.cost - ends, "{r:?}");
+                tight += usize::from(bound == route.cost - ends);
+            }
+        }
+        assert!(tight > 0, "下限が費用に届く組がない");
+    }
+}
+
+#[test]
+fn changed_costs_drop_the_landmarks_of_cars_only() {
+    let n = grid(4);
+    let mut router = AstarRouter::new(&n);
+    router.build_landmarks();
+    router.set_delays(&uneven_delays(&n));
+    assert!(router.landmarks.get(LaneMode::Car).is_none());
+    assert!(router.landmarks.get(LaneMode::Sidewalk).is_some());
+}
+
+#[test]
+fn landmarks_appear_only_after_enough_searches() {
+    let n = grid(8);
+    let mut router = AstarRouter::new(&n);
+    let reqs: Vec<RouteRequest> = requests(&n, 2_000)
+        .into_iter()
+        .filter(|r| r.mode == LaneMode::Car)
+        .collect();
+    router.route_batch(&reqs[..10]);
+    assert!(router.landmarks.get(LaneMode::Car).is_none());
+    router.route_batch(&reqs);
+    assert!(router.landmarks.get(LaneMode::Car).is_some());
+}
+
+#[test]
+fn goals_on_both_directions_of_a_segment_share_one_search() {
+    let n = grid(6);
+    let mut router = AstarRouter::new(&n);
+    router.build_landmarks();
+    let flip = |l: LinkId| LinkId {
+        dir: match l.dir {
+            Dir::Forward => Dir::Backward,
+            Dir::Backward => Dir::Forward,
+        },
+        ..l
+    };
+    for r in requests(&n, 200) {
+        let pair = [
+            r,
+            RouteRequest {
+                to: flip(r.to),
+                ..r
+            },
+        ];
+        let keys: Vec<Key> = pair.iter().map(RouteRequest::key).collect();
+        assert_eq!(router.plan(&keys).len(), 1);
+        let want: Vec<_> = pair
+            .iter()
+            .map(|r| {
+                AstarRouter::new(&n)
+                    .route_batch(core::slice::from_ref(r))
+                    .remove(0)
+            })
+            .collect();
+        assert_eq!(router.route_batch(&pair), want);
     }
 }
