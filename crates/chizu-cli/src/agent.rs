@@ -20,6 +20,7 @@ use cache::Cache;
 use chizu_core::building::{
     Building, CityStats, demand, demand_factors, jobs_kept_permille, residential_tax_pull,
 };
+use chizu_core::policy::Policy;
 use chizu_core::service::{
     HeadroomTrend, MIN_TREND_TICKS, demand_trend, facility_people, headroom_people,
     interpolate_demand, supply_balance,
@@ -80,7 +81,9 @@ observe の facilityLevels: 発電所と浄水場の 1 つずつの、kind、at�
   next（次の段の level、cost、capacity、upkeep、emissionPercent（騒音と汚染の、段 1 に対する割合）、
   milestone（要る人口の段階）、unlocked（もう上げられるか。所持金は見ない）。上げきっていれば null）。
 observe の unlocks: 人口のマイルストーンで使えるようになるものの一覧。milestone（段階）、population（その段階の人口）、what、unlocked。
-  what の FacilityLevel は、発電所と浄水場をその level に上げられることを表す。いまの段階は land.milestone にある。
+  what の FacilityLevel は、発電所と浄水場をその level に上げられることを、Policy は、政策 policy を入れられることを表す。いまの段階は land.milestone にある。
+observe の policies: 街の政策（SetPolicy）ごとの、policy、on（入れているか）、unlocked（入れられるか）、milestone（要る人口の段階）、
+  costPerDay（入れたときの、いまの街での 1 日の費用。切っていても出す）。入れている政策の費用の合計は financesPerDay.policies にある。
 observe の utilities（power と water）:
   capacity と demand 道路網をまたいだ供給量と需要の合計。この合計から余りは出さない。つながっていない施設の分まで足されて、
   主の網が足りないのに余っているように見えるからである。余りは次の 2 つに分けて読む。
@@ -252,8 +255,10 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  wantingHouseholds 移住の処理（60 tick ごと）1 回で外から来ようとする世帯の数、
                  vacantHomes 外の世界と道路でつながった住宅の空き戸数、homelessHouseholds と homelessCitizens 家がなく空き家を待つ世帯と住民、
                  blockedHouseholds 来ようとしても空き家が足りず入れない世帯の数。
-                 newcomerHappiness 越してくる人の見込みの幸福度。職があり、電気と水道が届き、通勤が短い人として、
-                 住宅の税率、newcomerParking、newcomerEnvironment から決まり、出ていく境目（52）に近いほど wantingHouseholds が減る。
+                 newcomerHappiness 越してくる人の見込みの幸福度。職があり、電気と水道が届く人として、
+                 住宅の税率、newcomerCommute、newcomerParking、newcomerEnvironment から決まり、出ていく境目（52）に近いほど wantingHouseholds が減る。
+                 newcomerCommute 見込みの通勤の点。家と職のある住民の通勤の点（population.happinessParts.commute と同じ式）の平均で、
+                 渋滞で通勤が長いほど下がる。職のない住民の満点を含めないので、happinessParts.commute より低く出る。
                  newcomerParking 見込みの駐車場の点。家のある世帯の駐車場の点（population.happinessParts.parking と同じ式）を
                  世帯ごとに平均した値で、車を持てない世帯が多いほど下がる。共同の駐車場を置くと上がる。
                  newcomerEnvironment 見込みの環境の点。家のある世帯の環境の点（population.happinessParts.environment）を世帯ごとに平均した値である。
@@ -262,7 +267,7 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
 observe の population.happinessParts（幸福度の内訳）:
   家のある住民の、幸福度の 5 つの要素の点数（0〜100）の平均。commute 通勤（commute.time の時間から決まる）、
   services 電気と水道、parking 駐車場、wealth 職、世帯の蓄え、住宅の税率、environment 家の環境。happiness は
-  commute:services:parking:wealth:environment を 1:1:1:4:1 の重みで足した値の平均で、電気と水道が欠けると上限で抑えられる。
+  commute:services:parking:wealth:environment を 3:1:1:6:1 の重みで足した値の平均で、電気と水道が欠けると上限で抑えられる。
   parking は世帯の全員が同じ点で、自宅の枠があれば 100、車を持てない（parking.households.none）なら 30、
   共同の駐車場を借りていれば 100 から遠さと高さを引く。遠さは家の正面のマスから駐車場の正面のマスまでの直線が
   8 マスまでは 0 で、32 マスで 40 になるまで一様に増える。高さは料金が 0 なら 0 で、世帯の払える上限で 30 になるまで
@@ -354,7 +359,7 @@ observe の rail（線路と駅）:
   乗る人：住民は、歩きと車をこれまでの距離の決まりで選んだうえで、鉄道の費用が小さければ鉄道に乗る。費用は移動の秒で、
     鉄道は、駅まで歩く時間（建物の出入口から駅の出入口まで、歩道を秒速 1.389m で歩く経路の時間）、待ち（運転間隔の
     半分。直前に乗りきれずに人が残った駅と向きでは運転間隔をもう 1 つ足す）、乗る時間、駅から歩く時間（同じく歩道の
-    経路）に、運賃を秒に直した額を足したもの。運賃 1 は、蓄えのない世帯で 16 秒、蓄えが 100,000 に届いた世帯で 4 秒で、
+    経路）に、運賃を秒に直した額を足したもの。運賃 1 は、蓄えのない世帯で 24 秒、蓄えが 100,000 に届いた世帯で 6 秒で、
     あいだは蓄えに比例する。歩きは直線 × 1.3 ÷ 秒速 1.389m。車は直線 × 出発の時間帯（1 時間ごと）の見込みで、
     見込みは車で出た通勤の移動が車に乗って走った時間を時間帯ごとに測り、日が変わるたびに前の見込みと半分ずつ
     混ぜる（測る前は秒速 2.8m。混む朝は長くなり、測る移動のない時間帯は測る前の値へ戻る）。これに停める手間 60 秒と、
@@ -592,6 +597,11 @@ observe の removedCrosswalks:
       供給量が増え、維持費も上がる。発電所の段 3 は騒音と汚染も減る。施設を足すより供給量あたりの費用は高いが、土地も汚染の出どころも増えない。
       段ごとの値と、いま上げられるかは observe の facilityLevels の next にある。人口のマイルストーンに届いていなければ Denied（NotUnlocked）、
       改良できる施設がないか段が 1 つ上でなければ Denied（NoFacilityToUpgrade）。
+  {"type":"SetPolicy","policy":"ParkCare"|"QuietRoads"|"CleanIndustry","on":true|false}
+      街の政策を入れるか切る。入れているあいだ、家のある住民 1 人あたり 1 日に、順に 2、3、3 の費用がかかる。
+      ParkCare（公園の手入れ）は公園から届く緑を 1.5 倍に、QuietRoads（静かな舗装）は道路の騒音を 4 割に、
+      CleanIndustry（工場の公害対策）は工業の建物と発電所の騒音と汚染を半分にする。環境はすぐに変わる。
+      人口のマイルストーンに届いていなければ、入れるのは Denied（NotUnlocked）。切るのはいつでもできる。
   {"type":"SetSimSpeed","speed":1..288}
       画面での速さの倍率。1 倍は実時間の 1 秒に 5 tick で、288 倍は 1 日を 5 秒で回す。advance の進み方は変わらない。
 
@@ -1772,6 +1782,7 @@ fn migration(m: MigrationOutlook, totals: MigrationTotals) -> Value {
         homeless_citizens,
         blocked_households,
         newcomer_happiness,
+        newcomer_commute,
         newcomer_parking,
         newcomer_environment,
     } = m;
@@ -1799,6 +1810,7 @@ fn migration(m: MigrationOutlook, totals: MigrationTotals) -> Value {
         "homelessCitizens": homeless_citizens,
         "blockedHouseholds": blocked_households,
         "newcomerHappiness": newcomer_happiness,
+        "newcomerCommute": newcomer_commute,
         "newcomerParking": newcomer_parking,
         "newcomerEnvironment": newcomer_environment,
     })
@@ -2119,6 +2131,23 @@ fn facility_levels(world: &World) -> Vec<Value> {
         .collect()
 }
 
+/// 街の政策ごとの、入れているか、入れられるか、入れたときの 1 日の費用。
+fn policies_json(world: &World) -> Vec<Value> {
+    let costs = world.policy_costs();
+    Policy::ALL
+        .into_iter()
+        .map(|p| {
+            json!({
+                "policy": format!("{p:?}"),
+                "on": world.policies().is_on(p),
+                "unlocked": world.milestone() >= p.milestone(),
+                "milestone": p.milestone(),
+                "costPerDay": costs[p.index()].0,
+            })
+        })
+        .collect()
+}
+
 /// 人口のマイルストーンで使えるようになるものの一覧。
 fn unlocks_json(world: &World) -> Vec<Value> {
     unlocks()
@@ -2126,6 +2155,7 @@ fn unlocks_json(world: &World) -> Vec<Value> {
         .map(|(milestone, unlock)| {
             let what = match unlock {
                 Unlock::FacilityLevel(level) => json!({"type": "FacilityLevel", "level": level}),
+                Unlock::Policy(p) => json!({"type": "Policy", "policy": format!("{p:?}")}),
             };
             json!({
                 "milestone": milestone,
@@ -2272,6 +2302,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
         park_upkeep: _,
         rail_upkeep,
         fares,
+        policies: policy_costs,
     } = finances;
     let upkeep_of = |k: ServiceKind| match k.utility_slot() {
         Some(slot) => facility_upkeep[slot].0,
@@ -2323,6 +2354,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
             "roadUpkeep": road_upkeep.0,
             "facilityUpkeep": by_service(upkeep_of),
             "railUpkeep": rail_upkeep.0,
+            "policies": policy_costs.iter().map(|m| m.0).sum::<i64>(),
         },
         "taxPermille": by_zone(|z| world.tax_permille(z)),
         "population": {
@@ -2377,6 +2409,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
         "facilities": facilities,
         "facilityLevels": facility_levels(world),
         "unlocks": unlocks_json(world),
+        "policies": policies_json(world),
         "utilities": utilities,
         "shortages": shortages,
         // 需要があるのに建たないとき、新築の候補の間口のうち、電気か水道の余裕がなくて建たないものの数。
@@ -3062,6 +3095,7 @@ const WATCHED: &[&str] = &[
     "/migration/homelessHouseholds",
     "/migration/blockedHouseholds",
     "/migration/newcomerHappiness",
+    "/migration/newcomerCommute",
     "/migration/newcomerParking",
     "/migration/newcomerEnvironment",
     "/demand/Residential",
@@ -3091,6 +3125,7 @@ const WATCHED: &[&str] = &[
     "/utilities/water/shortNetworks",
     "/land/milestone",
     "/financesPerDay/railUpkeep",
+    "/financesPerDay/policies",
     "/rail/tiles",
     "/rail/trainCount",
     "/rail/deadlock",

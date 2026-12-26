@@ -3,6 +3,7 @@
 //! 中核と JSON を行き来する match は、どれも `_` や `..` を使わずにすべての種類と欄を書く。
 //! 中核にコマンドの種類や欄を足したとき、ここがコンパイルで止まって直し忘れに気づけるようにするためである。
 
+use chizu_core::policy::Policy;
 use chizu_core::{
     ChunkCoord, Command, Heading, LineId, MAX_PARKING_FEE, MAX_TAX_PERMILLE, NodeId, RoadKind,
     ServiceKind, SimSpeed, StationId, TilePos, TileRect, Zone, ZoneKind,
@@ -37,6 +38,15 @@ macro_rules! mirror_enum {
         }
     };
 }
+
+mirror_enum!(
+    PolicyJson,
+    Policy {
+        ParkCare,
+        QuietRoads,
+        CleanIndustry
+    }
+);
 
 mirror_enum!(
     RoadKindJson,
@@ -196,6 +206,10 @@ enum CommandJson {
         at: [i64; 2],
         level: u8,
     },
+    SetPolicy {
+        policy: PolicyJson,
+        on: bool,
+    },
 }
 
 /// `SetSignal` と `SetCrosswalk` をマス `at` で書いたものを、そのマスのノードの ID で書いた形に直す。
@@ -328,6 +342,10 @@ impl From<Command> for CommandJson {
                 at: [at.x, at.y],
                 level,
             },
+            Command::SetPolicy { policy, on } => CommandJson::SetPolicy {
+                policy: policy.into(),
+                on,
+            },
         }
     }
 }
@@ -421,6 +439,10 @@ impl CommandJson {
             CommandJson::UpgradeFacility { at, level } => Command::UpgradeFacility {
                 at: TilePos::new(at[0], at[1]),
                 level,
+            },
+            CommandJson::SetPolicy { policy, on } => Command::SetPolicy {
+                policy: policy.into(),
+                on,
             },
         })
     }
@@ -528,6 +550,7 @@ mod tests {
             json!({"type":"SetLineTrains","line":{"index":0,"generation":0},"trains":16}),
             json!({"type":"SetFare","fare":20}),
             json!({"type":"UpgradeFacility","at":[4,4],"level":2}),
+            json!({"type":"SetPolicy","policy":"QuietRoads","on":true}),
         ];
         for c in &cases {
             assert!(parse(c).is_ok(), "{c}");
@@ -689,6 +712,10 @@ mod tests {
                 at: TilePos::new(-3, 7),
                 level: 3,
             },
+            Command::SetPolicy {
+                policy: Policy::ParkCare,
+                on: false,
+            },
         ];
         // 種類ごとに 1 つはあることを、ワイルドカードなしの match で確かめる。
         #[deny(clippy::wildcard_enum_match_arm)]
@@ -713,9 +740,10 @@ mod tests {
                 Command::InsertLineStation { .. } => 16,
                 Command::SetFare { .. } => 17,
                 Command::UpgradeFacility { .. } => 18,
+                Command::SetPolicy { .. } => 19,
             }
         }
-        let mut seen = [false; 19];
+        let mut seen = [false; 20];
         for c in commands {
             seen[kind(&c)] = true;
             let json = to_json(c);
@@ -733,6 +761,9 @@ mod tests {
         }
         for r in [RoadKind::Small, RoadKind::Medium, RoadKind::Large] {
             assert_eq!(RoadKind::from(RoadKindJson::from(r)), r);
+        }
+        for p in Policy::ALL {
+            assert_eq!(Policy::from(PolicyJson::from(p)), p);
         }
         for h in Heading::ALL {
             assert_eq!(Heading::from(HeadingJson::from(h)), h);

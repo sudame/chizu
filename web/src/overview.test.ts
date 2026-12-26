@@ -53,7 +53,7 @@ describe("overview", () => {
 
   test("次の段階で増える枠を出す", () => {
     expect(formatNextMilestone(parseOverview([100, 50, 0, 0, 0, 0, 250, 6, 9]))).toBe(
-      "250 人に届くと、買える土地の枠が 3 増える",
+      "250 人に届くと、買える土地の枠が 3 増える。政策「公園の手入れ」を収支のパネルで入れられるようになる",
     );
   });
 
@@ -85,7 +85,8 @@ describe("MilestoneTracker", () => {
     expect(t.observe(at(240, 0, 6))).toBeNull();
     expect(t.observe(at(251, 1, 9))).toEqual({
       headline: "人口が段階 1 に届いた",
-      detail: "買える土地の枠が 3 増えて 9 になった",
+      detail:
+        "買える土地の枠が 3 増えて 9 になった。政策「公園の手入れ」を収支のパネルで入れられるようになった",
     });
     // 同じ段階の間は知らせない
     expect(t.observe(at(260, 1, 9))).toBeNull();
@@ -95,7 +96,7 @@ describe("MilestoneTracker", () => {
     const t = new MilestoneTracker();
     t.observe(at(10, 0, 6));
     expect(t.observe(at(1_300, 3, 18))?.detail).toBe(
-      "買える土地の枠が 12 増えて 18 になった。発電所と浄水場を段 2 に改良できるようになった",
+      "買える土地の枠が 12 増えて 18 になった。政策「公園の手入れ」を収支のパネルで入れられるようになった。発電所と浄水場を段 2 に改良できるようになった。政策「静かな舗装」を収支のパネルで入れられるようになった",
     );
   });
 

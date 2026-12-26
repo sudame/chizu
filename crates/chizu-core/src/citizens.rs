@@ -270,6 +270,11 @@ impl Population {
         })
     }
 
+    /// 世帯の表の長さ。いなくなった世帯の行も含む。
+    pub(crate) fn household_slots(&self) -> usize {
+        self.households.slots.len()
+    }
+
     /// いる世帯の ID を ID の順に返す。
     pub fn household_ids(&self) -> impl Iterator<Item = HouseholdId> + '_ {
         let slots = &self.households.slots;
@@ -334,6 +339,14 @@ impl Population {
                 u32::try_from(mixed).expect("均した通勤の時間は 2 つの値のあいだにある")
             }
         });
+    }
+
+    /// 測った通勤の時間を捨てる。住民がいなければ何もしない。
+    #[cfg(test)]
+    pub(crate) fn forget_commute(&mut self, id: CitizenId) {
+        if self.contains_citizen(id) {
+            self.citizens.commute[id.slot()] = None;
+        }
     }
 
     /// 住民がいま乗っている移動を決める。住民がいなければ何もしない。

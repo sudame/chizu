@@ -12,6 +12,7 @@ pub mod id;
 pub mod jobs;
 pub mod movement;
 pub mod network;
+pub mod policy;
 pub mod rail;
 pub mod record;
 pub mod rng;
