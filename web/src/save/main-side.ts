@@ -75,9 +75,14 @@ export function setupSaves(
   const startMessage = make("p", "", { "aria-live": "polite" });
   const progress = make("progress", "", { id: "save-progress", max: "1", value: "0" });
   progress.hidden = true;
-  const newButton = make("button", "新しく始める", { type: "button", id: "save-new" });
-  startDialog.append(make("p", "続きから始めるか、新しく始めるかを選ぶ。"), startList, newButton);
-  startDialog.append(progress, startMessage);
+  const newButton = make("button", "新しく始める", {
+    type: "button",
+    id: "save-new",
+    class: "chip",
+  });
+  const startTitle = make("h2", "街を選ぶ", { id: "save-start-title", class: "dialog-title" });
+  startDialog.setAttribute("aria-labelledby", startTitle.id);
+  startDialog.append(startTitle, startList, newButton, progress, startMessage);
   // Esc で閉じると始め方が決まらないので、閉じさせない
   startDialog.addEventListener("cancel", (event) => event.preventDefault());
 
@@ -85,8 +90,10 @@ export function setupSaves(
   const saveDialog = make("dialog", "", { id: "save-dialog" });
   const saveList = make("div");
   const saveResult = make("p", "", { "aria-live": "polite" });
-  const closeButton = make("button", "閉じる", { type: "button" });
-  saveDialog.append(make("p", "保存する枠を選ぶ。"), saveList, saveResult, closeButton);
+  const closeButton = make("button", "閉じる", { type: "button", class: "chip" });
+  const saveTitle = make("h2", "街を保存する", { id: "save-dialog-title", class: "dialog-title" });
+  saveDialog.setAttribute("aria-labelledby", saveTitle.id);
+  saveDialog.append(saveTitle, saveList, saveResult, closeButton);
   closeButton.addEventListener("click", () => saveDialog.close());
   saveButton.disabled = true;
   saveButton.addEventListener("click", () => {
@@ -133,21 +140,38 @@ export function setupSaves(
   const describe = (slot: SlotId) => {
     const r = records.get(slot);
     if (broken.has(slot)) {
-      return `${SLOT_NAMES[slot]}：${BROKEN}`;
+      return BROKEN;
     }
-    return `${SLOT_NAMES[slot]}：${r === undefined ? "空き" : describeSave(r)}`;
+    return r === undefined ? "空き" : describeSave(r);
   };
+
+  /** 枠の名前と中身を左に、ボタンを右に置いた 1 行。 */
+  function slotRow(slot: SlotId, detail: string, button: HTMLElement): HTMLElement {
+    const row = make("div", "", { class: "save-row" });
+    const text = make("div");
+    const name = make("strong", SLOT_NAMES[slot], { id: `save-name-${button.id}` });
+    const info = make("span", detail, { id: `save-detail-${button.id}` });
+    text.append(name, info);
+    button.setAttribute("aria-describedby", `${name.id} ${info.id}`);
+    row.append(text, button);
+    return row;
+  }
 
   function startRow(slot: SlotId): HTMLElement {
     const record = records.get(slot);
-    const button = make("button", "続きから", { type: "button", "data-load": slot });
+    const button = make("button", "続きから", {
+      type: "button",
+      class: "chip",
+      id: `load-${slot}`,
+      "data-load": slot,
+    });
     let text: string;
     let reason: string | null;
     try {
       text = describe(slot);
       reason = record === undefined ? BROKEN : unreadableReason(record, formatVersion);
     } catch {
-      text = `${SLOT_NAMES[slot]}：${BROKEN}`;
+      text = BROKEN;
       reason = BROKEN;
     }
     button.disabled = reason !== null;
@@ -157,31 +181,40 @@ export function setupSaves(
     if (record !== undefined) {
       button.addEventListener("click", () => load(record));
     }
-    const row = make("p", `${text} `);
-    row.append(button);
-    if (reason !== null && reason !== BROKEN) {
-      row.append(` ${reason}`);
-    }
-    return row;
+    return slotRow(
+      slot,
+      reason === null || reason === BROKEN ? text : `${text}・${reason}`,
+      button,
+    );
   }
 
   function renderStartList(): void {
     startList.replaceChildren(
       ...SLOTS.filter((s) => records.has(s) || broken.has(s)).map(startRow),
     );
+    // いちばん新しい、読める保存を目立たせて、開いたらすぐ選べるようにする
+    const savedAt = (b: HTMLButtonElement) => records.get(b.dataset.load as SlotId)?.savedAt ?? 0;
+    const [newest] = [
+      ...startList.querySelectorAll<HTMLButtonElement>("button:not([data-unreadable])"),
+    ].sort((a, b) => savedAt(b) - savedAt(a));
+    newest?.classList.add("primary");
+    newest?.setAttribute("autofocus", "");
   }
 
   function renderSaveList(): void {
     saveList.replaceChildren(
       ...MANUAL_SLOTS.map((slot) => {
-        const button = make("button", "ここに保存", { type: "button", "data-save": slot });
+        const button = make("button", "ここに保存", {
+          type: "button",
+          class: "chip",
+          id: `store-${slot}`,
+          "data-save": slot,
+        });
         button.addEventListener("click", () => {
           saveResult.textContent = "保存している";
           send({ kind: "save:request", slot });
         });
-        const row = make("p", `${describe(slot)} `);
-        row.append(button);
-        return row;
+        return slotRow(slot, describe(slot), button);
       }),
     );
   }
@@ -309,7 +342,7 @@ export function setupSaves(
         progress.value = message.tick;
         // test:wasm が読む
         progress.dataset.reports = String(Number(progress.dataset.reports ?? 0) + 1);
-        startMessage.textContent = `読み込んでいる（tick ${message.tick} / ${message.target}）`;
+        startMessage.textContent = `読み込んでいる（${Math.floor((100 * message.tick) / Math.max(message.target, 1))}%）`;
         break;
       case "save:load-error":
         startMessage.textContent = `読み込めなかった：${message.message}`;

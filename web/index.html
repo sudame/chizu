@@ -639,6 +639,9 @@
         cursor: pointer;
       }
       dialog {
+        box-sizing: border-box;
+        width: min(460px, calc(100vw - 2 * var(--edge)));
+        padding: 20px;
         color: var(--ink);
         border: 0;
         border-radius: var(--r-panel);
@@ -647,9 +650,54 @@
       dialog::backdrop {
         background: rgb(32 33 36 / 30%);
       }
+      .dialog-title {
+        margin: 0 0 8px;
+        font-size: 16px;
+        font-weight: 600;
+      }
+      dialog p:empty {
+        margin: 0;
+      }
+      /* 保存の枠。名前と中身を左に、ボタンを右に置く */
+      .save-row {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        justify-content: space-between;
+        padding: 8px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .save-row strong,
+      .save-row span {
+        display: block;
+      }
+      .save-row span {
+        font-size: 12px;
+        color: var(--ink-sub);
+      }
+      dialog > .chip {
+        margin-top: 16px;
+      }
+      .save-row .chip {
+        flex: none;
+      }
+      #save-progress {
+        display: block;
+        width: 100%;
+        margin-top: 16px;
+      }
+      #save-progress[hidden] {
+        display: none;
+      }
+      .chip.primary:not(:disabled) {
+        font-weight: 600;
+        color: #ffffff;
+        background: var(--accent);
+        border-color: transparent;
+      }
       #feedback textarea {
         box-sizing: border-box;
-        width: min(28em, 100%);
+        width: 100%;
         height: 6em;
       }
 
@@ -1668,7 +1716,7 @@
       <!-- prod-only -->
       <p id="dev-notice">開発中のため、保存したデータは予告なく消えることがある</p>
       <!-- /prod-only -->
-      <p id="status" data-state="loading">WASM を読み込んでいる</p>
+      <p id="status" data-state="loading">準備している</p>
       <div id="scale">
         <div data-scale-label>100 m</div>
         <div data-scale-line></div>
