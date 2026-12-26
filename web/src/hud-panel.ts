@@ -43,6 +43,7 @@ export function setupHudPanel(toggles: HTMLButtonElement[], panel: HTMLElement):
     }
   };
   apply(readCollapsed(storage));
+  let opener = toggles[0];
   closeWithEscape({
     isOpen: () => !panel.hidden,
     close() {
@@ -50,13 +51,14 @@ export function setupHudPanel(toggles: HTMLButtonElement[], panel: HTMLElement):
       apply(true);
       writeCollapsed(storage, true);
       if (inside) {
-        toggles[0]?.focus();
+        opener?.focus();
       }
     },
   });
   for (const toggle of toggles) {
     toggle.addEventListener("click", () => {
       const collapsed = !panel.hidden;
+      opener = toggle;
       apply(collapsed);
       writeCollapsed(storage, collapsed);
     });

@@ -1716,8 +1716,10 @@ function escapeOnce(): void {
     return;
   }
   closeEscapePanels();
+  updateLinesPanel();
   const view = toolButtons.find((b) => b.dataset.tool === "none");
-  if (tool.kind !== "none" && view !== undefined) {
+  // 開発用の道具は tool には出ないので、選んでいるボタンの名前で見分ける
+  if (mapCanvas.dataset.tool !== "none" && view !== undefined) {
     selectTool({ kind: "none" }, view);
   }
 }
