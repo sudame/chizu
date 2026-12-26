@@ -27,7 +27,7 @@ link_tool() { # mise.toml の名前、版、実行ファイル
   mkdir -p "$dir/bin" && ln -sfn "$3" "$dir/bin/${3##*/}" && mise link -f "$1@$2" "$dir"
 }
 
-# conda-forge にまだ版がなければ、crates.io からビルドする
+# conda-forge にまだ版がなければ、crates.io からビルドする。shellcheck は crates.io にないので、そのときは入らない
 from_conda_or_cargo() { # mise.toml の名前、パッケージの名前、実行ファイルの名前
   local v root
   v=$(version_of "$1")
@@ -66,6 +66,8 @@ step() {
 step mise trust --quiet
 # つないだツールの版を GitHub に問い合わせにいくと、失敗したツールが mise run の PATH から抜ける
 step mise settings prefer_offline true
+# 1 つ欠けただけで、それを使わないタスクまで mise run が止まらないように、CI と同じく自動では入れない
+step mise settings auto_install false
 
 step from_npm pnpm pnpm
 step from_npm biome @biomejs/biome
