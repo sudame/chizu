@@ -332,6 +332,10 @@ const SERVICE_LABEL: Record<ServiceName, string> = {
   Incinerator: "清掃工場",
   SmallSchool: "小さな学校",
   LargeSchool: "大きな学校",
+  FireHouse: "消防分署",
+  FireStation: "消防署",
+  PoliceBox: "交番",
+  PoliceStation: "警察署",
 };
 
 const n = (v: number) => v.toLocaleString("ja-JP");

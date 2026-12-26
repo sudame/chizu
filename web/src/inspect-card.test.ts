@@ -38,7 +38,7 @@ describe("inspectCard", () => {
     expect(html).toContain('class="face good"');
   });
 
-  it("通う先を区画の絵と人数で出し、買い物の行き先は通勤に数えない", () => {
+  it("通う先を区画の絵と人数で出し、ほかの用の行き先は通勤に数えない", () => {
     const html = inspectCard(HOME, DETAIL);
     expect(html).toContain('aria-label="工場に通う 4 人"');
     expect(html).not.toContain("店に通う");

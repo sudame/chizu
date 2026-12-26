@@ -103,6 +103,19 @@ test("交差点に信号を置くと、腕ごとの灯火が描かれる", async
   await expect(game.map).toHaveAttribute("data-signal-arms", "3");
 });
 
+test("信号を置ける交差点に印が付き、少し外して押しても置ける", async ({ page, game }) => {
+  await game.open(T_JUNCTION, 1);
+  await pickTool(page, "signal-on");
+  await expect(game.map).toHaveAttribute("data-signal-targets", "1");
+  const p = await game.screenOf(30.5, 32.5);
+  const result = await game.outcomeOf(() => page.mouse.click(p.x + 8, p.y + 8));
+  expect(result.outcome).toBe("Applied");
+  await expect(game.map).toHaveAttribute("data-signal-targets", "0");
+  const again = await game.outcomeOf(() => page.mouse.click(p.x + 8, p.y + 8));
+  // もう信号のある交差点は、そのまま断る。となりの交差点へは移さない
+  expect(again.outcome).toBe("Denied");
+});
+
 test("信号を外すと、灯火が描かれなくなる", async ({ page, game }) => {
   await game.open([...T_JUNCTION, { type: "SetSignal", at: [30, 32], on: true }], 1);
   await expect(game.map).toHaveAttribute("data-signal-arms", "3");

@@ -80,7 +80,9 @@ export type FacilityGlyph =
   | "tree"
   | "cross"
   | "bin"
-  | "school";
+  | "school"
+  | "flame"
+  | "badge";
 
 /**
  * 施設の見た目（docs/map-style.md の「施設の記号」）。色は sRGB の 16 進である。
@@ -116,6 +118,12 @@ export const FACILITY_STYLES: Readonly<Record<number, FacilityStyle>> = {
   // 小さな学校と大きな学校
   12: { circle: "#8e24aa", glyph: "school", site: "#f0e1f4", siteEdge: "#cfa9da", name: "#6a1b7f" },
   13: { circle: "#8e24aa", glyph: "school", site: "#f0e1f4", siteEdge: "#cfa9da", name: "#6a1b7f" },
+  // 消防分署と消防署。丸は病院と同じ「安全」の系統の赤で、絵で分ける
+  14: { circle: "#d93025", glyph: "flame", site: "#fbe3e0", siteEdge: "#eeb4ae", name: "#b3261e" },
+  15: { circle: "#d93025", glyph: "flame", site: "#fbe3e0", siteEdge: "#eeb4ae", name: "#b3261e" },
+  // 交番と警察署
+  16: { circle: "#1a73e8", glyph: "badge", site: "#dfe9fb", siteEdge: "#a9c4f2", name: "#174ea6" },
+  17: { circle: "#1a73e8", glyph: "badge", site: "#dfe9fb", siteEdge: "#a9c4f2", name: "#174ea6" },
 };
 
 /** 知らない種類の施設の見た目。決まりの「交通」の系統の灰青にする。 */

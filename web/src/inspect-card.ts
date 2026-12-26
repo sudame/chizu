@@ -115,12 +115,12 @@ function householdGroups(view: BuildingView, d: InspectDetail): string {
 const emptyRoom = () => `<span class="household empty"></span>`;
 
 /** いま居る場所。だれもいない場所は薄くする。 */
-function placesRow(d: InspectDetail, order: readonly ("home" | "work" | "shop")[]): string {
+function placesRow(d: InspectDetail, order: readonly ("home" | "work" | "out")[]): string {
   const p = d.places;
   const names = {
     home: ["home", "家にいる"],
     work: ["briefcase", "職場にいる"],
-    shop: ["shop", "店にいる"],
+    out: ["bag", "出かけ先にいる"],
   } as const;
   const still = order.map((k) => stat(names[k][0], n(p[k]), names[k][1], p[k] === 0 ? "none" : ""));
   const moving = (
@@ -137,11 +137,12 @@ function placesRow(d: InspectDetail, order: readonly ("home" | "work" | "shop")[
 
 const sumBy = (links: readonly InspectLink[]) => links.reduce((s, l) => s + l.count, 0);
 
-/** 通勤する人と、買い物をしている人の数。 */
+/** 通勤する人と、ほかの用で出かけている人の数。 */
 const travellers = (d: InspectDetail) =>
-  (["commute", "shopping"] as const).map((role) =>
-    sumBy(d.links.filter((l) => l.role === role)),
-  ) as [number, number];
+  (["commute", "errand"] as const).map((role) => sumBy(d.links.filter((l) => l.role === role))) as [
+    number,
+    number,
+  ];
 
 /** 家と職場を結ぶ帯。左が家、右が行き先で、真ん中に通勤の時間を置く。押すと、つながる建物がすべて入るまで地図を引く。 */
 function commuteBand(d: InspectDetail, left: string, right: string): string {
@@ -160,12 +161,12 @@ function commuteBand(d: InspectDetail, left: string, right: string): string {
 export const chip = (zone: number, count: number, title: string, unit = " 人") =>
   `<span class="chip-end zone-${zone}" title="${title}" role="img" aria-label="${title} ${n(count)}${unit}">${icon(zoneIcon(zone))}<b>${n(count)}</b></span>`;
 
-/** 行き先の職場を、区画の種類ごとにまとめた札。 */
-function workChips(links: readonly InspectLink[]): string {
-  return [2, 3, 4]
-    .map((zone) => [zone, sumBy(links.filter((l) => l.role === "commute" && l.zone === zone))])
+/** 行き先の建物を、区画の種類ごとにまとめた札。 */
+function endChips(links: readonly InspectLink[], role: "commute" | "errand", verb: string): string {
+  return [1, 5, 2, 3, 4]
+    .map((zone) => [zone, sumBy(links.filter((l) => l.role === role && l.zone === zone))])
     .filter(([, count]) => (count ?? 0) > 0)
-    .map(([zone = 2, count = 0]) => chip(zone, count, `${ZONES[zone]?.name ?? ""}に通う`))
+    .map(([zone = 2, count = 0]) => chip(zone, count, `${ZONES[zone]?.name ?? ""}に${verb}`))
     .join("");
 }
 
@@ -183,8 +184,8 @@ function supplyRow(view: BuildingView): string {
 
 function homeCard(view: BuildingView, d: InspectDetail): string {
   const code = ZONE_CODES[view.zone];
-  const [commuters, shoppers] = travellers(d);
-  const works = workChips(d.links) || (shoppers > 0 ? chip(2, shoppers, "買い物に行く") : "");
+  const [commuters, visitors] = travellers(d);
+  const works = endChips(d.links, "commute", "通う") || endChips(d.links, "errand", "出かける");
   return [
     head(zoneMark(code, view.level), faceMark(d.happiness)),
     householdGroups(view, d),
@@ -192,13 +193,13 @@ function homeCard(view: BuildingView, d: InspectDetail): string {
       ? ""
       : commuteBand(
           d,
-          chip(code, commuters || shoppers, commuters > 0 ? "働きに出る" : "買い物に出る"),
+          chip(code, commuters || visitors, commuters > 0 ? "働きに出る" : "出かける"),
           works,
         ),
     d.jobless > 0
       ? `<div class="places">${stat("jobless", n(d.jobless), "職がない", "bad")}</div>`
       : "",
-    d.people > 0 ? placesRow(d, ["home", "work", "shop"]) : "",
+    d.people > 0 ? placesRow(d, ["home", "work", "out"]) : "",
     d.happiness === null ? "" : partBars(d.happiness),
     supplyRow(view),
   ].join("");
@@ -206,17 +207,21 @@ function homeCard(view: BuildingView, d: InspectDetail): string {
 
 function workCard(view: BuildingView, d: InspectDetail): string {
   const code = ZONE_CODES[view.zone];
-  const [commuters, shoppers] = travellers(d);
+  const [commuters, visitors] = travellers(d);
   return [
     head(zoneMark(code, view.level), faceMark(d.happiness)),
     gauge("people", view.occupied, view.capacity, "働く人"),
     commuteBand(
       d,
-      chip(1, commuters || shoppers, commuters > 0 ? "働きに来る" : "買い物に来る"),
+      chip(1, commuters || visitors, commuters > 0 ? "働きに来る" : "用で来る"),
       `<span class="chip-end zone-${code}">${icon(zoneIcon(code))}</span>`,
     ),
     `<div class="places">${stat("briefcase", n(d.places.work), "いま働いている")}${
-      view.zone === "Commercial" ? stat("bag", n(d.customers), "いま店にいる客") : ""
+      view.zone === "Commercial"
+        ? stat("bag", n(d.customers), "いま店にいる客")
+        : d.customers > 0
+          ? stat("bag", n(d.customers), "いま用で来ている人")
+          : ""
     }</div>`,
     supplyRow(view),
   ].join("");

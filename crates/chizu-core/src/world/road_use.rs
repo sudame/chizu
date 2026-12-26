@@ -121,10 +121,10 @@ impl World {
         Some(out)
     }
 
-    /// 移動のうち、行き先の建物が分かるもの。駅まで歩く人の行き先は、駅ではなく、その先の家か職場か店にする。
+    /// 移動のうち、行き先の建物が分かるもの。駅まで歩く人の行き先は、駅ではなく、その先の家か職場か用の行き先にする。
     fn named_ends(&self, passing: &BTreeMap<TripId, &Trip>) -> BTreeMap<TripId, RoadEnd> {
         let p = &self.population;
-        let mut shoppers = BTreeMap::new();
+        let mut out_now = BTreeMap::new();
         let mut found = Vec::new();
         for trip in passing.keys() {
             let Some(c) = self.trips.commuter(*trip) else {
@@ -132,17 +132,19 @@ impl World {
             };
             let to = match c.to {
                 Activity::Home => p.home(c.household).flatten(),
-                Activity::Work => p.citizen(c.citizen).and_then(|row| row.workplace),
-                Activity::Shop => {
-                    shoppers.insert(c.citizen, *trip);
+                Activity::Work | Activity::Resume => {
+                    p.citizen(c.citizen).and_then(|row| row.workplace)
+                }
+                Activity::Out => {
+                    out_now.insert(c.citizen, *trip);
                     None
                 }
             };
             found.extend(to.map(|b| (*trip, b)));
         }
-        if !shoppers.is_empty() {
-            let shops = self.errands();
-            found.extend(shops.filter_map(|(c, shop)| Some((*shoppers.get(&c)?, shop))));
+        if !out_now.is_empty() {
+            let errands = self.errands();
+            found.extend(errands.filter_map(|(c, to)| Some((*out_now.get(&c)?, to))));
         }
         found.extend(self.truck_trips().filter_map(|(trip, haul)| match haul.to {
             Depot::Building(b) => Some((trip, b)),

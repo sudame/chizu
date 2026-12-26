@@ -482,7 +482,7 @@ fn observe_shows_why_happiness_is_low() {
     let seen = json(&cli(&["agent", "observe", d]));
     assert!(seen["population"]["housedCitizens"].as_u64().unwrap() > 0);
     let causes = seen["population"]["happinessCauses"].as_object().unwrap();
-    assert_eq!(causes.len(), 16);
+    assert_eq!(causes.len(), 18);
     // 住民のいない街とは比べない
     let changes = &seen["sinceLastObserve"]["changes"];
     assert!(changes["population.happinessCauses.lowSavings.happiness"]["delta"].is_null());
@@ -1235,7 +1235,7 @@ fn observe_gives_people_and_traffic_counts() {
     let n = |v: &serde_json::Value| v.as_u64().unwrap();
     let people = &o["citizenPlaces"];
     let sum: u64 = [
-        "atHome", "atWork", "atShop", "walking", "driving", "homeless",
+        "atHome", "atWork", "atErrand", "walking", "driving", "homeless",
     ]
     .iter()
     .map(|k| n(&people[k]))

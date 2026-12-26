@@ -17,6 +17,13 @@ export const POLICIES: readonly { policy: PolicyName; label: string; effect: str
   },
 ];
 
+/** 街の政策の絵。 */
+export const POLICY_ICONS: Readonly<Record<PolicyName, string>> = {
+  ParkCare: "i-leaf",
+  QuietRoads: "i-sound",
+  CleanIndustry: "i-factory",
+};
+
 /** 使えるようになるものの言い方。「〜できる」の形で終える。 */
 export function unlockText(unlock: Unlock): string {
   if (unlock.kind === "policy") {
@@ -31,7 +38,26 @@ export function canUpgradeAt(milestone: number): boolean {
   return UNLOCKS.some((u) => u.kind === "facilityLevel" && u.milestone <= milestone);
 }
 
+const between = (after: number, through: number): Unlock[] =>
+  UNLOCKS.filter((u) => u.milestone > after && u.milestone <= through);
+
 /** 段階 after より後、through までのあいだに使えるようになるものの文。 */
 export function unlocksBetween(after: number, through: number): string[] {
-  return UNLOCKS.filter((u) => u.milestone > after && u.milestone <= through).map(unlockText);
+  return between(after, through).map(unlockText);
+}
+
+/** 節目の知らせに並べる、もらえるもの。icons は index.html の symbol の id で、note は絵に添える数。 */
+export type Gift = { icons: string[]; note: string; text: string };
+
+/** 段階 after より後、through までのあいだに使えるようになるものの絵。 */
+export function unlockGifts(after: number, through: number): Gift[] {
+  return between(after, through).map((u) =>
+    u.kind === "policy"
+      ? {
+          icons: [POLICY_ICONS[u.policy as PolicyName] ?? "i-coin"],
+          note: "",
+          text: unlockText(u),
+        }
+      : { icons: ["i-bolt", "i-drop"], note: `段 ${u.level}`, text: unlockText(u) },
+  );
 }

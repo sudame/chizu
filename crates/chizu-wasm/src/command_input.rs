@@ -64,7 +64,7 @@ impl fmt::Display for InputError {
             InputError::BadPolicy => write!(f, "知らない政策"),
             InputError::BadService => write!(
                 f,
-                "service は PowerPlant、WaterPump、ParkingLot、ParkingGarage、Station、SmallPark、LargePark、Clinic、Hospital、Landfill、Incinerator、SmallSchool、LargeSchool のどれかで指定する"
+                "service は PowerPlant、WaterPump、ParkingLot、ParkingGarage、Station、SmallPark、LargePark、Clinic、Hospital、Landfill、Incinerator、SmallSchool、LargeSchool、FireHouse、FireStation、PoliceBox、PoliceStation のどれかで指定する"
             ),
             InputError::BadBool(name) => write!(f, "{name} が真偽値でない"),
             InputError::NoNode => write!(f, "そのマスに交差点がない"),
@@ -280,6 +280,10 @@ pub fn parse(
                 Field::Text(t) if t == "Incinerator" => ServiceKind::Incinerator,
                 Field::Text(t) if t == "SmallSchool" => ServiceKind::SmallSchool,
                 Field::Text(t) if t == "LargeSchool" => ServiceKind::LargeSchool,
+                Field::Text(t) if t == "FireHouse" => ServiceKind::FireHouse,
+                Field::Text(t) if t == "FireStation" => ServiceKind::FireStation,
+                Field::Text(t) if t == "PoliceBox" => ServiceKind::PoliceBox,
+                Field::Text(t) if t == "PoliceStation" => ServiceKind::PoliceStation,
                 _ => return Err(InputError::BadService),
             };
             let rotation = integer(&field, "rotation")
