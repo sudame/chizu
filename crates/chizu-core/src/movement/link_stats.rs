@@ -37,6 +37,18 @@ const LANE_CAPACITY: u64 = HOUR_TICKS / 4;
 /// 一度も測っていないリンクで、終わりのノードを抜けるのに足す時間（ms）。
 const UNMEASURED_WAIT_MS: u64 = 4_000;
 
+/// 区間の、直近 24 時間の車の交通量。添え字は 0 時台からの時間である。
+///
+/// どの時間帯も、いちばん新しく終わったときの台数を持つ。日付が変わっても 0 に戻らず、和は直近の 24 時間に通った台数になる。
+/// できてから 24 時間たっていない道路では、まだ来ていない時間帯は 0 である。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RoadHours {
+    /// 両方の向きを合わせた、1 時間に通った車の台数。この道路で走り始めた車と着いた車も数える。
+    pub cars: [u64; HOURS],
+    /// 混んでいるほうの向きの、流せる台数に対する割合（千分率）。流せる台数より多く向かってくれば 1,000 を超える。
+    pub busy: [u64; HOURS],
+}
+
 /// リンク 1 本の行。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Row {
@@ -57,6 +69,12 @@ struct Row {
     last: u32,
     /// 時間帯ごとの、ふだんの交通量。細かい計算でも一括の計算でも数え、1 日ごとに混ぜる。
     usual: [u32; HOURS],
+    /// 時間帯ごとの、いちばん新しく終わったときに、リンクを使った車の台数。`usual` は均すときに切り上げるので、車が来なくなっても
+    /// 数台が残る。画面に出すのはこちらである。計算には使わず、状態ハッシュには入れない。歩道では空にして、保存を小さくする。
+    day: Vec<u32>,
+    /// いまの時間帯に着いた車が、走り始めたか着いたリンクとして数えた台数。リンクの途中から途中までしか走らないので、
+    /// 所要時間と `entering` には数えないが、道路を使った車なので `day` には足す。状態ハッシュには入れない。
+    partial: u32,
     /// 直前の時間帯の交通量から求めた、測った時間に掛ける補正（千分率）。
     scale: u64,
 }
@@ -86,6 +104,8 @@ impl Row {
             entering: [0; HOURS],
             last: 0,
             usual: [0; HOURS],
+            day: vec![0; if lanes == 0 { 0 } else { HOURS }],
+            partial: 0,
             scale: 1_000,
         })
     }
@@ -127,6 +147,10 @@ impl Row {
     /// 時間帯 `hour` が終わった。`measured` なら、測った値を 1 日ぶんとして混ぜる。
     fn close(&mut self, hour: usize, measured: bool) {
         self.last = core::mem::take(&mut self.entering[hour]);
+        let partial = core::mem::take(&mut self.partial);
+        if let Some(n) = self.day.get_mut(hour) {
+            *n = self.last.saturating_add(partial);
+        }
         let n = u64::from(self.last);
         let sum = core::mem::take(&mut self.sum);
         let to_u32 = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
@@ -225,6 +249,13 @@ impl LinkStats {
         }
     }
 
+    /// リンク `link` の途中から走り始めた車か、途中に着いた車を、いまの時間帯に数える。
+    pub(super) fn passed_partly(&mut self, link: LinkId) {
+        if let Some(r) = self.row_mut(link) {
+            r.partial = r.partial.saturating_add(1);
+        }
+    }
+
     /// 一括の計算の車が、時刻 `at` にリンク `link` を抜ける見込みである。
     pub(super) fn expect(&mut self, link: LinkId, at: Tick) {
         if let Some(r) = self.row_mut(link) {
@@ -285,7 +316,7 @@ impl LinkStats {
     pub(super) fn drop_hour(&mut self, now: Tick) {
         let hour = (hour_of(now) + HOURS - 1) % HOURS;
         for r in self.rows.iter_mut().flatten() {
-            r.sum = 0;
+            (r.sum, r.partial) = (0, 0);
             r.entering[hour] = 0;
         }
     }
@@ -293,7 +324,7 @@ impl LinkStats {
     /// 測りかけの値と、先の時間帯まで数えた台数を捨てる。計算を切り替えるときに使う。
     pub(super) fn forget_counts(&mut self) {
         for r in self.rows.iter_mut().flatten() {
-            r.sum = 0;
+            (r.sum, r.partial) = (0, 0);
             r.entering = [0; HOURS];
         }
     }
@@ -322,6 +353,25 @@ impl LinkStats {
         });
         let busy = cars.iter().map(|r| (r.link, busy(r)));
         Delays::from_sorted(delays).with_busy(busy)
+    }
+
+    /// 区間 `segment` の、直近 24 時間の車の交通量。
+    pub(super) fn road_hours(&self, segment: SegmentId) -> RoadHours {
+        let mut out = RoadHours::default();
+        for dir in [Dir::Forward, Dir::Backward] {
+            let link = LinkId {
+                segment,
+                dir,
+                mode: LaneMode::Car,
+            };
+            let Some(r) = self.row(link) else { continue };
+            for (hour, n) in r.day.iter().take(HOURS).enumerate() {
+                let n = u64::from(*n);
+                out.cars[hour] += n;
+                out.busy[hour] = out.busy[hour].max(n * 1_000 / r.capacity.max(1));
+            }
+        }
+        out
     }
 
     /// 車のリンクが、時刻 `now` に詰まっているとみなせるか。自由に進む時間の 3 倍以上かかるときである。
@@ -381,6 +431,35 @@ mod tests {
     fn total(s: &LinkStats, link: LinkId) -> u64 {
         let (free, delay) = s.estimate(link, Tick(0)).unwrap();
         free + delay
+    }
+
+    #[test]
+    fn road_hours_add_both_directions_and_keep_the_busier_one() {
+        let (mut s, link) = one_road();
+        let back = LinkId {
+            dir: Dir::Backward,
+            ..link
+        };
+        for _ in 0..30 {
+            s.passed(link, 10, Tick(0));
+        }
+        for _ in 0..15 {
+            s.passed(back, 10, Tick(0));
+        }
+        // この道路で走り始めた車と着いた車も、通った車に数える。
+        s.passed_partly(back);
+        s.close_hour(Tick(HOUR_TICKS), true);
+        let h = s.road_hours(link.segment);
+        assert_eq!(h.cars[0], 46);
+        assert_eq!(h.busy[0], 30 * 1_000 / LANE_CAPACITY);
+        assert!(h.cars[1..].iter().all(|n| *n == 0));
+        // 日付が変わっても、次に同じ時間帯が終わるまで値が残り、終わると新しい台数に入れ替わる。
+        for hour in 2..=24 {
+            s.close_hour(Tick(hour * HOUR_TICKS), true);
+        }
+        assert_eq!(s.road_hours(link.segment).cars[0], 46);
+        s.close_hour(Tick(25 * HOUR_TICKS), true);
+        assert_eq!(s.road_hours(link.segment).cars[0], 0);
     }
 
     #[test]

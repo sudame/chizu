@@ -15,11 +15,11 @@ import { facilityStyle } from "./map/palette.ts";
 import { patchMarkup } from "./patch-dom.ts";
 import { SERVICE_NAMES } from "./protocol/messages.ts";
 
-const n = (v: number) => v.toLocaleString("ja-JP");
+export const n = (v: number) => v.toLocaleString("ja-JP");
 const percent = (v: number, max: number) =>
   max <= 0 ? 0 : Math.round(Math.min(Math.max(v / max, 0), 1) * 100);
 
-const icon = (name: string) =>
+export const icon = (name: string) =>
   `<svg class="icon" aria-hidden="true"><use href="#i-${name}" /></svg>`;
 
 export type Tone = "good" | "mid" | "bad";
@@ -29,12 +29,15 @@ export const toneOf = (score: number): Tone => (score >= 65 ? "good" : score >= 
 
 /** 区画の番号ごとの絵と名前。 */
 const ZONES: Record<number, { icon: string; name: string }> = {
+  0: { icon: "gate", name: "街の外" },
+  255: { icon: "flag", name: "道端" },
   1: { icon: "home", name: "住宅" },
   2: { icon: "shop", name: "店" },
   3: { icon: "factory", name: "工場" },
   4: { icon: "office", name: "オフィス" },
   5: { icon: "home", name: "住宅" },
 };
+export const zoneName = (zone: number) => ZONES[zone]?.name ?? "";
 export const zoneIcon = (zone: number) => ZONES[zone]?.icon ?? "home";
 
 const ZONE_CODES: Record<BuildingView["zone"], number> = {
@@ -52,15 +55,15 @@ const STAGE_NAMES: Record<LifeStage, string> = {
 };
 
 /** 絵と数の小さな組。 */
-const stat = (name: string, value: string, title: string, extra = "") =>
-  `<span class="stat ${extra}" title="${title}" role="img" aria-label="${title} ${value}">${icon(name)}<b>${value}</b></span>`;
+export const stat = (name: string, value: string, title: string, extra = "", unit = "") =>
+  `<span class="stat ${extra}" title="${title}" role="img" aria-label="${title} ${value}${unit}">${icon(name)}<b>${value}${unit === "" ? "" : `<small>${unit}</small>`}</b></span>`;
 
 /** 枠つきの棒。 */
 const gauge = (name: string, value: number, max: number, title: string, tone = "") =>
   `<div class="gauge ${tone}" title="${title}" role="img" aria-label="${title} ${n(value)} / ${n(max)}">${icon(name)}` +
   `<span class="track"><i style="width: ${percent(value, max)}%"></i></span><b>${n(value)}<small>/${n(max)}</small></b></div>`;
 
-const head = (mark: string, face: string) => `<div class="card-head">${mark}${face}</div>`;
+export const head = (mark: string, face: string) => `<div class="card-head">${mark}${face}</div>`;
 
 const zoneMark = (code: number, level: number) =>
   `<span class="mark zone-${code}">${icon(zoneIcon(code))}</span>` +
@@ -155,8 +158,8 @@ function commuteBand(d: InspectDetail, left: string, right: string): string {
   );
 }
 
-const chip = (zone: number, count: number, title: string) =>
-  `<span class="chip-end zone-${zone}" title="${title}" role="img" aria-label="${title} ${n(count)} 人">${icon(zoneIcon(zone))}<b>${n(count)}</b></span>`;
+export const chip = (zone: number, count: number, title: string, unit = " 人") =>
+  `<span class="chip-end zone-${zone}" title="${title}" role="img" aria-label="${title} ${n(count)}${unit}">${icon(zoneIcon(zone))}<b>${n(count)}</b></span>`;
 
 /** 行き先の建物を、区画の種類ごとにまとめた札。 */
 function endChips(links: readonly InspectLink[], role: "commute" | "errand", verb: string): string {
@@ -298,6 +301,10 @@ function stationCard(view: StationView): string {
 export function inspectCard(view: InspectView, detail: InspectDetail | null): string {
   if (view.kind === "station") {
     return stationCard(view);
+  }
+  if (view.kind === "road") {
+    // 道路の絵は inspect-road.ts の roadCard が作る
+    return "";
   }
   if (view.kind === "facility") {
     return facilityCard(view, detail);

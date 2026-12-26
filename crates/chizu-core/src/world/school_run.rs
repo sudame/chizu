@@ -131,6 +131,12 @@ pub struct SchoolCarCounts {
 }
 
 impl World {
+    /// 送り迎えから家へ帰る車と、その家。
+    pub(super) fn school_cars_going_home(&self) -> impl Iterator<Item = (TripId, BuildingId)> + '_ {
+        let cars = self.school_run.cars.iter();
+        cars.filter(|(_, r)| r.returning).map(|(t, r)| (*t, r.home))
+    }
+
     /// 送り迎えの車の台数。状態は変えない。
     pub fn school_cars(&self) -> SchoolCarCounts {
         let stopped = self.trips.curb_stops().filter(|(_, s)| s.family).count() as u64;

@@ -29,6 +29,8 @@ pub enum Role {
     Service = 3,
     /// 共同の駐車場と、枠を借りている世帯の家。
     Parking = 4,
+    /// 道路と、そこを通る人と車の行き先。
+    Travel = 5,
 }
 
 /// 押したものから引く線の、向こう側の建物。
@@ -194,7 +196,7 @@ pub fn detail(world: &World, target: Target) -> Detail {
             out.set_links(counts);
             out
         }
-        Target::Station(_) => Detail::default(),
+        Target::Station(_) | Target::Road(_) => Detail::default(),
     }
 }
 
@@ -271,13 +273,20 @@ fn area_of(world: &World, target: Target) -> Option<TileRect> {
             .find(|f| f.area.min == min)
             .map(|f| f.area),
         Target::Station(id) => world.rail().station(id).map(|s| s.area),
+        // 道路は `inspect_road` が受け持つ
+        Target::Road(_) => None,
     }
 }
 
 /// 範囲の中心（マスの単位で、半マスまで）。
-fn center(r: TileRect) -> [f64; 2] {
+pub(crate) fn center(r: TileRect) -> [f64; 2] {
     let mid = |a: i64, b: i64| (a as f64 + b as f64 + 1.0) / 2.0;
     [mid(r.min.x, r.max.x), mid(r.min.y, r.max.y)]
+}
+
+/// 長方形 `[min の x, y, max の x, y]` を、点 `at` が入るまで広げる。
+pub(crate) fn spread(r: [f64; 4], [x, y]: [f64; 2]) -> [f64; 4] {
+    [r[0].min(x), r[1].min(y), r[2].max(x), r[3].max(y)]
 }
 
 /// [`encode`] の見出しの数の個数。
@@ -285,7 +294,7 @@ pub const HEADER: usize = 31;
 /// 線 1 本の数の個数。
 pub const LINK: usize = 5;
 
-/// 画面に渡す数の並び。押されたものが消えていれば空。
+/// 画面に渡す数の並び。押されたものが消えていれば空。道路は [`crate::inspect_road::encode`] の形になる。
 ///
 /// 見出し（[`HEADER`] 個）：`[範囲の min の x, y, max の x, y（max のマスの右下の角）, 人の数, 子ども, 働く年齢, 高齢者,
 /// 職のない働く年齢の人, 家, 職場, 店, 歩き, 車, 鉄道に居る人, 店の客, 幸福度, 通勤, 電気と水道, 駐車場, 暮らし向き, 環境, 公共サービスの点,
@@ -293,6 +302,9 @@ pub const LINK: usize = 5;
 /// 範囲と、削る前の線の向こう側の建物をすべて囲む長方形の min の x, y, max の x, y]`。人がいなければ点は -1、通勤する人がいなければ時間は -1 である。
 /// 続いて世帯ごとに `[人数, (年齢の区分, 幸福度) × 人数]`、線ごとに `[x, y（建物の中心）, 区画, 役割, 人数]`（[`LINK`] 個）が並ぶ。
 pub fn encode(world: &World, target: Target) -> Vec<f64> {
+    if let Target::Road(id) = target {
+        return crate::inspect_road::encode(world, id);
+    }
     let Some(area) = area_of(world, target) else {
         return Vec::new();
     };
@@ -322,13 +334,7 @@ pub fn encode(world: &World, target: Target) -> Vec<f64> {
     ]);
     let mut bounds = [out[0], out[1], out[2], out[3]];
     for b in d.ends.iter().filter_map(|id| world.buildings().get(*id)) {
-        let [x, y] = center(b.area);
-        bounds = [
-            bounds[0].min(x),
-            bounds[1].min(y),
-            bounds[2].max(x),
-            bounds[3].max(y),
-        ];
+        bounds = spread(bounds, center(b.area));
     }
     out.extend(bounds);
     debug_assert_eq!(out.len(), HEADER);
