@@ -130,6 +130,9 @@ test("形式の版が違う保存データは、読めないと示す", async ({
   await expect(startDialog(page)).toContainText("読めない");
   await expect(slot(page, "manual-2")).toBeDisabled();
   await expect(slot(page, "manual-1")).toBeEnabled();
+  // いちばん新しい、読める保存から選べる
+  await expect(slot(page, "manual-1")).toBeFocused();
+  await expect(slot(page, "manual-1")).toHaveClass(/primary/);
 });
 
 test("値の壊れた保存データは壊れていると示し、ほかの枠は読み込める", async ({ page, game }) => {
