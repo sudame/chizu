@@ -196,6 +196,7 @@ import {
   parseOverview,
   renderHappinessCauses,
   renderOverview,
+  setupHappinessParts,
   watchOverview,
 } from "./overview.ts";
 import { createPopovers } from "./popover.ts";
@@ -441,11 +442,10 @@ setupHudPanel(
   [element<HTMLButtonElement>("#hud-toggle"), element<HTMLButtonElement>("#hud-demand")],
   element<HTMLElement>("#hud-details"),
 );
-watchOverview(
-  element<HTMLElement>("#hud-details"),
-  element<HTMLDetailsElement>("#overview"),
-  (active) => send({ kind: "watch-happiness", active }),
+watchOverview(element<HTMLElement>("#hud-details"), (active) =>
+  send({ kind: "watch-happiness", active }),
 );
+setupHappinessParts();
 // 道具の帯と、その上の見積もりと 2 段目の高さ。狭い画面で、下の知らせをその上へ積むのに使う
 trackHeight(element<HTMLElement>("#toolstack"), "--toolbar-h");
 // 道具の帯だけの高さ。狭い画面で、左下と右下の部品を帯の上へ上げるのに使う
