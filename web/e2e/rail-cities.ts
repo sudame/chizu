@@ -1,0 +1,52 @@
+// 鉄道のテストが始まりに使う街。駅の敷地は x 21〜30 と x 41〜50 で、駅の線路は y = 30 を通る。
+
+import type { Command } from "./city.ts";
+
+const first = { index: 0, generation: 0 };
+const second = { index: 1, generation: 0 };
+
+const STATIONS_AND_TRACK: Command[] = [
+  { type: "PlaceBuilding", kind: "Station", at: [30, 31], rotation: 2 },
+  { type: "PlaceBuilding", kind: "Station", at: [50, 31], rotation: 2 },
+  { type: "BuildRail", from: [30, 30], to: [41, 30] },
+];
+
+/** 駅 2 つを線路でつないだ街。路線はない。 */
+export const TWO_STATIONS: Command[] = [
+  { type: "BuildRoad", from: [8, 32], to: [56, 32], kind: "Small" },
+  ...STATIONS_AND_TRACK,
+];
+
+const ONE_TRAIN: Command[] = [
+  { type: "CreateLine", from: first, to: second },
+  { type: "SetLineTrains", line: first, trains: 1 },
+];
+
+/** 駅 2 つのあいだを列車が 1 本走る街。家がないので、乗る人はいない。 */
+export const TRAIN_RUNNING: Command[] = [...TWO_STATIONS, ...ONE_TRAIN];
+
+/** 列車の路線があり、駅前の道路を x 32〜39 で切り、縦の道路が線路を横切れるようにした街。 */
+export const TRAIN_WITH_ROOM_FOR_CROSSING: Command[] = [
+  { type: "BuildRoad", from: [8, 32], to: [31, 32], kind: "Small" },
+  { type: "BuildRoad", from: [40, 32], to: [56, 32], kind: "Small" },
+  ...STATIONS_AND_TRACK,
+  ...ONE_TRAIN,
+];
+
+const CROSSING_ROAD: Command = {
+  type: "BuildRoad",
+  from: [36, 26],
+  to: [36, 36],
+  kind: "Small",
+};
+
+/** 上の街に、マス (36, 30) の踏切を足したもの。 */
+export const TRAIN_WITH_CROSSING: Command[] = [...TRAIN_WITH_ROOM_FOR_CROSSING, CROSSING_ROAD];
+
+/** 列車が来ないので、踏切が開いたままの街。 */
+export const CROSSING_WITHOUT_TRAIN: Command[] = [
+  { type: "BuildRoad", from: [8, 32], to: [31, 32], kind: "Small" },
+  { type: "BuildRoad", from: [40, 32], to: [56, 32], kind: "Small" },
+  ...STATIONS_AND_TRACK,
+  CROSSING_ROAD,
+];

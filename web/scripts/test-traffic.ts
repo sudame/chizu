@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { chromium } from "@playwright/test";
 import { preview } from "vite";
 import { chizuCli } from "./cli.ts";
 import { chooseLayer, findOnPath, pickSpeed } from "./ui.ts";
