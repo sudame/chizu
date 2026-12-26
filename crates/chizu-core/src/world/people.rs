@@ -25,6 +25,7 @@ use crate::command::ZoneKind;
 use crate::happiness;
 use crate::id::{BuildingId, CitizenId, HouseholdId};
 use crate::jobs::{assign_jobs, workers_by_building};
+use crate::movement::map_many;
 use crate::rng::{Pcg32, RngPurpose, mix_words, rng};
 use crate::service::Components;
 use crate::units::Tick;
@@ -116,17 +117,17 @@ pub mod testing {
     use std::cell::Cell;
 
     thread_local! {
-        /// 立てると、工場の住民もみな昼に働き、夜の外出もない。
+        /// 立てると、工場の住民もみな昼に働き、夜の外出も物流のトラックもない。
         pub(crate) static DAYTIME_ONLY: Cell<bool> = const { Cell::new(false) };
     }
 
-    /// このスレッドで、夕方と夜の組と、夜の外出をなくすかを決める。街を作る前に呼ぶ。
+    /// このスレッドで、夕方と夜の組、夜の外出、物流のトラックをなくすかを決める。街を作る前に呼ぶ。
     pub fn set_daytime_only(on: bool) {
         DAYTIME_ONLY.with(|d| d.set(on));
     }
 }
 
-/// 夕方と夜の組と、夜の外出をなくすか。テストで車の集中する街を作るのに使い、ふつうは偽である。
+/// 夕方と夜の組、夜の外出、物流のトラックをなくすか。テストで車の集中する街を作るのに使い、ふつうは偽である。
 #[cfg(not(any(test, feature = "test-util")))]
 pub(super) fn daytime_only() -> bool {
     false
@@ -460,33 +461,38 @@ impl World {
             parking_fee: self.parking_fee,
             environment: &self.environment,
         };
-        let leaving: Vec<HouseholdId> = p
+        let leaves = |h: &HouseholdId| {
+            let members = p.members(*h).expect("世帯がない");
+            let n = members.len() as u64;
+            if n == 0 {
+                return false;
+            }
+            let sum: u64 = members
+                .iter()
+                .map(|id| {
+                    let row = p.citizen(*id).expect("住民がない");
+                    u64::from(happiness::total(happiness::parts_of(&ctx, &row)))
+                })
+                .sum();
+            let below = (u64::from(LEAVE_BELOW) * n).saturating_sub(sum).div_ceil(n);
+            let permille = (below * u64::from(LEAVE_PERMILLE_PER_POINT)).min(1_000) as u32;
+            permille > 0
+                && rng(
+                    self.seed,
+                    RngPurpose::Emigration,
+                    u64::from(h.index),
+                    self.tick,
+                )
+                .chance(permille, 1_000)
+        };
+        let housed: Vec<HouseholdId> = p
             .household_ids()
             .filter(|h| p.home(*h).flatten().is_some())
-            .filter(|h| {
-                let members = p.members(*h).expect("世帯がない");
-                let n = members.len() as u64;
-                if n == 0 {
-                    return false;
-                }
-                let sum: u64 = members
-                    .iter()
-                    .map(|id| {
-                        let row = p.citizen(*id).expect("住民がない");
-                        u64::from(happiness::total(happiness::parts_of(&ctx, &row)))
-                    })
-                    .sum();
-                let below = (u64::from(LEAVE_BELOW) * n).saturating_sub(sum).div_ceil(n);
-                let permille = (below * u64::from(LEAVE_PERMILLE_PER_POINT)).min(1_000) as u32;
-                permille > 0
-                    && rng(
-                        self.seed,
-                        RngPurpose::Emigration,
-                        u64::from(h.index),
-                        self.tick,
-                    )
-                    .chance(permille, 1_000)
-            })
+            .collect();
+        let leaving: Vec<HouseholdId> = map_many(&housed, leaves)
+            .into_iter()
+            .zip(housed)
+            .filter_map(|(leaves, h)| leaves.then_some(h))
             .collect();
         let left = !leaving.is_empty();
         for h in leaving {

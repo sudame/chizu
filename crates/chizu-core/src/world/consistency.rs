@@ -6,6 +6,7 @@
 
 use super::World;
 use crate::chunk::Layer;
+use crate::movement::Trip;
 use crate::routing;
 use crate::snapshot::SnapshotError;
 use crate::tile::{TilePos, TileRect};
@@ -20,18 +21,23 @@ impl World {
         routing::check(&self.network).map_err(SnapshotError::Network)?;
         let synced = self.router.router.version() == self.network.version();
         // 後の確かめは前の確かめを前提にするので、順に見て、最初に食い違ったところで止める。
-        let checks: [(&'static str, &dyn Fn() -> bool); 8] = [
+        let checks: [(&'static str, &dyn Fn() -> bool); 10] = [
             ("道路網", &|| self.network.is_consistent()),
             ("鉄道", &|| self.rail.is_consistent()),
             ("土地", &|| self.land_is_consistent()),
             ("建物と施設", &|| self.buildings_are_consistent()),
             ("住民", &|| self.population.is_consistent()),
+            ("車の枠", &|| {
+                self.car_places
+                    .is_consistent(self.population.household_slots())
+            }),
             ("移動", &|| {
                 self.trips.is_consistent(&self.network, synced)
             }),
             ("住民の行き先と移動", &|| {
                 self.citizens_are_consistent()
             }),
+            ("物流のトラック", &|| self.trucks_are_consistent()),
             ("鉄道に乗る人の移動", &|| {
                 // 駅を離れた人は同じ tick のうちに歩く移動へ戻すので、休ませた移動には必ず乗る人がいる。
                 self.trips.suspended_count() == self.rail.rider_count()
@@ -84,6 +90,13 @@ impl World {
                 .all(|f| on_land(f.area) && f.kind.level(f.level).is_some())
     }
 
+    /// 走っているトラックの移動は、便と 1 つずつ組になる。便の行き先の建物は、消えていてよい。
+    fn trucks_are_consistent(&self) -> bool {
+        let is_truck = |id| self.trips.get(id).is_some_and(Trip::is_truck);
+        self.truck_trips().all(|(id, _)| is_truck(id))
+            && self.truck_trips().count() == self.trips.iter().filter(|(_, t)| t.is_truck()).count()
+    }
+
     fn citizens_are_consistent(&self) -> bool {
         let p = &self.population;
         let exists = |b| self.buildings.get(b).is_some();
@@ -126,9 +139,11 @@ mod tests {
             .citizen_ids()
             .find(|id| p.citizen(*id).unwrap().trip.is_some())
             .unwrap();
+        let walker = p.citizen(mover).unwrap().trip.unwrap();
         let rider = w.rail.riders().next().unwrap().1.trip;
+        let truck = w.truck_trips().next().expect("トラックが走っていない").0;
         let segment = w.network.segments().next().unwrap().0;
-        let cases: [Case; 8] = [
+        let cases: [Case; 11] = [
             ("土地", &|w| {
                 drop(
                     w.chunks
@@ -151,11 +166,26 @@ mod tests {
                 (area.min.x, area.max.x) = (1 << 20, (1 << 20) + 1);
             }),
             ("建物と施設", &|w| w.facilities[0].level = 9),
+            ("車の枠", &|w| {
+                let index = w.population.household_slots() as u32;
+                let gone = crate::id::HouseholdId {
+                    index,
+                    generation: 0,
+                };
+                w.car_places.rent(gone, TilePos::new(0, 0));
+            }),
             ("住民の行き先と移動", &|w| {
                 _ = w.buildings.remove(home)
             }),
             ("住民の行き先と移動", &|w| {
                 w.population.set_trip(mover, None)
+            }),
+            ("物流のトラック", &|w| {
+                _ = w.freight.forget_driving(truck)
+            }),
+            ("物流のトラック", &|w| {
+                let haul = w.freight.forget_driving(truck).unwrap();
+                w.freight.set_driving(walker, haul);
             }),
             ("鉄道に乗る人の移動", &|w| w.rail.drop_rider(rider)),
         ];

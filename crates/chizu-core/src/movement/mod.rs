@@ -244,7 +244,7 @@ impl Trip {
         home: Option<crate::id::BuildingId>,
     ) -> bool {
         let Some((lot, to)) = (match self.then {
-            parking::Then::Arrive | parking::Then::Ride(_) => None,
+            parking::Then::Arrive | parking::Then::Ride(_) | parking::Then::Unload => None,
             parking::Then::Drive { lot, to, .. } | parking::Then::Walk { lot, to } => {
                 lot.map(|lot| (lot, to))
             }
@@ -322,6 +322,11 @@ impl Trip {
     /// 移動の手段。
     pub fn via(&self) -> Via {
         self.via
+    }
+
+    /// 物流のトラックか。
+    pub fn is_truck(&self) -> bool {
+        self.then == parking::Then::Unload
     }
 
     /// 駅へ歩いている移動の、鉄道の計画。
@@ -813,6 +818,8 @@ pub struct Mover {
     pub heading: (i8, i8),
     /// 歩いているなら `Sidewalk`、車なら `Car`。
     pub mode: LaneMode,
+    /// 物流のトラックか。
+    pub truck: bool,
     /// 描くときに `pos` へ足す、車線や歩道に寄せるずれ（mm）。進む向きの左へずれる。
     /// 描画のためだけの値で、状態にも状態ハッシュにも入らない。
     pub shift: (Mm, Mm),
@@ -1077,7 +1084,7 @@ fn plan(
 }
 
 /// `items` のそれぞれに `f` を当て、並びの順に返す。多ければスレッドに分ける。
-fn map_many<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Send + Sync) -> Vec<R> {
+pub(crate) fn map_many<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Send + Sync) -> Vec<R> {
     #[cfg(feature = "parallel")]
     if items.len() >= PAR_MIN_PLANS {
         return items.par_iter().map(f).collect();
@@ -1387,6 +1394,24 @@ impl Trips {
         self.spawn_mode(net, router, LaneMode::Car, drives, now)
     }
 
+    /// 物流のトラックをまとめて作り、依頼の順に ID を返す。[`Trips::spawn_drives`] と同じく車線を走り、行き先に着くと
+    /// 車のまま敷地に入って消える。
+    pub fn spawn_trucks(
+        &mut self,
+        net: &Network,
+        router: &mut AstarRouter,
+        drives: &[(SidewalkPos, SidewalkPos)],
+        now: Tick,
+    ) -> Vec<Option<TripId>> {
+        let ids = self.spawn_drives(net, router, drives, now);
+        for id in ids.iter().flatten() {
+            let t = self.rows[id.slot()].as_mut().expect("作った主体がない");
+            t.then = parking::Then::Unload;
+            t.via = Via::Car;
+        }
+        ids
+    }
+
     fn spawn_mode(
         &mut self,
         net: &Network,
@@ -1486,7 +1511,12 @@ impl Trips {
                 let t = self.rows[i].as_ref().expect("着いた主体がない");
                 // 最後の歩く区切りを終えたときだけ着いたことになる。経路がなくなって消えた主体は、
                 // 区切りの途中の手段と次にすることが残っている。
-                let reached = t.mode == LaneMode::Sidewalk && t.then == parking::Then::Arrive;
+                // トラックは車のまま着く。車線に出られずにやめたトラックは着いていない。
+                let reached = match t.then {
+                    parking::Then::Arrive => t.mode == LaneMode::Sidewalk,
+                    parking::Then::Unload => !t.waiting,
+                    _ => false,
+                };
                 self.finished.insert(
                     id,
                     Finished {
@@ -1771,6 +1801,7 @@ impl Trips {
                     pos,
                     heading: t.step,
                     mode: t.mode,
+                    truck: t.is_truck(),
                     shift: self.shift_of(net, id, t),
                     path: t.car_path(net),
                 })
