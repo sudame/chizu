@@ -21,7 +21,7 @@ const HOME: BuildingView = {
 
 const DETAIL = parseInspectDetail([
   10, 20, 14, 24, 3, 1, 2, 0, 1, 1, 1, 0, 0, 1, 0, 0, 72, 90, 100, 40, 60, 20, 80, 1500, 2, 2, 2,
-  160, 24, 2, 1, 80, 0, 70, 1, 1, 30, 30, 40, 3, 1, 4, -5, 22, 2, 2, 1,
+  -5, 20, 30, 40, 2, 1, 80, 0, 70, 1, 1, 30, 30, 40, 3, 1, 4, -5, 22, 2, 2, 1,
 ]) as InspectDetail;
 
 const count = (html: string, needle: string) => html.split(needle).length - 1;

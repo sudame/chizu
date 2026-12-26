@@ -1,7 +1,7 @@
 // 押した建物や施設に関わる人の内訳と、その人たちの行き先か家。chizu-wasm の inspect_detail の数を読む。
 
 /** 見出しの数の個数と、線 1 本の数の個数。chizu-wasm の inspect_detail::HEADER と LINK と同じ。 */
-export const DETAIL_HEADER = 29;
+export const DETAIL_HEADER = 31;
 const LINK_LENGTH = 5;
 
 export const LIFE_STAGES = ["child", "adult", "elder"] as const;
@@ -57,6 +57,8 @@ export type InspectDetail = {
   /** 人数の多い順の線。多いときは、はじめの線だけが届く。 */
   links: InspectLink[];
   linkTotal: number;
+  /** 押したものと、届かなかったぶんも含めてつながる建物のすべてを囲む範囲。 */
+  bounds: Rect;
 };
 
 /** 数の並びを読む。空か、長さが合わなければ null。 */
@@ -118,19 +120,6 @@ export function parseInspectDetail(data: ArrayLike<number>): InspectDetail | nul
     households,
     links,
     linkTotal: at(25),
+    bounds: { minX: at(27), minY: at(28), maxX: at(29), maxY: at(30) },
   };
-}
-
-/** 押したものと、線でつながる建物のすべてを囲む範囲。 */
-export function linkBounds(detail: InspectDetail): Rect {
-  const { area, links } = detail;
-  return links.reduce(
-    (r, l) => ({
-      minX: Math.min(r.minX, l.x),
-      minY: Math.min(r.minY, l.y),
-      maxX: Math.max(r.maxX, l.x),
-      maxY: Math.max(r.maxY, l.y),
-    }),
-    area,
-  );
 }

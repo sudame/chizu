@@ -84,3 +84,17 @@ test("通勤の帯を押すと、行き先がすべて画面に入るまで地�
   await page.locator("[data-inspect-fit]").click();
   await expect.poll(async () => (await game.camera()).zoom).toBeLessThan(before);
 });
+
+test("時間が進んで数が変わっても、通勤の帯のボタンは同じ要素のまま残る", async ({ page, game }) => {
+  await game.open(CONNECTED, 16, 3 * 7200 + 2000);
+  const { x, y } = await game.firstBuilding();
+  await game.panTo(x, y);
+  await game.clickTile(x, y);
+  const card = page.locator("[data-inspector-card]");
+  const fit = await card.locator("[data-inspect-fit]").elementHandle();
+  const before = await card.innerHTML();
+  await page.locator("#speeds button[data-speed]").last().click();
+  await game.resume();
+  await expect.poll(() => card.innerHTML()).not.toBe(before);
+  expect(await fit?.evaluate((el) => el.isConnected)).toBe(true);
+});

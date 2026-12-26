@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { DETAIL_HEADER, linkBounds, parseInspectDetail } from "./inspect-detail.ts";
+import { DETAIL_HEADER, parseInspectDetail } from "./inspect-detail.ts";
 
-// 範囲、人の数、子ども、大人、高齢者、職なし、居場所 6 つ、客、幸福度と 6 つの点、通勤の秒、世帯、線の数（削る前、後）、上限 2 つ
+// 範囲、人の数、子ども、大人、高齢者、職なし、居場所 6 つ、客、幸福度と 6 つの点、通勤の秒、世帯、線の数（削る前、後）、すべてを囲む範囲
 const HEADER = [
   10, 20, 14, 24, 3, 1, 2, 0, 1, 1, 1, 0, 0, 1, 0, 0, 72, 90, 100, 40, 60, 20, 80, 1500, 2, 5, 2,
-  160, 24,
+  -5, 20, 30.5, 40,
 ];
 const HOUSEHOLDS = [2, 1, 80, 0, 70, 1, 1, 30];
 const LINKS = [30.5, 40, 3, 1, 1, -5, 22, 2, 2, 1];
@@ -23,6 +23,7 @@ describe("parseInspectDetail", () => {
       happiness: { total: 72, commute: 90, public: 80 },
       commuteSeconds: 1500,
       linkTotal: 5,
+      bounds: { minX: -5, minY: 20, maxX: 30.5, maxY: 40 },
     });
     expect(d?.households).toEqual([
       [
@@ -40,10 +41,5 @@ describe("parseInspectDetail", () => {
   it("空か、途中で切れた並びは読まない", () => {
     expect(parseInspectDetail([])).toBeNull();
     expect(parseInspectDetail(HOME_DETAIL.slice(0, -1))).toBeNull();
-  });
-
-  it("押したものと行き先のすべてを囲む", () => {
-    const d = parseInspectDetail(HOME_DETAIL);
-    expect(d && linkBounds(d)).toEqual({ minX: -5, minY: 20, maxX: 30.5, maxY: 40 });
   });
 });

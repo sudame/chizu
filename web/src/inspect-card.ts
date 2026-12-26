@@ -13,6 +13,7 @@ import {
 import { GLYPH_PATHS } from "./map/facility-symbols.ts";
 import { lineColorCode, lineName } from "./map/lines.ts";
 import { facilityStyle } from "./map/palette.ts";
+import { patchMarkup } from "./patch-dom.ts";
 import { SERVICE_NAMES } from "./protocol/messages.ts";
 
 const n = (v: number) => v.toLocaleString("ja-JP");
@@ -53,25 +54,25 @@ const STAGE_NAMES: Record<LifeStage, string> = {
 
 /** 絵と数の小さな組。 */
 const stat = (name: string, value: string, title: string, extra = "") =>
-  `<span class="stat ${extra}" title="${title}" aria-label="${title} ${value}">${icon(name)}<b>${value}</b></span>`;
+  `<span class="stat ${extra}" title="${title}" role="img" aria-label="${title} ${value}">${icon(name)}<b>${value}</b></span>`;
 
 /** 枠つきの棒。 */
 const gauge = (name: string, value: number, max: number, title: string, tone = "") =>
-  `<div class="gauge ${tone}" title="${title}" aria-label="${title} ${n(value)} / ${n(max)}">${icon(name)}` +
+  `<div class="gauge ${tone}" title="${title}" role="img" aria-label="${title} ${n(value)} / ${n(max)}">${icon(name)}` +
   `<span class="track"><i style="width: ${percent(value, max)}%"></i></span><b>${n(value)}<small>/${n(max)}</small></b></div>`;
 
 const head = (mark: string, face: string) => `<div class="card-head">${mark}${face}</div>`;
 
 const zoneMark = (code: number, level: number) =>
   `<span class="mark zone-${code}">${icon(zoneIcon(code))}</span>` +
-  `<span class="pips" title="段階 ${level}" aria-label="段階 ${level}">${"<i></i>".repeat(level)}</span>`;
+  `<span class="pips" title="段階 ${level}" role="img" aria-label="段階 ${level}">${"<i></i>".repeat(level)}</span>`;
 
 function faceMark(h: Happiness | null): string {
   if (h === null) {
     return "";
   }
   const tone = toneOf(h.total);
-  return `<span class="face ${tone}" title="幸福度" aria-label="幸福度 ${h.total}">${icon(`face-${tone}`)}<b>${h.total}</b></span>`;
+  return `<span class="face ${tone}" title="幸福度" role="img" aria-label="幸福度 ${h.total}">${icon(`face-${tone}`)}<b>${h.total}</b></span>`;
 }
 
 /** 幸福度の点を、絵を下に置いた縦の棒で並べる。低い点ほど短く、赤くなる。 */
@@ -86,7 +87,7 @@ function partBars(h: Happiness): string {
   ];
   const bars = parts.map(
     ([name, title, v]) =>
-      `<span class="part ${toneOf(v)}" title="${title} ${v}" aria-label="${title} ${v}"><span class="slot"><i style="height: ${Math.max(v, 4)}%"></i></span>${icon(name)}</span>`,
+      `<span class="part ${toneOf(v)}" title="${title} ${v}" role="img" aria-label="${title} ${v}"><span class="slot"><i style="height: ${Math.max(v, 4)}%"></i></span>${icon(name)}</span>`,
   );
   return `<div class="parts">${bars.join("")}</div>`;
 }
@@ -134,6 +135,12 @@ function placesRow(d: InspectDetail, order: readonly ("home" | "work" | "shop")[
 
 const sumBy = (links: readonly InspectLink[]) => links.reduce((s, l) => s + l.count, 0);
 
+/** 通勤する人と、買い物をしている人の数。 */
+const travellers = (d: InspectDetail) =>
+  (["commute", "shopping"] as const).map((role) =>
+    sumBy(d.links.filter((l) => l.role === role)),
+  ) as [number, number];
+
 /** 家と職場を結ぶ帯。左が家、右が行き先で、真ん中に通勤の時間を置く。押すと、つながる建物がすべて入るまで地図を引く。 */
 function commuteBand(d: InspectDetail, left: string, right: string): string {
   if (d.links.length === 0) {
@@ -149,7 +156,7 @@ function commuteBand(d: InspectDetail, left: string, right: string): string {
 }
 
 const chip = (zone: number, count: number, title: string) =>
-  `<span class="chip-end zone-${zone}" title="${title}" aria-label="${title} ${n(count)} 人">${icon(zoneIcon(zone))}<b>${n(count)}</b></span>`;
+  `<span class="chip-end zone-${zone}" title="${title}" role="img" aria-label="${title} ${n(count)} 人">${icon(zoneIcon(zone))}<b>${n(count)}</b></span>`;
 
 /** 行き先の職場を、区画の種類ごとにまとめた札。 */
 function workChips(links: readonly InspectLink[]): string {
@@ -162,7 +169,7 @@ function workChips(links: readonly InspectLink[]): string {
 
 function supplyRow(view: BuildingView): string {
   const one = (name: string, ok: boolean, title: string) =>
-    `<span class="supply ${ok ? "ok" : "missing"}" title="${title}が${ok ? "届いている" : "届いていない"}" aria-label="${title}が${ok ? "届いている" : "届いていない"}">${icon(name)}</span>`;
+    `<span class="supply ${ok ? "ok" : "missing"}" title="${title}が${ok ? "届いている" : "届いていない"}" role="img" aria-label="${title}が${ok ? "届いている" : "届いていない"}">${icon(name)}</span>`;
   const { lot } = view;
   const spaces = lot.surface + lot.indoor;
   const parked = lot.surfaceParked + lot.indoorParked;
@@ -174,12 +181,18 @@ function supplyRow(view: BuildingView): string {
 
 function homeCard(view: BuildingView, d: InspectDetail): string {
   const code = ZONE_CODES[view.zone];
-  const commuters = sumBy(d.links.filter((l) => l.role === "commute"));
-  const works = workChips(d.links);
+  const [commuters, shoppers] = travellers(d);
+  const works = workChips(d.links) || (shoppers > 0 ? chip(2, shoppers, "買い物に行く") : "");
   return [
     head(zoneMark(code, view.level), faceMark(d.happiness)),
     householdGroups(view, d),
-    works === "" ? "" : commuteBand(d, chip(code, commuters, "働きに出る"), works),
+    works === ""
+      ? ""
+      : commuteBand(
+          d,
+          chip(code, commuters || shoppers, commuters > 0 ? "働きに出る" : "買い物に出る"),
+          works,
+        ),
     d.jobless > 0
       ? `<div class="places">${stat("jobless", n(d.jobless), "職がない", "bad")}</div>`
       : "",
@@ -191,13 +204,13 @@ function homeCard(view: BuildingView, d: InspectDetail): string {
 
 function workCard(view: BuildingView, d: InspectDetail): string {
   const code = ZONE_CODES[view.zone];
-  const commuters = sumBy(d.links.filter((l) => l.role === "commute"));
+  const [commuters, shoppers] = travellers(d);
   return [
     head(zoneMark(code, view.level), faceMark(d.happiness)),
     gauge("people", view.occupied, view.capacity, "働く人"),
     commuteBand(
       d,
-      chip(1, commuters, "働きに来る"),
+      chip(1, commuters || shoppers, commuters > 0 ? "働きに来る" : "買い物に来る"),
       `<span class="chip-end zone-${code}">${icon(zoneIcon(code))}</span>`,
     ),
     `<div class="places">${stat("briefcase", n(d.places.work), "いま働いている")}${
@@ -222,7 +235,7 @@ function facilityCard(view: FacilityView, d: InspectDetail | null): string {
   const pips =
     level === undefined
       ? ""
-      : `<span class="pips" title="段 ${level}" aria-label="段 ${level}">${"<i></i>".repeat(level)}</span>`;
+      : `<span class="pips" title="段 ${level}" role="img" aria-label="段 ${level}">${"<i></i>".repeat(level)}</span>`;
   const upkeep = stat("coin", `−${n(view.upkeepPerDay)}`, "1 日の維持費");
   const body: string[] = [];
   if (view.public !== null) {
@@ -254,7 +267,7 @@ function stationCard(view: StationView, rides: StationRides | null): string {
   const since = rides === null ? "これまでに" : rides.fullDay ? "今日" : "開いてから";
   const lines = view.lines.map(
     (l) =>
-      `<span class="line-chip" style="background: ${lineColorCode(l)}" title="${lineName(l)}" aria-label="${lineName(l)}">${icon("rail")}</span>`,
+      `<span class="line-chip" style="background: ${lineColorCode(l)}" title="${lineName(l)}" role="img" aria-label="${lineName(l)}">${icon("rail")}</span>`,
   );
   const homes =
     view.households === null ? [] : [stat("home", n(view.households), "歩いて来られる世帯")];
@@ -300,7 +313,7 @@ export function inspectCard(
     : workCard(view, detail);
 }
 
-/** 絵を欄に入れる。中身が変わったときだけ書き換え、選んだ部品のフォーカスを保つ。 */
+/** 絵を欄に入れる。中身が変わったときだけ、変わった所を書き換える。 */
 export function setupInspectCard(box: HTMLElement, onFit: () => void) {
   let shown = "";
   box.addEventListener("click", (event) => {
@@ -309,14 +322,9 @@ export function setupInspectCard(box: HTMLElement, onFit: () => void) {
     }
   });
   return (html: string) => {
-    if (html === shown) {
-      return;
-    }
-    shown = html;
-    const focused = box.querySelector("[data-inspect-fit]:focus") !== null;
-    box.innerHTML = html;
-    if (focused) {
-      box.querySelector<HTMLElement>("[data-inspect-fit]")?.focus();
+    if (html !== shown) {
+      shown = html;
+      patchMarkup(box, html);
     }
   };
 }

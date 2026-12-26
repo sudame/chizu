@@ -31,7 +31,7 @@ import {
 } from "./growth-notice.ts";
 import { setupHudPanel, trackHeight } from "./hud-panel.ts";
 import { inspectCard, setupInspectCard } from "./inspect-card.ts";
-import { type InspectDetail, linkBounds, parseInspectDetail } from "./inspect-detail.ts";
+import { type InspectDetail, parseInspectDetail } from "./inspect-detail.ts";
 import { applyInspectReply, type InspectView, setupInspector } from "./inspector.ts";
 import { keyAction, PanKeys } from "./keys.ts";
 import { renderLegend } from "./legend.ts";
@@ -1491,7 +1491,7 @@ const inspectorPanel = element<HTMLElement>("#inspector");
 const inspectLinks = new InspectLinks(element<SVGSVGElement>("#inspect-links"));
 const showCard = setupInspectCard(element<HTMLElement>("#inspector [data-inspector-card]"), () => {
   if (inspectedDetail !== null) {
-    camera.fit(linkBounds(inspectedDetail), viewport(), fitInset());
+    camera.fit(inspectedDetail.bounds, viewport(), fitInset());
   }
 });
 /** 行き先を見渡すときに空ける、画面の端の幅。広い画面では、左の欄に隠れない所に収める。 */

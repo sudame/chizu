@@ -2,7 +2,7 @@
 //!
 //! 欄の数字は [`crate::inspect`] が、ここは人の側から見た集計を受け持つ。押された 1 つについてだけ求め、状態は変えない。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::inspect::Target;
 use chizu_core::clock::GAME_SECONDS_PER_TICK;
@@ -88,8 +88,8 @@ pub struct Detail {
     pub households: Vec<Vec<Person>>,
     /// 人数の多い順の線で、[`MAX_LINKS`] 本まで。
     pub links: Vec<Link>,
-    /// 上限で削る前の線の数。
-    pub link_total: u64,
+    /// 上限で削る前の、線の向こう側の建物。
+    ends: Vec<BuildingId>,
 }
 
 impl Detail {
@@ -154,7 +154,7 @@ impl Detail {
                 count,
             })
             .collect();
-        self.link_total = links.len() as u64;
+        self.ends = links.iter().map(|l| l.building).collect();
         // 同じ人数なら、役割と建物の ID の順のまま残る
         links.sort_by_key(|l| std::cmp::Reverse(l.count));
         links.truncate(MAX_LINKS);
@@ -200,9 +200,9 @@ pub fn detail(world: &World, target: Target) -> Detail {
 
 fn home_detail(world: &World, id: BuildingId) -> Detail {
     let pop = world.population();
-    let shops: BTreeMap<CitizenId, BuildingId> = world.errands().collect();
     let mut out = Detail::default();
     let mut counts = BTreeMap::new();
+    let mut residents = BTreeSet::new();
     for h in pop.household_ids() {
         if pop.home(h).flatten() != Some(id) {
             continue;
@@ -220,13 +220,14 @@ fn home_detail(world: &World, id: BuildingId) -> Detail {
             if let Some(work) = row.workplace {
                 *counts.entry((Role::Commute, work)).or_default() += 1;
             }
-            if let Some(shop) = shops.get(c) {
-                *counts.entry((Role::Shopping, *shop)).or_default() += 1;
-            }
+            residents.insert(*c);
         }
         if out.households.len() < MAX_HOUSEHOLDS {
             out.households.push(members);
         }
+    }
+    for (_, shop) in world.errands().filter(|(c, _)| residents.contains(c)) {
+        *counts.entry((Role::Shopping, shop)).or_default() += 1;
     }
     out.set_links(counts);
     out
@@ -277,7 +278,7 @@ fn center(r: TileRect) -> [f64; 2] {
 }
 
 /// [`encode`] の見出しの数の個数。
-pub const HEADER: usize = 29;
+pub const HEADER: usize = 31;
 /// 線 1 本の数の個数。
 pub const LINK: usize = 5;
 
@@ -285,7 +286,8 @@ pub const LINK: usize = 5;
 ///
 /// 見出し（[`HEADER`] 個）：`[範囲の min の x, y, max の x, y（max のマスの右下の角）, 人の数, 子ども, 働く年齢, 高齢者,
 /// 職のない働く年齢の人, 家, 職場, 店, 歩き, 車, 鉄道に居る人, 店の客, 幸福度, 通勤, 電気と水道, 駐車場, 暮らし向き, 環境, 公共サービスの点,
-/// 通勤の時間（時計の秒）, 並べる世帯の数, 削る前の線の数, 送る線の数, 線の数の上限, 並べる世帯の上限]`。人がいなければ点は -1、通勤する人がいなければ時間は -1 である。
+/// 通勤の時間（時計の秒）, 並べる世帯の数, 削る前の線の数, 送る線の数,
+/// 範囲と、削る前の線の向こう側の建物をすべて囲む長方形の min の x, y, max の x, y]`。人がいなければ点は -1、通勤する人がいなければ時間は -1 である。
 /// 続いて世帯ごとに `[人数, (年齢の区分, 幸福度) × 人数]`、線ごとに `[x, y（建物の中心）, 区画, 役割, 人数]`（[`LINK`] 個）が並ぶ。
 pub fn encode(world: &World, target: Target) -> Vec<f64> {
     let Some(area) = area_of(world, target) else {
@@ -312,11 +314,20 @@ pub fn encode(world: &World, target: Target) -> Vec<f64> {
         .collect();
     out.extend([
         d.households.len() as f64,
-        d.link_total as f64,
+        d.ends.len() as f64,
         links.len() as f64,
-        MAX_LINKS as f64,
-        MAX_HOUSEHOLDS as f64,
     ]);
+    let mut bounds = [out[0], out[1], out[2], out[3]];
+    for b in d.ends.iter().filter_map(|id| world.buildings().get(*id)) {
+        let [x, y] = center(b.area);
+        bounds = [
+            bounds[0].min(x),
+            bounds[1].min(y),
+            bounds[2].max(x),
+            bounds[3].max(y),
+        ];
+    }
+    out.extend(bounds);
     debug_assert_eq!(out.len(), HEADER);
     for members in &d.households {
         out.push(members.len() as f64);
@@ -420,7 +431,7 @@ mod tests {
                 .map(|i| ((Role::Commute, id(i)), u64::from(i)))
                 .collect(),
         );
-        assert_eq!(d.link_total, u64::from(n));
+        assert_eq!(d.ends.len(), n as usize);
         assert_eq!(d.links.len(), MAX_LINKS);
         assert_eq!(d.links[0].building, id(n - 1));
     }

@@ -3,6 +3,7 @@
 
 import { zoneIcon } from "../inspect-card.ts";
 import type { InspectDetail, InspectLink } from "../inspect-detail.ts";
+import { patchMarkup } from "../patch-dom.ts";
 import type { Camera, Viewport } from "./camera.ts";
 
 /** 区画の番号ごとの線の色。地図の区画の色を、道路の上でも見える濃さにしたもの。 */
@@ -129,7 +130,8 @@ export class InspectLinks {
             "</g>",
         )
       : [];
-    this.#svg.innerHTML = `<g class="world">${outline.join("")}${lines.join("")}${dots.join("")}</g>${ends.join("")}`;
+    const markup = `<g class="world">${outline.join("")}${lines.join("")}${dots.join("")}</g>${ends.join("")}`;
+    patchMarkup(this.#svg, markup);
     this.#world = this.#svg.querySelector(".world");
     this.#ends = [...this.#svg.querySelectorAll<SVGGElement>(".end")].flatMap((el, i) => {
       const at = links[i];
