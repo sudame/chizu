@@ -158,6 +158,7 @@ import {
   themeLegend,
   themeOf,
   themeStorage,
+  toolTheme,
 } from "./map/themes.ts";
 import {
   buildRailCommand,
@@ -507,7 +508,9 @@ const detail = new DetailCache();
 // 駐車場に停まっている車の頂点（寄りの段から、見えている範囲のぶんだけ作る）
 const parkedCars = new ParkedCache();
 // 主題図。選んだものはブラウザに覚えさせ、次に開いたときも同じものにする
-let theme: ThemeId = loadTheme(themeStorage());
+let chosenTheme: ThemeId = loadTheme(themeStorage());
+// いま出している主題図。施設の道具を持っているあいだは、選んだものの代わりに、その施設の主題図を出す
+let theme: ThemeId = chosenTheme;
 const layersOf = (id: ThemeId): number[] => {
   const layer = themeOf(id).layer;
   return layer === null ? [] : [layer];
@@ -642,7 +645,8 @@ function updateDemandTheme(): void {
     renderer.demand = theme === "demand" ? (demand ?? [0, 0, 0, 0]).map(demandBar) : null;
   }
 }
-setupThemePanel(element<HTMLElement>("#layers"), theme, (id) => {
+const showThemeButton = setupThemePanel(element<HTMLElement>("#layers"), theme, (id) => {
+  chosenTheme = id;
   theme = id;
   saveTheme(themeStorage(), id);
   applyTheme();
@@ -2024,6 +2028,12 @@ function selectTool(next: Tool, button: HTMLButtonElement): void {
     renderer.showZonable = next.kind === "zone";
   }
   closeInspector();
+  const nextTheme = toolTheme(next) ?? chosenTheme;
+  if (nextTheme !== theme) {
+    theme = nextTheme;
+    showThemeButton(theme);
+    applyTheme();
+  }
   // 前の道具の結果を、次の道具の結果と取り違えないようにする
   clearToolMessage();
   cancelTool();
