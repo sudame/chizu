@@ -41,7 +41,9 @@ use chizu_core::{
 use serde_json::{Map, Value, json};
 
 pub const USAGE: &str = r#"使い方:
-  chizu-cli agent new <dir> <種>             セッションを作る（tick 0、空の記録）
+  chizu-cli agent new <dir>                  画面で新しく始めるのと同じ街のセッションを作る（tick 0、空の記録）
+  chizu-cli agent new <dir> <種>             種を決めてセッションを作る。9223372036854775808（2 の 63 乗）以上の種は、
+                                             画面の新しい街と同じ作り方の地形になる。小さい種は、前の作り方の地形になる
   chizu-cli agent new <dir> --from <fb>      フィードバックのディレクトリ <fb> の種、tick、記録を写してセッションを作る
   chizu-cli agent act <dir> <commands.json> [--verbose]
                                              いまの tick でコマンドを順に適用し、記録に足す
@@ -3853,10 +3855,14 @@ pub fn run(args: &[String]) -> Result<String, String> {
             let saved = read_saved(Path::new(from))?;
             Ok(print(&new_session(dir, saved, Some(from))?))
         }
-        ["new", dir, seed] => {
+        ["new", dir, seed @ ..] if seed.len() <= 1 => {
+            let seed = match seed {
+                [seed] => parse_u64(seed, "種")?,
+                _ => chizu_core::NEW_GAME_SEED,
+            };
             let saved = Saved {
                 state: Map::new(),
-                seed: parse_u64(seed, "種")?,
+                seed,
                 tick: 0,
                 log: CommandLog::new(),
             };
