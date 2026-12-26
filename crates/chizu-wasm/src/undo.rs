@@ -8,7 +8,7 @@
 //! あまり進んでいなければ、その控えに記録を少しだけ再生すれば操作の直前の街になる。
 //! 止めたまま続けて建てるあいだは、控えは 1 つで足りる。
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use chizu_core::{Command, CommandLog, RecordedCommand, TICKS_PER_DAY, Tick, World, replay};
@@ -59,9 +59,6 @@ struct RedoStep {
     after: Point,
     /// `undone.before` から `after` までの記録。
     tail: Vec<RecordedCommand>,
-    /// 取り消したときの、遊んだ時間と、戻った先の tick。
-    played: u64,
-    tick: Tick,
 }
 
 /// 取り消しかやり直しで移った先の街と、その記録。
@@ -82,6 +79,8 @@ pub struct History {
     base: Option<Rc<Checkpoint>>,
     /// 速度から求めた、止めていないあいだの実時間の積み上げ（マイクロ秒）。
     played: u64,
+    /// 最後に取り消したかやり直したときの、遊んだ時間と、移った先の tick。
+    moved: (u64, Tick),
 }
 
 impl History {
@@ -134,7 +133,10 @@ impl History {
         {
             self.undo.pop_front();
         }
-        self.redo.retain(|s| fresh(s.played, s.tick));
+        // やり直しは後ろから順にしかできず、途中だけを捨てると残りの土台がなくなる。最後に移ってからの長さで、まとめて捨てる。
+        if !self.redo.is_empty() && !fresh(self.moved.0, self.moved.1) {
+            self.redo.clear();
+        }
         if self
             .base
             .as_ref()
@@ -156,12 +158,11 @@ impl History {
         };
         let kind = undone.kind;
         self.redo.push(RedoStep {
-            tick: undone.before.tick,
-            played: self.played,
             undone,
             after,
             tail: log.entries()[from..].to_vec(),
         });
+        self.moved = (self.played, back.tick());
         self.trim();
         Some(Moved {
             world: back,
@@ -184,6 +185,8 @@ impl History {
             played: self.played,
             ..step.undone
         });
+        self.moved = (self.played, world.tick());
+        self.trim();
         Some(Moved { world, log, kind })
     }
 
@@ -232,19 +235,17 @@ impl History {
         }
     }
 
-    /// 控えの大きさの合計。使い回した控えは隣どうしに並ぶので、続けて同じものは 1 度だけ数える。
+    /// 控えの大きさの合計。使い回した控えは 1 度だけ数える。
     fn bytes(&self) -> usize {
         let undo = self.undo.iter().map(|s| &s.before.base);
-        let redo = self.redo.iter().rev().map(|s| &s.after.base);
-        let mut last: Option<&Rc<Checkpoint>> = None;
-        let mut sum = 0;
-        for base in undo.chain(redo) {
-            if last.is_none_or(|l| !Rc::ptr_eq(l, base)) {
-                sum += base.state.len();
-            }
-            last = Some(base);
-        }
-        sum
+        let redo = self.redo.iter();
+        let redo = redo.flat_map(|s| [&s.undone.before.base, &s.after.base]);
+        let mut seen = BTreeSet::new();
+        undo.chain(redo)
+            .chain(&self.base)
+            .filter(|b| seen.insert(Rc::as_ptr(b)))
+            .map(|b| b.state.len())
+            .sum()
     }
 }
 
@@ -386,6 +387,57 @@ mod tests {
         assert_eq!(sim.next_steps().1, Some(("BuildRoad", Tick(80))));
         assert_eq!(sim.redo(), Some("BuildRoad"));
         assert_eq!(hash(&sim), after);
+        assert_replays(&sim);
+    }
+
+    /// 取り消したあとの街の時刻は、やり直しの控えの時刻より前になる。
+    #[test]
+    fn time_passes_after_several_undos() {
+        for ticks in [1, 60, 150, 400] {
+            let mut sim = Sim::new(0);
+            let mut hashes = Vec::new();
+            for y in [10, 16, 22] {
+                sim.submit(road(y)).unwrap();
+                sim.advance(100);
+                hashes.push(hash(&sim));
+            }
+            for _ in 0..3 {
+                sim.undo().unwrap();
+                sim.advance(1);
+            }
+            sim.advance(ticks);
+            assert_replays(&sim);
+            // やり直すたびに、それぞれの取り消す直前へ移る
+            sim.redo().unwrap();
+            assert_replays(&sim);
+            sim.advance(ticks);
+            sim.redo().unwrap();
+            assert_replays(&sim);
+            sim.redo().unwrap();
+            assert_eq!(hash(&sim), hashes[2]);
+            assert_replays(&sim);
+            assert_eq!(sim.redo(), None);
+        }
+    }
+
+    #[test]
+    fn old_redos_are_forgotten_together() {
+        let mut sim = Sim::new(0);
+        sim.submit(Command::SetSimSpeed {
+            speed: SimSpeed::MAX,
+        })
+        .unwrap();
+        for y in [10, 16] {
+            sim.submit(road(y)).unwrap();
+            sim.advance(3);
+        }
+        sim.undo().unwrap();
+        sim.undo().unwrap();
+        sim.advance(MAX_TICKS as u32);
+        assert_eq!(kinds(&sim).1, Some("BuildRoad"));
+        sim.advance(1);
+        assert_eq!(kinds(&sim), (None, None));
+        assert_eq!(sim.redo(), None);
         assert_replays(&sim);
     }
 

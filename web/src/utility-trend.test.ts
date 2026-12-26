@@ -113,12 +113,13 @@ describe("控え", () => {
     expect(s.map((x) => x.tick)).toEqual([100, TICKS_PER_DAY + 50, TICKS_PER_DAY + 150]);
   });
 
-  test("tick が戻ったとき（読み込みや新しい街）は数え直す", () => {
+  test("取り消しで tick が戻ったときは、先の控えだけを捨てる", () => {
     const s = [
       { tick: 1000, demand: 800, net: N },
       { tick: 2000, demand: 700, net: N },
     ];
     expect(pushDemandSample(s, 500, 650, N)).toEqual([{ tick: 500, demand: 650, net: N }]);
+    expect(pushDemandSample(s, 1900, 650, N)[0]).toEqual(s[0]);
   });
 });
 

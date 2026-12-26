@@ -207,6 +207,7 @@ import { setupScaleBar } from "./scale-bar.ts";
 import { BAR_SPEEDS, describeSpeed, isCoarseSpeed, nearestSpeed } from "./speed.ts";
 import { movedText, setupUndo } from "./undo.ts";
 import { canUpgradeAt } from "./unlocks.ts";
+import { TICKS_PER_DAY } from "./utility-trend.ts";
 
 function element<T extends Element>(selector: string): T {
   const found = document.querySelector<T>(selector);
@@ -1766,6 +1767,10 @@ const undoHistory = setupUndo({
 /** 取り消しかやり直しで街が移った。引きかけの操作は、なくなった道路や駅を指しうるので捨てる。 */
 function showMoved(move: HistoryMove): void {
   cancelTool();
+  // 日をまたいで移ると、日の変わり目の積み上げが届かないので、今日の乗り降りは移った時点から数え直す
+  if (Math.floor(move.from / TICKS_PER_DAY) !== Math.floor(move.to / TICKS_PER_DAY)) {
+    rideDays.reset();
+  }
   // tick が戻ると、前に問い合わせた tick からの間が空かなくなるので、すぐ問い合わせ直せるようにする
   probeAskedTick = Number.NEGATIVE_INFINITY;
   bulldozeAskedTick = Number.NEGATIVE_INFINITY;

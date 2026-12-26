@@ -119,18 +119,20 @@ export type DayRides = { boarded: number; alighted: number };
 /**
  * 駅ごとの、その日の乗り降りの数。中核が持つのは始まりからの積み上げだけなので、日が変わった最初の値を控えて差を取る。
  * 起点は、Worker が日の変わり目の tick で送る積み上げ（`markDay`）である。届く前の途中の日は、開いてからの数になる（`fullDay` が偽）。
- * 別の街になるときは `reset` で控えを捨てる。tick が戻ったときも捨てる。
+ * 別の街になるときは `reset` で控えを捨てる。
+ * 取り消しで tick が起点より前に戻ったときも、起点を取り直す。
  */
 export class RideDays {
   #day = -1;
-  #lastTick = -1;
+  /** 起点を控えた tick。 */
+  #baseTick = -1;
   #base = new Map<string, DayRides>();
   #fullDay = false;
 
   /** 控えを捨てる。別の街（読み込み、新しい街）になるときに呼ぶ。 */
   reset(): void {
     this.#day = -1;
-    this.#lastTick = -1;
+    this.#baseTick = -1;
     this.#base = new Map();
     this.#fullDay = false;
   }
@@ -148,13 +150,13 @@ export class RideDays {
     }
     this.#base = base;
     this.#day = Math.floor(tick / TICKS_PER_DAY);
-    this.#lastTick = tick;
+    this.#baseTick = tick;
     this.#fullDay = true;
   }
 
   update(stats: RailStats): void {
     const day = Math.floor(stats.tick / TICKS_PER_DAY);
-    const restarted = stats.tick < this.#lastTick;
+    const restarted = stats.tick < this.#baseTick;
     if (restarted || this.#day < 0 || day !== this.#day) {
       // 日が変わった最初の値を控える。最初の 1 回は、日の途中かもしれない
       this.#fullDay = !restarted && this.#day >= 0 && day === this.#day + 1;
@@ -162,8 +164,8 @@ export class RideDays {
         stats.stations.map((s) => [stationKey(s), { boarded: s.boarded, alighted: s.alighted }]),
       );
       this.#day = day;
+      this.#baseTick = stats.tick;
     }
-    this.#lastTick = stats.tick;
   }
 
   /** 駅の、その日の乗り降り。控えがなければ（新しくできた駅など）始まりからの数を引いた 0 から数える。 */
