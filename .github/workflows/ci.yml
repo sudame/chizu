@@ -190,7 +190,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [city, screen, save, e2e]
+        include:
+          - part: screen
+            task: test:wasm:screen
+          - part: save
+            task: test:wasm:save
+          - part: e2e 1/2
+            task: test:wasm:e2e -- --shard=1/2
+          - part: e2e 2/2
+            task: test:wasm:e2e -- --shard=2/2
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     env:
@@ -201,7 +209,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          cache_save: ${{ github.ref == 'refs/heads/main' && matrix.part == 'city' }}
+          cache_save: ${{ github.ref == 'refs/heads/main' && matrix.part == 'screen' }}
           install_args: node pnpm http:chrome-headless-shell
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -216,9 +224,7 @@ jobs:
           key: chizu-cli-${{ github.run_id }}
           fail-on-cache-miss: true
       - run: mise run install:web
-      - run: mise run --skip-deps "test:wasm:$PART"
-        env:
-          PART: ${{ matrix.part }}
+      - run: mise run --skip-deps ${{ matrix.task }}
 
   # 必須チェックの名前を保つ。分けたどれかが落ちるか飛ばされたら落とす
   test-wasm-all:
