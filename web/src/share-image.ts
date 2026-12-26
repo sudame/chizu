@@ -2,7 +2,12 @@
 
 import { Camera, type Viewport } from "./map/camera.ts";
 import { HIGHWAY_CODE } from "./map/lanes.ts";
-import { BUILDING_STRIDE, FACILITY_STRIDE, SEGMENT_STRIDE } from "./protocol/messages.ts";
+import {
+  BUILDING_STRIDE,
+  FACILITY_STRIDE,
+  RAIL_TRACK_STRIDE,
+  SEGMENT_STRIDE,
+} from "./protocol/messages.ts";
 
 /** 画像に写すもの。街全体か、いま見えている画面。 */
 export type ShareScope = "city" | "view";
@@ -23,11 +28,12 @@ const CITY_MAX_ZOOM = 12;
 const VIEW_MAX_SIDE = 2400;
 const VIEW_MAX_DPR = 3;
 
-/** 街を作っているもの（建物、施設、引いた道路）を囲む範囲。地図の外まで続く高速道路は数えない。何もなければ null。 */
+/** 街を作っているもの（建物、施設、引いた道路と線路）を囲む範囲。地図の外まで続く高速道路は数えない。何もなければ null。 */
 export function cityBox(
   buildings: ArrayLike<number>,
   facilities: ArrayLike<number>,
   segments: ArrayLike<number>,
+  tracks: ArrayLike<number>,
 ): TileBox | null {
   const box = {
     minX: Number.POSITIVE_INFINITY,
@@ -48,6 +54,7 @@ export function cityBox(
   };
   for (let i = 0; i < buildings.length; i += BUILDING_STRIDE) add(buildings, i);
   for (let i = 0; i < facilities.length; i += FACILITY_STRIDE) add(facilities, i);
+  for (let i = 0; i < tracks.length; i += RAIL_TRACK_STRIDE) add(tracks, i);
   for (let i = 0; i < segments.length; i += SEGMENT_STRIDE) {
     if (segments[i + 4] !== HIGHWAY_CODE) add(segments, i);
   }

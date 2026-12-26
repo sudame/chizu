@@ -240,25 +240,8 @@ export class LabelLayer {
     this.#viewKey = "";
   }
 
-  /** 同じ街のラベルを、画面の部品を避けずに、別の canvas へ dpr の細かさで描く。 */
-  image(camera: CameraView, viewport: Viewport, dpr: number): HTMLCanvasElement {
-    const copy = new LabelLayer(document.createElement("canvas"), dpr);
-    copy.#runs = this.#runs;
-    copy.#districts = this.#districts;
-    copy.#facilityLabels = this.#facilityLabels;
-    copy.#parking = this.#parking;
-    copy.#transit = this.#transit;
-    // 1 枠目で置き、出し入れの途中を飛ばして 2 枠目で濃く描く
-    copy.frame(camera, viewport, 0);
-    copy.frame(camera, viewport, Number.MAX_SAFE_INTEGER);
-    return copy.canvas;
-  }
-
-  /** 毎フレーム呼ぶ。要るときだけ置き場所を求め直し、描き直す。 */
-  frame(camera: CameraView, viewport: Viewport, now: number): void {
-    const dt = this.#lastFrame === null ? 0 : now - this.#lastFrame;
-    this.#lastFrame = now;
-    const dpr = this.#imageDpr ?? (window.devicePixelRatio || 1);
+  /** 変わったデータから、名前と駐車場の表を作り直す。作り直したものがあれば true。 */
+  #rebuild(): boolean {
     let changed = false;
     if (this.#seed !== null && this.#roadsDirty) {
       this.#runs = roadRuns(this.#seed, this.#segments);
@@ -284,6 +267,33 @@ export class LabelLayer {
       this.#parkingDirty = false;
       changed = true;
     }
+    return changed;
+  }
+
+  /** 同じ街のラベルを、画面の部品を避けずに、別の canvas へ dpr の細かさで描く。 */
+  image(camera: CameraView, viewport: Viewport, dpr: number): HTMLCanvasElement {
+    // 届いたばかりのチャンクの地区と施設の名前も入れる。作り直したぶんは、次の枠で画面にも出す
+    if (this.#rebuild()) {
+      this.#viewKey = "";
+    }
+    const copy = new LabelLayer(document.createElement("canvas"), dpr);
+    copy.#runs = this.#runs;
+    copy.#districts = this.#districts;
+    copy.#facilityLabels = this.#facilityLabels;
+    copy.#parking = this.#parking;
+    copy.#transit = this.#transit;
+    // 1 枠目で置き、出し入れの途中を飛ばして 2 枠目で濃く描く
+    copy.frame(camera, viewport, 0);
+    copy.frame(camera, viewport, Number.MAX_SAFE_INTEGER);
+    return copy.canvas;
+  }
+
+  /** 毎フレーム呼ぶ。要るときだけ置き場所を求め直し、描き直す。 */
+  frame(camera: CameraView, viewport: Viewport, now: number): void {
+    const dt = this.#lastFrame === null ? 0 : now - this.#lastFrame;
+    this.#lastFrame = now;
+    const dpr = this.#imageDpr ?? (window.devicePixelRatio || 1);
+    let changed = this.#rebuild();
     const key = `${camera.x},${camera.y},${camera.zoom},${viewport.width},${viewport.height},${dpr}`;
     if (key !== this.#viewKey) {
       this.#viewKey = key;

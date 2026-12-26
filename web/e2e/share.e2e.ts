@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { SHARE_URL } from "../src/share.ts";
 import { WITHOUT_UTILITIES } from "./cities.ts";
+import { buildCity } from "./city.ts";
 import { afterFrames, expect, test } from "./fixtures.ts";
 
 const openShare = async (page: Page) => {
@@ -70,6 +71,67 @@ test("街から離れた所を見ていても、街全体と見えている画�
   await game.waitAllDrawn();
 });
 
+test("見たことのない所の施設の名前も、街全体の画像に入る", async ({ page, game }) => {
+  // 小さな窓で開くと、隣のチャンクにある発電所は、画像のために初めて届く
+  await page.setViewportSize({ width: 240, height: 240 });
+  await game.load(
+    buildCity(
+      [
+        { type: "BuildRoad", from: [12, 32], to: [100, 32], kind: "Small" },
+        { type: "PlaceBuilding", kind: "PowerPlant", at: [90, 33], rotation: 0 },
+      ],
+      1,
+    ),
+  );
+  expect(await game.waitAllDrawn()).toBe(1);
+  // 窓が小さく、ほかの部品がボタンに重なるので、キーで押す
+  const openByKey = async () => {
+    await page.locator("#share-open").press("Enter");
+    await expect(page.locator("#share")).toHaveAttribute("data-state", "ready");
+  };
+  const labelPixels = () =>
+    page.locator('[data-shot="city"] canvas').evaluate((el) => {
+      const canvas = el as HTMLCanvasElement;
+      const data = canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
+      // 発電所の名前の濃い橙
+      let n = 0;
+      for (let i = 0; i < (data?.length ?? 0); i += 4) {
+        const [r = 0, g = 0, b = 0] = data?.subarray(i, i + 3) ?? [];
+        if (Math.abs(r - 176) < 12 && Math.abs(g - 77) < 12 && b < 20) n++;
+      }
+      return n;
+    });
+  await openByKey();
+  const first = await labelPixels();
+  await page.keyboard.press("Escape");
+  // 2 回目は、どのチャンクも手元にある
+  await openByKey();
+  expect(await labelPixels()).toBe(first);
+  expect(first).toBeGreaterThan(100);
+});
+
+test("窓の中の余白を押しても閉じず、外を押すと閉じる", async ({ page, game }) => {
+  await game.start();
+  await openShare(page);
+  const box = await page.locator("#share").boundingBox();
+  if (box === null) {
+    throw new Error("シェアの画面がない");
+  }
+  await page.mouse.click(box.x + 5, box.y + box.height / 2);
+  await expect(page.locator("#share")).toBeVisible();
+  await page.mouse.click(box.x - 20, box.y + box.height / 2);
+  await expect(page.locator("#share")).toBeHidden();
+});
+
+test("画像ができる前に閉じると、取り消して、また開ける", async ({ page, game }) => {
+  await game.start();
+  await page.locator("#share-open").click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#share")).toBeHidden();
+  await openShare(page);
+  expect((await shotOf(page, "view")).width).toBeGreaterThan(0);
+});
+
 test("開いているあいだは街が止まり、閉じると動き出す", async ({ page, game }) => {
   await game.start();
   await openShare(page);
@@ -106,6 +168,18 @@ test("X を押すと、画像をコピーしてから、文とリンクの入っ
   const [copied, tab] = await calls(page);
   expect(copied).toEqual({ to: "clipboard", types: ["image/png"] });
   expect(new URL(String(tab?.url)).searchParams.get("url")).toBe(SHARE_URL);
+});
+
+test("投稿の画面を開けないと、失敗の印を出す", async ({ page, game }) => {
+  await spyTargets(page, { files: false });
+  await page.addInitScript(() => {
+    window.open = () => null;
+  });
+  await game.start();
+  await openShare(page);
+  await page.locator('[data-share="x"]').click();
+  await expect(page.locator('[data-share="x"]')).toHaveAttribute("data-failed", "true");
+  await expect(page.locator("#share-paste")).not.toHaveAttribute("data-now");
 });
 
 test.describe("指で触る端末", () => {

@@ -384,9 +384,10 @@ const labels = new LabelLayer(element<HTMLCanvasElement>("#labels"));
 let roads: RoadMeshes | null = null;
 let buildings: BuildingMeshes | null = null;
 let signals: Geometry | null = null;
-// 最後に届いた建物と施設の表。シェアする画像に街全体を収めるのに使う
+// 最後に届いた建物、施設、線路の表。シェアする画像に街全体を収めるのに使う
 let cityBuildings: ArrayLike<number> = [];
 let cityFacilities: ArrayLike<number> = [];
+let cityTracks: ArrayLike<number> = [];
 // 最後に届いた線路と駅
 let rail: RailMeshes | null = null;
 // 最後に届いた踏切。閉じている踏切は枠ごとに届くので、マスから形を引けるようにしておく
@@ -648,10 +649,11 @@ let pendingShare: PendingShare | null = null;
 const SHARE_WAIT_MS = 5000;
 const SHARE_MOVERS_MS = 400;
 
-function captureShare(): Promise<ShareImages> {
-  const box = cityBox(cityBuildings, cityFacilities, roadSegments) ?? START_BOX;
+/** シェアする画像を求める。signal で取り消すと、画面のチャンクを頼む形にすぐ戻る。 */
+function captureShare(signal: AbortSignal): Promise<ShareImages> {
+  const box = cityBox(cityBuildings, cityFacilities, roadSegments, cityTracks) ?? START_BOX;
   return new Promise((resolve, reject) => {
-    pendingShare = {
+    const share: PendingShare = {
       city: cityShot(box),
       view: viewShot(camera, viewport()),
       viewImage: null,
@@ -659,6 +661,16 @@ function captureShare(): Promise<ShareImages> {
       resolve,
       reject,
     };
+    pendingShare = share;
+    const giveUp = (reason: string) => {
+      if (pendingShare === share) {
+        pendingShare = null;
+      }
+      reject(new Error(reason));
+    };
+    signal.addEventListener("abort", () => giveUp("取り消した"));
+    // 地図を描き始めていないときは、枠ごとの待ちの上限が働かない
+    setTimeout(() => giveUp("地図を描けていない"), SHARE_WAIT_MS * 2);
   });
 }
 
@@ -2251,6 +2263,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "rail") {
+    cityTracks = message.tracks;
     const tracks = parseTracks(message.tracks);
     const stations = parseStations(message.stations);
     rail = railMeshes(tracks, stations);

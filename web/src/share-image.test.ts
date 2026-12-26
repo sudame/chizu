@@ -8,16 +8,17 @@ describe("街を囲む範囲", () => {
     const buildings = [3, 4, 5, 6, 1, 1, 0];
     const facilities = [-10, 0, -8, 2, 1];
     const segments = [0, 20, 0, 0, 1];
-    expect(cityBox(buildings, facilities, segments)).toEqual({
+    const tracks = [2, 5, 9, 5, 0];
+    expect(cityBox(buildings, facilities, segments, tracks)).toEqual({
       minX: -10,
       minY: 0,
-      maxX: 6,
+      maxX: 10,
       maxY: 21,
     });
   });
 
   test("高速道路だけの街には、範囲がない", () => {
-    expect(cityBox([], [], [0, 0, 500, 0, HIGHWAY_CODE])).toBeNull();
+    expect(cityBox([], [], [0, 0, 500, 0, HIGHWAY_CODE], [])).toBeNull();
   });
 });
 

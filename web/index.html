@@ -1677,7 +1677,7 @@
         font-weight: 600;
         color: var(--accent);
       }
-      .share-tick {
+      svg.share-tick {
         position: absolute;
         top: -10px;
         right: -10px;
@@ -1691,7 +1691,7 @@
         border-radius: 50%;
         visibility: hidden;
       }
-      .share-card:has(:checked) .share-tick {
+      .share-card:has(:checked) svg.share-tick {
         visibility: visible;
       }
       #share-actions {
@@ -1754,16 +1754,23 @@
         stroke: none;
       }
       .share-check,
-      .share-action[data-done] .share-icon svg:first-child {
+      .share-cross,
+      .share-action[data-done] .share-icon svg:first-child,
+      .share-action[data-failed] .share-icon svg:first-child {
         display: none;
       }
-      .share-action[data-done] .share-check {
+      .share-action[data-done] .share-check,
+      .share-action[data-failed] .share-cross {
         display: block;
         stroke-width: 2.6;
       }
       .share-action[data-done] .share-icon {
         color: #fff;
         background: var(--good);
+      }
+      .share-action[data-failed] .share-icon {
+        color: #fff;
+        background: var(--bad);
       }
       /* X と Bluesky を押したあとにすること（画像を貼り付ける）を、絵で示す */
       #share-paste {
@@ -2099,16 +2106,16 @@
         </label>
       </div>
       <div id="share-actions">
-        <button type="button" class="share-action" data-share="native" title="アプリを選んで画像を送る"><span class="share-icon primary"><svg class="icon" aria-hidden="true"><use href="#i-share" /></svg><svg class="icon share-check" aria-hidden="true"><use href="#i-check" /></svg></span>送る</button>
+        <button type="button" class="share-action" data-share="native" title="アプリを選んで画像を送る"><span class="share-icon primary"><svg class="icon" aria-hidden="true"><use href="#i-share" /></svg><svg class="icon share-check" aria-hidden="true"><use href="#i-check" /></svg><svg class="icon share-cross" aria-hidden="true"><use href="#i-close" /></svg></span>送る</button>
         <div id="share-web">
           <div class="share-row">
-            <button type="button" class="share-action" data-share="x" title="画像をコピーして、X の投稿の画面を開く"><span class="share-icon sns-x"><svg class="icon" aria-hidden="true"><use href="#i-x" /></svg><svg class="icon share-check" aria-hidden="true"><use href="#i-check" /></svg></span>X</button>
-            <button type="button" class="share-action" data-share="bluesky" title="画像をコピーして、Bluesky の投稿の画面を開く"><span class="share-icon sns-bluesky"><svg class="icon" aria-hidden="true"><use href="#i-bluesky" /></svg><svg class="icon share-check" aria-hidden="true"><use href="#i-check" /></svg></span>Bluesky</button>
+            <button type="button" class="share-action" data-share="x" title="画像をコピーして、X の投稿の画面を開く"><span class="share-icon sns-x"><svg class="icon" aria-hidden="true"><use href="#i-x" /></svg><svg class="icon share-check" aria-hidden="true"><use href="#i-check" /></svg><svg class="icon share-cross" aria-hidden="true"><use href="#i-close" /></svg></span>X</button>
+            <button type="button" class="share-action" data-share="bluesky" title="画像をコピーして、Bluesky の投稿の画面を開く"><span class="share-icon sns-bluesky"><svg class="icon" aria-hidden="true"><use href="#i-bluesky" /></svg><svg class="icon share-check" aria-hidden="true"><use href="#i-check" /></svg><svg class="icon share-cross" aria-hidden="true"><use href="#i-close" /></svg></span>Bluesky</button>
           </div>
           <p id="share-paste" title="投稿の画面が開いたら、画像を貼り付ける"><svg class="icon" aria-hidden="true"><use href="#i-image" /></svg><svg class="icon" aria-hidden="true"><use href="#i-next" /></svg><kbd id="share-paste-key">Ctrl V</kbd><span class="icon-label">投稿の画面が開いたら、画像を貼り付ける</span></p>
         </div>
-        <button type="button" class="share-action" data-share="copy" title="画像をコピーする"><span class="share-icon"><svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg><svg class="icon share-check" aria-hidden="true"><use href="#i-check" /></svg></span>コピー</button>
-        <button type="button" class="share-action" data-share="save" title="画像を保存する"><span class="share-icon"><svg class="icon" aria-hidden="true"><use href="#i-save" /></svg><svg class="icon share-check" aria-hidden="true"><use href="#i-check" /></svg></span>保存</button>
+        <button type="button" class="share-action" data-share="copy" title="画像をコピーする"><span class="share-icon"><svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg><svg class="icon share-check" aria-hidden="true"><use href="#i-check" /></svg><svg class="icon share-cross" aria-hidden="true"><use href="#i-close" /></svg></span>コピー</button>
+        <button type="button" class="share-action" data-share="save" title="画像を保存する"><span class="share-icon"><svg class="icon" aria-hidden="true"><use href="#i-save" /></svg><svg class="icon share-check" aria-hidden="true"><use href="#i-check" /></svg><svg class="icon share-cross" aria-hidden="true"><use href="#i-close" /></svg></span>保存</button>
       </div>
       <p id="share-status" role="status"></p>
     </dialog>

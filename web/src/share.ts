@@ -18,8 +18,8 @@ export type ShareImages = {
 export type ShareDeps = {
   isPaused: () => boolean;
   setPaused: (paused: boolean) => void;
-  /** いまの街の画像を 2 枚とも描く。地図を描けないときは断る。 */
-  capture: () => Promise<ShareImages>;
+  /** いまの街の画像を 2 枚とも描く。地図を描けないときと、signal で取り消したときは断る。 */
+  capture: (signal: AbortSignal) => Promise<ShareImages>;
   population: () => number;
 };
 
@@ -81,8 +81,8 @@ export function setupShare(deps: ShareDeps): void {
     : "Ctrl V";
 
   let blobs: Record<ShareScope, Blob> | null = null;
-  // 閉じたあとに前の画像が届いても、いまの画面に出さない
-  let opened = 0;
+  // 閉じたら、描きかけの画像を取り消す
+  let drawing = new AbortController();
   let wasPaused = false;
   let doneTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -91,18 +91,22 @@ export function setupShare(deps: ShareDeps): void {
 
   const clearDone = () => {
     clearTimeout(doneTimer);
-    for (const b of buttons) delete b.dataset.done;
+    for (const b of buttons) {
+      delete b.dataset.done;
+      delete b.dataset.failed;
+    }
   };
-  /** ボタンの絵をしばらくチェックに変え、文は読み上げと補助のために添える。 */
-  const showDone = (button: HTMLButtonElement, text: string) => {
+  /** ボタンの絵を、しばらくチェックかばつに変え、文は読み上げと補助のために添える。 */
+  const showResult = (button: HTMLButtonElement, result: "done" | "failed", text: string) => {
     clearDone();
-    button.dataset.done = "true";
+    button.dataset[result] = "true";
     status.textContent = text;
     doneTimer = setTimeout(clearDone, DONE_MS);
   };
 
   const show = async () => {
-    const turn = ++opened;
+    drawing = new AbortController();
+    const { signal } = drawing;
     blobs = null;
     clearDone();
     status.textContent = "";
@@ -113,9 +117,9 @@ export function setupShare(deps: ShareDeps): void {
     frame.hidden = true;
     dialog.showModal();
     try {
-      const { images, frame: at } = await deps.capture();
+      const { images, frame: at } = await deps.capture(signal);
       const [city, view] = await Promise.all([toBlob(images.city), toBlob(images.view)]);
-      if (turn !== opened) {
+      if (signal.aborted) {
         return;
       }
       blobs = { city, view };
@@ -129,7 +133,7 @@ export function setupShare(deps: ShareDeps): void {
       for (const b of buttons) b.disabled = false;
       dialog.dataset.state = "ready";
     } catch (error) {
-      if (turn === opened) {
+      if (!signal.aborted) {
         dialog.dataset.state = "error";
         status.textContent = `画像を作れなかった：${String(error)}`;
       }
@@ -143,13 +147,20 @@ export function setupShare(deps: ShareDeps): void {
     void show();
   });
   dialog.addEventListener("close", () => {
-    opened++;
+    drawing.abort();
     deps.setPaused(wasPaused);
   });
   find<HTMLButtonElement>("#share-close").addEventListener("click", () => dialog.close());
   // 窓の外を押しても閉じる
   dialog.addEventListener("click", (event) => {
-    if (event.target === dialog) {
+    // 窓の中の余白を押したときも target は窓になるので、位置で見分ける
+    const r = dialog.getBoundingClientRect();
+    const inside =
+      event.clientX >= r.left &&
+      event.clientX <= r.right &&
+      event.clientY >= r.top &&
+      event.clientY <= r.bottom;
+    if (event.target === dialog && !inside) {
       dialog.close();
     }
   });
@@ -184,17 +195,17 @@ export function setupShare(deps: ShareDeps): void {
       } catch (error) {
         // 共有の画面を閉じただけなら、何も言わない
         if (!(error instanceof DOMException && error.name === "AbortError")) {
-          status.textContent = "共有の画面を開けなかった";
+          showResult(button, "failed", "共有の画面を開けなかった");
         }
       }
     } else if (kind === "save") {
       save(blob);
-      showDone(button, "画像を保存した");
+      showResult(button, "done", "画像を保存した");
     } else if (kind === "copy") {
       if (await copy(blob)) {
-        showDone(button, "画像をコピーした");
+        showResult(button, "done", "画像をコピーした");
       } else {
-        status.textContent = "画像をコピーできなかった";
+        showResult(button, "failed", "画像をコピーできなかった");
       }
     } else if (kind === "x" || kind === "bluesky") {
       // 新しいタブへ移るとコピーできなくなるので、先にコピーする
@@ -203,15 +214,14 @@ export function setupShare(deps: ShareDeps): void {
         save(blob);
       }
       const tab = window.open(composeUrl(kind, text), "_blank");
-      paste.dataset.now = "true";
-      showDone(
-        button,
-        tab === null
-          ? "投稿の画面を開けなかった。ポップアップを許すと開く"
-          : copied
-            ? "画像をコピーした。投稿の欄に貼り付ける"
-            : "画像を保存した。投稿に添える",
-      );
+      paste.toggleAttribute("data-now", copied && tab !== null);
+      if (tab === null) {
+        showResult(button, "failed", "投稿の画面を開けなかった。ポップアップを許すと開く");
+      } else if (copied) {
+        showResult(button, "done", "画像をコピーした。投稿の欄に貼り付ける");
+      } else {
+        showResult(button, "done", "画像をコピーできなかったので保存した。投稿に添える");
+      }
     }
   };
   for (const button of buttons) {

@@ -462,9 +462,9 @@ export class MapRenderer {
   }
 
   /** チャンクの岸の形を、まだなければ作る。 */
-  #prepareShore(entry: Texture, cx: number, cy: number): void {
+  #prepareShore(entry: Texture, cx: number, cy: number, maxRebuilds: number): void {
     const gl = this.#gl;
-    if (entry.shore === null || (entry.stale && this.#shoreRebuilds < MAX_SHORE_REBUILDS)) {
+    if (entry.shore === null || (entry.stale && this.#shoreRebuilds < maxRebuilds)) {
       this.#shoreRebuilds++;
       entry.stale = false;
       const shore = shoreOf((dx, dy) => this.#textures.get(chunkKey(cx + dx, cy + dy))?.tiles);
@@ -550,7 +550,13 @@ export class MapRenderer {
       for (let cx = range.minCx; cx <= range.maxCx; cx++) {
         const entry = this.#textures.get(chunkKey(cx, cy));
         if (entry !== undefined) {
-          this.#prepareShore(entry, cx, cy);
+          // 画像は 1 枚しか描かないので、古い岸を次の枠に回さない
+          this.#prepareShore(
+            entry,
+            cx,
+            cy,
+            forImage ? Number.POSITIVE_INFINITY : MAX_SHORE_REBUILDS,
+          );
           chunks.push([cx, cy, entry]);
           if (entry.shore === "mixed") {
             shored.push([cx, cy, entry]);
