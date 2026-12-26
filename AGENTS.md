@@ -67,7 +67,7 @@ mise run bench:draw    # 段ごとに 1 フレームの描画の時間を測る�
 1 つの置き場所で動かせるのは 1 つだけで、2 つ動かすときは `CHIZU_PLAY_DIR` とポートを変える。
 
 `test` と `lint` は、`test:*` と `lint:*` のタスクを束ねたものである。CI はそれぞれを別のジョブで呼ぶ。
-`test:wasm` は、`mise run test:wasm -- save.e2e.ts` のようにファイルの名前や `-g` を付けると、一部だけを回せる。CI では、Playwright の `--shard` で 3 つのジョブに分ける。
+`test:wasm` は、`mise run test:wasm -- save.e2e.ts` のようにファイルの名前や `-g` を付けると、一部だけを回せる。CI では、Playwright の `--shard` で 4 つのジョブに分ける。
 CI の WASM は `build` のジョブが 1 回だけビルドし、`lint-web` と `test-wasm` に渡す。
 
 ブラウザのテストは `web/e2e/` に Playwright Test で書く。
