@@ -218,13 +218,21 @@ export function trackUtilityTrends(stats: CityStats, tick: number): UtilityTrend
   };
 }
 
+/** 足りないときの手の言い方。改良がまだ使えない街では、施設を足すことだけを勧める。 */
+const fixVerb = (canUpgrade: boolean) => (canUpgrade ? "を足すか、改良する" : "を足す");
+
 /**
  * 電気か水道が届いていない建物の数と、その理由。足りているときは null。
  * 建物が建った直後は、届き方が決まる前の建物が数に入る。理由がないうちは知らせない。
  */
 export type UtilityShortage = { headline: string; reasons: string[] };
 
-export function utilityShortage(stats: CityStats, unsupplied: number): UtilityShortage | null {
+export function utilityShortage(
+  stats: CityStats,
+  unsupplied: number,
+  canUpgrade = false,
+): UtilityShortage | null {
+  const verb = fixVerb(canUpgrade);
   if (unsupplied <= 0) {
     return null;
   }
@@ -232,7 +240,7 @@ export function utilityShortage(stats: CityStats, unsupplied: number): UtilitySh
   const reasons: string[] = [];
   const add = (name: string, facility: string, gap: number, isolated: number) => {
     if (gap > 0) {
-      reasons.push(`${name}が ${n(gap)} 足りない。${facility}を足す`);
+      reasons.push(`${name}が ${n(gap)} 足りない。${facility}${verb}`);
     }
     if (isolated > 0) {
       reasons.push(
@@ -258,7 +266,8 @@ export const LOW_HEADROOM_PERCENT = 10;
  * 届いていない建物がまだないが、電気か水道の余りが少なくなっているときの知らせ。余裕があるときは null。
  * 余りは主の網の供給量と需要で見る。ほかの網にある施設の分は足さない。
  */
-export function utilityLowHeadroom(stats: CityStats): UtilityShortage | null {
+export function utilityLowHeadroom(stats: CityStats, canUpgrade = false): UtilityShortage | null {
+  const verb = fixVerb(canUpgrade);
   const reasons: string[] = [];
   const m = mainView(stats);
   // 成長は電気と水道の少ないほうで決まるので、片方が尽きていれば、もう片方の行では「鈍っている」と言わない
@@ -285,8 +294,8 @@ export function utilityLowHeadroom(stats: CityStats): UtilityShortage | null {
       // 中核は、余りが 1 割を切ると新築と段階の上昇を間引き、尽きると止める
       reasons.push(
         m.demand >= supply
-          ? `${name}の余りがなくなり、街の成長が止まっている。${facility}を足す`
-          : `${name}の余りが ${left}% ${slow}${rest}。${facility}を足す用意をする`,
+          ? `${name}の余りがなくなり、街の成長が止まっている。${facility}${verb}`
+          : `${name}の余りが ${left}% ${slow}${rest}。${facility}${verb}用意をする`,
       );
     }
   };
@@ -302,8 +311,9 @@ export function utilityLowHeadroom(stats: CityStats): UtilityShortage | null {
 export function utilityNotice(
   stats: CityStats,
   shortage: UtilityShortage | null,
+  canUpgrade = false,
 ): UtilityShortage | null {
-  const low = utilityLowHeadroom(stats);
+  const low = utilityLowHeadroom(stats, canUpgrade);
   if (shortage !== null && low !== null) {
     return { headline: shortage.headline, reasons: [...shortage.reasons, ...low.reasons] };
   }
@@ -460,9 +470,13 @@ export function utilityKey(reasons: string[], short: boolean): string {
   return `${short ? "short" : "low"}:${reasons.map((r) => r.replace(/[\d,]+/g, "#")).join("|")}`;
 }
 
-export function utilityNotices(stats: CityStats, unsupplied: number): Notice[] {
-  const shortage = utilityShortage(stats, unsupplied);
-  const shown = utilityNotice(stats, shortage);
+export function utilityNotices(
+  stats: CityStats,
+  unsupplied: number,
+  canUpgrade: boolean,
+): Notice[] {
+  const shortage = utilityShortage(stats, unsupplied, canUpgrade);
+  const shown = utilityNotice(stats, shortage, canUpgrade);
   if (shown === null) {
     return [];
   }

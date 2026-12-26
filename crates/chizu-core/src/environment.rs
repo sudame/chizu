@@ -9,7 +9,7 @@
 //! 揺れないようにするためである。交通量は区間ではなく区切りごとに持つので、道路が分かれて区間の ID が
 //! 変わっても引き継がれる。
 //!
-//! 値は [`REFRESH_TICKS`] ごとと、施設を置いたとき、施設か建物を取り壊したとき、土地を買ったときに求め直す。住民の幸福度の「環境」の点
+//! 値は [`REFRESH_TICKS`] ごとと、施設を置いたとき、施設を改良したとき、施設か建物を取り壊したとき、土地を買ったときに求め直す。住民の幸福度の「環境」の点
 //! （[`Reading::score`]）は、家の正面のマスの値から決める。
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -292,9 +292,10 @@ impl Environment {
             .iter()
             .filter(|f| f.kind == ServiceKind::PowerPlant)
         {
+            let share = f.stats().emission_percent;
             for t in crate::zone::tiles_of(f.area) {
-                emit(&mut noise, cell_of(t), POWER_NOISE);
-                emit(&mut pollution, cell_of(t), POWER_POLLUTION);
+                emit(&mut noise, cell_of(t), POWER_NOISE * share / 100);
+                emit(&mut pollution, cell_of(t), POWER_POLLUTION * share / 100);
             }
         }
         for (cell, v) in &self.traffic {
@@ -461,7 +462,22 @@ mod tests {
             front: at,
             toward_road: (0, -1),
             entrance: None,
+            level: 1,
         }
+    }
+
+    #[test]
+    fn a_top_level_power_plant_pollutes_less() {
+        let mut plant = facility(ServiceKind::PowerPlant, 0, 0);
+        let at = TilePos::new(1, 1);
+        let read = |f: Facility| with(&[f]).at(at);
+        let first = read(plant);
+        plant.level = 2;
+        assert_eq!(read(plant), first);
+        plant.level = 3;
+        let top = read(plant);
+        assert!(top.pollution * 2 < first.pollution, "{first:?} {top:?}");
+        assert!(top.noise * 2 < first.noise, "{first:?} {top:?}");
     }
 
     fn chunks() -> impl Iterator<Item = ChunkCoord> {

@@ -77,7 +77,11 @@ impl World {
                 .buildings
                 .iter()
                 .all(|(_, b)| rect_contains(b.area, b.front) && on_land(b.area))
-            && self.facilities.iter().all(|f| on_land(f.area))
+            // 表にない段の施設は、供給量も維持費も引けない。
+            && self
+                .facilities
+                .iter()
+                .all(|f| on_land(f.area) && f.kind.level(f.level).is_some())
     }
 
     fn citizens_are_consistent(&self) -> bool {
@@ -124,7 +128,7 @@ mod tests {
             .unwrap();
         let rider = w.rail.riders().next().unwrap().1.trip;
         let segment = w.network.segments().next().unwrap().0;
-        let cases: [Case; 7] = [
+        let cases: [Case; 8] = [
             ("土地", &|w| {
                 drop(
                     w.chunks
@@ -146,6 +150,7 @@ mod tests {
                 let area = &mut w.facilities[0].area;
                 (area.min.x, area.max.x) = (1 << 20, (1 << 20) + 1);
             }),
+            ("建物と施設", &|w| w.facilities[0].level = 9),
             ("住民の行き先と移動", &|w| {
                 _ = w.buildings.remove(home)
             }),

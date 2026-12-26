@@ -18,7 +18,7 @@ test("発電所を押すと様子の欄が出て、閉じるボタンで閉じ�
   await game.open(WITH_UTILITIES, 1);
   await game.clickTile(54, 34);
   const inspector = page.locator("#inspector");
-  await expect(inspector).toHaveAttribute("data-title", "発電所");
+  await expect(inspector).toHaveAttribute("data-title", "発電所（段 1）");
   await expect(inspector).toBeVisible();
   await page.locator("[data-inspector-close]").click();
   await expect(inspector).toBeHidden();

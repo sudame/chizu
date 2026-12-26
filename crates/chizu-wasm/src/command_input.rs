@@ -176,6 +176,15 @@ pub fn parse(
                 .and_then(|v| u16::try_from(v).map_err(|_| InputError::BadInteger("fare")))?;
             Ok(Command::SetFare { fare })
         }
+        "UpgradeFacility" => {
+            // 段の範囲の検査は Command::validate に任せる
+            let level = integer(&field, "level")
+                .and_then(|v| u8::try_from(v).map_err(|_| InputError::BadInteger("level")))?;
+            Ok(Command::UpgradeFacility {
+                at: tile(&field, "x", "y")?,
+                level,
+            })
+        }
         "Bulldoze" => Ok(Command::Bulldoze {
             area: TileRect {
                 min: tile(&field, "minX", "minY")?,
@@ -759,6 +768,28 @@ mod tests {
             Field::Missing,
         ] {
             assert_eq!(fee(bad), Err(InputError::BadInteger("fee")));
+        }
+    }
+
+    #[test]
+    fn accepts_upgrade_facility() {
+        let up = |level: Field| {
+            object(&[
+                ("kind", Field::Text("UpgradeFacility".into())),
+                ("x", Field::Number(-3.0)),
+                ("y", Field::Number(8.0)),
+                ("level", level),
+            ])
+        };
+        assert_eq!(
+            up(Field::Number(2.0)),
+            Ok(Command::UpgradeFacility {
+                at: TilePos::new(-3, 8),
+                level: 2
+            })
+        );
+        for bad in [Field::Missing, Field::Number(-1.0), Field::Number(256.0)] {
+            assert_eq!(up(bad), Err(InputError::BadInteger("level")));
         }
     }
 

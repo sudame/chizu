@@ -137,10 +137,14 @@ pub enum DenyReason {
     CrossingTooClose = 31,
     /// 路線を作るか延ばすと、その路線の本数の上限が 0 になって走れないうえに、ほかの路線の上限を下げる。
     LineStarvesSelf = 32,
+    /// マスに発電所も浄水場もないか、指した段がいまの段の 1 つ上でない（もう上げきっているときを含む）。
+    NoFacilityToUpgrade = 33,
+    /// 人口のマイルストーンに届いていないので、まだ使えない。
+    NotUnlocked = 34,
 }
 
 impl DenyReason {
-    pub const ALL: [DenyReason; 33] = [
+    pub const ALL: [DenyReason; 35] = [
         DenyReason::NotOwned,
         DenyReason::Water,
         DenyReason::NotEnoughMoney,
@@ -174,6 +178,8 @@ impl DenyReason {
         DenyReason::NodeOnCrossing,
         DenyReason::CrossingTooClose,
         DenyReason::LineStarvesSelf,
+        DenyReason::NoFacilityToUpgrade,
+        DenyReason::NotUnlocked,
     ];
 
     pub fn index(self) -> usize {
@@ -1002,6 +1008,7 @@ impl World {
             | Command::SetParkingFee { .. }
             | Command::SetFare { .. }
             | Command::PaintZone { .. }
+            | Command::UpgradeFacility { .. }
             | Command::SetSignal { .. }
             | Command::SetCrosswalk { .. } => {}
             Command::BuyChunk { .. }
@@ -1070,6 +1077,7 @@ impl World {
             Command::Bulldoze { area } => self.bulldoze(area),
             Command::PaintZone { area, zone } => self.paint_zone(area, zone),
             Command::PlaceBuilding { kind, at, rotation } => self.place_service(kind, at, rotation),
+            Command::UpgradeFacility { at, level } => self.upgrade_facility(at, level),
             Command::SetSignal { node, on } => match self.network.set_signal(node, on) {
                 Ok(()) => {
                     self.router.router.set_signals(&self.network);
@@ -1252,6 +1260,13 @@ impl StateHash for World {
             h.write(&1_u8);
             h.write(&self.rail);
         }
+        // 施設を改良していない街も同じく、段の欄を書かない。
+        if self.facilities.iter().any(|f| f.level > 1) {
+            h.write(&2_u8);
+            for f in &self.facilities {
+                h.write(&f.level);
+            }
+        }
     }
 }
 
@@ -1329,10 +1344,12 @@ mod tests {
             | DenyReason::CrossingNearJunction
             | DenyReason::NodeOnCrossing
             | DenyReason::CrossingTooClose
-            | DenyReason::LineStarvesSelf => DenyReason::ALL.contains(&r),
+            | DenyReason::LineStarvesSelf
+            | DenyReason::NoFacilityToUpgrade
+            | DenyReason::NotUnlocked => DenyReason::ALL.contains(&r),
         };
         assert!(DenyReason::ALL.into_iter().all(listed));
-        assert_eq!(DenyReason::ALL.len(), 33);
+        assert_eq!(DenyReason::ALL.len(), 35);
     }
     use crate::command::MAX_TAX_PERMILLE;
 

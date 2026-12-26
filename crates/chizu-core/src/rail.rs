@@ -156,6 +156,7 @@ impl Station {
             front: self.front,
             toward_road: self.toward_road,
             entrance: self.entrance,
+            level: 1,
         }
     }
 }
