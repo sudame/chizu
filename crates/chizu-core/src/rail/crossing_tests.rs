@@ -611,9 +611,6 @@ fn junction_crossing_town(trains: u8) -> World {
     junction_crossing_town_with(trains, false)
 }
 
-/// 踏切の先も詰まる街を作り始める tick。止まりきれない車が四角に残る不具合が直れば、0 に戻せる。
-const JAMMED_TOWN_START: u64 = 540;
-
 /// [`junction_crossing_town`]。`jammed_beyond` なら、踏切の北に 1 マス挟んだ (13, 6) にも交差点を置く。
 /// 夕方に南から北へ帰る車は、交差点を出てすぐ踏切を渡り、その先の交差点の手前で詰まる。
 /// 車が朝夕に集中するよう、工場の夕方と夜の組と、夜の外出はなくす。
@@ -624,13 +621,6 @@ fn junction_crossing_town_with(trains: u8, jammed_beyond: bool) -> World {
     let (mut w, a, b) = crossing_world_with(
         World::new_with_money(seed, Money(1_000_000_000)).with_unlimited_land(),
     );
-    if jammed_beyond {
-        // 街の育ち方が変わると車の出方も変わり、止まりきれずに四角の中に残る車が出ることがある。この組は、
-        // 踏切の先の空きを見て入らないことだけを確かめるので、そうした車の出ない育ち方になる時刻から始める。
-        for _ in 0..JAMMED_TOWN_START {
-            w.step();
-        }
-    }
     ok(road(&mut w, (20, -64), (20, -60)));
     ok(road(&mut w, (20, -60), (-10, -60)));
     ok(road(&mut w, (13, -60), (13, 60)));
@@ -729,12 +719,24 @@ fn a_crossing_next_to_a_busy_junction_keeps_cars_off_the_tracks() {
 }
 
 /// 交差点を出てすぐの踏切の先が詰まっても、開いた踏切の手前で止まる車が交差点の四角の中に残らない。
+/// 踏切が続けて閉じても、北の交差点が信号で詰まっても同じである。
 /// 1 tick だけの停止は、[`a_crossing_next_to_a_busy_junction_keeps_cars_off_the_tracks`] と同じく数えない。
 #[test]
 fn a_jam_beyond_the_crossing_keeps_cars_out_of_the_junction_box() {
-    for trains in [0, 1] {
+    for (trains, signal) in [
+        (0, false),
+        (1, false),
+        (2, false),
+        (0, true),
+        (1, true),
+        (2, true),
+    ] {
         let mut w = junction_crossing_town_with(trains, true);
         let node = w.network().node_at(at(13, 10)).expect("交差点がない");
+        if signal {
+            let node = w.network().node_at(at(13, 6)).expect("交差点がない");
+            ok(w.apply(&Command::SetSignal { node, on: true }));
+        }
         let mut boxed = Vec::new();
         let mut in_box = 0;
         let mut held = 0_u64;
@@ -754,8 +756,11 @@ fn a_jam_beyond_the_crossing_keeps_cars_out_of_the_junction_box() {
         }
         assert!(
             boxed.is_empty(),
-            "列車 {trains} 本：交差点の四角の中に残った車 {boxed:?}（踏切の手前で止まった延べ {held}）"
+            "列車 {trains} 本、北の信号 {signal}：交差点の四角の中に残った車 {boxed:?}（踏切の手前で止まった延べ {held}）"
         );
-        assert!(held > 0, "列車 {trains} 本：踏切の手前で止まる車が出ない");
+        assert!(
+            held > 0,
+            "列車 {trains} 本、北の信号 {signal}：踏切の手前で止まる車が出ない"
+        );
     }
 }
