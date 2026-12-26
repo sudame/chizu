@@ -143,6 +143,7 @@ import {
   type RoadIndex,
   roadEndpoints,
   snapRadius,
+  zoneDepthFrom,
 } from "./map/snap.ts";
 import { showsFine } from "./map/stages.ts";
 import {
@@ -198,7 +199,7 @@ import {
   transitMeshes,
   transitTexts,
 } from "./map/transit.ts";
-import { snapZoneToRoad } from "./map/zone-snap.ts";
+import { snapZoneToRoad, type ZoneGround } from "./map/zone-snap.ts";
 import { setupNoticeCenter } from "./notice-center.ts";
 import {
   type Overview,
@@ -1070,6 +1071,10 @@ const tileByteAt = ({ x, y }: Tile): number | null => {
   const tiles = store.get(cx, cy)?.tiles;
   return tiles?.[(y - cy * CHUNK_SIDE) * CHUNK_SIDE + (x - cx * CHUNK_SIDE)] ?? null;
 };
+const zoneGround: ZoneGround = {
+  byteAt: tileByteAt,
+  depthFrom: (road, toward) => zoneDepthFrom(roadIndex, road, toward),
+};
 /** 引きずった 2 つの角から、区画を塗る長方形を作る。Alt を押していなければ、すぐそばの道路の際まで伸ばす。 */
 function zoneBox(zone: ZoneName, start: Tile, cursor: Tile): TileBox {
   const end = clampArea(start, cursor, MAX_ZONE_SIDE);
@@ -1078,7 +1083,7 @@ function zoneBox(zone: ZoneName, start: Tile, cursor: Tile): TileBox {
     max: { x: Math.max(start.x, end.x), y: Math.max(start.y, end.y) },
   };
   const code = ZONE_CODE[zone];
-  return code === undefined || noSnap ? box : snapZoneToRoad(box, code, tileByteAt, MAX_ZONE_SIDE);
+  return code === undefined || noSnap ? box : snapZoneToRoad(box, code, zoneGround, MAX_ZONE_SIDE);
 }
 /** 買ってあって、何も置かれていないマスか。最初の手順の手本を置く所に使う。 */
 function isFreeTile(x: number, y: number): boolean {
