@@ -194,7 +194,7 @@ impl StationWalks {
     }
 }
 
-/// 乗る人の読み取り用の数。始まりからの積み上げで、状態ハッシュには入れない。
+/// 乗る人の読み取り用の数。直近 24 時間と書いたもののほかは始まりからの積み上げである。状態ハッシュには入れない。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RideTally {
     /// 乗った回数。乗り換えも 1 回に数える。

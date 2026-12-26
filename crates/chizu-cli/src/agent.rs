@@ -2885,7 +2885,7 @@ fn overlap_permille(shared: u32, households: u32) -> Option<u64> {
 const RECENT_RIDE_DAYS: u64 = 3;
 
 /// observe の駅に `recentBoarded`（直近 [`RECENT_RIDE_DAYS`] 日に乗った人の数）と `recentDays` を足す。
-/// 中核が持つのは始まりからの積み上げだけなので、その日数前の街との差を取る。
+/// 中核が持つのは始まりからの積み上げと直近 24 時間の数だけなので、その日数前の街との差を取る。
 /// セッションでは、その日数前（日の変わり目）の街を `replay-cache-past.bin` に置き、次からはそこから続きを再生する。
 /// 再生の長さは前の observe からの間隔で決まり、記録の長さには比例しない。セッションでない（人間のフィードバックなど）ときは何も書かず、先頭から再生する。
 /// 街がまだその日数たっていないか、その駅がまだなかったときは `recentBoarded` が null になる。駅がなければ再生しない。

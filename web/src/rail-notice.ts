@@ -79,7 +79,7 @@ export const RIDE_SAMPLE_GAP = TICKS_PER_DAY / 12;
 type RideSample = { tick: number; boarded: Map<string, number> };
 
 /**
- * 駅ごとの直近の乗った人の数。中核が持つのは始まりからの積み上げだけなので、`UNUSED_DAYS` 日前の標本との差を取る。
+ * 駅ごとの直近の乗った人の数。中核が持つのは始まりからの積み上げと直近 24 時間の数だけなので、`UNUSED_DAYS` 日前の標本との差を取る。
  * 駅が `UNUSED_DAYS` 日より前から見えていなければ、その駅は null（まだ判断できない）。
  * 別の街になるときは `reset` で捨てる。取り消しで tick が戻ったときは、先の時点の標本だけを捨てる。積み上げが戻ったらすべて捨てる。
  */
