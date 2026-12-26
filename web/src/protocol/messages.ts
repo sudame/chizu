@@ -17,7 +17,11 @@ export type ServiceName =
   | "Landfill"
   | "Incinerator"
   | "SmallSchool"
-  | "LargeSchool";
+  | "LargeSchool"
+  | "FireHouse"
+  | "FireStation"
+  | "PoliceBox"
+  | "PoliceStation";
 /** 施設の種類の順（ServiceKind の値は 1 から数える）。 */
 export const SERVICE_NAMES: readonly ServiceName[] = [
   "PowerPlant",
@@ -33,6 +37,10 @@ export const SERVICE_NAMES: readonly ServiceName[] = [
   "Incinerator",
   "SmallSchool",
   "LargeSchool",
+  "FireHouse",
+  "FireStation",
+  "PoliceBox",
+  "PoliceStation",
 ];
 /** 共同の駐車場か。 */
 export const isParking = (service: ServiceName): boolean =>
@@ -46,7 +54,7 @@ export const serviceCode = (service: ServiceName): number => SERVICE_NAMES.index
 export type PolicyName = "ParkCare" | "QuietRoads" | "CleanIndustry";
 
 /** chizu-wasm の finance の数の個数。 */
-export const FINANCE_LENGTH = 33;
+export const FINANCE_LENGTH = 35;
 
 /** chizu-wasm の carless の、固定の並びの個数。そのあとに世帯の多い区切りの `[x, y, 世帯の数]` が続く。 */
 export const CARLESS_FIXED = 6;

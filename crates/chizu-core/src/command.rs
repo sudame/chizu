@@ -189,6 +189,14 @@ pub enum ServiceKind {
     SmallSchool = 12,
     /// 大きな学校。
     LargeSchool = 13,
+    /// 消防分署。
+    FireHouse = 14,
+    /// 消防署。
+    FireStation = 15,
+    /// 交番。
+    PoliceBox = 16,
+    /// 警察署。
+    PoliceStation = 17,
 }
 
 impl ServiceKind {
@@ -207,6 +215,10 @@ impl ServiceKind {
             11 => Some(ServiceKind::Incinerator),
             12 => Some(ServiceKind::SmallSchool),
             13 => Some(ServiceKind::LargeSchool),
+            14 => Some(ServiceKind::FireHouse),
+            15 => Some(ServiceKind::FireStation),
+            16 => Some(ServiceKind::PoliceBox),
+            17 => Some(ServiceKind::PoliceStation),
             _ => None,
         }
     }

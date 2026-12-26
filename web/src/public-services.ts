@@ -1,6 +1,6 @@
 // 公共サービスの表。並びは chizu-core の PublicService::ALL と同じで、維持費、届き方の質、レイヤーがこの順に並ぶ。
 
-export type PublicServiceId = "health" | "garbage" | "education";
+export type PublicServiceId = "health" | "garbage" | "education" | "fire" | "police";
 
 export type PublicServiceInfo = {
   id: PublicServiceId;
@@ -40,6 +40,22 @@ export const PUBLIC_SERVICES: readonly PublicServiceInfo[] = [
     wantedFrom: 4_000,
     swatch: "#8e24aa",
   },
+  {
+    id: "fire",
+    label: "消防",
+    upkeepLabel: "消防の維持費",
+    layer: 12,
+    wantedFrom: 8_000,
+    swatch: "#d93025",
+  },
+  {
+    id: "police",
+    label: "警察",
+    upkeepLabel: "警察の維持費",
+    layer: 13,
+    wantedFrom: 12_000,
+    swatch: "#1a73e8",
+  },
 ];
 
 /** レイヤーと収支の行に出す絵（index.html の symbol の id）。 */
@@ -47,4 +63,6 @@ export const PUBLIC_ICONS: Readonly<Record<PublicServiceId, string>> = {
   health: "i-health",
   garbage: "i-garbage",
   education: "i-school",
+  fire: "i-fire",
+  police: "i-police",
 };

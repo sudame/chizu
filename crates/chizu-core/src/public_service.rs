@@ -1,4 +1,4 @@
-//! 住民の暮らしを支える公共サービス。医療、ゴミ処理、教育がある。
+//! 住民の暮らしを支える公共サービス。医療、ゴミ処理、教育、消防、警察がある。
 //!
 //! 施設（[`ServiceKind::public`]）は、受け持てる人数と、道のりで測った届く範囲を持つ。住宅への届き方は
 //! [`allot`] の 1 つに閉じ込める。
@@ -34,16 +34,22 @@ pub enum PublicService {
     Garbage = 1,
     /// 教育。学校は子どもの数でなく、街の住民の数で受け持つ。子どもの割合はどの住宅でもほぼ同じである。
     Education = 2,
+    /// 消防。
+    Fire = 3,
+    /// 警察。
+    Police = 4,
 }
 
 /// 届き方の質と、求められている割合の上限。
 pub const QUALITY_MAX: u8 = 100;
 
 impl PublicService {
-    pub const ALL: [PublicService; 3] = [
+    pub const ALL: [PublicService; 5] = [
         PublicService::Health,
         PublicService::Garbage,
         PublicService::Education,
+        PublicService::Fire,
+        PublicService::Police,
     ];
 
     pub const fn index(self) -> usize {
@@ -56,6 +62,8 @@ impl PublicService {
             PublicService::Health => 1_500,
             PublicService::Garbage => 6_000,
             PublicService::Education => 4_000,
+            PublicService::Fire => 8_000,
+            PublicService::Police => 12_000,
         }
     }
 
@@ -65,6 +73,8 @@ impl PublicService {
             PublicService::Health => 5_000,
             PublicService::Garbage => 15_000,
             PublicService::Education => 10_000,
+            PublicService::Fire => 18_000,
+            PublicService::Police => 24_000,
         }
     }
 
@@ -74,6 +84,8 @@ impl PublicService {
             PublicService::Health => 6,
             PublicService::Garbage => 5,
             PublicService::Education => 5,
+            PublicService::Fire => 4,
+            PublicService::Police => 4,
         }
     }
 
@@ -322,6 +334,10 @@ impl ServiceKind {
             ServiceKind::Incinerator => (PublicService::Garbage, 14_000, 320),
             ServiceKind::SmallSchool => (PublicService::Education, 4_000, 96),
             ServiceKind::LargeSchool => (PublicService::Education, 16_000, 256),
+            ServiceKind::FireHouse => (PublicService::Fire, 3_000, 96),
+            ServiceKind::FireStation => (PublicService::Fire, 12_000, 224),
+            ServiceKind::PoliceBox => (PublicService::Police, 1_500, 48),
+            ServiceKind::PoliceStation => (PublicService::Police, 14_000, 256),
             ServiceKind::PowerPlant
             | ServiceKind::WaterPump
             | ServiceKind::ParkingLot
