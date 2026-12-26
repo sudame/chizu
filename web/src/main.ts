@@ -7,7 +7,7 @@ import {
 } from "./city-panel.ts";
 import { DEV_TOOLS } from "./dev-tools.ts";
 import { DEV_WALK_TOOL, setupDevWalks } from "./dev-walks.ts";
-import { handlesEscape, nextEscapeStep } from "./escape.ts";
+import { closeEscapePanels, closeWithEscape, escapeStep, handlesEscape } from "./escape.ts";
 import { setupFeedback } from "./feedback.ts";
 import {
   balanceNote,
@@ -1509,6 +1509,7 @@ function closeInspector(): void {
   inspected = null;
   inspector.close();
 }
+closeWithEscape({ isOpen: () => inspected !== null, close: closeInspector });
 function requestInspect(): void {
   if (inspected !== null) {
     send({ kind: "inspect", query: inspected });
@@ -1701,31 +1702,23 @@ function clickTile(at: Tile): void {
   }
 }
 
-/** Esc 1 回ぶん。順は escape.ts が決める */
+/** Esc 1 回ぶん（escape.ts） */
 function escapeOnce(): void {
-  const step = nextEscapeStep({
-    drawing:
-      roadStart !== null ||
-      lineDraft.first !== null ||
-      lineDraft.extend !== null ||
-      lineDraft.insert !== null ||
-      pointer?.mode === "area" ||
-      devWalks?.pending() === true,
-    popoverOpen: popovers.anyOpen(),
-    toolSelected: mapCanvas.dataset.tool !== "none",
-    inspectorOpen: inspected !== null,
-  });
-  if (step === "cancel-drawing") {
+  const drawing =
+    roadStart !== null ||
+    lineDraft.first !== null ||
+    lineDraft.extend !== null ||
+    lineDraft.insert !== null ||
+    pointer?.mode === "area" ||
+    devWalks?.pending() === true;
+  if (escapeStep(drawing) === "cancel-drawing") {
     cancelTool();
-  } else if (step === "close-popover") {
-    popovers.closeOnEscape();
-  } else if (step === "select-view") {
-    const view = toolButtons.find((b) => b.dataset.tool === "none");
-    if (view !== undefined) {
-      selectTool({ kind: "none" }, view);
-    }
-  } else if (step === "close-inspector") {
-    closeInspector();
+    return;
+  }
+  closeEscapePanels();
+  const view = toolButtons.find((b) => b.dataset.tool === "none");
+  if (tool.kind !== "none" && view !== undefined) {
+    selectTool({ kind: "none" }, view);
   }
 }
 

@@ -63,6 +63,32 @@ test("道路の種類は 2 段目で選び、選ぶと帯の「道路」が押�
   await expect(road).toHaveAttribute("aria-pressed", "false");
 });
 
+test("Esc を 1 回押すと、詳細の欄も 2 段目も閉じて「見る」に戻る", async ({ page, game }) => {
+  await game.start();
+  await page.locator("#hud-toggle").click();
+  await page.locator('button[data-menu="road"]').click();
+  await page.locator('button[data-tool="road-Small"]').click();
+  await expect(page.locator("#hud-details")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#hud-details")).toBeHidden();
+  await expect(page.locator("#hud-toggle")).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("#menu-road")).toBeHidden();
+  await expect(game.map).toHaveAttribute("data-tool", "none");
+});
+
+test("道路を引きかけて Esc を押すと、始点だけを取り消し、もう一度押すと「見る」に戻る", async ({
+  page,
+  game,
+}) => {
+  await game.open([], 1);
+  await pickTool(page, "road-Small");
+  await game.clickTile(20, 45);
+  await page.keyboard.press("Escape");
+  await expect(game.map).toHaveAttribute("data-tool", "road-Small");
+  await page.keyboard.press("Escape");
+  await expect(game.map).toHaveAttribute("data-tool", "none");
+});
+
 test("キーボードで 2 段目を開くとフォーカスが中へ動き、Esc で入口へ戻る", async ({
   page,
   game,

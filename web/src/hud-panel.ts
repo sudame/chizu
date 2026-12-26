@@ -1,6 +1,8 @@
 // 左上の帯の「⋯」で開く、たためる欄。たたんだかどうかは localStorage に覚える。
 // localStorage は使えないことがある（プライベートウィンドウ、サイトデータの遮断）ので、読み書きは握りつぶして動き続ける。
 
+import { closeWithEscape } from "./escape.ts";
+
 /** 保存先の鍵。 */
 export const HUD_COLLAPSED_KEY = "chizu.hud.collapsed";
 
@@ -41,6 +43,17 @@ export function setupHudPanel(toggles: HTMLButtonElement[], panel: HTMLElement):
     }
   };
   apply(readCollapsed(storage));
+  closeWithEscape({
+    isOpen: () => !panel.hidden,
+    close() {
+      const inside = panel.contains(document.activeElement);
+      apply(true);
+      writeCollapsed(storage, true);
+      if (inside) {
+        toggles[0]?.focus();
+      }
+    },
+  });
   for (const toggle of toggles) {
     toggle.addEventListener("click", () => {
       const collapsed = !panel.hidden;
