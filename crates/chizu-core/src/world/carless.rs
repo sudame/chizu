@@ -648,6 +648,7 @@ mod tests {
         let tax = w.tax_permille[ZoneKind::Residential.index()];
         let expect = crate::happiness::newcomer_happiness(
             tax,
+            w.newcomer_commute(),
             w.newcomer_parking(),
             w.newcomer_environment(),
         );

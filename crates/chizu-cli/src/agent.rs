@@ -247,8 +247,10 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  wantingHouseholds 移住の処理（60 tick ごと）1 回で外から来ようとする世帯の数、
                  vacantHomes 外の世界と道路でつながった住宅の空き戸数、homelessHouseholds と homelessCitizens 家がなく空き家を待つ世帯と住民、
                  blockedHouseholds 来ようとしても空き家が足りず入れない世帯の数。
-                 newcomerHappiness 越してくる人の見込みの幸福度。職があり、電気と水道が届き、通勤が短い人として、
-                 住宅の税率、newcomerParking、newcomerEnvironment から決まり、出ていく境目（52）に近いほど wantingHouseholds が減る。
+                 newcomerHappiness 越してくる人の見込みの幸福度。職があり、電気と水道が届く人として、
+                 住宅の税率、newcomerCommute、newcomerParking、newcomerEnvironment から決まり、出ていく境目（52）に近いほど wantingHouseholds が減る。
+                 newcomerCommute 見込みの通勤の点。家と職のある住民の通勤の点（population.happinessParts.commute と同じ式）の平均で、
+                 渋滞で通勤が長いほど下がる。
                  newcomerParking 見込みの駐車場の点。家のある世帯の駐車場の点（population.happinessParts.parking と同じ式）を
                  世帯ごとに平均した値で、車を持てない世帯が多いほど下がる。共同の駐車場を置くと上がる。
                  newcomerEnvironment 見込みの環境の点。家のある世帯の環境の点（population.happinessParts.environment）を世帯ごとに平均した値である。
@@ -257,7 +259,7 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
 observe の population.happinessParts（幸福度の内訳）:
   家のある住民の、幸福度の 5 つの要素の点数（0〜100）の平均。commute 通勤（commute.time の時間から決まる）、
   services 電気と水道、parking 駐車場、wealth 職、世帯の蓄え、住宅の税率、environment 家の環境。happiness は
-  commute:services:parking:wealth:environment を 1:1:1:4:1 の重みで足した値の平均で、電気と水道が欠けると上限で抑えられる。
+  commute:services:parking:wealth:environment を 3:1:1:6:1 の重みで足した値の平均で、電気と水道が欠けると上限で抑えられる。
   parking は世帯の全員が同じ点で、自宅の枠があれば 100、車を持てない（parking.households.none）なら 30、
   共同の駐車場を借りていれば 100 から遠さと高さを引く。遠さは家の正面のマスから駐車場の正面のマスまでの直線が
   8 マスまでは 0 で、32 マスで 40 になるまで一様に増える。高さは料金が 0 なら 0 で、世帯の払える上限で 30 になるまで
@@ -1762,6 +1764,7 @@ fn migration(m: MigrationOutlook, totals: MigrationTotals) -> Value {
         homeless_citizens,
         blocked_households,
         newcomer_happiness,
+        newcomer_commute,
         newcomer_parking,
         newcomer_environment,
     } = m;
@@ -1789,6 +1792,7 @@ fn migration(m: MigrationOutlook, totals: MigrationTotals) -> Value {
         "homelessCitizens": homeless_citizens,
         "blockedHouseholds": blocked_households,
         "newcomerHappiness": newcomer_happiness,
+        "newcomerCommute": newcomer_commute,
         "newcomerParking": newcomer_parking,
         "newcomerEnvironment": newcomer_environment,
     })
@@ -3004,6 +3008,7 @@ const WATCHED: &[&str] = &[
     "/migration/homelessHouseholds",
     "/migration/blockedHouseholds",
     "/migration/newcomerHappiness",
+    "/migration/newcomerCommute",
     "/migration/newcomerParking",
     "/migration/newcomerEnvironment",
     "/demand/Residential",
