@@ -927,6 +927,7 @@ let pointer: {
 // 地図の上で最後に見た、ポインターの画面での位置と、そのときのカメラ
 let hover: { x: number; y: number } | null = null;
 let hoverCamera = "";
+let hoverRadius = 0;
 /** ポインターを止めたまま地図のほうが動いたとき（キーでの移動や拡大）も、指しているマスと仮の表示を合わせる。 */
 function followCursor(): void {
   const key = `${camera.x},${camera.y},${camera.zoom}`;
@@ -934,9 +935,13 @@ function followCursor(): void {
     return;
   }
   hoverCamera = key;
+  const radius = roadSnapRadius();
+  const rescaled = radius !== hoverRadius;
+  hoverRadius = radius;
   cursorPoint = camera.screenToWorld(hover.x, hover.y, viewport());
   const at = screenToTile(camera, hover.x, hover.y, viewport());
-  if (cursor?.x !== at.x || cursor.y !== at.y) {
+  // 寄せる範囲は倍率で変わるので、同じマスでも見せ直す
+  if (cursor?.x !== at.x || cursor.y !== at.y || rescaled) {
     cursor = at;
     updatePreview();
   }
@@ -1428,16 +1433,21 @@ function forgetProbes(): void {
   }
 }
 
+/** 寄って見ているときの、施設を寄せる範囲（敷地の端からのマス）。 */
+const FACILITY_SNAP_RADIUS = 2;
+/** 施設と駅の敷地。重ねて置けないので、寄せる先から外す。 */
+let facilitySites: { min: Tile; max: Tile }[] = [];
+
 /** 施設を道路沿いへ寄せた置き方。Alt を押しているか、近くに寄せる先がなければ null。 */
 function snappedSpot(service: ServiceName, at: Tile, rotation: number | null): FacilitySpot | null {
   const info = services?.[service];
   if (info === undefined || noSnap) {
     return null;
   }
-  // 敷地の奥を指しても寄るように、奥行きまでは倍率によらず探す。向きを決めたときは、道路の反対側にも届かせる
-  const near = Math.max(info.depth, roadSnapRadius());
-  const radius = rotation === null ? near : 2 * near + 1;
-  return facilitySpot(roadIndex, at, info, radius, rotation, landAt);
+  // 敷地の端から少し外れても寄せる。向きを決めたときは、道路の反対側にも届かせる
+  const near = Math.max(FACILITY_SNAP_RADIUS, roadSnapRadius());
+  const radius = rotation === null ? near : near + info.depth + 1;
+  return facilitySpot(roadIndex, at, info, radius, rotation, landAt, facilitySites);
 }
 
 /** 施設を置くマスと向き。寄せる先がなければ、指したマスのままにする。 */
@@ -1453,7 +1463,9 @@ function nextRotation(service: ServiceName): number {
   const at = cursor;
   const current = serviceChoice(service, serviceSpot(service, at)).rotation;
   const turned = [1, 2, 3].map((step) => (current + step) % 4);
-  return turned.find((r) => snappedSpot(service, at, r) !== null) ?? (current + 1) % 4;
+  const next = turned.find((r) => snappedSpot(service, at, r) !== null);
+  // いまの向きのほかに寄せる先がなければ、回さない
+  return next ?? (snappedSpot(service, at, current) !== null ? current : (current + 1) % 4);
 }
 
 /** 置く向き。中核の答えがまだ届いていないマスでは、置けないものとして扱う。 */
@@ -1714,7 +1726,15 @@ function escapeOnce(): void {
 }
 
 mapCanvas.addEventListener("contextmenu", (event) => event.preventDefault());
+/** Alt を押すか離したら、ポインターを動かさなくても、寄せるかどうかを見せ直す。 */
+function setNoSnap(on: boolean): void {
+  if (noSnap !== on) {
+    noSnap = on;
+    updatePreview();
+  }
+}
 window.addEventListener("keydown", (event) => {
+  setNoSnap(event.altKey);
   // 文字を打っているあいだは、道具のキーとして扱わない
   const target = event.target;
   if (
@@ -1768,7 +1788,10 @@ window.addEventListener("keydown", (event) => {
     }
   }
 });
-window.addEventListener("keyup", (event) => panKeys.release(event.code));
+window.addEventListener("keyup", (event) => {
+  panKeys.release(event.code);
+  setNoSnap(event.altKey);
+});
 // 押したままほかの窓へ移ると keyup が届かない
 window.addEventListener("blur", () => panKeys.clear());
 // マウスや指で押したボタンにフォーカスを残さない。残すと、次の Space がそのボタンをもう一度押す
@@ -2204,6 +2227,11 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   if (message.kind === "buildings") {
     buildings = buildingMeshes(message.buildings, message.facilities, message.lots);
     firstSteps.facilities(message.facilities);
+    facilitySites = [];
+    for (let i = 0; i + FACILITY_STRIDE <= message.facilities.length; i += FACILITY_STRIDE) {
+      const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = message.facilities.slice(i, i + 4);
+      facilitySites.push({ min: { x: x0, y: y0 }, max: { x: x1, y: y1 } });
+    }
     detail.setBuildings(message.buildings, message.lots);
     const lots = parseLots(message.lots);
     parkedCars.setLots(lots);

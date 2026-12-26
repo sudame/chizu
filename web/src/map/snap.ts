@@ -347,8 +347,9 @@ export type FacilitySpot = { at: Tile; rotation: number | null };
 
 /**
  * 施設を、カーソルから radius マスまでの道路沿いへ寄せる。間口の全体が高速道路でない道路に面し、
- * 敷地が道路、水辺、買っていない土地に掛からない置き方のうち、間口がカーソルにいちばん近いものを選ぶ。
- * rotation を渡すと、その向きだけを探す。なければ null。ほかの施設と重なるかは見ない。
+ * 敷地が道路、水辺、買っていない土地、occupied（ほかの施設の敷地）に掛からない置き方のうち、
+ * 敷地がカーソルにいちばん近いものを選ぶ。同じ近さなら、敷地の真ん中がカーソルに近いものにする。
+ * rotation を渡すと、その向きだけを探す。なければ null。線路と重なるかは見ない。
  */
 export function facilitySpot(
   index: RoadIndex,
@@ -357,16 +358,23 @@ export function facilitySpot(
   radius: number,
   rotation: number | null,
   land: LandAt = () => null,
+  occupied: readonly { min: Tile; max: Tile }[] = [],
 ): FacilitySpot | null {
   const rotations = rotation === null ? [0, 1, 2, 3] : [rotation];
-  const fits = (at: Tile, r: number): boolean => {
+  const fits = (at: Tile, r: number, { min, max }: { min: Tile; max: Tile }): boolean => {
     const [dx, dy] = ROTATION_STEPS[r] ?? [0, -1];
     for (let i = 0; i < size.width; i++) {
       if (connectable(index, { x: at.x - dy * i + dx, y: at.y + dx * i + dy }) === null) {
         return false;
       }
     }
-    const { min, max } = serviceFootprint(at, r, size.width, size.depth);
+    if (
+      occupied.some(
+        (o) => o.min.x <= max.x && min.x <= o.max.x && o.min.y <= max.y && min.y <= o.max.y,
+      )
+    ) {
+      return false;
+    }
     for (let y = min.y; y <= max.y; y++) {
       for (let x = min.x; x <= max.x; x++) {
         const ground = land({ x, y });
@@ -377,14 +385,24 @@ export function facilitySpot(
     }
     return true;
   };
-  let best: { at: Tile; rotation: number; dist: number } | null = null;
-  for (let dy = -radius; dy <= radius; dy++) {
-    for (let dx = -radius; dx <= radius; dx++) {
+  // 間口のマスは敷地の角なので、敷地の大きさのぶんだけ広く探す
+  const reach = radius + Math.max(size.width, size.depth) - 1;
+  let best: { at: Tile; rotation: number; gap: number; center: number } | null = null;
+  for (let dy = -reach; dy <= reach; dy++) {
+    for (let dx = -reach; dx <= reach; dx++) {
       const at = { x: cursor.x + dx, y: cursor.y + dy };
-      const dist = dx * dx + dy * dy;
       for (const r of rotations) {
-        if ((best === null || dist < best.dist) && fits(at, r)) {
-          best = { at, rotation: r, dist };
+        const site = serviceFootprint(at, r, size.width, size.depth);
+        const { min, max } = site;
+        const gx = Math.max(min.x - cursor.x, 0, cursor.x - max.x);
+        const gy = Math.max(min.y - cursor.y, 0, cursor.y - max.y);
+        const gap = gx * gx + gy * gy;
+        const center =
+          ((min.x + max.x) / 2 - cursor.x) ** 2 + ((min.y + max.y) / 2 - cursor.y) ** 2;
+        const nearer =
+          best === null || gap < best.gap || (gap === best.gap && center < best.center);
+        if (Math.max(gx, gy) <= radius && nearer && fits(at, r, site)) {
+          best = { at, rotation: r, gap, center };
         }
       }
     }

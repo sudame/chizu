@@ -260,12 +260,23 @@ describe("landRefusal", () => {
 describe("facilitySpot", () => {
   const size = { width: 2, depth: 3 };
   const spot = (x: number, y: number, rotation: number | null = null) =>
-    facilitySpot(roads, t(x, y), size, 3, rotation);
+    facilitySpot(roads, t(x, y), size, 2, rotation);
 
-  test("道路のそばを指すと、間口がいちばん近い道路沿いへ寄る", () => {
-    expect(spot(14, 11)).toEqual({ at: t(14, 11), rotation: 0 });
-    expect(spot(14, 13)).toEqual({ at: t(14, 11), rotation: 0 });
+  test("道路のそばや敷地の奥を指すと、敷地がその場所に来る道路沿いへ寄る", () => {
+    expect(spot(14, 11)).toEqual({ at: t(13, 11), rotation: 0 });
+    expect(spot(14, 15)).toEqual({ at: t(13, 11), rotation: 0 });
+    // 向き 2 の敷地は x の減る側へ延びる
     expect(spot(14, 8)).toEqual({ at: t(14, 9), rotation: 2 });
+    // 縦の道路の右と左
+    expect(spot(22, 15)).toEqual({ at: t(21, 15), rotation: 3 });
+    expect(spot(18, 15)).toEqual({ at: t(19, 14), rotation: 1 });
+  });
+
+  test("道路の端を指しても、指した側に置く", () => {
+    expect(spot(10, 9)).toEqual({ at: t(11, 9), rotation: 2 });
+    const wide = { width: 10, depth: 3 };
+    const row = buildRoadIndex(new Float64Array([10, 10, 30, 10, 0]), new Float64Array());
+    expect(facilitySpot(row, t(30, 11), wide, 2, null)).toEqual({ at: t(21, 11), rotation: 0 });
   });
 
   test("道路の上を指すと、道路に重ならない所へ寄る", () => {
@@ -278,23 +289,31 @@ describe("facilitySpot", () => {
     expect(spot(19, 11, 0)).toEqual({ at: t(18, 11), rotation: 0 });
   });
 
+  test("ほかの施設に重ならない隣へ寄る", () => {
+    const occupied = [{ min: t(13, 11), max: t(14, 13) }];
+    expect(facilitySpot(roads, t(14, 12), size, 2, 0, undefined, occupied)).toEqual({
+      at: t(15, 11),
+      rotation: 0,
+    });
+  });
+
   test("向きを決めると、その向きだけを探す", () => {
     expect(spot(14, 11, 2)).toEqual({ at: t(14, 9), rotation: 2 });
-    expect(spot(14, 11, 1)).toBeNull();
+    expect(spot(12, 11, 1)).toBeNull();
   });
 
   test("遠い所、高速道路、買っていない土地、水辺には寄せない", () => {
-    expect(spot(14, 15)).toBeNull();
+    expect(spot(14, 16)).toBeNull();
     const highway = buildRoadIndex(
       new Float64Array([10, 10, 20, 10, HIGHWAY_CODE]),
       new Float64Array(),
     );
-    expect(facilitySpot(highway, t(14, 11), size, 3, null)).toBeNull();
+    expect(facilitySpot(highway, t(14, 11), size, 2, null)).toBeNull();
     for (const ground of [
       { owned: false, water: false },
       { owned: true, water: true },
     ]) {
-      expect(facilitySpot(roads, t(14, 11), size, 3, null, () => ground)).toBeNull();
+      expect(facilitySpot(roads, t(14, 11), size, 2, null, () => ground)).toBeNull();
     }
   });
 });
