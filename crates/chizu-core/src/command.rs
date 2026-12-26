@@ -171,6 +171,10 @@ pub enum ServiceKind {
     ParkingGarage = 4,
     /// 鉄道の駅。置くのは施設と同じ `PlaceBuilding` だが、施設の一覧には入れず、線路の網（`Rail`）に持つ。
     Station = 5,
+    /// 小さな公園。
+    SmallPark = 6,
+    /// 大きな公園。
+    LargePark = 7,
 }
 
 impl ServiceKind {
@@ -181,6 +185,8 @@ impl ServiceKind {
             3 => Some(ServiceKind::ParkingLot),
             4 => Some(ServiceKind::ParkingGarage),
             5 => Some(ServiceKind::Station),
+            6 => Some(ServiceKind::SmallPark),
+            7 => Some(ServiceKind::LargePark),
             _ => None,
         }
     }

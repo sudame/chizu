@@ -1,4 +1,4 @@
-//! 発電所と浄水場、電気と水道の供給の判定。
+//! プレイヤーが置く施設と、電気と水道の供給の判定。
 //!
 //! 供給の判定は [`evaluate_supply`] の 1 つに閉じ込める。いまの判定は次のとおりである。
 //! - 道路網でつながった範囲（連結成分）ごとに、施設の供給量と建物の需要を足す。
@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
 use crate::building::{Building, Buildings};
 use crate::command::ServiceKind;
+use crate::environment::Park;
 use crate::id::BuildingId;
 use crate::network::{Dir, LinkId, Network, SegmentId};
 use crate::state_hash::{StateHash, StateHasher};
@@ -28,11 +29,13 @@ use crate::units::Money;
 impl ServiceKind {
     /// 施設の一覧（`World::facilities`）に入る種類。駅（[`ServiceKind::Station`]）は線路の網に持つので入れない。
     /// 施設の種類ごとの表は、この長さで作り、[`ServiceKind::index`] で引く。
-    pub const ALL: [ServiceKind; 4] = [
+    pub const ALL: [ServiceKind; 6] = [
         ServiceKind::PowerPlant,
         ServiceKind::WaterPump,
         ServiceKind::ParkingLot,
         ServiceKind::ParkingGarage,
+        ServiceKind::SmallPark,
+        ServiceKind::LargePark,
     ];
 
     /// 電気と水道を供給する施設。並びは [`ServiceKind::utility_slot`] の順である。
@@ -43,21 +46,52 @@ impl ServiceKind {
 
     /// `ALL` の中での位置。施設の種類ごとの表の添え字に使う。駅は `ALL` に入らないので、`ALL.len()` になる。
     pub fn index(self) -> usize {
-        self as usize - 1
+        match self {
+            ServiceKind::PowerPlant => 0,
+            ServiceKind::WaterPump => 1,
+            ServiceKind::ParkingLot => 2,
+            ServiceKind::ParkingGarage => 3,
+            ServiceKind::SmallPark => 4,
+            ServiceKind::LargePark => 5,
+            ServiceKind::Station => ServiceKind::ALL.len(),
+        }
     }
 
-    /// 電気なら 0、水道なら 1。共同の駐車場は電気も水道も供給しないので `None`。
+    /// 電気なら 0、水道なら 1。ほかの施設は電気も水道も供給しないので `None`。
     pub fn utility_slot(self) -> Option<usize> {
         match self {
             ServiceKind::PowerPlant => Some(0),
             ServiceKind::WaterPump => Some(1),
-            ServiceKind::ParkingLot | ServiceKind::ParkingGarage | ServiceKind::Station => None,
+            ServiceKind::ParkingLot
+            | ServiceKind::ParkingGarage
+            | ServiceKind::Station
+            | ServiceKind::SmallPark
+            | ServiceKind::LargePark => None,
         }
     }
 
     /// 共同の駐車場か。
     pub fn is_parking(self) -> bool {
         self.parking_spaces() > 0
+    }
+
+    /// 公園の効き目。公園でなければ `None`。
+    pub fn park(self) -> Option<Park> {
+        match self {
+            ServiceKind::SmallPark => Some(Park {
+                green: 40,
+                radius: 16,
+            }),
+            ServiceKind::LargePark => Some(Park {
+                green: 100,
+                radius: 32,
+            }),
+            ServiceKind::PowerPlant
+            | ServiceKind::WaterPump
+            | ServiceKind::ParkingLot
+            | ServiceKind::ParkingGarage
+            | ServiceKind::Station => None,
+        }
     }
 
     /// 建設費。
@@ -68,6 +102,8 @@ impl ServiceKind {
             ServiceKind::ParkingLot => Money(3_000),
             ServiceKind::ParkingGarage => Money(72_000),
             ServiceKind::Station => Money(25_000),
+            ServiceKind::SmallPark => Money(6_000),
+            ServiceKind::LargePark => Money(80_000),
         }
     }
 
@@ -79,6 +115,8 @@ impl ServiceKind {
             ServiceKind::ParkingLot => Money(96),
             ServiceKind::ParkingGarage => Money(2_400),
             ServiceKind::Station => Money(400),
+            ServiceKind::SmallPark => Money(150),
+            ServiceKind::LargePark => Money(2_000),
         }
     }
 
@@ -86,24 +124,33 @@ impl ServiceKind {
     pub fn size(self) -> (u64, u64) {
         match self {
             ServiceKind::PowerPlant | ServiceKind::ParkingGarage => (4, 4),
-            ServiceKind::WaterPump | ServiceKind::ParkingLot => (2, 2),
+            ServiceKind::WaterPump | ServiceKind::ParkingLot | ServiceKind::SmallPark => (2, 2),
+            ServiceKind::LargePark => (6, 6),
             ServiceKind::Station => (crate::rail::STATION_FRONTAGE, crate::rail::STATION_DEPTH),
         }
     }
 
-    /// 電気か水道の供給量。建物の需要と同じ単位である。共同の駐車場は 0。
+    /// 電気か水道の供給量。建物の需要と同じ単位である。ほかの施設は 0。
     pub fn capacity(self) -> u64 {
         match self {
             ServiceKind::PowerPlant => 3_600,
             ServiceKind::WaterPump => 3_000,
-            ServiceKind::ParkingLot | ServiceKind::ParkingGarage | ServiceKind::Station => 0,
+            ServiceKind::ParkingLot
+            | ServiceKind::ParkingGarage
+            | ServiceKind::Station
+            | ServiceKind::SmallPark
+            | ServiceKind::LargePark => 0,
         }
     }
 
     /// 共同の駐車場の台数。平面は 1 マスに 3 台、駐車場ビルはそれを 5 層に積む。ほかの施設は 0。
     pub fn parking_spaces(self) -> u32 {
         match self {
-            ServiceKind::PowerPlant | ServiceKind::WaterPump | ServiceKind::Station => 0,
+            ServiceKind::PowerPlant
+            | ServiceKind::WaterPump
+            | ServiceKind::Station
+            | ServiceKind::SmallPark
+            | ServiceKind::LargePark => 0,
             ServiceKind::ParkingLot => 12,
             ServiceKind::ParkingGarage => 240,
         }
@@ -360,7 +407,7 @@ pub fn isolated_facilities(
     facilities
         .iter()
         .filter(|f| {
-            // 共同の駐車場は電気も水道も供給しないので、網につながっていなくても知らせない。
+            // 共同の駐車場と公園は電気も水道も供給しないので、網につながっていなくても知らせない。
             let Some(slot) = f.kind.utility_slot() else {
                 return false;
             };

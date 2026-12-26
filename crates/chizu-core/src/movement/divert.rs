@@ -91,8 +91,8 @@ impl Trips {
             };
             let last = *rest.last().expect("経路にリンクがない");
             let (Some(was), Some(will)) = (
-                driven_ms(net, g, &old, (here, (last, t.dest_offset))),
-                driven_ms(net, g, &route, ends),
+                driven_ms(g, &old, (here, (last, t.dest_offset))),
+                driven_ms(g, &route, ends),
             ) else {
                 continue;
             };

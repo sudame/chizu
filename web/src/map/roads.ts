@@ -31,6 +31,7 @@ import {
   siteOf,
 } from "./lots.ts";
 import { type Color, facilityStyle, GROUND_COLOR, hex } from "./palette.ts";
+import { addPark, isParkKind } from "./parks.ts";
 import { stageWeights } from "./stages.ts";
 
 export type { Color };
@@ -666,7 +667,7 @@ export const CLUSTER_INSET = 0.06;
 export type BuildingMeshes = {
   /** 駐車場の面（標準の段から）。 */
   lots: Geometry;
-  /** 駐車場の縁（寄りの段から）。 */
+  /** 駐車場の縁と、公園の木（寄りの段から）。 */
   lotEdges: Geometry;
   /** 駐車場の枠の白線（寄りの段で、車と人と同じ倍率で溶け込む）。 */
   lotLines: Geometry;
@@ -702,6 +703,7 @@ export function buildingMeshes(
     marks: new Geometry(origin),
   };
   const facilityBoxes: Box[] = [];
+  const parks: { site: Rect; kind: number }[] = [];
   const garageDecks: Rect[] = [];
   for (let i = 0; i + FACILITY_STRIDE <= facilities.length; i += FACILITY_STRIDE) {
     const [x0 = 0, y0 = 0, x1 = 0, y1 = 0, kind = 0] = facilities.subarray(i, i + FACILITY_STRIDE);
@@ -713,6 +715,9 @@ export function buildingMeshes(
       color: facilitySiteColor(kind),
       edge: facilitySiteEdgeColor(kind),
     });
+    if (isParkKind(kind)) {
+      parks.push({ site: { x0, y0, x1: x1 + 1, y1: y1 + 1 }, kind });
+    }
     // 共同の駐車場は、枠の白線を敷地の上に引く（駐車場ビルは屋上の面と縁を足す）
     const lot = lots.get(lotKey(x0, y0));
     if (lot !== undefined) {
@@ -763,6 +768,9 @@ export function buildingMeshes(
     meshes.facilities.box(x0, y0 + e, x0 + e, y1 - e, edge);
     meshes.facilities.box(x1 - e, y0 + e, x1, y1 - e, edge);
     meshes.facilities.box(x0 + e, y0 + e, x1 - e, y1 - e, color);
+  }
+  for (const { site, kind } of parks) {
+    addPark(meshes.facilities, meshes.lotEdges, site, kind);
   }
   // 駐車場ビルの屋上は、敷地の壁の内側に明るい面を重ね、寄りでは縁を引く
   for (const site of garageDecks) {
