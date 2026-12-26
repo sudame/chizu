@@ -61,6 +61,8 @@ export const BULLDOZE_EDGE_COLOR = hex(RED, 1);
 export const BULLDOZE_REACH_FILL_COLOR = hex(RED, 0.45);
 /** 区画を塗れるマスと、買える土地の塗り。 */
 export const HINT_FILL_COLOR = hex(BLUE, 0.1);
+/** 「見る」で押しているものを塗る色。 */
+export const PRESS_FILL_COLOR = hex(BLUE, 0.35);
 /** 買える土地の縁。 */
 export const HINT_EDGE_COLOR = hex(BLUE, 1);
 /** 区画を消す仮の表示。 */

@@ -1,3 +1,4 @@
+import { pickTool } from "../scripts/ui.ts";
 import { CONNECTED, UNTIL_HOMES, WITH_UTILITIES } from "./cities.ts";
 import { expect, test } from "./fixtures.ts";
 
@@ -98,4 +99,50 @@ test("時間が進んで数が変わっても、通勤の帯のボタンは同�
   await expect(page.locator("#hud")).toHaveAttribute("data-paused", "false");
   await expect.poll(() => card.innerHTML()).not.toBe(before);
   expect(await fit?.evaluate((el) => el.isConnected)).toBe(true);
+});
+
+test("「見る」では、押せるものの上だけ指のカーソルになり、道具を持つと道具のカーソルのまま", async ({
+  page,
+  game,
+}) => {
+  await game.open(WITH_UTILITIES, 1);
+  const cursor = () => game.map.evaluate((el) => getComputedStyle(el).cursor);
+  await game.hoverTile(54, 34);
+  await expect.poll(cursor).toBe("pointer");
+  await game.hoverTile(20, 50);
+  await expect.poll(cursor).toBe("grab");
+  // 地図を動かしているあいだは、つかむ形になる
+  await page.mouse.down();
+  await page.mouse.move(700, 500, { steps: 4 });
+  await expect.poll(cursor).toBe("grabbing");
+  await page.mouse.up();
+  await expect.poll(cursor).toBe("grab");
+  await pickTool(page, "bulldoze");
+  await game.hoverTile(54, 34);
+  await expect.poll(cursor).toBe("crosshair");
+  // 地図から出たあとに地図が動いても、押せる印は戻らない
+  await page.keyboard.press("Escape");
+  await game.hoverTile(54, 34);
+  await expect(game.map).toHaveAttribute("data-pressable");
+  await page.locator("#zoom-out").click();
+  await expect(game.map).not.toHaveAttribute("data-pressable");
+});
+
+test("ボタンは、どれも指のカーソルになり、乗せると地の色が変わる", async ({ page, game }) => {
+  await game.start();
+  await page.locator("#hud-toggle").click();
+  const wrong = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("button, summary, a[href], label:has(input)")]
+      .filter((el) => {
+        const { cursor } = getComputedStyle(el);
+        const off = el instanceof HTMLButtonElement && el.disabled;
+        return cursor !== (off ? "not-allowed" : "pointer");
+      })
+      .map((el) => el.id || el.className || el.textContent),
+  );
+  expect(wrong).toEqual([]);
+  for (const id of ["#pause", "#hud-toggle", "#layers-open", "#zoom-in"]) {
+    await page.locator(id).hover();
+    await expect(page.locator(id)).toHaveCSS("background-image", /gradient/);
+  }
 });
