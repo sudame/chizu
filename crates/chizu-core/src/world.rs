@@ -236,6 +236,8 @@ pub struct World {
     /// 車の経路の費用に足す、混み具合から見積もった遅れ。時間帯ごとに 1 回見積もり直す。
     delays: Delays,
     errands: errand::Errands,
+    /// 物流のトラック。
+    freight: freight::Freight,
     /// 通勤の移動の結果の集計。読み取り用で、状態ハッシュには入れない。
     traffic: traffic::TrafficTally,
     /// 始まりからの転入と転出の世帯と住民の数。読み取り用で、状態ハッシュには入れない。
@@ -254,6 +256,7 @@ mod consistency;
 mod crossing;
 pub mod economy;
 mod errand;
+pub mod freight;
 pub mod growth;
 pub mod people;
 mod ride;
@@ -380,6 +383,7 @@ impl World {
             trips: Trips::default(),
             delays: Delays::default(),
             errands: Default::default(),
+            freight: Default::default(),
             traffic: Default::default(),
             migration_totals: Default::default(),
             router,
@@ -1129,6 +1133,7 @@ impl World {
         let router = &mut self.router.router;
         self.trips.divert(&self.network, router, &self.delays, tick);
         self.update_people();
+        self.update_freight();
         let crossings = self.crossings_at_tick_start();
         let (net, router) = (&self.network, &mut self.router.router);
         let ended = match &crossings {
@@ -1207,6 +1212,7 @@ impl World {
             trips: Trips::default(),
             delays: Delays::default(),
             errands: Default::default(),
+            freight: Default::default(),
             traffic: Default::default(),
             migration_totals: Default::default(),
             router: RouterSlot {
@@ -1270,6 +1276,11 @@ impl World {
         h.write(&self.trips);
         h.write(&self.delays);
         h.write(&self.errands);
+        // 人のいない街は、物流を入れる前と同じハッシュになるよう、トラックがなければ書かない。
+        if !self.freight.is_empty() {
+            h.write(&2_u8);
+            h.write(&self.freight);
+        }
         h.write(&self.buildings);
         h.write(&self.facilities);
         h.write(&self.supply_dirty);
