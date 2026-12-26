@@ -303,11 +303,11 @@ observe の environment（環境。騒音、汚染、公園）:
 
 observe の demandFactors（demand の内訳）:
   区画の種類ごとに、demand を足し引きしている要因を [{factor, value}] で並べる。value を足し合わせると demand になる。値が 0 の要因も省かない。
-  Residential  base いつもある需要、vacantJobs 空いている職場（多いほど正）、happiness 幸福度、tax 税率（基準より高いと負）、
+  Residential  base いつもある需要、vacantJobs 空いている職場（多いほど正）、happiness 幸福度、tax 税率（基準より高いと負、低いと正）、
                vacantHomes 空き家（多いほど負）、jobless 職のない住民（多いほど負）。
-  Commercial   shoppers 住民の買い物に要る職場、tax 税で必要な職場が減る分（0 以下）、existing いまの商業の職場の数（負）。
-  Industrial   base いつもある需要、workers 商業で働かない働き手のうち工業に回る分に要る職場、tax 税で減る分（0 以下）、existing いまの工業の職場の数（負）。
-  Office       workers 同じくオフィスに回る分に要る職場、tax 税で減る分（0 以下）、existing いまのオフィスの職場の数（負）。
+  Commercial   shoppers 住民の買い物に要る職場、tax 税率で必要な職場が変わる分（基準より高いと負、低いと正）、existing いまの商業の職場の数（負）。
+  Industrial   base いつもある需要、workers 商業で働かない働き手のうち工業に回る分に要る職場、tax 税率で変わる分（高いと負、低いと正）、existing いまの工業の職場の数（負）。
+  Office       workers 同じくオフィスに回る分に要る職場、tax 税率で変わる分（高いと負、低いと正）、existing いまのオフィスの職場の数（負）。
   職場の区画の demand は「要る職場 − いまの職場」なので、existing が要る職場（shoppers か workers）を上回ると負になる。失業者の数では決まらない。
   負のときの案内（種類ごと）:
   Residential  vacantHomes が大きく負なら、空き家が埋まるのを待つ（住宅を塗り足さない）。jobless が負なら職場を増やす。
@@ -320,12 +320,15 @@ observe の demandFactors（demand の内訳）:
                空き間口があれば、正になったときに建つ。
                工業とオフィスの税が負なら、その区画の税を下げる。
 
-observe の税の影響（税率を上げたときの代償）:
-  税率は基準の 10% までは影響がなく、それを超えると次の 3 つが効く。
-  jobs.keptPermille  区画の種類ごとの、職場のうち雇える割合（‰）。基準を超えた分が 8.5%（税率 18.5%）のとき半分になり、なだらかに 0 へ近づく（15% で約 63%、20% で約 46%）。住宅は職場を持たないので出さない。
+observe の税の影響:
+  基準の 10% より上げると収入が増え、需要、転入、幸福度が下がる。基準より下げると収入が減り、需要と幸福度が上がる。
+  15% ほどまでは収入の増えるほうが大きく、20% からは人と職が大きく減って、10% のときより収入が減る。
+  jobs.keptPermille  区画の種類ごとの、職場のうち雇える割合（‰）。10% までは 1000 で、上げるほど急に減る（13% で約 936、15% で約 841、20% で約 570、21.5% で半分）。住宅は職場を持たないので出さない。
                      jobs.slots が雇える職場の数で、workplaces（建物の上限）より少なければ、税で人を雇えなくなっている。
-                     雇えない分だけ職のない住民が増え、税収と幸福度が下がる。商業・工業・オフィスの demand もこの割合だけ小さくなる。
-  taxEffect.residentialDemandShift  住宅の demand に足される税率の分。基準より高ければ負で、2‰ ごとに 1 減る。
+                     雇えない分だけ職のない住民が増え、税収と幸福度が下がる。商業・工業・オフィスの demand は、
+                     この割合とは別に、要る職場が基準との差 1‰ ごとに 1‰ 動く（高いと減り、低いと増える）。
+                     observe の収支の見込みは、税率を変えた直後から、雇えなくなる人の分を引いて出す。
+  taxEffect.residentialDemandShift  住宅の demand に足される税率の分。基準より 2‰ 高いごとに 1 減り、2‰ 低いごとに 1 増える。
   幸福度が低い世帯は街を出ていき、越してくる世帯も減る（migration.wantingHouseholds が減る）。
 
 observe の signals:

@@ -8,10 +8,13 @@
 //!   所持金は負になってもよい。
 //! - マイルストーン：家のある住民の数が段階に届くと、買えるチャンクの枠と使えるもの（[`unlocks`]）が増える。一度届いた段階は人口が減っても戻らない。
 
+use std::collections::BTreeMap;
+
 use super::{ApplyOutcome, DenyReason, World};
 use crate::car_place::{CarPlace, fee_cap};
 use crate::clock::TICKS_PER_DAY;
 use crate::command::{ServiceKind, ZoneKind};
+use crate::id::BuildingId;
 use crate::network::{SegmentKind, TILE_MM, road_cost_per_tile};
 use crate::policy::Policy;
 use crate::rail::train::TRAIN_UPKEEP_PER_DAY;
@@ -173,15 +176,29 @@ fn add(a: i64, b: i64) -> i64 {
 
 impl World {
     /// いまの街のままで 1 日たったときの収支の見込み。
+    ///
+    /// 税率を上げた直後は、雇える数を超えて働いている人がまだ職場に残っている。次の職場の見直しで職を失うので、
+    /// その人の賃金と利益は数えない。数えると、上げた直後の見込みだけが実際よりずっと多く出る。
     pub fn finances(&self) -> Finances {
         let p = &self.population;
         // 区画の種類ごとの、税をかける前の額（住宅は賃金、ほかは利益）。
         let mut base = [0_i64; 4];
+        let mut hired = BTreeMap::<BuildingId, u64>::new();
         for id in p.citizen_ids() {
             let row = p.citizen(id).expect("いる住民の行がない");
-            let Some(b) = row.workplace.and_then(|w| self.buildings.get(w)) else {
+            let Some((at, b)) = row
+                .workplace
+                .and_then(|w| Some((w, self.buildings.get(w)?)))
+            else {
                 continue;
             };
+            let left = hired
+                .entry(at)
+                .or_insert_with(|| b.workplaces_at(self.tax_permille[b.zone.kind().index()]));
+            if *left == 0 {
+                continue;
+            }
+            *left -= 1;
             let r = ZoneKind::Residential.index();
             base[r] = add(base[r], wage_per_day(b.level));
             let z = b.zone.kind().index();
