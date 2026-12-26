@@ -735,7 +735,7 @@
         background: var(--hover);
       }
       /* 絵だけのリンクの名前。読み上げのために置き、画面には見せない */
-      #issue-open span {
+      .icon-label {
         position: absolute;
         clip-path: inset(50%);
         width: 1px;
@@ -1773,7 +1773,7 @@
       <button type="button" id="feedback-open" data-map-panel aria-label="フィードバック" title="フィードバック" hidden><svg class="icon" aria-hidden="true"><use href="#i-chat" /></svg></button>
       <!-- /dev-only -->
       <!-- prod-only -->
-      <a id="issue-open" data-map-panel href="https://github.com/sudame/chizu/issues/new/choose" target="_blank" rel="noopener" title="感想や不具合を GitHub で送る"><svg class="icon" aria-hidden="true"><use href="#i-chat" /></svg><span>感想や不具合を GitHub で送る（新しいタブで開く）</span></a>
+      <a id="issue-open" data-map-panel href="https://github.com/sudame/chizu/issues/new/choose" target="_blank" rel="noopener" title="感想や不具合を GitHub で送る"><svg class="icon" aria-hidden="true"><use href="#i-chat" /></svg><span class="icon-label">感想や不具合を GitHub で送る（新しいタブで開く）</span></a>
       <!-- /prod-only -->
     </div>
     <div id="notice-panel" data-map-panel class="panel" hidden>
