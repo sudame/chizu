@@ -1221,7 +1221,7 @@ impl Trips {
             let (mode, to) = match t.then {
                 Then::Drive { park_at, .. } => (LaneMode::Car, park_at),
                 Then::Walk { to, .. } => (LaneMode::Sidewalk, to),
-                Then::Arrive | Then::Ride(_) => return None,
+                Then::Arrive | Then::Ride(_) | Then::Unload => return None,
             };
             Some((
                 mode,
