@@ -70,10 +70,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # nextest が回す対象を 2 つに分け、それぞれ要るものだけをビルドする。合わせるとすべてになる
+        # nextest が回す対象を 3 つに分け、それぞれ要るものだけをビルドする。合わせるとすべてになる
         include:
           - part: unit
-            targets: --lib --bins
+            targets: --lib --bins --exclude chizu-core
+          - part: core
+            targets: --lib --bins --exclude chizu-cli --exclude chizu-scenario --exclude chizu-wasm --exclude chizu-bench-wasm
           - part: integration
             targets: --test *
     env:
@@ -98,13 +100,14 @@ jobs:
           mise run test:rust -- "${targets[@]}"
         env:
           TARGETS: ${{ matrix.targets }}
-      - if: github.ref == 'refs/heads/main' && matrix.part == 'unit' && steps.cargo-cache.outputs.target-hit != 'true'
+      # すべてのクレートの依存を、テスト用のものまでビルドするのは integration だけである
+      - if: github.ref == 'refs/heads/main' && matrix.part == 'integration' && steps.cargo-cache.outputs.target-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target
           key: cargo-target-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
       # ネイティブの registry の保存は 1 つのジョブだけが行う
-      - if: github.ref == 'refs/heads/main' && matrix.part == 'unit' && steps.cargo-cache.outputs.registry-hit != 'true'
+      - if: github.ref == 'refs/heads/main' && matrix.part == 'integration' && steps.cargo-cache.outputs.registry-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
