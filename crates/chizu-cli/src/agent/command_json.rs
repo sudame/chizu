@@ -100,7 +100,9 @@ mirror_enum!(
         SmallPark,
         LargePark,
         Clinic,
-        Hospital
+        Hospital,
+        Landfill,
+        Incinerator
     }
 );
 

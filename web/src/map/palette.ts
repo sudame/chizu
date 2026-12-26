@@ -70,7 +70,7 @@ export const ZONABLE_MIX = 0.1;
 export const ZONABLE_COLOR = hexRgb(BLUE);
 
 /** 施設の絵。丸の中に白く描く。 */
-export type FacilityGlyph = "bolt" | "drop" | "parking" | "train" | "tree" | "cross";
+export type FacilityGlyph = "bolt" | "drop" | "parking" | "train" | "tree" | "cross" | "bin";
 
 /**
  * 施設の見た目（docs/map-style.md の「施設の記号」）。色は sRGB の 16 進である。
@@ -100,6 +100,9 @@ export const FACILITY_STYLES: Readonly<Record<number, FacilityStyle>> = {
   // 診療所と病院。丸は「安全」の系統の赤
   8: { circle: "#d93025", glyph: "cross", site: "#fbe3e0", siteEdge: "#eeb4ae", name: "#b3261e" },
   9: { circle: "#d93025", glyph: "cross", site: "#fbe3e0", siteEdge: "#eeb4ae", name: "#b3261e" },
+  // 埋立地と清掃工場。埋立地の敷地は、土の色にする
+  10: { circle: "#795548", glyph: "bin", site: "#d9c8b4", siteEdge: "#b79f86", name: "#5d4037" },
+  11: { circle: "#795548", glyph: "bin", site: "#e6dfd8", siteEdge: "#bfb1a4", name: "#5d4037" },
 };
 
 /** 知らない種類の施設の見た目。決まりの「交通」の系統の灰青にする。 */

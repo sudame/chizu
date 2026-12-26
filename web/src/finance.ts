@@ -3,6 +3,7 @@
 // DOM に触るのは setupFinance だけで、数の読み方と文言は Vitest で確かめられる。
 
 import { FINANCE_LENGTH, type PolicyName, type ZoneName } from "./protocol/messages.ts";
+import { PUBLIC_SERVICES } from "./public-services.ts";
 import { POLICIES } from "./unlocks.ts";
 
 /** 税率は区画の種類ごとに決め、密度では分けない。 */
@@ -22,14 +23,14 @@ export const RATE_STEP_PERMILLE = 10;
 /** ボタン 1 回で動かす駐車場の料金。 */
 export const FEE_STEP = 1;
 
-/** 維持費の行の数。道路、発電所、浄水場、駐車場、鉄道、公園、医療。 */
-const EXPENSE_ROWS = 7;
+/** 維持費の行の数。道路、発電所、浄水場、駐車場、鉄道、公園と、公共サービスごとの施設。 */
+const EXPENSE_ROWS = 6 + PUBLIC_SERVICES.length;
 
 /** 政策の数が始まる位置。政策ごとに 3 つずつ並ぶ。 */
 const POLICIES_AT = 21;
 
-/** 医療の施設の維持費の位置。政策の数のあとにある。 */
-const HEALTH_AT = POLICIES_AT + 3 * POLICIES.length;
+/** 公共サービスの施設の維持費が始まる位置。政策の数のあとにある。 */
+const PUBLIC_AT = POLICIES_AT + 3 * POLICIES.length;
 
 /** 街の政策 1 つの状態。 */
 export type PolicyState = {
@@ -57,8 +58,8 @@ export type Finance = {
   railUpkeep: number;
   /** 公園の維持費。 */
   parkUpkeep: number;
-  /** 診療所と病院の維持費。 */
-  healthUpkeep: number;
+  /** 公共サービスの施設の維持費。並びは PUBLIC_SERVICES と同じ。 */
+  publicUpkeep: number[];
   /** 共同の駐車場の料金（借りた枠 1 つあたりの 1 日の額）。 */
   parkingFee: number;
   /** 料金の上限。 */
@@ -91,7 +92,9 @@ export function parseFinance(values: ArrayLike<number>): Finance | null {
     return { on: at(from) === 1, needs: at(from + 1), cost: at(from + 2) };
   });
   const policyCosts = policies.reduce((sum, p) => sum + (p.on ? p.cost : 0), 0);
-  const expenses = at(9) + at(10) + at(11) + at(12) + at(16) + at(20) + at(HEALTH_AT) + policyCosts;
+  const publicUpkeep = PUBLIC_SERVICES.map((_, i) => at(PUBLIC_AT + i));
+  const publicCosts = publicUpkeep.reduce((a, b) => a + b, 0);
+  const expenses = at(9) + at(10) + at(11) + at(12) + at(16) + at(20) + publicCosts + policyCosts;
   return {
     maxPermille: at(0),
     permille: [at(1), at(2), at(3), at(4)],
@@ -102,7 +105,7 @@ export function parseFinance(values: ArrayLike<number>): Finance | null {
     parkingUpkeep: at(12),
     railUpkeep: at(16),
     parkUpkeep: at(20),
-    healthUpkeep: at(HEALTH_AT),
+    publicUpkeep,
     parkingFee: at(13),
     maxParkingFee: at(14),
     parkingFees: at(15),
@@ -232,7 +235,10 @@ export function financeRows(finance: Finance): {
       { label: "駐車場の維持費", value: formatSigned(-finance.parkingUpkeep) },
       { label: "鉄道の維持費", value: formatSigned(-finance.railUpkeep) },
       { label: "公園の維持費", value: formatSigned(-finance.parkUpkeep) },
-      { label: "医療の維持費", value: formatSigned(-finance.healthUpkeep) },
+      ...PUBLIC_SERVICES.map(({ upkeepLabel }, i) => ({
+        label: upkeepLabel,
+        value: formatSigned(-(finance.publicUpkeep[i] ?? 0)),
+      })),
     ],
     net: { label: "差し引き", value: formatSigned(finance.net) },
   };

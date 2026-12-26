@@ -1031,11 +1031,14 @@
         position: absolute;
         right: calc(100% + var(--gap));
         bottom: 0;
-        width: 208px;
+        width: 240px;
+        /* 下の端はレイヤーのボタンにそろう。上は画面からはみ出さないところで止める */
+        max-height: calc(100vh - 2 * var(--edge) - 108px);
+        overflow-y: auto;
       }
       #layers {
-        display: flex;
-        flex-direction: column;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
         gap: 2px;
       }
       #layers button {
@@ -1701,6 +1704,11 @@
           <span>医療</span>
           <button type="button" class="chip" data-tool="service-Clinic" aria-pressed="false">診療所</button>
           <button type="button" class="chip" data-tool="service-Hospital" aria-pressed="false">病院</button>
+        </div>
+        <div class="row">
+          <span>ゴミ処理</span>
+          <button type="button" class="chip" data-tool="service-Landfill" aria-pressed="false">埋立地</button>
+          <button type="button" class="chip" data-tool="service-Incinerator" aria-pressed="false">清掃工場</button>
         </div>
       </div>
       <div id="menu-rail" class="tool-menu panel" hidden>

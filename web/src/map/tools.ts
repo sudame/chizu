@@ -276,6 +276,8 @@ export function parseServiceTable(table: ArrayLike<number>): Record<ServiceName,
     LargePark: info(6),
     Clinic: info(7),
     Hospital: info(8),
+    Landfill: info(9),
+    Incinerator: info(10),
   };
 }
 

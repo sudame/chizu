@@ -3,6 +3,7 @@
 // 交通は道路に沿った線で描くので、ここでは塗らない（traffic.ts）。
 
 import { CHUNK_SIDE, type LayerCode } from "../protocol/messages.ts";
+import { PUBLIC_SERVICES } from "../public-services.ts";
 import type { Camera, ChunkRange, Viewport } from "./camera.ts";
 import { chunkKey } from "./chunk-sync.ts";
 import { type Color, hex } from "./palette.ts";
@@ -111,9 +112,6 @@ export const GREEN_LAYER: LayerCode = 7;
 /** 歩く人の溜まり場のレイヤーの番号。chizu-wasm の layers::LAYERS の番号である。 */
 export const WALKER_LAYER: LayerCode = 8;
 
-/** 医療のレイヤーの番号。chizu-wasm の layers::LAYERS の番号である。 */
-export const HEALTH_LAYER: LayerCode = 9;
-
 /** 騒音、汚染、緑の面の濃さ。下の地図の道路と建物が読めるように透かす。 */
 const ENVIRONMENT_ALPHA = 0.62;
 
@@ -173,11 +171,11 @@ const PUBLIC_STYLES: readonly ValueStyle[] = [
   { kind: "through" },
 ];
 
-/** マスの面で塗るデータレイヤー（電気、水道、医療、駐車場、騒音、汚染、公園、歩く人）。 */
+/** マスの面で塗るデータレイヤー（電気、水道、公共サービス、駐車場、騒音、汚染、公園、歩く人）。 */
 export const DATA_LAYERS: readonly DataLayer[] = [
   { code: 1, label: "電気", styles: SUPPLY_STYLES },
   { code: 2, label: "水道", styles: SUPPLY_STYLES },
-  { code: HEALTH_LAYER, label: "医療", styles: PUBLIC_STYLES },
+  ...PUBLIC_SERVICES.map((s) => ({ code: s.layer, label: s.label, styles: PUBLIC_STYLES })),
   { code: PARKING_LAYER, label: "駐車場", styles: PARKING_STYLES },
   { code: NOISE_LAYER, label: "騒音", styles: fills(NOISE_LEVELS) },
   { code: POLLUTION_LAYER, label: "汚染", styles: fills(POLLUTION_LEVELS) },

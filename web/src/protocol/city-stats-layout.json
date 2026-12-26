@@ -26,6 +26,7 @@
     "littleGreen": 10,
     "noise": 11,
     "pollution": 12,
-    "littleHealthcare": 13
+    "littleHealthcare": 13,
+    "littleGarbage": 14
   }
 }
