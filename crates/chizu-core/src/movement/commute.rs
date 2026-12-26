@@ -106,7 +106,9 @@ pub(super) struct Commuters {
 /// 車で走るのを測る通勤の移動の、直線の距離と、車に乗って走った時間。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Drive {
-    /// 出発と行き先の建物の正面のマスの直線の距離（mm）。
+    /// 出発と行き先の建物の正面のマスと、その直線の距離（mm）。
+    from: TilePos,
+    to: TilePos,
     mm: u64,
     /// 車の区切りを始めた tick。
     on_road: Option<Tick>,
@@ -118,6 +120,10 @@ pub(super) struct Drive {
 
 impl StateHash for Drive {
     fn write_state(&self, h: &mut StateHasher) {
+        for t in [self.from, self.to] {
+            h.write(&t.x);
+            h.write(&t.y);
+        }
         h.write(&self.mm);
         h.write(&self.on_road);
         h.write(&self.took);
@@ -345,14 +351,16 @@ impl Trips {
     ) -> Vec<Option<TripId>> {
         let rides = rides.filter(|c| !c.is_empty());
         self.commuters.pace.roll(now);
-        // 依頼ごとに `self` を書き換えるので、見込みは先に写しておく。同じ呼び出しの依頼は、どれも同じ時刻に出る。
-        let pace = self.commuters.pace.clone();
-        let car_seconds = |mm: u64| pace.seconds(mm, now);
+        // 依頼ごとに `self` を書き換えるので、見込みは選び終わるまで外に出しておく。同じ呼び出しの依頼は、どれも同じ
+        // 時刻に出る。
+        let pace = std::mem::take(&mut self.commuters.pace);
         let picks: Vec<Pick> = requests
             .iter()
             .map(|r| {
                 // 鉄道の候補。費用 `base` に `extra` を足したものより小さいときだけ返す。
-                let ride = |base: &dyn Fn(u64) -> u64, extra: u64| -> Option<RideOffer> {
+                let ride = |base: &dyn Fn((TilePos, TilePos), u64) -> u64,
+                            extra: u64|
+                 -> Option<RideOffer> {
                     let c = rides?;
                     let (a, b, d) = front_distance(buildings, r.from, r.to)?;
                     if d < OWNER_DRIVE_MIN_MM.unsigned_abs() {
@@ -369,9 +377,9 @@ impl Trips {
                         })
                     };
                     c.offer_for(&end(r.from, a)?, &end(r.to, b)?, r.savings)
-                        .filter(|o| o.cost < base(d) + extra)
+                        .filter(|o| o.cost < base((a, b), d) + extra)
                 };
-                let walk = || ride(&walk_seconds, 0).map_or(Pick::Walk, Pick::Ride);
+                let walk = || ride(&|_, mm| walk_seconds(mm), 0).map_or(Pick::Walk, Pick::Ride);
                 // 家に帰る住民は、自分が家でない所に停めた車が近くにあれば、近くても車で帰る。歩いて帰ると、
                 // 車がその駐車場に残り、翌朝からも使えないためである。用の行き先を離れる住民も、次の行き先が
                 // 停めた車から遠ければ同じように乗っていく。職場に停めた車で近くの昼食へは出ない。
@@ -446,7 +454,7 @@ impl Trips {
                 if !leaves_car
                     && rides.is_some()
                     && let Some(o) = ride(
-                        &car_seconds,
+                        &|ends, mm| pace.seconds(ends, mm, now),
                         self.parking_seconds(r, (buildings, facilities)),
                     )
                 {
@@ -470,10 +478,12 @@ impl Trips {
                 // 取りに帰る移動は、鉄道と比べないので測らない。
                 if !leaves_car
                     && !fetch
-                    && let Some((_, _, d)) = front_distance(buildings, r.from, r.to)
+                    && let Some((from, to, d)) = front_distance(buildings, r.from, r.to)
                     && d >= OWNER_DRIVE_MIN_MM.unsigned_abs()
                 {
                     let drive = Drive {
+                        from,
+                        to,
                         mm: d,
                         ..Drive::default()
                     };
@@ -482,6 +492,7 @@ impl Trips {
                 Pick::Drive(id)
             })
             .collect();
+        self.commuters.pace = pace;
         let mut out: Vec<Option<TripId>> = picks
             .iter()
             .map(|p| match p {
@@ -582,7 +593,10 @@ impl Trips {
             && let Some(f) = self.finished.get(&id)
             && f.reached
         {
-            self.commuters.pace.learn(f.departed, now, (d.mm, took));
+            let ends = (d.from, d.to);
+            self.commuters
+                .pace
+                .learn(f.departed, now, ends, (d.mm, took));
         }
         self.commuters.forget_trip(id)
     }

@@ -1,13 +1,12 @@
 import { describe, expect, test } from "vitest";
+import { TRAFFIC_LEVELS } from "./layers.ts";
 import type { RailLineInfo } from "./lines.ts";
 import type { RailStation } from "./rail.ts";
 import { STATION_WALK_RADIUS } from "./tools.ts";
 import {
+  CROWD_LEVELS,
+  crowdLevel,
   householdsText,
-  LOAD_HALF_MAX,
-  LOAD_HALF_MIN,
-  loadHalf,
-  loadPx,
   parseRailStats,
   RAIL_STATS_HEADER,
   RAIL_STATS_LINE,
@@ -25,16 +24,24 @@ const station = (over: Partial<Record<number, number>> = {}): number[] => {
   return base.map((v, i) => over[i] ?? v);
 };
 const line = (over: Partial<Record<number, number>> = {}): number[] => {
-  const base = [0, 0, 450, 300, 12, 1, 80, 2];
+  const base = [0, 0, 450, 300, 12, 1, 80, 2, 0];
   return base.map((v, i) => over[i] ?? v);
 };
-const data = (stations: number[][], lines: number[][], gaveUp = 7, evicted = 2) => [
+// 路線の並びのあとに続く、線路ごとの乗車率は crowds に渡す
+const data = (
+  stations: number[][],
+  lines: number[][],
+  crowds: number[] = [],
+  gaveUp = 7,
+  evicted = 2,
+) => [
   stations.length,
   lines.length,
   gaveUp,
   evicted,
   ...stations.flat(),
   ...lines.flat(),
+  ...crowds,
 ];
 
 describe("rail_stats を読む", () => {
@@ -69,8 +76,15 @@ describe("rail_stats を読む", () => {
         leftBehindStops: 1,
         aboard: 80,
         running: 2,
+        trackPermille: [],
       },
     ]);
+  });
+
+  test("線路ごとの乗車率を、路線の順に分けて読む", () => {
+    const lines = [line({ 8: 2 }), line({ 0: 1, 8: 0 }), line({ 0: 2, 8: 1 })];
+    const stats = parseRailStats(0, data([station()], lines, [100, 200, 300]));
+    expect(stats.lines.map((l) => l.trackPermille)).toEqual([[100, 200], [], [300]]);
   });
 
   test("出入口のない駅は、出入口を敷地の min にして hasDoor を偽にする", () => {
@@ -85,18 +99,17 @@ describe("rail_stats を読む", () => {
       parseRailStats(0, full.slice(0, RAIL_STATS_HEADER + RAIL_STATS_STATION + 3)),
     ).toMatchObject({ stations: [{ index: 3 }], lines: [] });
     expect(parseRailStats(0, full.slice(0, full.length - 1)).lines).toHaveLength(0);
-    expect(RAIL_STATS_LINE).toBe(8);
+    expect(RAIL_STATS_LINE).toBe(9);
     expect(parseRailStats(0, []).stations).toEqual([]);
   });
 });
 
-describe("路線の太さ", () => {
-  test("乗車率に応じて太くなり、100% を超えても上限で止まる", () => {
-    expect(loadHalf(0)).toBe(LOAD_HALF_MIN);
-    expect(loadHalf(1000)).toBe(LOAD_HALF_MAX);
-    expect(loadHalf(2000)).toBe(LOAD_HALF_MAX);
-    expect(loadHalf(500)).toBeGreaterThan(loadHalf(250));
-    expect(loadPx(900)).toBeGreaterThan(loadPx(100));
+describe("混み具合と駅の丸", () => {
+  test("乗車率から、座れる、立つ、すし詰め、乗りきれないの段を選ぶ", () => {
+    expect([0, 349, 350, 699, 700, 999, 1000, 5000].map(crowdLevel)).toEqual([
+      0, 0, 1, 1, 2, 2, 3, 3,
+    ]);
+    expect(CROWD_LEVELS.map((l) => l.color)).toEqual(TRAFFIC_LEVELS.map((l) => l.color));
   });
 
   test("駅の丸は乗り降りが多いほど大きく、上限で止まる", () => {
@@ -152,14 +165,36 @@ describe("メッシュ", () => {
     expect(STATION_WALK_RADIUS).toBe(64);
   });
 
-  test("混んだ路線は、空いた路線と同じ線路でも頂点の幅が変わるが、頂点の数は変わらない", () => {
-    const quiet = parseRailStats(0, data([station()], [line({ 2: 0 })]));
-    const busy = parseRailStats(0, data([station()], [line({ 2: 1000 })]));
-    const a = transitMeshes([info()], sites, quiet).lines;
-    const b = transitMeshes([info()], sites, busy).lines;
-    expect(a.vertexCount).toBe(b.vertexCount);
-    // 半分の太さは 5 番めの数（頂点 1 つ 13 個の数のうち）
-    expect(b.build()[4]).toBeGreaterThan(a.build()[4] ?? 0);
+  test("駅のあいだごとに、混み具合の色で縁取り、混むほど太くする", () => {
+    const tracks = [
+      { a: { x: 12, y: 22 }, b: { x: 112, y: 22 } },
+      { a: { x: 112, y: 22 }, b: { x: 212, y: 22 } },
+    ];
+    const mesh = (crowds: number[]) =>
+      transitMeshes(
+        [info({ tracks })],
+        sites,
+        parseRailStats(0, data([station()], [line({ 8: 2 })], crowds)),
+      ).lines;
+    const quiet = mesh([0, 0]);
+    const mixed = mesh([0, 1000]);
+    expect(mixed.vertexCount).toBe(quiet.vertexCount);
+    const [q, m] = [[...quiet.build()], [...mixed.build()]];
+    // 縁取り、白い隙間、線の順に、それぞれ線路の順に積む。変わるのは 2 本めの線路の縁取りだけである
+    const piece = q.length / 6;
+    expect(m.slice(0, piece)).toEqual(q.slice(0, piece));
+    expect(m.slice(piece, 2 * piece)).not.toEqual(q.slice(piece, 2 * piece));
+    expect(m.slice(2 * piece)).toEqual(q.slice(2 * piece));
+    // 半分の太さは 5 番めの数
+    expect(m[piece + 4]).toBeGreaterThan(q[piece + 4] ?? 0);
+  });
+
+  test("止まっている路線と、列車のいない路線には縁取りを付けない", () => {
+    const stats = parseRailStats(0, data([station()], [line({ 8: 1 })], [1000]));
+    const count = (over: Partial<RailLineInfo>) =>
+      transitMeshes([info(over)], sites, stats).lines.vertexCount;
+    expect(count({ stopped: true })).toBe(count({}) / 3);
+    expect(count({ allowed: 0 })).toBe(count({}) / 3);
   });
 
   test("乗りきれない人がいる駅は、赤の輪を重ねるぶん頂点が増える", () => {

@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
+use super::crowd::LineCrowd;
 use super::train::{
     Block, DWELL_TICKS, TRAIN_ACCEL, TRAIN_BLOCK_LEN_MM, TRAIN_DECEL, TRAIN_MAX_SPEED,
     TURNBACK_TICKS,
@@ -125,6 +126,8 @@ pub struct RailLine {
     /// 止まる要素ごとの、そこに着いてから次に止まる要素に着くまでの時間（tick）。進路から見積もった値に、
     /// 列車が走って測った値を 1/4 の重みで混ぜる。進路を選び直したら見積もりに戻す。乗る時間の見積もりに使う。
     pub(crate) seg_ticks: Vec<u32>,
+    /// 止まる要素ごとの、そこから次に止まる要素までの、時間帯ごとのふだんの混み具合。進路を選び直したら消す。
+    pub(crate) crowd: LineCrowd,
     /// 待てる所の区分けと本数の上限。すべての路線の進路から作り直せるので、書き出さず、状態ハッシュにも入れない。
     #[serde(skip)]
     pub(crate) plan: LinePlan,
@@ -269,6 +272,11 @@ impl RailLine {
     /// 止まる要素ごとの、次に止まる要素に着くまでの時間（tick）。
     pub fn segment_ticks(&self) -> &[u32] {
         &self.seg_ticks
+    }
+
+    /// 止まる要素ごとの、時間帯ごとのふだんの混み具合。
+    pub fn crowd(&self) -> &LineCrowd {
+        &self.crowd
     }
 
     /// 運転間隔の見込み（tick）。1 周の見込みの時間を走らせる本数で割る。列車がなければ `None`。
@@ -1729,9 +1737,11 @@ impl Rail {
             stopped: false,
             departed: BTreeMap::new(),
             seg_ticks: Vec::new(),
+            crowd: LineCrowd::default(),
             plan: LinePlan::default(),
         };
         line.seg_ticks = super::rider::estimate_segments(&line);
+        line.crowd = LineCrowd::new(line.seg_ticks.len());
         let id = self.lines.insert(line);
         self.mark_waits();
         Ok(id)
@@ -1880,6 +1890,7 @@ impl Rail {
         line.path = path;
         line.departed.clear();
         line.seg_ticks = super::rider::estimate_segments(line);
+        line.crowd = LineCrowd::new(line.seg_ticks.len());
         self.relocate_trains(id, &old);
     }
 
@@ -1958,5 +1969,6 @@ impl StateHash for RailLine {
         h.write(&self.stopped);
         h.write(&self.departed);
         h.write(&self.seg_ticks);
+        h.write(&self.crowd);
     }
 }

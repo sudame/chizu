@@ -879,6 +879,12 @@ impl Rail {
         // コマンドのあとは `mark_waits` が消しているので、ふだんは何もしない。前の規則で書いた保存データを
         // 読んだときに残る列車を消す（`Rail::restore_plans`）。
         self.drop_unrunnable_trains();
+        if tick.0.is_multiple_of(crate::clock::TICKS_PER_DAY) {
+            let ids: Vec<LineId> = self.lines.iter().map(|(id, _)| id).collect();
+            for id in ids {
+                self.lines.get_mut(id).expect("路線がない").crowd.end_day();
+            }
+        }
         self.give_up(tick.0);
         self.count_down();
         let mut held = self.occupancy();
