@@ -367,9 +367,15 @@ impl Environment {
 
     /// マス `t` の値。区切りの真ん中のあいだを、縦横に一様につないで求める。
     pub fn at(&self, t: TilePos) -> Reading {
-        t.chunk()
-            .map(|home| blend(t, |c| self.cell(c, home)))
-            .unwrap_or_default()
+        let Some(home) = t.chunk() else {
+            return Reading::default();
+        };
+        // 囲む 4 つの区切りは、ふつうは同じチャンクにあるので、チャンクは一度だけ探す。
+        let here = self.chunks.get(&home);
+        blend(t, |c| match (chunk_of(c), here) {
+            (Some((at, i)), Some(e)) if at == home => e.cell(i),
+            _ => self.cell(c, home),
+        })
     }
 
     /// チャンク `at` のマスごとの値。行ごとに並べ、どのマスも [`Environment::at`] と同じ値になる。

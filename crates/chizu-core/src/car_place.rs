@@ -102,7 +102,79 @@ impl StateHash for CarPlace {
 /// 世帯ごとの枠。枠のない世帯は持たない。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CarPlaces {
-    by_household: BTreeMap<HouseholdId, CarPlace>,
+    by_household: Table,
+}
+
+/// 世帯の添え字で引く、枠の表。住民の更新で 1 人ごとに引くので、木にしない。書き出しは、世帯の ID の順に並べた
+/// `BTreeMap` と同じ形にする。
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(
+    from = "BTreeMap<HouseholdId, CarPlace>",
+    into = "BTreeMap<HouseholdId, CarPlace>"
+)]
+struct Table {
+    /// 世帯の添え字ごとの、世代の順に並べた枠。いなくなった世帯の枠は、次に配り直すまで残るので、同じ添え字の
+    /// 世帯が 2 つ並ぶことがある。
+    slots: Vec<SmallVec<[(HouseholdId, CarPlace); 1]>>,
+    len: usize,
+}
+
+impl Table {
+    fn get(&self, h: HouseholdId) -> Option<CarPlace> {
+        let slot = self.slots.get(h.slot())?;
+        slot.iter().find(|(id, _)| *id == h).map(|(_, p)| *p)
+    }
+
+    fn insert(&mut self, h: HouseholdId, place: CarPlace) {
+        if self.slots.len() <= h.slot() {
+            self.slots.resize_with(h.slot() + 1, SmallVec::new);
+        }
+        let slot = &mut self.slots[h.slot()];
+        match slot.binary_search_by_key(&h, |(id, _)| *id) {
+            Ok(i) => slot[i].1 = place,
+            Err(i) => {
+                slot.insert(i, (h, place));
+                self.len += 1;
+            }
+        }
+    }
+
+    fn remove(&mut self, h: HouseholdId) -> Option<CarPlace> {
+        let slot = self.slots.get_mut(h.slot())?;
+        let i = slot.iter().position(|(id, _)| *id == h)?;
+        self.len -= 1;
+        Some(slot.remove(i).1)
+    }
+
+    /// 世帯の ID の順に返す。
+    fn iter(&self) -> impl Iterator<Item = (HouseholdId, CarPlace)> + '_ {
+        self.slots.iter().flatten().copied()
+    }
+}
+
+/// 表の長さは、入れて消した順で変わるので比べない。
+impl PartialEq for Table {
+    fn eq(&self, other: &Table) -> bool {
+        self.len == other.len && self.iter().eq(other.iter())
+    }
+}
+
+impl Eq for Table {}
+
+impl From<BTreeMap<HouseholdId, CarPlace>> for Table {
+    fn from(map: BTreeMap<HouseholdId, CarPlace>) -> Table {
+        let mut table = Table::default();
+        for (h, place) in map {
+            table.insert(h, place);
+        }
+        table
+    }
+}
+
+impl From<Table> for BTreeMap<HouseholdId, CarPlace> {
+    fn from(table: Table) -> BTreeMap<HouseholdId, CarPlace> {
+        table.iter().collect()
+    }
 }
 
 /// 枠を配り直して、枠の変わった世帯。どちらも ID の順に並ぶ。
@@ -148,17 +220,17 @@ impl Rooms {
 impl CarPlaces {
     /// 世帯 `h` の枠。
     pub fn get(&self, h: HouseholdId) -> Option<CarPlace> {
-        self.by_household.get(&h).copied()
+        self.by_household.get(h)
     }
 
     /// 枠を持つ世帯を ID の順に返す。
     pub fn iter(&self) -> impl Iterator<Item = (HouseholdId, CarPlace)> + '_ {
-        self.by_household.iter().map(|(h, p)| (*h, *p))
+        self.by_household.iter()
     }
 
     /// 世帯 `h` の枠を返させ、持っていた枠を返す。
     pub(crate) fn remove(&mut self, h: HouseholdId) -> Option<CarPlace> {
-        self.by_household.remove(&h)
+        self.by_household.remove(h)
     }
 
     /// 世帯 `h` に共同の駐車場 `corner` の枠を貸す。
@@ -169,9 +241,9 @@ impl CarPlaces {
     /// 共同の駐車場ごとの、貸した枠の数。角のマスの順に並ぶ。
     pub fn rented_counts(&self) -> BTreeMap<TilePos, u32> {
         let mut out: BTreeMap<TilePos, u32> = BTreeMap::new();
-        for place in self.by_household.values() {
+        for (_, place) in self.by_household.iter() {
             if let CarPlace::Shared(c) = place {
-                let n = out.entry(*c).or_insert(0);
+                let n = out.entry(c).or_insert(0);
                 *n = n.checked_add(1).expect("貸した枠の数があふれた");
             }
         }
@@ -198,10 +270,10 @@ impl CarPlaces {
         let mut old = self.by_household.iter().peekable();
         let mut rows: Vec<Row> = Vec::with_capacity(homes.len());
         for (h, home) in homes {
-            while let Some((gone, _)) = old.next_if(|(o, _)| **o < h) {
-                lost.push(*gone);
+            while let Some((gone, _)) = old.next_if(|(o, _)| *o < h) {
+                lost.push(gone);
             }
-            let held = old.next_if(|(o, _)| **o == h).map(|(_, p)| *p);
+            let held = old.next_if(|(o, _)| *o == h).map(|(_, p)| p);
             rows.push(Row {
                 h,
                 home,
@@ -209,7 +281,7 @@ impl CarPlaces {
                 next: None,
             });
         }
-        lost.extend(old.map(|(h, _)| *h));
+        lost.extend(old.map(|(h, _)| h));
         // 自宅の枠を持つ世帯、枠を持たない世帯、共同の駐車場の枠を借りている世帯の順に、それぞれ ID の順に配る。
         let mut rooms = Rooms::default();
         for turn in 0..3 {
@@ -240,7 +312,7 @@ impl CarPlaces {
         }
         lost.sort_unstable();
         for h in &lost {
-            self.by_household.remove(h);
+            self.by_household.remove(*h);
         }
         for r in rows.iter().filter(|r| r.next != r.held) {
             if let Some(p) = r.next {
@@ -253,7 +325,11 @@ impl CarPlaces {
 
 impl StateHash for CarPlaces {
     fn write_state(&self, h: &mut StateHasher) {
-        h.write(&self.by_household);
+        h.write_len(self.by_household.len);
+        for (id, place) in self.by_household.iter() {
+            h.write(&id);
+            h.write(&place);
+        }
     }
 }
 
