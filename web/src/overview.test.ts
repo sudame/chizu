@@ -14,7 +14,7 @@ import {
 const blocks = Array<number>(12).fill(0);
 
 // 人口、幸福度、通勤、生活サービス、暮らし向き、段階、次の人口、いまの枠、次の枠、区画ごとの数、駐車場、環境、土地の値段、買った数、公共サービス、
-// 受け取った祝い金、次の段階までの祝い金
+// 受け取った祝い金、次の段階までの祝い金、公共サービスの動く割合
 const at = (population: number, milestone: number, slots: number, rewards = 0) =>
   parseOverview([
     population,
@@ -34,6 +34,7 @@ const at = (population: number, milestone: number, slots: number, rewards = 0) =
     95,
     rewards,
     rewards + 20_000,
+    100,
   ]);
 
 describe("overview", () => {
@@ -42,7 +43,7 @@ describe("overview", () => {
       parseOverview([
         ...[300, 64, 80, 90, 41, 1, 600, 9, 13],
         ...blocks,
-        ...[70, 55, 75_000, 1, 95, 10_000, 30_000],
+        ...[70, 55, 75_000, 1, 95, 10_000, 30_000, 60],
       ]),
     ).toEqual({
       population: 300,
@@ -59,6 +60,7 @@ describe("overview", () => {
       nextSlots: 13,
       rewards: 10_000,
       nextRewards: 30_000,
+      publicFunding: 60,
       chunkPrice: 75_000,
       bought: 1,
     });

@@ -4,6 +4,7 @@ import {
   balanceNote,
   barShare,
   compactMoney,
+  debtNotices,
   deficitNote,
   EXPENSE_ICONS,
   fareCommand,
@@ -27,6 +28,7 @@ import {
   TAX_ICONS,
   taxCommand,
 } from "./finance.ts";
+import { noticeLook } from "./notice-look.ts";
 import { FINANCE_LENGTH, isWorkerToMain } from "./protocol/messages.ts";
 import { POLICY_ICONS } from "./unlocks.ts";
 
@@ -454,4 +456,17 @@ it("狭い幅の額は、大きいときだけ万と億で縮め、多く見せ�
     "1.2万",
     "12万",
   ]);
+});
+
+describe("debtNotices", () => {
+  it("公共サービスがすべて動いていれば知らせない", () => {
+    expect(debtNotices(100)).toEqual([]);
+  });
+
+  it("縮んだ割合と直し方を知らせ、割合が変わっても出し直さない", () => {
+    const [mild, deep] = [debtNotices(80)[0], debtNotices(30)[0]];
+    expect(mild?.details[0]).toContain("80%");
+    expect(mild && noticeLook(mild)).toEqual({ level: "bad", icons: ["i-coin"], tools: [] });
+    expect(deep?.key).toBe(mild?.key);
+  });
 });

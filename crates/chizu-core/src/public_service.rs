@@ -23,6 +23,7 @@ use crate::command::ServiceKind;
 use crate::id::BuildingId;
 use crate::network::{Network, TILE_MM};
 use crate::service::{Facility, Roads, building_point, facility_point};
+use crate::units::Money;
 
 /// 公共サービスの種類。値は画面とのやりとりに使う番号である。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +120,26 @@ pub struct PublicFacility {
     pub capacity: u64,
     /// 届く範囲。施設の入口から家の出入口までの道のり（マス）で測る。
     pub reach: u64,
+}
+
+/// 借金が住民 1 人あたりこの額になると、動かせる割合が [`LEAST_FUNDED`] まで落ちる。
+/// 施設の維持費と比べると、施設を減らして立て直そうとした街でかえって割合が落ちるので、人口と比べる。
+pub const WORST_DEBT_PER_CITIZEN: i64 = 10;
+
+/// 借金がどれだけあっても残る、公共サービスの動く割合（%）。
+pub const LEAST_FUNDED: u8 = 20;
+
+/// 所持金 `money` の街で、家のある住民が `citizens` 人のとき、公共サービスの施設が動く割合（%）。
+/// 所持金が負でなければ 100 で、借金が増えるほど一様に下がる。
+pub fn funded_percent(money: Money, citizens: u64) -> u8 {
+    let debt = i128::from(money.0.min(0).unsigned_abs());
+    let worst = i128::from(citizens) * i128::from(WORST_DEBT_PER_CITIZEN);
+    if debt == 0 || worst == 0 {
+        return QUALITY_MAX;
+    }
+    let least = i128::from(LEAST_FUNDED);
+    let cut = (i128::from(QUALITY_MAX) - least) * debt / worst;
+    (i128::from(QUALITY_MAX) - cut).max(least) as u8
 }
 
 /// 求められているのに `quality` しか届いていないサービスで下がる点の、サービスごとの割合（0〜[`QUALITY_MAX`]）。

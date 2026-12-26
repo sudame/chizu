@@ -32,6 +32,8 @@ export type Overview = {
   /** いまの段階までに受け取った祝い金の合計と、次の段階までの祝い金の合計。 */
   rewards: number;
   nextRewards: number;
+  /** 公共サービスの施設が動く割合（%）。借金がかさむと 100 より下がる。 */
+  publicFunding: number;
   /** 次に買うチャンクの値段と、いままでに買ったチャンクの数。 */
   chunkPrice: number;
   bought: number;
@@ -55,6 +57,7 @@ export function parseOverview(values: number[]): Overview {
     nextSlots: at(8),
     rewards: at(26),
     nextRewards: at(27),
+    publicFunding: at(28),
     chunkPrice: at(23),
     bought: at(24),
   };
