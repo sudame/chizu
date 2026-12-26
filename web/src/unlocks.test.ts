@@ -1,5 +1,14 @@
 import { describe, expect, test } from "vitest";
-import { unlocksBetween } from "./unlocks.ts";
+import { canUpgradeAt, unlocksBetween } from "./unlocks.ts";
+
+test("改良は、最初の段が使えるようになる段階から勧められる", () => {
+  expect([canUpgradeAt(0), canUpgradeAt(1), canUpgradeAt(2), canUpgradeAt(5)]).toEqual([
+    false,
+    false,
+    true,
+    true,
+  ]);
+});
 
 describe("unlocksBetween", () => {
   test("届いた段階までに使えるようになったものだけを並べる", () => {

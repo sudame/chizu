@@ -89,6 +89,9 @@ WASM のスレッドに要る rustflags は `.cargo/config.toml` で wasm32 の�
 街の数字（`city_stats`）の固定の並びの個数と、需要の要因の番号の表は `crates/chizu-wasm/src/sim.rs` で決め、`web/src/protocol/city-stats-layout.json` に書き出して画面の側で読む。
 変えたときは `CHIZU_UPDATE_LAYOUT=1 cargo test -p chizu-wasm` でこの JSON を書き直し、同じ PR に含める。
 
+人口のマイルストーンで使えるようになるものの一覧は `crates/chizu-core/src/world/economy.rs` の `unlocks` で決め、`web/src/protocol/unlocks.json` に書き出して画面の側で読む。
+変えたときは、同じコマンドでこの JSON を書き直す。
+
 Rust のツールチェーンは `rust-toolchain.toml` で日付つきの nightly に固定している。
 mise は `mise.toml` の `idiomatic_version_file_enable_tools` でこのファイルから版を読むので、`mise.toml` の `[tools]` には `rust` を書かない。
 
@@ -199,7 +202,7 @@ Issue にそのまま貼れる markdown で出す。何も書かないので、�
 並行した PR がそれぞれ `SNAPSHOT_VERSION` を上げ、ゴールデンを書き直すので、後から入る PR は main と衝突しやすい。衝突は次の手順で機械的に解く。
 
 1. `git fetch origin` のあと `git merge origin/main` で取り込む。
-2. `crates/chizu-core/tests/golden/` の `*.hash` と `*.rec`、`web/src/protocol/` の `snapshot-layout.json`、`city-stats-layout.json`、`snapshot-fixture.bin` の衝突は、どちらの側でもよいので解く。中身は次で書き直す。
+2. `crates/chizu-core/tests/golden/` の `*.hash` と `*.rec`、`web/src/protocol/` の `snapshot-layout.json`、`city-stats-layout.json`、`unlocks.json`、`snapshot-fixture.bin` の衝突は、どちらの側でもよいので解く。中身は次で書き直す。
 3. `SNAPSHOT_VERSION`（`crates/chizu-core/src/snapshot.rs` の 1 行）が衝突したら、main の値の次にする。自分の PR で版を上げていないなら、main の値のままにする。
 4. `mise run golden:update` を回す。chizu-core のゴールデン（`snapshot.hash` を含む）を書き直してから、chizu-wasm の書き出しを書き直す。
 5. 書き直したものをコミットする。そのうえで、変えたクレートに絞ったテストを回し、push する。

@@ -662,9 +662,14 @@ impl World {
         if self.money < cost {
             return ApplyOutcome::Denied(DenyReason::NotEnoughMoney);
         }
-        if let Err(reason) = self.network.build_road(&line, kind) {
+        if let Err(reason) = self.network.check_road(&line) {
             return ApplyOutcome::Denied(reason);
         }
+        self.trips
+            .note_before_change(&self.network, &self.network.split_targets(&line));
+        self.network
+            .build_road(&line, kind)
+            .expect("引けると確かめた道路が引けない");
         self.money = self.money - cost;
         for c in crossings {
             self.rail.split_for_crossing(c);
@@ -756,14 +761,11 @@ impl World {
         }
         self.money = self.money - change.cost;
         // 区間を消す前に、その区間を通る移動の車線の番号と描いていたずれを控え、その場で探し直す。
-        let noted = self
-            .trips
-            .note_before_change(&self.network, &change.segments);
+        self.trips
+            .note_before_change(&self.network, &change.segments.iter().copied().collect());
         self.network.change_road_kind(&change);
         self.refresh_buildings();
-        let lost = self
-            .trips
-            .reroute_noted(&self.network, &mut self.router.router, &noted);
+        let lost = self.trips.reroute(&self.network, &mut self.router.router);
         self.end_commutes(lost);
         ApplyOutcome::Applied
     }
@@ -773,6 +775,8 @@ impl World {
     fn bulldoze(&mut self, area: TileRect) -> ApplyOutcome {
         let cleared = self.bulldoze_facilities(area) + self.bulldoze_buildings(area);
         let rail = self.rail.bulldoze(area);
+        self.trips
+            .note_before_change(&self.network, &self.network.bulldoze_targets(area));
         let removed = match self.network.bulldoze(area) {
             Ok(removed) => removed,
             Err(_) if cleared > 0 || !rail.is_empty() => Vec::new(),
@@ -1275,6 +1279,9 @@ impl World {
 }
 
 #[cfg(test)]
+mod road_change_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1322,7 +1329,7 @@ mod tests {
             | DenyReason::NotUnlocked => DenyReason::ALL.contains(&r),
         };
         assert!(DenyReason::ALL.into_iter().all(listed));
-        assert_eq!(DenyReason::ALL.len(), 33);
+        assert_eq!(DenyReason::ALL.len(), 35);
     }
     use crate::command::MAX_TAX_PERMILLE;
 

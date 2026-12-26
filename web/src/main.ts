@@ -203,6 +203,7 @@ import { parseRoadProbe, RoadProbeGate, roadProbeText } from "./road-probe.ts";
 import { setupSaves } from "./save/main-side.ts";
 import { setupScaleBar } from "./scale-bar.ts";
 import { BAR_SPEEDS, describeSpeed, nearestSpeed } from "./speed.ts";
+import { canUpgradeAt } from "./unlocks.ts";
 
 function element<T extends Element>(selector: string): T {
   const found = document.querySelector<T>(selector);
@@ -410,6 +411,8 @@ const noticePopover = popovers.add(
   element<HTMLElement>("#notice-bell"),
   element<HTMLElement>("#notice-panel"),
 );
+// overview で届いた、人口のマイルストーンの段階
+let milestone = 0;
 // 知らせの覚えに使う、overview で届いた最後のゲームの tick
 let latestTick = 0;
 const noticeCenter = setupNoticeCenter(
@@ -1874,7 +1877,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     const stats = parseCityStats(message.stats);
     unsupplied = unsuppliedCount(message.buildings);
     renderCityStats(stats, unsupplied, message.tick);
-    noticeCenter.set("utility", utilityNotices(stats, unsupplied));
+    noticeCenter.set("utility", utilityNotices(stats, unsupplied, canUpgradeAt(milestone)));
     demand = [...stats.demand];
     updateDemandTheme();
     // test:wasm が読む
@@ -1909,7 +1912,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     const stats = parseCityStats(message.stats);
     refreshProbe(message.tick);
     renderCityStats(stats, unsupplied, message.tick);
-    noticeCenter.set("utility", utilityNotices(stats, unsupplied));
+    noticeCenter.set("utility", utilityNotices(stats, unsupplied, canUpgradeAt(milestone)));
     demand = [...stats.demand];
     updateDemandTheme();
     return;
@@ -1922,7 +1925,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "overview") {
-    renderOverview(parseOverview(message.overview));
+    const overview = parseOverview(message.overview);
+    milestone = overview.milestone;
+    renderOverview(overview);
     lotShortageSince = trackLotShortage(lotShortageSince, message.lotShortage, message.tick);
     latestTick = message.tick;
     refreshProbe(message.tick);

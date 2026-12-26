@@ -476,6 +476,12 @@ export function upgradeOffer(view: InspectView | null): UpgradeOffer | null {
   };
 }
 
+/**
+ * 改良のボタンを押したあと、次に押せるまで休ませる時間（ミリ秒）。改良するとボタンはすぐ次の段のものに替わるので、
+ * 続けて押した 2 回目が、費用の高い次の段まで進めてしまわないようにする。
+ */
+export const UPGRADE_REST_MS = 1000;
+
 /** 2 つの問い合わせが同じか。 */
 export function sameQuery(a: InspectQuery, b: InspectQuery): boolean {
   if (a.kind === "tile" && b.kind === "tile") {
@@ -547,10 +553,11 @@ export function setupInspector(
   let labels: string[] = [];
   let values: HTMLElement[] = [];
   let offer: UpgradeOffer | null = null;
+  let restUntil = 0;
   const showOffer = (next: UpgradeOffer | null) => {
     offer = next;
     upgrade.hidden = next === null;
-    upgradeButton.disabled = next === null || next.command === null;
+    upgradeButton.disabled = next === null || next.command === null || Date.now() < restUntil;
     if (next !== null && upgradeButton.textContent !== next.button) {
       upgradeButton.textContent = next.button;
     }
@@ -559,7 +566,9 @@ export function setupInspector(
     }
   };
   upgradeButton.addEventListener("click", () => {
-    if (offer !== null && offer.command !== null) {
+    if (offer !== null && offer.command !== null && Date.now() >= restUntil) {
+      restUntil = Date.now() + UPGRADE_REST_MS;
+      upgradeButton.disabled = true;
       onUpgrade(offer.command);
     }
   });

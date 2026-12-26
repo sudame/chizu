@@ -2428,6 +2428,53 @@ mod tests {
         }
     }
 
+    /// 施設を改良すると、次の見直しを待たずに、足りなかった電気が届き、発電所のそばの汚染が減る。
+    #[test]
+    fn upgrading_takes_effect_at_once() {
+        let mut w = served_street();
+        run(&mut w, 40 * GROWTH_INTERVAL);
+        w.money = crate::units::Money(1_000_000);
+        w.milestone = 5;
+        let plants = |w: &World| -> Vec<TilePos> {
+            w.facilities()
+                .iter()
+                .filter(|f| f.kind == ServiceKind::PowerPlant)
+                .map(|f| f.area.min)
+                .collect()
+        };
+        let [plant] = plants(&w)[..] else {
+            panic!("発電所が 1 つでない")
+        };
+        // 段 1 では足りず、段 2 なら足りる量まで、1 棟の需要を増やす。
+        let total: u64 = w.buildings().iter().map(|(_, b)| building_demand(b)).sum();
+        let (id, tiles) = w
+            .buildings()
+            .iter()
+            .map(|(id, b)| (id, b.tile_count()))
+            .max_by_key(|(_, t)| *t)
+            .unwrap();
+        let level = 1 + (4_500_u64.checked_sub(total).unwrap()) / tiles;
+        w.buildings.get_mut(id).unwrap().level = u8::try_from(level).unwrap();
+        w.update_supply();
+        let unpowered = |w: &World| {
+            w.buildings()
+                .iter()
+                .filter(|(_, b)| !b.supply.power)
+                .count()
+        };
+        assert!(unpowered(&w) > 0);
+        let up = |w: &mut World, level| {
+            let c = Command::UpgradeFacility { at: plant, level };
+            assert_eq!(w.apply(&c), ApplyOutcome::Applied);
+        };
+        up(&mut w, 2);
+        assert_eq!(unpowered(&w), 0);
+        let pollution = |w: &World| w.environment().at(plant).pollution;
+        let before = pollution(&w);
+        up(&mut w, 3);
+        assert!(pollution(&w) < before, "{before} → {}", pollution(&w));
+    }
+
     /// 需要のない区画は、余裕がなくても施設を置いて直る話ではないので、止まっている間口に数えない。
     #[test]
     fn growth_blocks_ignore_zones_without_demand() {

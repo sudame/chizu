@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   applyInspectReply,
   describeInspect,
@@ -7,6 +7,7 @@ import {
   parseInspect,
   sameQuery,
   setupInspector,
+  UPGRADE_REST_MS,
   upgradeOffer,
 } from "./inspector.ts";
 import type { InspectQuery } from "./protocol/messages.ts";
@@ -386,8 +387,19 @@ describe("setupInspector", () => {
     expect(sent).toEqual([]);
     inspector.show(plant(0));
     expect(button.disabled).toBe(false);
+    vi.useFakeTimers();
+    press();
+    // 続けて押しても、欄が次の段に替わっても、休ませているあいだは送らない
+    inspector.show(plant(0));
+    expect(button.disabled).toBe(true);
     press();
     expect(sent).toEqual([{ kind: "UpgradeFacility", x: -1, y: -1, level: 2 }]);
+    vi.advanceTimersByTime(UPGRADE_REST_MS);
+    inspector.show(plant(0));
+    expect(button.disabled).toBe(false);
+    press();
+    expect(sent).toHaveLength(2);
+    vi.useRealTimers();
     inspector.show(null);
     expect(upgrade.hidden).toBe(true);
   });
