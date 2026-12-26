@@ -28,7 +28,7 @@ const count = (html: string, needle: string) => html.split(needle).length - 1;
 
 describe("inspectCard", () => {
   it("住宅は、住民を 1 人ずつ人の形で並べ、色で幸福度を示す", () => {
-    const html = inspectCard(HOME, DETAIL, null);
+    const html = inspectCard(HOME, DETAIL);
     expect(count(html, 'class="person ')).toBe(3);
     expect(count(html, "#i-child")).toBe(1);
     expect(html).toContain('class="person bad"');
@@ -39,23 +39,23 @@ describe("inspectCard", () => {
   });
 
   it("通う先を区画の絵と人数で出し、買い物の行き先は通勤に数えない", () => {
-    const html = inspectCard(HOME, DETAIL, null);
+    const html = inspectCard(HOME, DETAIL);
     expect(html).toContain('aria-label="工場に通う 4 人"');
     expect(html).not.toContain("店に通う");
     expect(html).toContain("約 25 分");
   });
 
   it("届いていない水道を目立たせる", () => {
-    const html = inspectCard(HOME, DETAIL, null);
+    const html = inspectCard(HOME, DETAIL);
     expect(html).toContain('class="supply ok" title="電気が届いている"');
     expect(html).toContain('class="supply missing" title="水道が届いていない"');
   });
 
   it("職場は、働く人の棒と、店なら客の数を出す", () => {
-    const shop = inspectCard({ ...HOME, zone: "Commercial" }, DETAIL, null);
+    const shop = inspectCard({ ...HOME, zone: "Commercial" }, DETAIL);
     expect(shop).toContain('aria-label="働く人 3 / 4"');
     expect(shop).toContain("いま店にいる客");
-    expect(inspectCard({ ...HOME, zone: "Office" }, DETAIL, null)).not.toContain("いま店にいる客");
+    expect(inspectCard({ ...HOME, zone: "Office" }, DETAIL)).not.toContain("いま店にいる客");
   });
 
   it("受け持ちがいっぱいの診療所は、棒を赤くする", () => {
@@ -69,7 +69,7 @@ describe("inspectCard", () => {
       upgrade: null,
       public: { served: 1500, capacity: 1500, reach: 64 },
     };
-    expect(inspectCard(clinic, null, null)).toContain('class="gauge bad" title="受け持つ住民"');
+    expect(inspectCard(clinic, null)).toContain('class="gauge bad" title="受け持つ住民"');
   });
 
   it("駅は、待っている人と路線の色を出す", () => {
@@ -88,10 +88,10 @@ describe("inspectCard", () => {
       walkSeconds: null,
       walkGapSeconds: null,
     };
-    const html = inspectCard(station, null, { boarded: 2, alighted: 3, fullDay: true });
+    const html = inspectCard(station, null);
     expect(html).toContain("乗りきれずに残った");
     expect(count(html, "line-chip")).toBe(2);
-    expect(html).toContain('aria-label="今日乗った人 2"');
+    expect(html).toContain('aria-label="直近 24 時間に乗った人 5"');
   });
 });
 

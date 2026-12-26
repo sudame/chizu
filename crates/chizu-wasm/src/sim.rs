@@ -35,7 +35,7 @@ pub const CARLESS_AREAS: usize = 10;
 
 /// [`Sim::rail_stats`] の先頭の見出しの数と、駅 1 つ、路線 1 本の数の個数。画面の側の `RAIL_STATS_*` と合わせる。
 pub const RAIL_STATS_HEADER: usize = 4;
-pub const RAIL_STATS_STATION: usize = 14;
+pub const RAIL_STATS_STATION: usize = 15;
 pub const RAIL_STATS_LINE: usize = 8;
 
 /// [`Sim::city_stats`] が返す数のうち、固定の並びの個数。そのあとに需要の内訳が続く。
@@ -941,7 +941,7 @@ impl Sim {
     /// 画面へは間引いて送る。先頭は [`RAIL_STATS_HEADER`] 個の `[駅の数, 路線の数, 待ちきれず歩いた人（積み上げ）,
     /// 途中で歩きに戻った人（積み上げ）]`、続いて駅ごとに [`RAIL_STATS_STATION`] 個の
     /// `[添え字, 世代, 敷地の min の x, y, 出入口のマスの x, y, 出入口があるか（0 か 1）, 徒歩圏の世帯, そのうち車を持てない世帯,
-    /// 待っている人, 乗った人（積み上げ）, 降りた人（積み上げ）, 直前に乗りきれず人が残ったか（0 か 1）,
+    /// 待っている人, 乗った人（積み上げ）, 直近 24 時間に乗った人, 降りた人, 直前に乗りきれず人が残ったか（0 か 1）,
     /// 徒歩圏の世帯のうち、ほかの駅の徒歩圏にも入る世帯]`、
     /// 路線ごとに [`RAIL_STATS_LINE`] 個の
     /// `[添え字, 世代, いちばん混んだ列車の乗車率（‰）, 乗った人（積み上げ）, 待っている人, 乗りきれず人が残った（駅、向き）の数,
@@ -966,7 +966,8 @@ impl Sim {
                 continue;
             };
             let near = door.and_then(|_| counted.next()).unwrap_or_default();
-            let (boarded, alighted) = rides.station_counts.get(id).copied().unwrap_or((0, 0));
+            let boarded = rides.station_counts.get(id).map_or(0, |c| c.0);
+            let day = rides.station_last_day(*id, self.world.tick());
             let left = rail.left_behind().iter().any(|(s, _, _)| s == id);
             let at = door.unwrap_or(st.area.min);
             out.extend([
@@ -981,7 +982,8 @@ impl Sim {
                 f64::from(near.carless),
                 rail.waiting_at(*id) as f64,
                 boarded as f64,
-                alighted as f64,
+                day.0 as f64,
+                day.1 as f64,
                 f64::from(u8::from(left)),
                 f64::from(near.shared),
             ]);
@@ -1012,25 +1014,6 @@ impl Sim {
                 left as f64,
                 aboard as f64,
                 running as f64,
-            ]);
-        }
-        out
-    }
-
-    /// 日の変わり目に画面が控える、乗り降りの積み上げを返す。先頭は待ちきれず歩いた人（積み上げ）、
-    /// 続いて駅ごとに `[添え字, 世代, 乗った人（積み上げ）, 降りた人（積み上げ）]` を並べる。
-    /// [`Sim::rail_stats`] と違って徒歩圏の世帯を数えないので軽い。状態は変えない。
-    pub fn rail_tally(&self) -> Vec<f64> {
-        let rail = self.world.rail();
-        let rides = rail.ride_tally();
-        let mut out = vec![rides.gave_up as f64];
-        for (id, _) in rail.stations() {
-            let (boarded, alighted) = rides.station_counts.get(&id).copied().unwrap_or((0, 0));
-            out.extend([
-                f64::from(id.index),
-                f64::from(id.generation),
-                boarded as f64,
-                alighted as f64,
             ]);
         }
         out
@@ -1289,7 +1272,7 @@ impl Sim {
 
     /// 収支の見込みを次の数で返す。税率の上限（‰）、区画の種類ごとの税率（‰）、区画の種類ごとの税収、
     /// 道路の維持費、発電所と浄水場の維持費、共同の駐車場の維持費、共同の駐車場の料金、料金の上限、料金の収入、鉄道の維持費、
-    /// 鉄道の運賃、運賃の上限、前の日の運賃の収入、公園の維持費。そのあとに、街の政策（[`Policy::ALL`] の順）ごとに、
+    /// 鉄道の運賃、運賃の上限、直近 24 時間の運賃の収入、公園の維持費。そのあとに、街の政策（[`Policy::ALL`] の順）ごとに、
     /// 入れていれば 1、入れられるようになる人口（もう入れられるなら 0）、入れたときの 1 日の費用の 3 つを並べる。
     /// 最後に、公共サービス（医療、ゴミ処理、教育）ごとの施設の維持費を置く（ほかの要素の位置を変えないよう末尾にした）。
     /// 区画の種類の順は住宅、商業、工業、オフィス。金額はどれも 1 日あたりである。

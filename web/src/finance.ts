@@ -70,7 +70,7 @@ export type Finance = {
   fare: number;
   /** 運賃の上限。 */
   maxFare: number;
-  /** 前の日の運賃の収入。 */
+  /** 直近 24 時間の運賃の収入。 */
   fares: number;
   /** 街の政策。並びは POLICIES と同じ。 */
   policies: PolicyState[];
@@ -537,8 +537,6 @@ export function setupFinance(
   };
   const incomeSide = side("plus", "収入");
   const expenseSide = side("minus", "支出");
-  balance.title =
-    "金額は 1 日あたりの見込み。駐車場の料金は 1 台 1 日の額。運賃は 1 回の乗車の額で、収入は前の日の分。政策は、入れているあいだ、住民の数に応じた費用が毎日かかる。";
   body.append(
     balance,
     make("h3", "収入"),
@@ -548,6 +546,11 @@ export function setupFinance(
     make("h3", "政策"),
     policyList,
     netRow,
+    make(
+      "p",
+      "1 日あたりの見込み。運賃は直近 24 時間の分。政策の費用は住民の数に応じて増える。",
+      "finance-note",
+    ),
   );
 
   const render = (finance: Finance) => {
@@ -568,7 +571,14 @@ export function setupFinance(
       ...finance.publicUpkeep,
     ];
     // 収入の行と支出の行の棒も、同じ物差しで比べられるようにする
-    const most = Math.max(...finance.taxes, finance.parkingFees, finance.fares, ...spending);
+    const policies = finance.policies.map((p) => (p.on ? p.cost : 0));
+    const most = Math.max(
+      ...finance.taxes,
+      finance.parkingFees,
+      finance.fares,
+      ...spending,
+      ...policies,
+    );
     root.classList.toggle("deficit", isDeficit(finance));
     // test:wasm が読む
     root.dataset.net = String(finance.net);
@@ -614,13 +624,16 @@ export function setupFinance(
       button.textContent = shown.button;
       button.disabled = !shown.enabled;
       button.setAttribute("aria-pressed", String(state.on));
-      // まだ使えない政策は、使えるようになる人口を旗で示す
-      note.replaceChildren(
-        ...(shown.enabled
-          ? [shown.note]
-          : [icon("i-flag"), icon("i-people"), formatMoney(state.needs)]),
-      );
-      note.title = shown.note;
+      if (shown.enabled) {
+        showAmount(note, shown.note, -(policies[i] ?? 0), most);
+        note.removeAttribute("role");
+        note.removeAttribute("aria-label");
+      } else {
+        // まだ使えない政策は、使えるようになる人口を旗で示す
+        note.replaceChildren(icon("i-flag"), icon("i-people"), formatMoney(state.needs));
+        note.setAttribute("role", "img");
+        note.setAttribute("aria-label", shown.note);
+      }
       // 切っているあいだの費用は、差し引きに入っていないので薄くする
       row.classList.toggle("off", !state.on);
     });

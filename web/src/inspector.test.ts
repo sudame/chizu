@@ -549,12 +549,12 @@ describe("駅", () => {
     if (view === null) {
       return;
     }
-    const text = describeInspect(view, { boarded: 40, alighted: 35, fullDay: true });
+    const text = describeInspect(view);
     expect(text.title).toBe("駅");
     expect(text.rows).toEqual([
       { label: "待っている人", value: "12 人" },
-      { label: "今日乗った人", value: "40 人" },
-      { label: "今日降りた人", value: "35 人" },
+      { label: "乗った人（24 時間）", value: "340 人" },
+      { label: "降りた人（24 時間）", value: "310 人" },
       { label: "徒歩圏の世帯", value: "480 世帯（車を持てない 60）" },
       { label: "徒歩圏の職場の住民", value: "25 人" },
       { label: "駅まで歩いた時間", value: "約 24 分（見積もりより約 3 分長い）" },
@@ -573,20 +573,6 @@ describe("駅", () => {
     expect(walk({ 20: -120 })).toBe("約 24 分（見積もりより約 2 分短い）");
     expect(walk({ 20: 20 })).toBe("約 24 分（見積もりとほぼ同じ）");
     expect(walk({ 18: 0, 19: -1, 20: 0 })).toBe("まだ歩いて来た人がいない");
-  });
-
-  it("日の変わり目を見ていないあいだは、開いてからの数だと書く", () => {
-    const view = parseInspect(info());
-    if (view === null) {
-      throw new Error("駅を読めない");
-    }
-    const rows = describeInspect(view, { boarded: 5, alighted: 4, fullDay: false }).rows;
-    expect(rows[1]?.label).toBe("乗った人（開いてから）");
-    // その日の数がなければ、始まりからの数を出す
-    expect(describeInspect(view).rows[1]).toEqual({
-      label: "乗った人（これまで）",
-      value: "340 人",
-    });
   });
 
   it("乗りきれず残ったときは混雑の行を足し、道路に面していない駅はそう書く", () => {

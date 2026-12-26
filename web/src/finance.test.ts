@@ -375,6 +375,7 @@ describe("政策のボタン", () => {
       this.children.push(...children);
     }
     replaceChildren() {}
+    removeAttribute() {}
     setAttribute(name: string, value: string) {
       this.attributes[name] = value;
     }
