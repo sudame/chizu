@@ -76,14 +76,18 @@ describe("施設の記号の見た目", () => {
     }
     expect(FACILITY_STYLES[18]).toMatchObject({ circle: "#c2185b", glyph: "flower" });
     expect(FACILITY_STYLES[19]).toMatchObject({ circle: "#c2185b", glyph: "tower" });
+    expect(FACILITY_STYLES[20]).toMatchObject({ circle: "#c2185b", glyph: "columns" });
+    expect(FACILITY_STYLES[21]).toMatchObject({ circle: "#c2185b", glyph: "hall" });
     expect(Object.keys(GLYPH_PATHS).sort()).toEqual([
       "badge",
       "bin",
       "bolt",
+      "columns",
       "cross",
       "drop",
       "flame",
       "flower",
+      "hall",
       "parking",
       "school",
       "tower",

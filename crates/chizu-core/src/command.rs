@@ -201,6 +201,10 @@ pub enum ServiceKind {
     BotanicalGarden = 18,
     /// 名所：展望タワー。
     ObservationTower = 19,
+    /// 名所：大学。
+    University = 20,
+    /// 名所：見本市会場。
+    ExhibitionHall = 21,
 }
 
 impl ServiceKind {
@@ -225,6 +229,8 @@ impl ServiceKind {
             17 => Some(ServiceKind::PoliceStation),
             18 => Some(ServiceKind::BotanicalGarden),
             19 => Some(ServiceKind::ObservationTower),
+            20 => Some(ServiceKind::University),
+            21 => Some(ServiceKind::ExhibitionHall),
             _ => None,
         }
     }

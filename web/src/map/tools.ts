@@ -286,6 +286,8 @@ export function parseServiceTable(table: ArrayLike<number>): Record<ServiceName,
     PoliceStation: info(16),
     BotanicalGarden: info(17),
     ObservationTower: info(18),
+    University: info(19),
+    ExhibitionHall: info(20),
   };
 }
 
@@ -352,11 +354,31 @@ export function parkRangeNote(service: keyof typeof PARK_RADIUS): string {
   return `範囲 ${PARK_RADIUS[service]} マスの住宅の幸福度（環境）を上げる`;
 }
 
-/** 展望タワーがあるあいだの、店の売り上げの倍率。chizu-core の ServiceKind::landmark と同じ。 */
-export const TOWER_SALES = 2;
+/** 街じゅうの税収を増やす名所の効き目。 */
+export type EarningsInfo = {
+  /** 街にあるあいだの倍率。chizu-core の ServiceKind::landmark と同じ。 */
+  times: number;
+  /** 増えるもの。 */
+  label: string;
+  /** 増えるわけ。 */
+  why: string;
+  /** 区画の絵。index.html の symbol の id。 */
+  icon: string;
+};
 
-/** 展望タワーの効き目の説明。 */
-export const TOWER_NOTE = `見物の客で、街じゅうの店の売り上げが ${TOWER_SALES} 倍になる`;
+const EARNINGS: Partial<Record<ServiceName, EarningsInfo>> = {
+  ObservationTower: { times: 2, label: "店の売り上げ", why: "見物の客", icon: "i-shop" },
+  University: { times: 3, label: "オフィスの稼ぎ", why: "研究と人材", icon: "i-office" },
+  ExhibitionHall: { times: 2, label: "工場の稼ぎ", why: "買い付けの客", icon: "i-factory" },
+};
+
+/** 施設が街じゅうの税収を増やす名所なら、その効き目。そうでなければ null。 */
+export const landmarkEarnings = (service: ServiceName): EarningsInfo | null =>
+  EARNINGS[service] ?? null;
+
+/** 街じゅうの税収を増やす名所の、効き目の説明。 */
+export const earningsNote = ({ times, label, why }: EarningsInfo): string =>
+  `${why}で、街じゅうの${label}が ${times} 倍になる`;
 
 /** 中核に問い合わせた、向き 0〜3 ごとの置けるか。置けるなら null、置けないなら理由の文。 */
 export type ServiceProbe = (string | null)[];

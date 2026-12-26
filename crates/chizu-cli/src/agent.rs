@@ -554,7 +554,7 @@ observe の removedCrosswalks:
       そうでなければ NoZonableTile である。すでに同じ区画が載っているマスは、空きでも建物が建っていても、塗れたものとして数える。
       新しく塗れたマスがなく、塗れなかったマス（道路を除く）もないときは Denied（ZoneUnchanged）である。
       AppliedPartly と、この 2 つの理由と ZoneUnchanged の Denied には、結果に paint が付く（下の「act の結果」）。1 辺は 256 マスまで。
-  {"type":"PlaceBuilding","kind":"PowerPlant"|"WaterPump"|"ParkingLot"|"ParkingGarage"|"Station"|"SmallPark"|"LargePark"|"Clinic"|"Hospital"|"Landfill"|"Incinerator"|"SmallSchool"|"LargeSchool"|"FireHouse"|"FireStation"|"PoliceBox"|"PoliceStation"|"BotanicalGarden"|"ObservationTower","at":[x,y],"rotation":0..3}
+  {"type":"PlaceBuilding","kind":"PowerPlant"|"WaterPump"|"ParkingLot"|"ParkingGarage"|"Station"|"SmallPark"|"LargePark"|"Clinic"|"Hospital"|"Landfill"|"Incinerator"|"SmallSchool"|"LargeSchool"|"FireHouse"|"FireStation"|"PoliceBox"|"PoliceStation"|"BotanicalGarden"|"ObservationTower"|"University"|"ExhibitionHall","at":[x,y],"rotation":0..3}
       施設を置く。発電所は 4×4 で 60000、浄水場は 2×2 で 25000。
       ParkingLot は平面の共同の駐車場で 2×2、12 台、3000（維持費 1 日 96）。ParkingGarage は駐車場ビルで 4×4、240 台、
       72000（維持費 1 日 2400。料金 10 で満車なら収支が合う）。共同の駐車場は電気も水道も供給しない。車を持つ世帯のうち自宅の枠のない世帯が枠を借り（月極）、
@@ -582,6 +582,8 @@ observe の removedCrosswalks:
       名所は、人口のマイルストーンに届くと街に 1 つだけ建てられる。届いていなければ Denied（NotUnlocked）、もう建っていれば Denied（AlreadyBuilt）。
       BotanicalGarden は植物園で幅 10×奥行き 8、600000（維持費 1 日 10000）、人口 1 万人から。緑が 80 マス先まで届く。
       ObservationTower は展望タワーで 4×4、1000000（維持費 1 日 10000）、人口 2 万人から。街にあるあいだ、見物の客で店の売り上げが 2 倍になり、商業の税収が 2 倍になる。
+      University は大学で幅 10×奥行き 8、2000000（維持費 1 日 20000）、人口 4 万人から。街にあるあいだ、オフィスの税収が 3 倍になる。
+      ExhibitionHall は見本市会場で幅 12×奥行き 8、3000000（維持費 1 日 30000）、人口 7 万人から。街にあるあいだ、工業の税収が 2 倍になる。
       Station は鉄道の駅で、間口 10 × 奥行き 3、25000（維持費 1 日 400）。道路の側から、駅舎とホーム、複線の線路、
       ホームの 3 列で、真ん中の列に駅の線路が道路と平行に通る。駅の線路の両端のマス（observe の rail.stations の ends）
       から BuildRail で外へ線路を引いてつなぐ。線路の上には置けない（Occupied）ので、駅を先に置いてから線路をつなぐ。

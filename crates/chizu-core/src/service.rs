@@ -18,7 +18,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
 use crate::building::{Building, Buildings};
-use crate::command::ServiceKind;
+use crate::command::{ServiceKind, ZoneKind};
 use crate::environment::Park;
 use crate::id::BuildingId;
 use crate::network::{Dir, LinkId, Network, SegmentId};
@@ -31,14 +31,14 @@ use crate::units::Money;
 pub struct Landmark {
     /// 建てられるようになる、人口のマイルストーンの段階。
     pub milestone: u32,
-    /// 街にあるあいだの、店の売り上げの割合（%）。商業の税収にかかる。ほかの名所の分とは掛け合わせる。
-    pub shop_sales_percent: i64,
+    /// 街にあるあいだ稼ぎが増える区画と、その稼ぎの割合（%）。区画の税収にかかる。
+    pub earnings: Option<(ZoneKind, i64)>,
 }
 
 impl ServiceKind {
     /// 施設の一覧（`World::facilities`）に入る種類。駅（[`ServiceKind::Station`]）は線路の網に持つので入れない。
     /// 施設の種類ごとの表は、この長さで作り、[`ServiceKind::index`] で引く。
-    pub const ALL: [ServiceKind; 18] = [
+    pub const ALL: [ServiceKind; 20] = [
         ServiceKind::PowerPlant,
         ServiceKind::WaterPump,
         ServiceKind::ParkingLot,
@@ -57,6 +57,8 @@ impl ServiceKind {
         ServiceKind::PoliceStation,
         ServiceKind::BotanicalGarden,
         ServiceKind::ObservationTower,
+        ServiceKind::University,
+        ServiceKind::ExhibitionHall,
     ];
 
     /// 電気と水道を供給する施設。並びは [`ServiceKind::utility_slot`] の順である。
@@ -86,6 +88,8 @@ impl ServiceKind {
             ServiceKind::PoliceStation => 15,
             ServiceKind::BotanicalGarden => 16,
             ServiceKind::ObservationTower => 17,
+            ServiceKind::University => 18,
+            ServiceKind::ExhibitionHall => 19,
             ServiceKind::Station => ServiceKind::ALL.len(),
         }
     }
@@ -111,7 +115,9 @@ impl ServiceKind {
             | ServiceKind::PoliceBox
             | ServiceKind::PoliceStation
             | ServiceKind::BotanicalGarden
-            | ServiceKind::ObservationTower => None,
+            | ServiceKind::ObservationTower
+            | ServiceKind::University
+            | ServiceKind::ExhibitionHall => None,
         }
     }
 
@@ -150,7 +156,9 @@ impl ServiceKind {
             | ServiceKind::FireStation
             | ServiceKind::PoliceBox
             | ServiceKind::PoliceStation
-            | ServiceKind::ObservationTower => None,
+            | ServiceKind::ObservationTower
+            | ServiceKind::University
+            | ServiceKind::ExhibitionHall => None,
         }
     }
 
@@ -159,11 +167,19 @@ impl ServiceKind {
         match self {
             ServiceKind::BotanicalGarden => Some(Landmark {
                 milestone: 6,
-                shop_sales_percent: 100,
+                earnings: None,
             }),
             ServiceKind::ObservationTower => Some(Landmark {
                 milestone: 7,
-                shop_sales_percent: 200,
+                earnings: Some((ZoneKind::Commercial, 200)),
+            }),
+            ServiceKind::University => Some(Landmark {
+                milestone: 8,
+                earnings: Some((ZoneKind::Office, 300)),
+            }),
+            ServiceKind::ExhibitionHall => Some(Landmark {
+                milestone: 9,
+                earnings: Some((ZoneKind::Industrial, 200)),
             }),
             ServiceKind::PowerPlant
             | ServiceKind::WaterPump
@@ -207,6 +223,8 @@ impl ServiceKind {
             ServiceKind::PoliceStation => Money(260_000),
             ServiceKind::BotanicalGarden => Money(600_000),
             ServiceKind::ObservationTower => Money(1_000_000),
+            ServiceKind::University => Money(2_000_000),
+            ServiceKind::ExhibitionHall => Money(3_000_000),
         }
     }
 
@@ -232,6 +250,8 @@ impl ServiceKind {
             ServiceKind::PoliceStation => Money(9_800),
             ServiceKind::BotanicalGarden => Money(10_000),
             ServiceKind::ObservationTower => Money(10_000),
+            ServiceKind::University => Money(20_000),
+            ServiceKind::ExhibitionHall => Money(30_000),
         }
     }
 
@@ -252,6 +272,8 @@ impl ServiceKind {
             ServiceKind::PoliceStation => (6, 5),
             ServiceKind::BotanicalGarden => (10, 8),
             ServiceKind::ObservationTower => (4, 4),
+            ServiceKind::University => (10, 8),
+            ServiceKind::ExhibitionHall => (12, 8),
             ServiceKind::Station => (crate::rail::STATION_FRONTAGE, crate::rail::STATION_DEPTH),
         }
     }
@@ -277,7 +299,9 @@ impl ServiceKind {
             | ServiceKind::PoliceBox
             | ServiceKind::PoliceStation
             | ServiceKind::BotanicalGarden
-            | ServiceKind::ObservationTower => 0,
+            | ServiceKind::ObservationTower
+            | ServiceKind::University
+            | ServiceKind::ExhibitionHall => 0,
         }
     }
 
@@ -300,7 +324,9 @@ impl ServiceKind {
             | ServiceKind::PoliceBox
             | ServiceKind::PoliceStation
             | ServiceKind::BotanicalGarden
-            | ServiceKind::ObservationTower => 0,
+            | ServiceKind::ObservationTower
+            | ServiceKind::University
+            | ServiceKind::ExhibitionHall => 0,
             ServiceKind::ParkingLot => 12,
             ServiceKind::ParkingGarage => 240,
         }

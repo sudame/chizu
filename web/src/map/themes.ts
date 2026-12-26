@@ -177,6 +177,8 @@ const SERVICE_THEMES: Readonly<Record<ServiceName, ThemeId | null>> = {
   PoliceStation: "police",
   BotanicalGarden: "park",
   ObservationTower: null,
+  University: null,
+  ExhibitionHall: null,
 };
 
 /** 道具を持っているあいだだけ出す主題図。施設なら、足りない家が地図に浮かぶものにする。なければ null。 */

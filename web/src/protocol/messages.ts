@@ -23,7 +23,9 @@ export type ServiceName =
   | "PoliceBox"
   | "PoliceStation"
   | "BotanicalGarden"
-  | "ObservationTower";
+  | "ObservationTower"
+  | "University"
+  | "ExhibitionHall";
 /** 施設の種類の順（ServiceKind の値は 1 から数える）。 */
 export const SERVICE_NAMES: readonly ServiceName[] = [
   "PowerPlant",
@@ -45,6 +47,8 @@ export const SERVICE_NAMES: readonly ServiceName[] = [
   "PoliceStation",
   "BotanicalGarden",
   "ObservationTower",
+  "University",
+  "ExhibitionHall",
 ];
 /** 共同の駐車場か。 */
 export const isParking = (service: ServiceName): boolean =>
