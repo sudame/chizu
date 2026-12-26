@@ -145,6 +145,26 @@ export const test = base.extend<{ game: Game }, { previewUrl: string }>({
     { scope: "worker" },
   ],
   game: async ({ page, previewUrl }, use) => {
+    if (process.env.CHIZU_E2E_THROTTLE !== undefined) {
+      await page.addInitScript(() => {
+        const raf = window.requestAnimationFrame.bind(window);
+        let last = 0;
+        window.requestAnimationFrame = (cb) => {
+          const wait = (): number =>
+            raf((t) => {
+              if (t - last < 95) {
+                wait();
+                return;
+              }
+              setTimeout(() => {
+                last = t;
+              }, 0);
+              cb(t);
+            });
+          return wait();
+        };
+      });
+    }
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await use(new Game(page, previewUrl));
