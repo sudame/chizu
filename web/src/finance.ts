@@ -126,6 +126,23 @@ export function formatMoney(value: number): string {
   return value.toLocaleString("ja-JP");
 }
 
+/**
+ * 幅の狭い上の帯に出す額。from 以上の額は「万」か「億」に縮める。
+ * 持っているより多く見せないよう、端数は 0 の側へ切り捨てる。
+ */
+export function compactMoney(value: number, from = 1e6): string {
+  const size = Math.abs(value);
+  if (size < from) {
+    return value.toLocaleString("ja-JP");
+  }
+  if (size < 1e5) {
+    return `${(Math.trunc(value / 1e3) / 10).toLocaleString("ja-JP")}万`;
+  }
+  return size < 1e8
+    ? `${Math.trunc(value / 1e4).toLocaleString("ja-JP")}万`
+    : `${(Math.trunc(value / 1e7) / 10).toLocaleString("ja-JP")}億`;
+}
+
 /** 符号つきの金額。0 は符号をつけない。 */
 export function formatSigned(value: number): string {
   if (value === 0) {

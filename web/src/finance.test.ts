@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   balanceNote,
   barShare,
+  compactMoney,
   deficitNote,
   EXPENSE_ICONS,
   fareCommand,
@@ -436,4 +437,19 @@ describe("政策のボタン", () => {
     button.press();
     expect(sent.at(-1)).toEqual({ kind: "SetPolicy", policy: "QuietRoads", on: false });
   });
+});
+
+it("狭い幅の額は、大きいときだけ万と億で縮め、多く見せない", () => {
+  expect([0, 999_999, 1_239_999, 123_456_789, -1_239_999].map((v) => compactMoney(v))).toEqual([
+    "0",
+    "999,999",
+    "123万",
+    "1.2億",
+    "-123万",
+  ]);
+  expect([9_999, 12_399, 123_456].map((v) => compactMoney(v, 1e4))).toEqual([
+    "9,999",
+    "1.2万",
+    "12万",
+  ]);
 });

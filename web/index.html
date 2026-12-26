@@ -2600,6 +2600,7 @@
           gap: 2px 4px;
         }
         #speeds button,
+        #speeds button[data-speed],
         #hud-toggle {
           width: 36px;
           height: 34px;
@@ -2639,7 +2640,7 @@
           display: flex;
           flex: 1 0 100%;
           flex-wrap: nowrap;
-          gap: 12px;
+          gap: 10px;
           min-height: 28px;
         }
         #hud > * {
@@ -2699,9 +2700,50 @@
         .step-icon:not([data-state="now"]) > svg {
           display: none;
         }
-        /* 押した結果が出ているあいだは、道具の説明を引っ込めて 1 行にする。値段はカーソルのそばの札に出る */
+        /* 押した結果が出ているあいだは、道具の説明を引っ込めて 1 行にする。次に地図を押すと、結果のほうが消える */
         #tool-status:has(#tool-message:not(:empty)) #tool-info {
           display: none;
+        }
+      }
+      @media (max-width: 374px) {
+        #speeds button,
+        #speeds button[data-speed],
+        #hud-toggle {
+          width: 32px;
+        }
+        #hud {
+          gap: 8px;
+        }
+        #hud > #hud-clock {
+          margin-left: 4px;
+        }
+      }
+      @media (max-width: 340px) {
+        #hudbar {
+          padding: 4px 6px;
+        }
+        #speeds button,
+        #speeds button[data-speed],
+        #hud-toggle {
+          min-width: 26px;
+          width: 26px;
+        }
+        .mini-bars > span {
+          width: 16px;
+        }
+        #hud {
+          gap: 5px;
+        }
+        /* 額は収支の欄に任せ、黒字か赤字かの三角だけにする */
+        #hud-deficit {
+          gap: 0;
+          font-size: 0;
+        }
+      }
+      /* 背の低い画面では、下から開いた道具の 2 段目が取り消しのボタンまで届く */
+      @media (max-width: 480px) and (max-height: 640px) {
+        body[data-menu-open] #history {
+          visibility: hidden;
         }
       }
       /* 街をシェアする画面。写す範囲は、実際の画像の札で選ぶ */
