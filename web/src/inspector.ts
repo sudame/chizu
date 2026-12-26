@@ -47,6 +47,16 @@ export type CarPlacesInfo = {
   none: number;
 };
 
+/** 建物の駐車場の台数と、いま停めてある台数。 */
+export type LotInfo = {
+  /** 平面の台数。 */
+  surface: number;
+  /** 建物の中の台数。 */
+  indoor: number;
+  surfaceParked: number;
+  indoorParked: number;
+};
+
 export type BuildingView = {
   kind: "building";
   /** 押したものの識別子。以後はマスでなくこれで引く。 */
@@ -64,6 +74,7 @@ export type BuildingView = {
   residents: ResidentsInfo | null;
   /** 住宅のときだけ。 */
   carPlaces: CarPlacesInfo | null;
+  lot: LotInfo;
 };
 
 /** 共同の駐車場の埋まり具合。 */
@@ -202,6 +213,12 @@ export function parseInspect(numbers: ArrayLike<number>): InspectView | null {
       isHome(zone) && at(13) >= 0
         ? { homeSpaces: at(13), home: at(14), shared: at(15), none: at(16) }
         : null,
+    lot: {
+      surface: Math.max(at(18), 0),
+      indoor: Math.max(at(19), 0),
+      surfaceParked: Math.max(at(20), 0),
+      indoorParked: Math.max(at(21), 0),
+    },
   };
 }
 
@@ -251,6 +268,24 @@ function walkText(view: StationView): string {
       ? "見積もりとほぼ同じ"
       : `見積もりより${formatDuration(Math.abs(gap))}${gap > 0 ? "長い" : "短い"}`;
   return `${formatDuration(view.walkSeconds)}（${note}）`;
+}
+
+/** 建物の駐車場の行。平面と建物の中は、両方あるときだけ分けて出す。 */
+function lotRows(label: string, lot: LotInfo): InspectRow[] {
+  const cars = (parked: number, spaces: number) => `${n(parked)} / ${n(spaces)} 台`;
+  const spaces = lot.surface + lot.indoor;
+  if (spaces === 0) {
+    return [{ label, value: "なし" }];
+  }
+  const total = cars(lot.surfaceParked + lot.indoorParked, spaces);
+  if (lot.surface === 0 || lot.indoor === 0) {
+    return [{ label, value: `${total}（${lot.indoor === 0 ? "平面" : "建物の中"}）` }];
+  }
+  return [
+    { label, value: total },
+    { label: "　平面", value: cars(lot.surfaceParked, lot.surface) },
+    { label: "　建物の中", value: cars(lot.indoorParked, lot.indoor) },
+  ];
 }
 
 /** パネルに出す題と行。駅には、その日の乗り降り（`rides`）を添えられる。 */
@@ -321,7 +356,11 @@ export function describeInspect(view: InspectView, rides: StationRides | null = 
   if (!isHome(view.zone)) {
     return {
       title: `${ZONE_LABEL[view.zone]}の職場（段階 ${view.level}）`,
-      rows: [{ label: "働く人", value: `${n(view.occupied)} / ${n(view.capacity)} 人` }, ...supply],
+      rows: [
+        { label: "働く人", value: `${n(view.occupied)} / ${n(view.capacity)} 人` },
+        ...supply,
+        ...lotRows("駐車場", view.lot),
+      ],
     };
   }
   const rows: InspectRow[] = [
@@ -345,7 +384,7 @@ export function describeInspect(view: InspectView, rides: StationRides | null = 
   const c = view.carPlaces;
   if (c !== null) {
     rows.push(
-      { label: "自宅の駐車場", value: `${n(c.homeSpaces)} 台` },
+      ...lotRows("駐車場（住民だけ）", view.lot),
       { label: "　自宅の枠の世帯", value: `${n(c.home)} 世帯` },
       { label: "　借りている世帯", value: `${n(c.shared)} 世帯` },
       { label: "　車を持てない世帯", value: `${n(c.none)} 世帯` },
