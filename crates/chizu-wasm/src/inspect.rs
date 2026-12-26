@@ -132,6 +132,10 @@ pub struct ParkingInfo {
     pub parked: u64,
     /// 外来の車が停まっているか、向かっていて押さえている台数。
     pub visitors: u64,
+    /// 借りた枠 1 つあたりの 1 日の料金。
+    pub fee: u16,
+    /// 街の料金でなく、自分の料金を決めているか。
+    pub own_fee: bool,
 }
 
 /// 押された駅の様子。
@@ -191,6 +195,8 @@ fn facility_info(world: &World, f: &chizu_core::service::Facility) -> Found {
             rented: u64::from(lot.rented),
             parked: lot.parked(),
             visitors: u64::from(lot.visitors.parked) + u64::from(lot.visitors.reserved),
+            fee: world.lot_fees().of(f.area.min),
+            own_fee: world.lot_fees().own(f.area.min).is_some(),
         }
     });
     let public = f.kind.public().map(|p| {
@@ -427,8 +433,9 @@ const STATION_WALK_AT: usize = 8 + STATION_LINES;
 /// 医療の届き方の質（26 番目）は住宅だけで、ほかは -1 である。
 /// 施設：`[2, 施設の種類, 供給量, 1 日の維持費, 台数, 貸した枠, 停まっている台数, 外来の車,
 /// 段, 次の段に上げる費用, その供給量, その維持費, その騒音と汚染の割合（%）, 上げられるようになる人口（もう上げられるなら 0）,
-/// 受け持っている住民の数, 受け持てる住民の数, 届く範囲, -1, ...]`。受け持ちの 3 つ（14〜16 番目）は公共サービスの施設だけである。
-/// 台数からの 4 つは共同の駐車場だけ、段からの 6 つは改良できる施設だけで、ほかの施設は -1 である。上げきった施設は段だけを持つ。
+/// 料金（借りた枠 1 つの 1 日の額）, 自分の料金を決めているか（0 か 1）, 料金の上限,
+/// 受け持っている住民の数, 受け持てる住民の数, 届く範囲, -1, ...]`。受け持ちの 3 つ（17〜19 番目）は公共サービスの施設だけである。
+/// 台数からの 4 つと料金からの 3 つは共同の駐車場だけ、段からの 6 つは改良できる施設だけで、ほかの施設は -1 である。上げきった施設は段だけを持つ。
 /// 駅：`[3, 待っている人, 乗った人（積み上げ）, 降りた人（積み上げ）, 徒歩圏の世帯（出入口がなければ -1）, そのうち車を持てない世帯,
 /// 乗りきれず人が残ったか（0 か 1）, 止まる路線の数 n（最大 [`STATION_LINES`]）, 路線の添え字 × n, -1, ...,
 /// 歩いて着いた人（18 番目）, 駅まで歩いた時間の平均（時計の秒。着いた人がいなければ -1）, 見積もりとのずれ（時計の秒。
@@ -481,9 +488,14 @@ pub fn encode(found: Option<Found>) -> Vec<f64> {
                     p.parked as f64,
                     p.visitors as f64,
                 ]);
+                out[14..17].copy_from_slice(&[
+                    f64::from(p.fee),
+                    f64::from(u8::from(p.own_fee)),
+                    f64::from(chizu_core::command::MAX_PARKING_FEE),
+                ]);
             }
             if let Some(p) = f.public {
-                out[14..17].copy_from_slice(&[p.served, p.capacity, p.reach].map(|v| v as f64));
+                out[17..20].copy_from_slice(&[p.served, p.capacity, p.reach].map(|v| v as f64));
             }
             if let Some(u) = f.upgrade {
                 out[8] = f64::from(u.level);
@@ -987,6 +999,13 @@ pub(crate) mod tests {
                 visitors
             ]
         );
+        assert_eq!(found[14..17], [10.0, 0.0, 50.0]);
+        sim.submit(Command::SetLotFee {
+            at: TilePos::new(24, 9),
+            fee: Some(0),
+        })
+        .unwrap();
+        assert_eq!(sim.inspect(TilePos::new(24, 9))[14..17], [0.0, 1.0, 50.0]);
         // 発電所は、供給量を出し、台数の欄は空
         let plant = sim.inspect(TilePos::new(16, 8));
         assert_eq!(plant[2], ServiceKind::PowerPlant.capacity() as f64);
@@ -1005,12 +1024,12 @@ pub(crate) mod tests {
         let people = sim.world().housed_citizens();
         assert!(people > 0);
         assert_eq!(
-            found[14..17],
+            found[17..20],
             [people, clinic.capacity, clinic.reach].map(|v| v as f64)
         );
         assert_eq!(sim.inspect(house)[26], 100.0);
         // ほかの施設の受け持ちの欄は空
-        assert_eq!(sim.inspect(TilePos::new(16, 8))[14..17], [-1.0; 3]);
+        assert_eq!(sim.inspect(TilePos::new(16, 8))[17..20], [-1.0; 3]);
     }
 
     /// 駅は、待っている人、乗り降りの数、徒歩圏の世帯、止まる路線を出す。識別子で引き直せる。

@@ -44,7 +44,7 @@ export const FINANCE_LENGTH = 31;
 export const CARLESS_FIXED = 6;
 
 /** chizu-wasm の overview の数の個数。 */
-export const OVERVIEW_LENGTH = 24;
+export const OVERVIEW_LENGTH = 26;
 /** 区画の種類。Residential は高密度の住宅、Clear は区画を消す。 */
 export type ZoneName =
   | "Residential"
@@ -92,6 +92,8 @@ export type CommandMessage =
   | { kind: "SetParkingFee"; fee: number }
   /** 鉄道の運賃（1 回の乗車の額）。上限は chizu-core の MAX_FARE で、中核が検証する。 */
   | { kind: "SetFare"; fare: number }
+  /** 共同の駐車場 1 つの料金。own が偽なら街の料金に従わせ、fee は見ない。x と y は敷地のどのマスでもよい。 */
+  | { kind: "SetLotFee"; x: number; y: number; own: boolean; fee: number }
   /** マス (x, y) を敷地に含む発電所か浄水場を、同じ敷地のまま段 level に上げる。level はいまの段の 1 つ上で指す。 */
   | { kind: "UpgradeFacility"; x: number; y: number; level: number }
   /** 街の政策を入れるか（on が true）、切る。 */
@@ -240,6 +242,8 @@ export type MainToWorker =
   /** id は画面が振る番号で、結果の通知で返ってくる。 */
   | { kind: "command"; id: number; command: CommandMessage }
   | { kind: "pause"; paused: boolean }
+  /** 最後の操作を取り消すか、最後に取り消した操作をやり直す。できることがなければ何もしない。 */
+  | { kind: "undo" | "redo" }
   /** 施設を間口のマス (x, y) に置けるかを、向きごとに中核に問い合わせる。 */
   | { kind: "probe-service"; service: ServiceName; x: number; y: number }
   /** マス (x, y) にある建物か施設の様子を中核に問い合わせる。 */
@@ -433,9 +437,37 @@ export type WorkerToMain =
    * Worker が一定の間隔で確かめ、前と数が違うときだけ送る。stats は buildings と同じ並びである。
    */
   | { kind: "cityStats"; stats: number[]; tick: number }
+  /**
+   * 次に取り消す操作と、次にやり直す操作。変わったときに届く。
+   * moved は、いま取り消したかやり直した操作で、街が from の tick から to の tick へ移った。
+   */
+  | {
+      kind: "history";
+      undo: HistoryStep | null;
+      redo: HistoryStep | null;
+      moved: HistoryMove | null;
+    }
   /** dev-spawn-walks で出せた人数。 */
   | { kind: "dev-spawned"; count: number }
   | { kind: "error"; message: string };
+
+/** 取り消すかやり直す操作と、街が移る先の tick。 */
+export type HistoryStep = { command: CommandMessage["kind"]; tick: number };
+
+export type HistoryMove = {
+  action: "undo" | "redo";
+  command: CommandMessage["kind"];
+  from: number;
+  to: number;
+};
+
+function isHistoryStep(value: unknown): boolean {
+  if (value === null) {
+    return true;
+  }
+  const v = value as Record<string, unknown> | undefined;
+  return typeof v?.command === "string" && Number.isInteger(v.tick);
+}
 
 function isChunkData(value: unknown): value is ChunkData {
   if (typeof value !== "object" || value === null) {
@@ -566,6 +598,8 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
         v.values.length === FINANCE_LENGTH &&
         v.values.every((n) => typeof n === "number")
       );
+    case "history":
+      return isHistoryStep(v.undo) && isHistoryStep(v.redo) && typeof v.moved === "object";
     case "dev-spawned":
       return Number.isInteger(v.count);
     case "service-probe":

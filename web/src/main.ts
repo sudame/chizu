@@ -17,6 +17,7 @@ import {
   parseFinance,
   setupFinance,
 } from "./finance.ts";
+import { highwayEnd, setupFirstSteps, startView } from "./first-steps.ts";
 import {
   growthNotices,
   type LotShortageSince,
@@ -30,6 +31,7 @@ import {
 } from "./growth-notice.ts";
 import { setupHudPanel, trackHeight } from "./hud-panel.ts";
 import { applyInspectReply, type InspectView, setupInspector } from "./inspector.ts";
+import { keyAction, PanKeys } from "./keys.ts";
 import { renderLegend } from "./legend.ts";
 import { renderLines } from "./line-panel.ts";
 import {
@@ -50,6 +52,7 @@ import {
 import { ChunkStore } from "./map/chunk-sync.ts";
 import { DetailCache, roofBody } from "./map/detail.ts";
 import { LabelLayer } from "./map/label-layer.ts";
+import { landOffer } from "./map/land.ts";
 import {
   abandonPending,
   adoptCreated,
@@ -83,6 +86,7 @@ import {
   PREVIEW_ROAD_FILL_ALPHA,
 } from "./map/palette.ts";
 import { ParkedCache, parseIndoorParked, parseParked } from "./map/parked.ts";
+import { Fingers } from "./map/pinch.ts";
 import {
   type CrossingMeshes,
   closedCrossingMeshes,
@@ -123,8 +127,11 @@ import {
   DISCONNECTED_NOTICE,
   EMPTY_ROAD_INDEX,
   isDisconnected,
+  type LandAt,
+  landRefusal,
   type RoadIndex,
   roadEndpoints,
+  snapRadius,
 } from "./map/snap.ts";
 import { showsFine } from "./map/stages.ts";
 import {
@@ -167,6 +174,7 @@ import {
   snapToEightDirections,
   type Tile,
   type Tool,
+  toolHint,
   upgradePlan,
   upgradeRoadCommand,
 } from "./map/tools.ts";
@@ -180,12 +188,19 @@ import {
   transitTexts,
 } from "./map/transit.ts";
 import { setupNoticeCenter } from "./notice-center.ts";
-import { parseOverview, renderHappinessCauses, renderOverview, watchOverview } from "./overview.ts";
+import {
+  type Overview,
+  parseOverview,
+  renderHappinessCauses,
+  renderOverview,
+  watchOverview,
+} from "./overview.ts";
 import { createPopovers } from "./popover.ts";
 import {
   CHUNK_SIDE,
   type CommandMessage,
   FACILITY_STRIDE,
+  type HistoryMove,
   type InspectQuery,
   isPark,
   isParking,
@@ -197,6 +212,7 @@ import {
   type ServiceName,
   SIGNAL_STRIDE,
   serviceCode,
+  TILE_WATER,
   type ZoneName,
 } from "./protocol/messages.ts";
 import { type SnapshotHeader, SnapshotReader } from "./protocol/snapshot.ts";
@@ -205,7 +221,9 @@ import { parseRoadProbe, RoadProbeGate, roadProbeText } from "./road-probe.ts";
 import { setupSaves } from "./save/main-side.ts";
 import { setupScaleBar } from "./scale-bar.ts";
 import { BAR_SPEEDS, describeSpeed, isCoarseSpeed, nearestSpeed } from "./speed.ts";
+import { movedText, setupUndo } from "./undo.ts";
 import { canUpgradeAt } from "./unlocks.ts";
+import { TICKS_PER_DAY } from "./utility-trend.ts";
 
 function element<T extends Element>(selector: string): T {
   const found = document.querySelector<T>(selector);
@@ -239,10 +257,11 @@ function send(message: MainToWorker): void {
 // 送ったコマンドの種類を、画面が振った番号で引く。結果の通知はこの番号で突き合わせる
 let nextCommandId = 0;
 const sentCommands = new Map<number, CommandMessage["kind"]>();
-function sendCommand(command: CommandMessage): void {
+function sendCommand(command: CommandMessage): number {
   const id = nextCommandId++;
   sentCommands.set(id, command.kind);
   send({ kind: "command", id, command });
+  return id;
 }
 
 // 最後に届いた収支の見込み。所持金の横の赤字の表示に使う
@@ -299,6 +318,7 @@ function draw(header: SnapshotHeader): void {
     b.setAttribute("aria-pressed", String(!header.paused && Number(b.dataset.speed) === speed));
   }
   pauseButton.setAttribute("aria-pressed", String(header.paused));
+  firstSteps.paused(header.paused);
   hud.dataset.deficit = String(note !== "");
   // test:wasm が読む
   hud.dataset.tick = String(header.tick);
@@ -307,17 +327,30 @@ function draw(header: SnapshotHeader): void {
   hud.dataset.day = String(header.day);
   hud.dataset.secondOfDay = String(header.secondOfDay);
   hud.dataset.money = String(header.money);
-  money = header.money;
+  if (money !== header.money) {
+    money = header.money;
+    refreshLandOffer();
+  }
 }
 
 // 手元に置くチャンクの数の上限。超えたら見えていないものから捨てる
 const MAX_STORED_CHUNKS = 4096;
 // ホイールの 1 ピクセル分の拡大率の変わり方
 const WHEEL_ZOOM_RATE = 0.0015;
+// トラックパッドを 2 本の指でつまむと、小さな値の Ctrl つきのホイールとして届く。指の動きに合う速さにする
+const PINCH_WHEEL_ZOOM_RATE = 0.01;
+// マウスで Ctrl を押しながらホイールを回しても同じ形で届くので、1 回で飛びすぎないように切る
+const PINCH_WHEEL_MAX_PIXELS = 20;
 const WHEEL_LINE_PIXELS = 16;
 
 // 開始地点の買ってあるチャンク（-1〜1）の真ん中から見始める
-const camera = new Camera(CHUNK_SIDE / 2, CHUNK_SIDE / 2, 4);
+const START_CENTER = { x: CHUNK_SIDE / 2, y: CHUNK_SIDE / 2 };
+const camera = new Camera(START_CENTER.x, START_CENTER.y, 4);
+// 最初の手順の案内と、高速道路の端に付ける「ここから」の印
+const firstSteps = setupFirstSteps(element<HTMLElement>("#first-steps"), themeStorage());
+const firstMarker = element<HTMLElement>("#first-marker");
+// 新しく始めた街では、道路網が届いたら、高速道路の端が見える所へ地図を動かす
+let frameStart = false;
 const store = new ChunkStore();
 // Worker から届いた、車を描く道筋
 const moverPaths = new MoverPaths();
@@ -357,7 +390,9 @@ const rideDays = new RideDays();
 const gaveUpWindow = new GaveUpWindow();
 const recentRides = new RecentRides();
 // 別の街になるので、駅の乗り降りと歩いた人の控えは前の街のものを捨てる
-setupSaves(worker, element<HTMLElement>("#controls"), () => {
+setupSaves(worker, element<HTMLElement>("#controls"), (isNew) => {
+  firstSteps.begin(isNew);
+  frameStart = isNew;
   rideDays.reset();
   gaveUpWindow.reset();
   recentRides.reset();
@@ -392,7 +427,10 @@ const themeLegendElements = [
   element<HTMLElement>("#layer-theme-legend"),
 ];
 let themeLegendShown = "";
-setupHudPanel(element<HTMLButtonElement>("#hud-toggle"), element<HTMLElement>("#hud-details"));
+setupHudPanel(
+  [element<HTMLButtonElement>("#hud-toggle"), element<HTMLButtonElement>("#hud-demand")],
+  element<HTMLElement>("#hud-details"),
+);
 watchOverview(
   element<HTMLElement>("#hud-details"),
   element<HTMLDetailsElement>("#overview"),
@@ -418,6 +456,7 @@ const noticePopover = popovers.add(
   element<HTMLElement>("#notice-bell"),
   element<HTMLElement>("#notice-panel"),
 );
+let overview: Overview | null = null;
 // overview で届いた、人口のマイルストーンの段階
 let milestone = 0;
 // 知らせの覚えに使う、overview で届いた最後のゲームの tick
@@ -644,9 +683,20 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
   mapCanvas.dataset.cameraX = String(camera.x);
   mapCanvas.dataset.cameraY = String(camera.y);
   mapCanvas.dataset.zoom = String(camera.zoom);
+  placeFirstMarker(vp);
   updateScale(camera.zoom);
   zoomInButton.disabled = camera.zoom >= MAX_ZOOM;
   zoomOutButton.disabled = camera.zoom <= MIN_ZOOM;
+}
+
+/** 「ここから」の印を、高速道路の端の上に置く。 */
+function placeFirstMarker(vp: Viewport): void {
+  const at = firstSteps.marker();
+  firstMarker.hidden = at === null;
+  if (at !== null) {
+    const p = camera.worldToScreen(at.x + 0.5, at.y + 0.5, vp);
+    firstMarker.style.transform = `translate(${p.x}px, ${p.y}px)`;
+  }
 }
 
 /** 寄りの段に入っていて、台数か駐車場の形が変わったか、画面が前に作った範囲を出たら、停まっている車の頂点を作り直す。 */
@@ -727,7 +777,15 @@ function updateThemeLegend(): void {
 }
 
 function startDrawing(reader: SnapshotReader): void {
+  let last = performance.now();
   const frame = () => {
+    const now = performance.now();
+    const step = panKeys.step(now - last);
+    last = now;
+    if (step !== null) {
+      camera.pan(-step.dx, -step.dy);
+    }
+    followCursor();
     const header = reader.acquire();
     if (header !== null) {
       draw(header);
@@ -820,7 +878,22 @@ let money = 0;
 // 空き区画がない状態が続いた長さは、Worker の tick で数える（描画は背景のタブで止まる）
 let lotShortageSince: LotShortageSince = [];
 let roadStart: Tile | null = null;
+// 送った道路と線路の、続きの始点。断られたら、宙に浮いた終点から続けないよう、もとの始点に戻す
+const chained = new Map<number, { start: Tile; end: Tile }>();
 let roadIndex: RoadIndex = EMPTY_ROAD_INDEX;
+const touchScreen = window.matchMedia("(pointer: coarse)");
+const roadSnapRadius = () => snapRadius(camera.zoom, touchScreen.matches);
+/** 道路を引けるかを押す前に見る、手元のチャンクの土地。 */
+const landAt: LandAt = ({ x, y }) => {
+  const cx = Math.floor(x / CHUNK_SIDE);
+  const cy = Math.floor(y / CHUNK_SIDE);
+  const chunk = store.get(cx, cy);
+  if (chunk === undefined) {
+    return null;
+  }
+  const tile = chunk.tiles[(y - cy * CHUNK_SIDE) * CHUNK_SIDE + (x - cx * CHUNK_SIDE)] ?? 0;
+  return { owned: chunk.owned, water: (tile & TILE_WATER) !== 0 };
+};
 // 最後に届いた道路の区間（chizu-wasm の road_segments）。種類を変える道具の見積もりに使う
 let roadSegments: ArrayLike<number> = [];
 // Alt を押しているあいだは、道路を近くの道路に吸い付けない
@@ -840,6 +913,8 @@ let cursorPoint: { x: number; y: number } | null = null;
 let crosswalks: CrosswalkArm[] = [];
 // プレビューで最後に見せた横断歩道の腕。押したときは、これと同じ腕を送る
 let shownCrosswalk: CrosswalkArm | null = null;
+// 押し続けて地図を動かすキー
+const panKeys = new PanKeys();
 let pointer: {
   id: number;
   x: number;
@@ -847,6 +922,24 @@ let pointer: {
   mode: "click" | "pan" | "area";
   start: Tile;
 } | null = null;
+
+// 地図の上で最後に見た、ポインターの画面での位置と、そのときのカメラ
+let hover: { x: number; y: number } | null = null;
+let hoverCamera = "";
+/** ポインターを止めたまま地図のほうが動いたとき（キーでの移動や拡大）も、指しているマスと仮の表示を合わせる。 */
+function followCursor(): void {
+  const key = `${camera.x},${camera.y},${camera.zoom}`;
+  if (hover === null || key === hoverCamera) {
+    return;
+  }
+  hoverCamera = key;
+  cursorPoint = camera.screenToWorld(hover.x, hover.y, viewport());
+  const at = screenToTile(camera, hover.x, hover.y, viewport());
+  if (cursor?.x !== at.x || cursor.y !== at.y) {
+    cursor = at;
+    updatePreview();
+  }
+}
 
 const tileAt = (event: PointerEvent): Tile => {
   const rect = mapCanvas.getBoundingClientRect();
@@ -863,7 +956,14 @@ function updatePreview(): void {
   let info = "";
   let infoText = "";
   if (tool.kind === "upgrade" && cursor !== null) {
-    const { from, to } = roadEndpoints(roadIndex, roadStart, cursor, noSnap);
+    const { from, to } = roadEndpoints(
+      roadIndex,
+      roadStart,
+      cursor,
+      noSnap,
+      roadSnapRadius(),
+      landAt,
+    );
     shownRoad = { start: roadStart, cursor, noSnap, from, to };
     geometry = new Geometry(from);
     if (roadStart === null) {
@@ -920,6 +1020,9 @@ function updatePreview(): void {
       mapCanvas.dataset.railPlaceable = String(ok);
       mapCanvas.dataset.previewCost = String(answer?.cost ?? 0);
     }
+    if (roadStart !== null && info === "") {
+      info = "終点を押す";
+    }
     geometry.square(from, ROAD_VISUAL_HALF, PREVIEW_OK_COLOR, MIN_PX);
   } else if (tool.kind === "line") {
     const g = new Geometry(railStations[0]?.min ?? { x: 0, y: 0 });
@@ -951,16 +1054,26 @@ function updatePreview(): void {
     }
     info = lineToolHint(lineDraft, stationLabel, (line) => lineName(line.index));
   } else if (tool.kind === "road" && cursor !== null) {
-    const { from, to } = roadEndpoints(roadIndex, roadStart, cursor, noSnap);
+    const { from, to } = roadEndpoints(
+      roadIndex,
+      roadStart,
+      cursor,
+      noSnap,
+      roadSnapRadius(),
+      landAt,
+    );
     shownRoad = { start: roadStart, cursor, noSnap, from, to };
     geometry = new Geometry(from);
     // 置いたあとの道路と同じく、通るマスをマスいっぱいに塗る
     if (roadStart !== null && roadCosts !== null) {
       const cost = roadCost(roadCosts, tool.road, from, to);
       const length = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y));
-      roadPreview(geometry, from, to, tool.road, cost <= money);
-      info = `長さ ${length} マス・費用 ${cost.toLocaleString("ja-JP")}`;
-      if (isDisconnected(roadIndex, from, to)) {
+      const refused = landRefusal(landAt, from, to) ?? (cost > money ? "所持金が足りない" : null);
+      roadPreview(geometry, from, to, tool.road, refused === null);
+      info = `${refused === null ? "" : `引けない：${refused}・`}長さ ${length} マス・費用 ${cost.toLocaleString("ja-JP")}`;
+      // test:wasm が読む
+      mapCanvas.dataset.roadPlaceable = String(refused === null);
+      if (refused === null && isDisconnected(roadIndex, from, to)) {
         info += `・${DISCONNECTED_NOTICE}`;
       }
       info += roadProbeSuffix(buildRoadCommand(tool.road, from, to));
@@ -1162,22 +1275,38 @@ function updatePreview(): void {
     const c = buyChunkCommand(cursor);
     if (c.kind === "BuyChunk") {
       const min = { x: c.cx * CHUNK_SIDE, y: c.cy * CHUNK_SIDE };
-      geometry = new Geometry(min);
-      geometry.rect(min, { x: min.x + CHUNK_SIDE - 1, y: min.y + CHUNK_SIDE - 1 }, HINT_FILL_COLOR);
-      geometry.outline(
-        min.x,
-        min.y,
-        min.x + CHUNK_SIDE,
-        min.y + CHUNK_SIDE,
-        HINT_EDGE_COLOR,
-        BUY_EDGE_PX,
-        DASH_PX,
-      );
-      info = `チャンク (${c.cx}, ${c.cy})`;
+      const offer = landOffer((cx, cy) => store.get(cx, cy)?.owned ?? null, c, overview, money);
+      // 買ってある土地は、断る印も買う印も付けない
+      if (offer.state !== "owned") {
+        const ok = offer.state === "ok";
+        geometry = new Geometry(min);
+        geometry.rect(
+          min,
+          { x: min.x + CHUNK_SIDE - 1, y: min.y + CHUNK_SIDE - 1 },
+          ok ? HINT_FILL_COLOR : PREVIEW_BAD_COLOR,
+        );
+        geometry.outline(
+          min.x,
+          min.y,
+          min.x + CHUNK_SIDE,
+          min.y + CHUNK_SIDE,
+          ok ? HINT_EDGE_COLOR : PREVIEW_BAD_EDGE_COLOR,
+          BUY_EDGE_PX,
+          DASH_PX,
+        );
+      }
+      info = offer.text;
     }
   }
   renderer?.roads.setPreview(geometry);
-  toolInfo.textContent = infoText === "" ? info : infoText;
+  toolInfo.textContent = infoText || info || toolHint(tool);
+}
+
+/** 買った土地や値段、所持金が変わったら、土地の道具の文と枠を書き直す。 */
+function refreshLandOffer(): void {
+  if (tool.kind === "buy") {
+    updatePreview();
+  }
 }
 
 /**
@@ -1196,7 +1325,7 @@ function roadAt(at: Tile): { from: Tile; to: Tile } {
   ) {
     return shown;
   }
-  return roadEndpoints(roadIndex, roadStart, at, noSnap);
+  return roadEndpoints(roadIndex, roadStart, at, noSnap, roadSnapRadius(), landAt);
 }
 
 /** 同じマスへの問い合わせを、これだけの tick が空くまで繰り返さない（移住を見る間隔と同じ）。 */
@@ -1284,6 +1413,19 @@ function requestProbe(service: ServiceName, at: Tile): void {
     probeWaiting = true;
     probeAskedTick = latestProbeTick;
     send({ kind: "probe-service", service, x: at.x, y: at.y });
+  }
+}
+
+/** 街が変わったので、施設を置けるか、取り壊しで消えるもの、線路や道路を引けるかの古い答えを捨てて問い合わせ直す。 */
+function forgetProbes(): void {
+  probeSent = "";
+  bulldozeSent = "";
+  bulldozeShown = null;
+  railSent = "";
+  railShown = null;
+  roadProbe.reset();
+  if (tool.kind === "service" || tool.kind === "bulldoze" || tool.kind === "rail") {
+    updatePreview();
   }
 }
 
@@ -1382,8 +1524,22 @@ function showLines(): void {
 // 駅の名前は、地図の名前の置き場所を求めたあとに決まるので、遅れて届いたぶんを直す
 setInterval(showLines, 1000);
 
+/** 結果の文を出しておく長さ。読み終えたころに消し、古い結果を残さない。 */
+const TOOL_MESSAGE_MS = 8000;
+let toolMessageTimer: ReturnType<typeof setTimeout> | undefined;
+function clearToolMessage(): void {
+  clearTimeout(toolMessageTimer);
+  toolMessage.textContent = "";
+}
+function showToolMessage(text: string): void {
+  clearToolMessage();
+  toolMessage.textContent = text;
+  toolMessageTimer = setTimeout(clearToolMessage, TOOL_MESSAGE_MS);
+}
+
 function cancelTool(): void {
   roadStart = null;
+  chained.clear();
   lineDraft = EMPTY_DRAFT;
   showLines();
   if (pointer?.mode === "area") {
@@ -1395,6 +1551,8 @@ function cancelTool(): void {
 
 function selectTool(next: Tool, button: HTMLButtonElement): void {
   tool = next;
+  // 道具は地図の外で選ぶので、前に通ったマスの見積もりを出さない。地図に入れば決まる
+  cursor = null;
   bulldozeSent = "";
   bulldozeShown = null;
   roadProbe.reset();
@@ -1412,6 +1570,8 @@ function selectTool(next: Tool, button: HTMLButtonElement): void {
     renderer.showZonable = next.kind === "zone";
   }
   closeInspector();
+  // 前の道具の結果を、次の道具の結果と取り違えないようにする
+  clearToolMessage();
   cancelTool();
 }
 
@@ -1422,8 +1582,13 @@ function clickTile(at: Tile): void {
     } else {
       const end = roadAt(at).to;
       if (end.x !== roadStart.x || end.y !== roadStart.y) {
-        const make = tool.kind === "road" ? buildRoadCommand : upgradeRoadCommand;
-        sendCommand(make(tool.road, roadStart, end));
+        if (tool.kind === "road") {
+          const id = sendCommand(buildRoadCommand(tool.road, roadStart, end));
+          chained.set(id, { start: roadStart, end });
+        } else {
+          // 種類を変える道路はもうあるので、断られても終点から続けてよい
+          sendCommand(upgradeRoadCommand(tool.road, roadStart, end));
+        }
         // CS2 と同じく、引いた終点から続けて引ける
         roadStart = end;
       }
@@ -1434,7 +1599,7 @@ function clickTile(at: Tile): void {
     } else {
       const end = snapToEightDirections(roadStart, at);
       if (end.x !== roadStart.x || end.y !== roadStart.y) {
-        sendCommand(buildRailCommand(roadStart, end));
+        chained.set(sendCommand(buildRailCommand(roadStart, end)), { start: roadStart, end });
         // 道路と同じく、引いた終点から続けて引ける
         roadStart = end;
       }
@@ -1442,13 +1607,13 @@ function clickTile(at: Tile): void {
   } else if (tool.kind === "line") {
     const station = stationAt(railStations, at);
     if (station === null) {
-      toolMessage.textContent = "駅を押す";
+      showToolMessage("駅を押す");
       return;
     }
     if (extendTarget(lineDraft, railLines)?.looped === true) {
       // 環状にした路線は延ばせない。環状にしたのが届く前に押された場合
       lineDraft = EMPTY_DRAFT;
-      toolMessage.textContent = LOOPED_NOTICE;
+      showToolMessage(LOOPED_NOTICE);
       showLines();
       updatePreview();
       return;
@@ -1523,10 +1688,14 @@ window.addEventListener("keydown", (event) => {
   // 文字を打っているあいだは、道具のキーとして扱わない
   const target = event.target;
   if (
+    event.isComposing ||
     target instanceof HTMLInputElement ||
     target instanceof HTMLTextAreaElement ||
     (target instanceof HTMLElement && target.isContentEditable)
   ) {
+    return;
+  }
+  if (document.querySelector("dialog[open]") === null && undoHistory.handleKey(event)) {
     return;
   }
   if (event.key === "Escape") {
@@ -1541,14 +1710,75 @@ window.addEventListener("keydown", (event) => {
     const current = cursor !== null ? serviceChoice(tool.service, cursor).rotation : 0;
     manualRotation = (current + 1) % 4;
     updatePreview();
+  } else if (document.querySelector("dialog[open]") === null) {
+    // キーボードで選んでいる部品があれば、矢印と Space はその部品のものにする
+    const onControl =
+      target instanceof Element && target.closest("button, summary, a, [tabindex]") !== null;
+    if (onControl && (event.code === "Space" || event.code.startsWith("Arrow"))) {
+      return;
+    }
+    if (event.key === "Meta") {
+      // macOS では、⌘ を押しているあいだに離した文字のキーの keyup が届かない
+      panKeys.clear();
+    }
+    if (panKeys.press(event)) {
+      event.preventDefault();
+      return;
+    }
+    const action = event.repeat ? null : keyAction(event);
+    if (action === null) {
+      return;
+    }
+    event.preventDefault();
+    if (action.kind === "pause") {
+      setPaused(!paused);
+    } else if (action.kind === "speed") {
+      setSpeed(action.speed);
+    } else {
+      zoomByButton(action.direction > 0 ? ZOOM_BUTTON_FACTOR : 1 / ZOOM_BUTTON_FACTOR);
+    }
   }
 });
-// 押している指やボタンのポインター。2 つ目が来たら、どの操作も確定させずに取り消す
-const activePointers = new Set<number>();
+window.addEventListener("keyup", (event) => panKeys.release(event.code));
+// 押したままほかの窓へ移ると keyup が届かない
+window.addEventListener("blur", () => panKeys.clear());
+// マウスや指で押したボタンにフォーカスを残さない。残すと、次の Space がそのボタンをもう一度押す
+document.addEventListener("click", (event) => {
+  const pressed =
+    event.target instanceof Element ? event.target.closest<HTMLElement>("button, summary") : null;
+  if (event.detail > 0 && pressed !== null && pressed === document.activeElement) {
+    pressed.blur();
+  }
+});
+// 触れている指と押しているボタン。2 本目が来たら、どの操作も確定させずに取り消し、地図をつまむ操作にする
+const fingers = new Fingers();
+const fingerAt = (event: PointerEvent) => {
+  const rect = mapCanvas.getBoundingClientRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+};
+/** 離した指を忘れる。つまんだあとに 1 本残っていれば、その指で地図を動かし続ける。 */
+function liftFinger(id: number): void {
+  const pinching = fingers.count > 1;
+  fingers.up(id);
+  const rest = fingers.only();
+  if (pinching && rest !== null) {
+    const rect = mapCanvas.getBoundingClientRect();
+    const x = rest.at.x + rect.left;
+    const y = rest.at.y + rect.top;
+    pointer = {
+      id: rest.id,
+      x,
+      y,
+      mode: "pan",
+      start: screenToTile(camera, rest.at.x, rest.at.y, viewport()),
+    };
+  }
+}
 mapCanvas.addEventListener("pointerdown", (event) => {
-  activePointers.add(event.pointerId);
-  if (activePointers.size > 1) {
+  fingers.down(event.pointerId, fingerAt(event));
+  if (fingers.count > 1) {
     pointer = null;
+    mapCanvas.setPointerCapture(event.pointerId);
     updatePreview();
     return;
   }
@@ -1567,7 +1797,14 @@ mapCanvas.addEventListener("pointerdown", (event) => {
   updatePreview();
 });
 mapCanvas.addEventListener("pointermove", (event) => {
+  const pinch = fingers.move(event.pointerId, fingerAt(event));
+  if (pinch !== null) {
+    camera.pan(pinch.dx, pinch.dy);
+    camera.zoomAt(pinch.center.x, pinch.center.y, pinch.factor, viewport());
+    return;
+  }
   const at = tileAt(event);
+  hover = fingerAt(event);
   cursorPoint = pointAt(event);
   const picked =
     tool.kind === "crosswalk" && pickCrosswalk(crosswalks, cursorPoint, tool.on) !== shownCrosswalk;
@@ -1591,7 +1828,7 @@ mapCanvas.addEventListener("pointermove", (event) => {
   }
 });
 mapCanvas.addEventListener("pointerup", (event) => {
-  activePointers.delete(event.pointerId);
+  liftFinger(event.pointerId);
   if (pointer?.id !== event.pointerId) {
     return;
   }
@@ -1612,7 +1849,7 @@ mapCanvas.addEventListener("pointerup", (event) => {
   updatePreview();
 });
 mapCanvas.addEventListener("pointercancel", (event) => {
-  activePointers.delete(event.pointerId);
+  liftFinger(event.pointerId);
   if (pointer?.id === event.pointerId) {
     pointer = null;
     updatePreview();
@@ -1629,10 +1866,15 @@ mapCanvas.addEventListener(
           ? mapCanvas.clientHeight
           : 1;
     const rect = mapCanvas.getBoundingClientRect();
+    const delta = event.deltaY * pixels;
+    const zoomed = event.ctrlKey
+      ? Math.max(-PINCH_WHEEL_MAX_PIXELS, Math.min(PINCH_WHEEL_MAX_PIXELS, delta)) *
+        PINCH_WHEEL_ZOOM_RATE
+      : delta * WHEEL_ZOOM_RATE;
     camera.zoomAt(
       event.clientX - rect.left,
       event.clientY - rect.top,
-      Math.exp(-event.deltaY * pixels * WHEEL_ZOOM_RATE),
+      Math.exp(-zoomed),
       viewport(),
     );
   },
@@ -1722,6 +1964,7 @@ const DONE: Record<CommandMessage["kind"], string> = {
   SetSimSpeed: "速度を変えた",
   SetTaxRate: "税率を変えた",
   SetParkingFee: "駐車場の料金を変えた",
+  SetLotFee: "この駐車場の料金を変えた",
   SetFare: "運賃を変えた",
   UpgradeFacility: "施設を改良した",
   SetPolicy: "政策を変えた",
@@ -1734,10 +1977,37 @@ function showOutcome(command: CommandMessage["kind"], outcome: Outcome, reason?:
     Rejected: `受け付けなかった：${reason ?? ""}`,
     NotImplemented: "まだ使えない",
   };
-  toolMessage.textContent = text[outcome];
+  showToolMessage(text[outcome]);
   // test:wasm が読む
   toolMessage.dataset.command = command;
   toolMessage.dataset.outcome = outcome;
+  toolMessage.dataset.count = String(Number(toolMessage.dataset.count ?? 0) + 1);
+}
+
+const undoHistory = setupUndo({
+  undo: element<HTMLButtonElement>("#undo"),
+  redo: element<HTMLButtonElement>("#redo"),
+  send: (action) => send({ kind: action }),
+  done: DONE,
+  now: () => Number(hud.dataset.tick ?? 0),
+});
+
+/** 取り消しかやり直しで街が移った。引きかけの操作は、なくなった道路や駅を指しうるので捨てる。 */
+function showMoved(move: HistoryMove): void {
+  cancelTool();
+  // 日をまたいで移ると、日の変わり目の積み上げが届かないので、今日の乗り降りは移った時点から数え直す
+  if (Math.floor(move.from / TICKS_PER_DAY) !== Math.floor(move.to / TICKS_PER_DAY)) {
+    rideDays.reset();
+  }
+  // tick が戻ると、前に問い合わせた tick からの間が空かなくなるので、すぐ問い合わせ直せるようにする
+  probeAskedTick = Number.NEGATIVE_INFINITY;
+  bulldozeAskedTick = Number.NEGATIVE_INFINITY;
+  railAskedTick = Number.NEGATIVE_INFINITY;
+  forgetProbes();
+  showToolMessage(movedText(move, DONE[move.command]));
+  // test:wasm が読む
+  toolMessage.dataset.command = move.action;
+  toolMessage.dataset.outcome = "Applied";
   toolMessage.dataset.count = String(Number(toolMessage.dataset.count ?? 0) + 1);
 }
 
@@ -1749,9 +2019,16 @@ function zoomByButton(factor: number): void {
 zoomInButton.addEventListener("click", () => zoomByButton(ZOOM_BUTTON_FACTOR));
 zoomOutButton.addEventListener("click", () => zoomByButton(1 / ZOOM_BUTTON_FACTOR));
 
+/** 速度を変える。止めているときは、選んだ速度で動かしはじめる。 */
+function setSpeed(speed: number): void {
+  sendCommand({ kind: "SetSimSpeed", speed });
+  if (paused) {
+    setPaused(false);
+  }
+}
 for (const button of speedButtons) {
   button.addEventListener("click", () => {
-    sendCommand({ kind: "SetSimSpeed", speed: Number(button.dataset.speed) });
+    setSpeed(Number(button.dataset.speed));
   });
 }
 
@@ -1765,6 +2042,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
       renderer?.upload(chunk);
       labels.setChunkTiles(chunk.cx, chunk.cy, chunk.tiles);
     }
+    firstSteps.chunks(store.all());
+    refreshLandOffer();
     return;
   }
   if (message.kind === "layer-chunks") {
@@ -1792,6 +2071,16 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     trafficLines.setRoads(message.revision, message.segments, message.nodes);
     detail.setRoads(message.segments, message.nodes);
     crosswalks = crosswalkArms(message.segments, message.nodes);
+    firstSteps.roads(message.segments, message.nodes);
+    if (frameStart) {
+      frameStart = false;
+      const end = highwayEnd(message.segments, message.nodes);
+      if (end !== null) {
+        const at = startView(end, START_CENTER, viewport(), camera.zoom);
+        camera.x = at.x;
+        camera.y = at.y;
+      }
+    }
     // test:wasm が読む
     mapCanvas.dataset.removedCrosswalks = String(crosswalks.filter((arm) => arm.removed).length);
     updatePreview();
@@ -1824,7 +2113,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
       if (target === null || target.looped) {
         lineDraft = EMPTY_DRAFT;
         if (target?.looped === true) {
-          toolMessage.textContent = LOOPED_NOTICE;
+          showToolMessage(LOOPED_NOTICE);
         }
       }
     }
@@ -1885,6 +2174,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   }
   if (message.kind === "buildings") {
     buildings = buildingMeshes(message.buildings, message.facilities, message.lots);
+    firstSteps.facilities(message.facilities);
     detail.setBuildings(message.buildings, message.lots);
     const lots = parseLots(message.lots);
     parkedCars.setLots(lots);
@@ -1945,9 +2235,11 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "overview") {
-    const overview = parseOverview(message.overview);
+    overview = parseOverview(message.overview);
     milestone = overview.milestone;
     renderOverview(overview);
+    refreshLandOffer();
+    firstSteps.population(overview.population);
     lotShortageSince = trackLotShortage(lotShortageSince, message.lotShortage, message.tick);
     latestTick = message.tick;
     refreshProbe(message.tick);
@@ -1967,18 +2259,26 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   if (message.kind === "outcome") {
     const command = sentCommands.get(message.id);
     sentCommands.delete(message.id);
-    // 街が変わったので、施設を置けるかを問い合わせ直す
-    probeSent = "";
-    // 取り壊しで消えるものも、街が変わったので古い見積もりを捨てて問い合わせ直す
-    bulldozeSent = "";
-    bulldozeShown = null;
-    // 引けるかも、街が変わったので古い答えを捨てて問い合わせ直す
-    railSent = "";
-    railShown = null;
-    roadProbe.reset();
-    if (tool.kind === "service" || tool.kind === "bulldoze" || tool.kind === "rail") {
-      updatePreview();
+    const chain = chained.get(message.id);
+    chained.delete(message.id);
+    if (
+      chain !== undefined &&
+      message.outcome !== "Applied" &&
+      message.outcome !== "AppliedPartly"
+    ) {
+      const fromEnd = (t: Tile | null) => t?.x === chain.end.x && t.y === chain.end.y;
+      // 結果が届く前に続きを引いていたら、その続きが断られたときに戻る先も付け替える
+      for (const later of chained.values()) {
+        if (fromEnd(later.start)) {
+          later.start = chain.start;
+        }
+      }
+      if (fromEnd(roadStart)) {
+        roadStart = chain.start;
+        updatePreview();
+      }
     }
+    forgetProbes();
     // 路線を作れなかったら、最初の駅を選んだ状態に戻す
     if (command === "CreateLine" && message.outcome !== "Applied") {
       lineDraft = abandonPending(lineDraft);
@@ -1996,6 +2296,13 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     }
     if (command !== undefined && command !== "SetSimSpeed") {
       showOutcome(command, message.outcome, message.reason);
+    }
+    return;
+  }
+  if (message.kind === "history") {
+    undoHistory.update(message);
+    if (message.moved !== null) {
+      showMoved(message.moved);
     }
     return;
   }
@@ -2051,7 +2358,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     status.dataset.state = "error";
     return;
   }
-  status.textContent = `動いている（スレッド ${message.threads} 本）${mapError === null ? "" : `。${mapError}`}`;
+  // 遊ぶ人には、うまく動いているあいだは何も出さない
+  const running = DEV_TOOLS ? `動いている（スレッド ${message.threads} 本）` : "";
+  status.textContent = [running, mapError ?? ""].filter((s) => s !== "").join("。");
   status.dataset.state = "running";
   status.dataset.n = String(message.n);
   status.dataset.sum = String(message.sum);

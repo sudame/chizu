@@ -311,11 +311,16 @@ fn meta_json(sim: &Sim) -> String {
 
 #[wasm_bindgen]
 impl Simulation {
-    /// 自動保存の判断に使う軽い数。`[tick, 日, 記録の件数]`。
+    /// 自動保存の判断に使う軽い数。`[tick, 日, 記録の件数, 取り消しとやり直しの回数]`。
     pub fn save_clock(&self) -> Vec<f64> {
         let w = self.0.world();
         let day = GameTime::at(w.tick()).day;
-        vec![w.tick().0 as f64, day as f64, self.0.log().len() as f64]
+        vec![
+            w.tick().0 as f64,
+            day as f64,
+            self.0.log().len() as f64,
+            f64::from(self.0.epoch()),
+        ]
     }
 
     /// 種、tick、記録の件数、状態ハッシュに、画面に並べる日、時刻、所持金を添えた JSON。

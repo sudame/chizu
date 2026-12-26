@@ -401,6 +401,12 @@ pub enum Command {
         at: TilePos,
         level: u8,
     },
+    /// マス `at` を敷地に含む共同の駐車場の料金（借りた枠 1 つの 1 日の額）を決める。`None` なら街の料金
+    /// （[`Command::SetParkingFee`]）に従わせる。`0..=MAX_PARKING_FEE` の外は受け付けない。
+    SetLotFee {
+        at: TilePos,
+        fee: Option<u16>,
+    },
     /// 街の政策を入れるか（`on` が真）、切る。
     SetPolicy {
         policy: Policy,
@@ -502,9 +508,9 @@ impl Command {
             | Command::UpgradeRoad { from, to, .. }
             | Command::BuildRail { from, to } => from.in_world() && to.in_world(),
             Command::Bulldoze { area } | Command::PaintZone { area, .. } => area.in_world(),
-            Command::PlaceBuilding { at, .. } | Command::UpgradeFacility { at, .. } => {
-                at.in_world()
-            }
+            Command::PlaceBuilding { at, .. }
+            | Command::UpgradeFacility { at, .. }
+            | Command::SetLotFee { at, .. } => at.in_world(),
             Command::BuyChunk { coord } => coord.in_world(),
             Command::SetSignal { .. }
             | Command::SetCrosswalk { .. }
@@ -550,7 +556,8 @@ impl Command {
                     Err(InvalidCommand::TaxRateTooHigh(permille))
                 }
             }
-            Command::SetParkingFee { fee } => {
+            Command::SetLotFee { fee: None, .. } => Ok(()),
+            Command::SetParkingFee { fee } | Command::SetLotFee { fee: Some(fee), .. } => {
                 if fee <= MAX_PARKING_FEE {
                     Ok(())
                 } else {

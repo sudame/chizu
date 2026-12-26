@@ -376,7 +376,7 @@ impl World {
             tax_permille: self.tax_permille,
             car_places: &self.car_places,
             facilities: &self.facilities,
-            parking_fee: self.parking_fee,
+            lot_fees: &self.lot_fees,
             environment: &self.environment,
             public_need: self.public.need,
         };
@@ -476,7 +476,7 @@ impl World {
             tax_permille: self.tax_permille,
             car_places: &self.car_places,
             facilities: &self.facilities,
-            parking_fee: self.parking_fee,
+            lot_fees: &self.lot_fees,
             environment: &self.environment,
             public_need: self.public.need,
         };
