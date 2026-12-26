@@ -36,7 +36,7 @@ pub const CARLESS_AREAS: usize = 10;
 /// [`Sim::rail_stats`] の先頭の見出しの数と、駅 1 つ、路線 1 本の数の個数。画面の側の `RAIL_STATS_*` と合わせる。
 pub const RAIL_STATS_HEADER: usize = 4;
 pub const RAIL_STATS_STATION: usize = 15;
-pub const RAIL_STATS_LINE: usize = 8;
+pub const RAIL_STATS_LINE: usize = 9;
 
 /// [`Sim::city_stats`] が返す数のうち、固定の並びの個数。そのあとに需要の内訳が続く。
 /// 画面の側は `city-stats-layout.json` から読むので、変えたら `CHIZU_UPDATE_LAYOUT=1 cargo test -p chizu-wasm` で書き直す。
@@ -945,7 +945,9 @@ impl Sim {
     /// 徒歩圏の世帯のうち、ほかの駅の徒歩圏にも入る世帯]`、
     /// 路線ごとに [`RAIL_STATS_LINE`] 個の
     /// `[添え字, 世代, いちばん混んだ列車の乗車率（‰）, 乗った人（積み上げ）, 待っている人, 乗りきれず人が残った（駅、向き）の数,
-    /// 列車に乗っている人, 走っている列車]` を並べる。状態は変えない。
+    /// 列車に乗っている人, 走っている列車, 通る線路の数]` を並べ、最後に、路線ごとに、通る線路ごとのいまの時間帯の
+    /// ふだんの乗車率（‰。乗りきれない人がいれば 1,000 を超える）を並べる。線路の順は [`Sim::rail_lines`] と同じである。
+    /// 状態は変えない。
     pub fn rail_stats(&self) -> Vec<f64> {
         let rail = self.world.rail();
         let rides = rail.ride_tally();
@@ -988,8 +990,11 @@ impl Sim {
                 f64::from(near.shared),
             ]);
         }
+        let mut crowds = Vec::new();
         for (id, _) in rail.lines() {
             let running = rail.trains().filter(|(_, t)| t.line == id).count();
+            let tracks = rail.track_crowds(id, self.world.tick());
+            crowds.extend(tracks.iter().map(|(_, load)| *load as f64));
             let aboard: usize = rail
                 .trains()
                 .filter(|(_, t)| t.line == id)
@@ -1014,8 +1019,10 @@ impl Sim {
                 left as f64,
                 aboard as f64,
                 running as f64,
+                tracks.len() as f64,
             ]);
         }
+        out.extend(crowds);
         out
     }
 

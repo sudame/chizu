@@ -1818,7 +1818,7 @@ fn a_stranded_car_is_returned_only_when_out_of_reach() {
 fn at_2km_the_cheaper_of_car_and_rail_wins() {
     use crate::rail::choice::{LineLive, RailPlanner, RideChoice, line_stops_of};
     use crate::rail::{LineId, StationId};
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
 
     // 家（x = 0）と職場（x = 250、2km 先）と、駅の出入口に使う建物（x = 10 と x = 240）。
     let (mut s, ids) = Street::with_roads(&[0, 250, 10, 240], &[(0, 260)]);
@@ -1843,7 +1843,7 @@ fn at_2km_the_cheaper_of_car_and_rail_wins() {
     for (seg, rail_wins) in [(100, true), (3_000, false)] {
         for owns_car in [true, false] {
             let live = BTreeMap::from([(line, LineLive::new(2, &[seg, seg]))]);
-            let choice = RideChoice::from_parts(&planner, live, BTreeSet::new(), 5);
+            let choice = RideChoice::from_parts(&planner, live, BTreeMap::new(), 5);
             let offer = choice
                 .offer(
                     &WalkEnd::at(s.buildings.get(home).unwrap().front),
@@ -1936,9 +1936,9 @@ fn rail_choice<'a>(
     segs: &[u32],
 ) -> crate::rail::choice::RideChoice<'a> {
     use crate::rail::choice::{LineLive, RideChoice};
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
     let live = BTreeMap::from([(line, LineLive::new(1, segs))]);
-    RideChoice::from_parts(planner, live, BTreeSet::new(), 5)
+    RideChoice::from_parts(planner, live, BTreeMap::new(), 5)
 }
 
 /// 鉄道の候補 `choice` があるときに、`request` の移動を作る。
@@ -2157,7 +2157,13 @@ fn a_slow_hour_for_cars_sends_drivers_to_the_train() {
     // 0 日目の 7 時台に、測る前の見積もりの 3 倍かかった車の移動を 20 件測る。見込みを変えるのは次の日からである。
     let pace = s.trips.car_pace_mut();
     for _ in 0..20 {
-        pace.learn(Tick(7 * hour), Tick(7 * hour), (mm, car_seconds(mm) * 3));
+        let ends = (from_tile, to_tile);
+        pace.learn(
+            Tick(7 * hour),
+            Tick(7 * hour),
+            ends,
+            (mm, car_seconds(mm) * 3),
+        );
     }
     assert_eq!(start_at(&mut s, Tick(7 * hour + 10)), "car");
     assert_eq!(start_at(&mut s, Tick(TICKS_PER_DAY + 7 * hour)), "rail");

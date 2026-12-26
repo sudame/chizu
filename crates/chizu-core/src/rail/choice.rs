@@ -17,21 +17,24 @@
 //!   これを満たすものに限る。
 //! - 乗り換えの費用は、乗り換える路線の待ちに、乗り換えの手間 [`TRANSFER_SECONDS`] を足したものである。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use smallvec::SmallVec;
 
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
+use super::crowd::{CROWD_SLOT_TICKS, LineCrowd, crowd_slot, felt_extra};
 use super::line::{RailLine, StepKind};
-use super::rider::{FARE_SECONDS, QueueKey, Transfer, estimate_segments, money_seconds};
+use super::rider::{
+    FARE_SECONDS, QueueKey, TRAIN_CAPACITY, Transfer, estimate_segments, money_seconds,
+};
 use super::{LineId, Rail, StationId};
 use crate::movement::{SidewalkPos, facility_spot, walk_spots, walk_spots_on_link};
 use crate::network::{LinkId, Network, SegmentId, TILE_MM};
 use crate::routing::{Graph, Scratch, Toward, WALK_SPEED, reach_within, walk_ms};
 use crate::tile::TilePos;
-use crate::units::{LaneOffset, Money};
+use crate::units::{LaneOffset, Money, Tick};
 
 /// 駅まで歩く範囲（マス）。乗る駅と降りる駅の候補を探す範囲である。
 pub const STATION_WALK_RADIUS: i64 = 64;
@@ -968,7 +971,14 @@ pub struct LineLive {
     pub running: u32,
     /// 止まる要素の順の、区間の時間の累積の和。先頭は 0 で、最後は 1 周の時間である。
     pub prefix: Vec<u64>,
+    /// `prefix` と同じ形の、混んでいるために長く感じる分を足した時間の累積の和。いまの時間帯から先の
+    /// [`AHEAD_SLOTS`] つぶんを、時間帯の順に持つ。
+    felt: [Vec<u64>; AHEAD_SLOTS],
 }
+
+/// 混み具合の見込みを持つ、いまから先の時間帯の数。家を出てから列車に乗るまでに、駅まで歩いて待つので、
+/// 乗るころの時間帯の見込みを使う。
+const AHEAD_SLOTS: usize = 3;
 
 impl LineLive {
     /// 止まる要素ごとの区間の時間 `segments` から作る。
@@ -980,21 +990,42 @@ impl LineLive {
             acc += u64::from(*s);
             prefix.push(acc);
         }
-        LineLive { running, prefix }
+        let felt = core::array::from_fn(|_| prefix.clone());
+        LineLive {
+            running,
+            prefix,
+            felt,
+        }
+    }
+
+    /// [`LineLive::new`] に、tick `now` から先の混み具合の見込み `crowd` を足したもの。
+    pub fn with_crowd(running: u32, segments: &[u32], crowd: &LineCrowd, now: u64) -> LineLive {
+        let mut live = LineLive::new(running, segments);
+        for (ahead, felt) in live.felt.iter_mut().enumerate() {
+            let slot = crowd_slot(now + ahead as u64 * CROWD_SLOT_TICKS);
+            let mut extra = 0;
+            for (k, s) in segments.iter().enumerate() {
+                extra += felt_extra(u64::from(*s), crowd.load_permille(k, slot, running));
+                felt[k + 1] += extra;
+            }
+        }
+        live
     }
 
     pub(crate) fn total(&self) -> u64 {
         self.prefix.last().copied().unwrap_or(0)
     }
 
-    /// 止まる要素の順の番号 `from` から、進む向きに `to` まで乗る時間。番号が区間の時間の数を超えれば `None`。
-    fn ride(&self, from: u16, to: u16) -> Option<u64> {
-        let a = *self.prefix.get(usize::from(from))?;
-        let b = *self.prefix.get(usize::from(to))?;
+    /// 止まる要素の順の番号 `from` から、進む向きに `to` まで乗る時間。`ahead` 番目の時間帯の混み具合で長く感じる分を
+    /// 含む。番号が区間の時間の数を超えれば `None`。
+    fn ride(&self, from: u16, to: u16, ahead: usize) -> Option<u64> {
+        let felt = &self.felt[ahead.min(AHEAD_SLOTS - 1)];
+        let a = *felt.get(usize::from(from))?;
+        let b = *felt.get(usize::from(to))?;
         Some(if to > from {
             b - a
         } else {
-            self.total() - a + b
+            felt.last()? - a + b
         })
     }
 
@@ -1038,13 +1069,16 @@ type OfferKey = (
 pub struct RideChoice<'a> {
     planner: &'a RailPlanner,
     live: BTreeMap<LineId, LineLive>,
-    left_behind: BTreeSet<QueueKey>,
+    /// 待ち行列ごとの、いま並ぶ人を運びきるまでに見送る列車の数。0 なら載せない。
+    passed_up: BTreeMap<QueueKey, u64>,
     fare: u16,
+    /// いまの tick。時間帯の始まりからの長さで、乗るころの時間帯を求める。
+    now: u64,
 }
 
 impl<'a> RideChoice<'a> {
     /// いまの鉄道から作る。
-    pub fn new(planner: &'a RailPlanner, rail: &Rail) -> RideChoice<'a> {
+    pub fn new(planner: &'a RailPlanner, rail: &Rail, now: Tick) -> RideChoice<'a> {
         let mut running = BTreeMap::<LineId, u32>::new();
         for (_, t) in rail.trains() {
             *running.entry(t.line).or_default() += 1;
@@ -1054,24 +1088,43 @@ impl<'a> RideChoice<'a> {
             .filter(|(_, l)| !l.stopped)
             .filter_map(|(id, l)| {
                 let n = running.get(&id).copied().unwrap_or(0);
-                (n > 0).then(|| (id, LineLive::new(n, l.segment_ticks())))
+                (n > 0).then(|| {
+                    (
+                        id,
+                        LineLive::with_crowd(n, l.segment_ticks(), l.crowd(), now.0),
+                    )
+                })
             })
             .collect();
-        RideChoice::from_parts(planner, live, rail.left_behind().clone(), rail.fare())
+        // 直前の列車に乗りきれずに人が残った所では、少なくとも 1 本見送る。
+        let mut passed_up: BTreeMap<QueueKey, u64> =
+            rail.left_behind().iter().map(|k| (*k, 1)).collect();
+        for (key, q) in rail.queues() {
+            let trains = (q.len() / TRAIN_CAPACITY) as u64;
+            if trains > 0 {
+                let n = passed_up.entry(*key).or_default();
+                *n = trains.max(*n);
+            }
+        }
+        RideChoice {
+            now: now.0,
+            ..RideChoice::from_parts(planner, live, passed_up, rail.fare())
+        }
     }
 
     /// 路線の様子を直接渡して作る。ベンチマークで使う。
     pub fn from_parts(
         planner: &'a RailPlanner,
         live: BTreeMap<LineId, LineLive>,
-        left_behind: BTreeSet<QueueKey>,
+        passed_up: BTreeMap<QueueKey, u64>,
         fare: u16,
     ) -> RideChoice<'a> {
         RideChoice {
             planner,
             live,
-            left_behind,
+            passed_up,
             fare,
+            now: 0,
         }
     }
 
@@ -1080,17 +1133,18 @@ impl<'a> RideChoice<'a> {
         self.live.is_empty() || self.planner.doors.is_empty()
     }
 
-    /// 駅 `at` から `d` に乗る区切りの、待ちと乗る時間。路線が候補にならないか、表を作ったあとに路線の形が
+    /// 駅 `at` から `d` に乗る区切りの、待ちと、`ahead` 番目の時間帯の混み具合で感じる乗る時間。路線が候補にならないか、表を作ったあとに路線の形が
     /// 変わっていれば `None`（表は路線が変わるたびに作り直す）。
-    fn leg_cost(&self, at: StationId, d: &Direct) -> Option<u64> {
+    fn leg_cost(&self, at: StationId, d: &Direct, ahead: usize) -> Option<u64> {
         let live = self.live.get(&d.line)?;
-        let ride = live.ride(d.board, d.alight)?;
+        let ride = live.ride(d.board, d.alight, ahead)?;
         let headway = live.headway();
-        let mut wait = headway / 2;
-        if self.left_behind.contains(&(at, d.line, d.dir)) {
-            wait += headway;
-        }
-        Some(wait + ride)
+        let passed_up = self
+            .passed_up
+            .get(&(at, d.line, d.dir))
+            .copied()
+            .unwrap_or(0);
+        Some(headway / 2 + passed_up * headway + ride)
     }
 
     /// 出入口が `from` の建物から、出入口が `to` の建物へ向かう鉄道の候補。運賃は基準の重み（[`FARE_SECONDS`]）で
@@ -1125,6 +1179,8 @@ impl<'a> RideChoice<'a> {
         };
         for (a, wa) in &starts {
             let (sa, _, door) = self.planner.doors[*a as usize];
+            // 駅に着くころが、いまから何番目の時間帯か。
+            let ahead = ((self.now % CROWD_SLOT_TICKS + wa) / CROWD_SLOT_TICKS) as usize;
             for (b, wb) in &goals {
                 let (sb, _, _) = self.planner.doors[*b as usize];
                 let Some(routes) = self.planner.routes(sa, sb) else {
@@ -1132,7 +1188,7 @@ impl<'a> RideChoice<'a> {
                 };
                 let walk = wa + wb + fare_seconds;
                 for d in &routes.direct {
-                    let Some(leg) = self.leg_cost(sa, d) else {
+                    let Some(leg) = self.leg_cost(sa, d, ahead) else {
                         continue;
                     };
                     let cost = walk + leg;
@@ -1153,9 +1209,10 @@ impl<'a> RideChoice<'a> {
                 let Some(t) = &routes.transfer else {
                     continue;
                 };
-                let (Some(first), Some(second)) =
-                    (self.leg_cost(sa, &t.first), self.leg_cost(t.at, &t.second))
-                else {
+                let (Some(first), Some(second)) = (
+                    self.leg_cost(sa, &t.first, ahead),
+                    self.leg_cost(t.at, &t.second, ahead),
+                ) else {
                     continue;
                 };
                 let cost = walk + first + TRANSFER_SECONDS + second;
@@ -1194,7 +1251,7 @@ impl<'a> RideChoice<'a> {
 mod tests {
     use super::*;
     use crate::units::LaneOffset;
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
 
     fn station(index: u32) -> StationId {
         StationId {
@@ -1232,7 +1289,7 @@ mod tests {
             .iter()
             .map(|l| (l.line, LineLive::new(l.trains, &l.segments)))
             .collect::<BTreeMap<_, _>>();
-        RideChoice::from_parts(planner, live, BTreeSet::new(), 5)
+        RideChoice::from_parts(planner, live, BTreeMap::new(), 5)
     }
 
     /// 駅 0 と駅 3 の出入口だけを、遠く離して置く。乗り換える駅（1、2）は、どちらの建物からも遠い。
@@ -1295,6 +1352,38 @@ mod tests {
                 assert_eq!((o.line, o.alight), (line(0), station(3)));
             }
         }
+    }
+
+    /// 同じ駅を結ぶ路線が 2 本あれば、混んだほうを避け、空いたほうに乗る。乗るころの時間帯の混み具合だけを見る。
+    #[test]
+    fn a_crowded_line_loses_to_an_empty_parallel_line() {
+        let lines = [shape(0, &[0, 3], 200), shape(1, &[0, 3], 230)];
+        let planner = RailPlanner::from_shapes(far_doors(), &lines);
+        let seven = 7 * CROWD_SLOT_TICKS;
+        let mut crowd = LineCrowd::new(2);
+        for _ in 0..12 {
+            // 止まる要素は、駅 3、駅 0 の順に並ぶ。駅 0 を出る区間は 1 番目である。
+            crowd.measure(1, seven, TRAIN_CAPACITY, 1);
+            crowd.end_day();
+        }
+        let picked = |now: u64| {
+            let live = [
+                (
+                    line(0),
+                    LineLive::with_crowd(1, &lines[0].segments, &crowd, now),
+                ),
+                (line(1), LineLive::new(1, &lines[1].segments)),
+            ];
+            RideChoice::from_parts(&planner, live.into(), BTreeMap::new(), 5)
+                .offer(
+                    &WalkEnd::at(TilePos::new(0, 0)),
+                    &WalkEnd::at(TilePos::new(1_000, 0)),
+                )
+                .unwrap()
+                .line
+        };
+        assert_eq!(picked(seven), line(1));
+        assert_eq!(picked(12 * CROWD_SLOT_TICKS), line(0));
     }
 
     /// 費用が同じなら、乗り換えない進路を選び、乗り換える進路どうしは（路線、乗り換える駅、乗り換え先の路線）の
@@ -1411,7 +1500,7 @@ mod tests {
                         let j = (k + d) % m;
                         let to = l.stops[j];
                         if to.station != from {
-                            let ride = live.ride(k as u16, j as u16).unwrap();
+                            let ride = live.ride(k as u16, j as u16, 0).unwrap();
                             out.push((to.station, live.headway() / 2 + ride));
                         }
                         if to.terminal {
@@ -1449,7 +1538,7 @@ mod tests {
                             let cost = |d: &Direct| {
                                 let l = lines.iter().find(|l| l.line == d.line).unwrap();
                                 let live = LineLive::new(l.trains, &l.segments);
-                                live.headway() / 2 + live.ride(d.board, d.alight).unwrap()
+                                live.headway() / 2 + live.ride(d.board, d.alight, 0).unwrap()
                             };
                             (
                                 cost(&t.first) + cost(&t.second),
