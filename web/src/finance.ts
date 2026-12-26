@@ -411,7 +411,7 @@ export function setupFinance(
   TAX_ZONES.forEach(({ zone, label }, i) => {
     const row = make("div", "", "finance-row");
     row.dataset.zone = zone;
-    const name = make("span", label);
+    const name = make("span", label, "finance-name");
     const minus = make("button", "−");
     const plus = make("button", "＋");
     minus.type = "button";
@@ -464,7 +464,14 @@ export function setupFinance(
   };
   feeMinus.addEventListener("click", () => changeFee(-1));
   feePlus.addEventListener("click", () => changeFee(1));
-  feeRow.append(icon("i-parking"), make("span", "駐車場"), feeMinus, feeLabel, feePlus, feeAmount);
+  feeRow.append(
+    icon("i-parking"),
+    make("span", "駐車場", "finance-name"),
+    feeMinus,
+    feeLabel,
+    feePlus,
+    feeAmount,
+  );
   taxList.append(feeRow);
   // 運賃も駐車場の料金と同じ形の行にする
   const fareRow = make("div", "", "finance-row");
@@ -492,12 +499,19 @@ export function setupFinance(
   };
   fareMinus.addEventListener("click", () => changeFare(-1));
   farePlus.addEventListener("click", () => changeFare(1));
-  fareRow.append(icon("i-rail"), make("span", "鉄道"), fareMinus, fareLabel, farePlus, fareAmount);
+  fareRow.append(
+    icon("i-rail"),
+    make("span", "鉄道", "finance-name"),
+    fareMinus,
+    fareLabel,
+    farePlus,
+    fareAmount,
+  );
   taxList.append(fareRow);
 
   for (let i = 0; i < EXPENSE_ROWS; i++) {
     const row = make("div", "", "finance-row");
-    const label = make("span");
+    const label = make("span", "", "finance-name");
     const value = make("span", "", "finance-amount");
     row.append(icon(EXPENSE_ICONS[i] ?? "i-coin"), label, value);
     expenseList.append(row);
@@ -520,7 +534,7 @@ export function setupFinance(
       button.disabled = true;
       send(policyCommand(policy, !state.on));
     });
-    row.append(icon(POLICY_ICONS[policy]), make("span", label), note, button);
+    row.append(icon(POLICY_ICONS[policy]), make("span", label, "finance-name"), note, button);
     policyList.append(row, make("p", `${effect}。`, "finance-note finance-effect"));
     return { row, button, note };
   });
