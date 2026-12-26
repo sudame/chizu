@@ -1834,7 +1834,10 @@ fn map_marks_buildings_without_water_only() {
 
 /// 凡例を除いた、地図の本体の行。
 fn map_body(text: &str) -> String {
-    text.lines().skip(17).collect::<Vec<_>>().join("\n")
+    let (_, body) = text
+        .split_once("  .        買った土地の空きマス")
+        .expect("凡例の終わりがない");
+    body.to_owned()
 }
 
 fn town_map(d: &str, x: i64, y: i64) -> String {
