@@ -422,9 +422,18 @@ function run(sim: Simulation): {
   };
 }
 
+// スレッドの Worker のスクリプトを取れないと、initThreadPool は失敗せずに待ち続ける
+const THREAD_POOL_TIMEOUT_MS = 30_000;
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("スレッドを起こせない")), ms);
+    work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
 const ready = (async () => {
   const wasm = await init();
-  await initThreadPool(navigator.hardwareConcurrency);
+  await withTimeout(initThreadPool(navigator.hardwareConcurrency), THREAD_POOL_TIMEOUT_MS);
   if (JSON.stringify(JSON.parse(snapshot_layout())) !== JSON.stringify(layout)) {
     throw new Error("三重バッファの配置が WASM と画面で食い違う。WASM をビルドし直す");
   }
