@@ -242,7 +242,7 @@ fn weigh(l: &Losses) -> Losses {
             out[cause as usize] = v * full / i64::from(HAPPINESS_MAX);
         }
     }
-    // 環境のひどく悪い家で引く分は、騒音と汚染に分けて足す。
+    // 環境のひどく悪い家で引く分は、騒音と汚染に分けて足す。幸福度は 0 で止まるので、止まった先の分は足さない。
     let (green, noise, pollution) = (
         l[HappinessCause::LittleGreen as usize],
         l[HappinessCause::Noise as usize],
@@ -251,7 +251,8 @@ fn weigh(l: &Losses) -> Losses {
     let score = i64::from(HAPPINESS_MAX) - green - noise - pollution;
     let harsh = harsh_environment(u8::try_from(score).expect("環境の点が範囲の外にある"));
     if harsh > 0 {
-        let extra = harsh.cast_signed() * full / 100;
+        let room = (full * i64::from(HAPPINESS_MAX) - out.iter().sum::<i64>()).max(0);
+        let extra = (harsh.cast_signed() * full / 100).min(room);
         let to_noise = extra * noise / (noise + pollution);
         out[HappinessCause::Noise as usize] += to_noise;
         out[HappinessCause::Pollution as usize] += extra - to_noise;
@@ -396,15 +397,19 @@ mod tests {
         }
     }
 
-    /// 電気や水道が欠けて上限で止まるときも、重みを付けた和が幸福度の下がった分と同じになる。
+    /// 電気や水道が欠けて上限で止まるときも、環境がひどく悪くて 0 で止まるときも、重みを付けた和が幸福度の下がった分と同じになる。
     #[test]
     fn weighed_losses_add_up_to_the_happiness() {
         for (power, water) in [(0, 0), (50, 0), (0, 50), (50, 50)] {
             for commute in [0, 40, 100] {
-                for poor in [0, 40] {
-                    for [green, noise, pollution] in
-                        [[0, 0, 0], [40, 0, 0], [40, 10, 25], [40, 35, 0]]
-                    {
+                for poor in [0, 40, 100] {
+                    for [green, noise, pollution] in [
+                        [0, 0, 0],
+                        [40, 0, 0],
+                        [40, 10, 25],
+                        [40, 35, 0],
+                        [40, 35, 25],
+                    ] {
                         let mut l = [0; CAUSES];
                         set(&mut l, HappinessCause::LongCommute, commute);
                         set(&mut l, HappinessCause::NoPower, power);

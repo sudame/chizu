@@ -287,7 +287,7 @@ observe の population.happinessParts（幸福度の内訳）:
   services 電気と水道、parking 駐車場、wealth 職、世帯の蓄え、住宅の税率、environment 家の環境、
   public 公共サービス。happiness は
   commute:services:parking:wealth:environment を 3:1:1:6:1 の重みで足した値の平均で、電気と水道が欠けると上限で抑えられる。
-  環境の点が 35 を下回る家では、そこから 1 点ごとに 0.4 点（最大 14 点）を引く。工業や発電所のすぐ近くの家が当たる。
+  環境の点が 35 を下回る家では、そこから 1 点ごとに 0.4 点（最大 14 点）を引く。工業や発電所のすぐ近くの家が当たり、車がとくに多い道路の脇の家も少し当たる。
   そこから、public が 100 に足りない分を最大 6 点引く。小さい街では public は 100 である（下の publicServices）。
   parking は世帯の全員が同じ点で、自宅の枠があるか、車を持たない世帯なら 100、車を持てない（parking.households.none）なら 30、
   共同の駐車場を借りていれば 100 から遠さと高さを引く。遠さは家の正面のマスから駐車場の正面のマスまでの直線が
