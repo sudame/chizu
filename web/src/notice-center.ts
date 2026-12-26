@@ -1,6 +1,6 @@
 import { pickNext, pickStall } from "./growth-notice.ts";
 import { type NoticeLook, noticeLook } from "./notice-look.ts";
-import { drawToolPictures } from "./tool-pictures.ts";
+import { toolPictureOf } from "./tool-pictures.ts";
 
 // 通知センター。警告の知らせを、画面の隅の鐘の印と数の印、押すと開く一覧にまとめる。
 // 新しい知らせは、小さな札で 1 回だけ数秒知らせる。解けた知らせは一覧から消え、閉じた知らせは状態が変わるまで出し直さない。
@@ -230,6 +230,7 @@ export function setupNoticeCenter(
     const summary = document.createElement("summary");
     const head = document.createElement("strong");
     head.className = "notice-head";
+    summary.className = "notice-more";
     summary.append(head);
     const details = document.createElement("div");
     more.append(summary, details);
@@ -306,16 +307,15 @@ export function setupNoticeCenter(
       button.type = "button";
       button.className = "notice-fix";
       button.dataset.fix = tool;
-      button.dataset.tool = tool;
       const name =
         toolButton(tool)
           ?.textContent?.replace(/[\d,\s]+$/, "")
           .trim() ?? "";
       button.title = `${name}の道具を持つ`;
       button.setAttribute("aria-label", button.title);
+      button.append(toolPictureOf(tool));
       return button;
     });
-    drawToolPictures(buttons, null);
     item.row.prepend(...buttons);
   };
 

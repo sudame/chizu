@@ -929,11 +929,6 @@
         padding: 0;
         list-style: none;
       }
-      .notice-item + .notice-item {
-        margin-top: 8px;
-        padding-top: 8px;
-        border-top: 1px solid var(--line);
-      }
       /* 困りごとの絵、見出し、閉じる印を 1 行に置き、下に、直す道具と、その場所へ移る印を並べる */
       .notice-item {
         display: grid;
@@ -941,7 +936,12 @@
         gap: 6px 10px;
         align-items: start;
       }
-      .notice-item summary {
+      .notice-item + .notice-item {
+        margin-top: 8px;
+        padding-top: 8px;
+        border-top: 1px solid var(--line);
+      }
+      .notice-more {
         line-height: 28px;
         cursor: pointer;
         list-style: none;
@@ -1009,10 +1009,6 @@
       }
       .notice-jump[hidden] {
         display: none;
-      }
-      .notice-fix svg {
-        width: 52px;
-        height: 37px;
       }
       #save-alerts {
         display: flex;
