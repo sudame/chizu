@@ -71,7 +71,9 @@ async function openCity(url: string, page: Page): Promise<void> {
   const rec = readFileSync(REC);
   await page.addInitScript(install);
   await page.goto(url);
-  await page.locator("#status[data-state=running]").waitFor({ state: "attached", timeout: TIMEOUT_MS });
+  await page
+    .locator("#status[data-state=running]")
+    .waitFor({ state: "attached", timeout: TIMEOUT_MS });
   await page.evaluate(
     ({ meta, bytes }) =>
       new Promise<void>((done, reject) => {
