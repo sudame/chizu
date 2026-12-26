@@ -88,6 +88,12 @@ impl World {
                 .facilities
                 .iter()
                 .all(|f| on_land(f.area) && f.kind.level(f.level).is_some())
+            // 料金は、ある共同の駐車場にだけ付く。
+            && self.lot_fees.overrides().keys().all(|c| {
+                self.facilities
+                    .iter()
+                    .any(|f| f.kind.is_parking() && f.area.min == *c)
+            })
     }
 
     /// 走っているトラックの移動は、便と 1 つずつ組になる。便の行き先の建物は、消えていてよい。

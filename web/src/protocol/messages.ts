@@ -88,6 +88,8 @@ export type CommandMessage =
   | { kind: "SetParkingFee"; fee: number }
   /** 鉄道の運賃（1 回の乗車の額）。上限は chizu-core の MAX_FARE で、中核が検証する。 */
   | { kind: "SetFare"; fare: number }
+  /** 共同の駐車場 1 つの料金。own が偽なら街の料金に従わせ、fee は見ない。x と y は敷地のどのマスでもよい。 */
+  | { kind: "SetLotFee"; x: number; y: number; own: boolean; fee: number }
   /** マス (x, y) を敷地に含む発電所か浄水場を、同じ敷地のまま段 level に上げる。level はいまの段の 1 つ上で指す。 */
   | { kind: "UpgradeFacility"; x: number; y: number; level: number }
   /** 街の政策を入れるか（on が true）、切る。 */

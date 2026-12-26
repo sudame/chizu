@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 
 use super::World;
 use super::commute::lots_in_range;
-use crate::car_place::fee_cap;
 use crate::id::{BuildingId, HouseholdId};
 use crate::tile::TilePos;
 use crate::units::Money;
@@ -18,9 +17,10 @@ use crate::units::Money;
 pub enum CarlessReason {
     /// 家から [`SHARED_LOT_RADIUS`](crate::car_place::SHARED_LOT_RADIUS) マスの中に、共同の駐車場が 1 つもない。
     NoLotInRange,
-    /// 範囲の中に共同の駐車場はあるが、どれも空きがない。
+    /// 範囲の中に料金を払える共同の駐車場はあるが、範囲の中のどの駐車場にも空きがない。
     Full,
-    /// 範囲の中に共同の駐車場はあるが、料金が世帯の払える上限を超える。
+    /// 範囲の中の、空きのある共同の駐車場（どこにも空きがなければすべての駐車場）の料金が、どれも世帯の払える
+    /// 上限を超える。
     FeeTooHigh,
     /// 範囲の中に空きのある共同の駐車場があり、料金も払える。次の決め直し（移住を見る間隔ごと）で借りる。
     Waiting,
@@ -113,7 +113,6 @@ impl World {
         let lots = self.shared_lot_sites();
         let unconnected = self.unconnected_lot_sites();
         let rented = self.car_places.rented_counts();
-        let fee = i64::from(self.parking_fee);
         let mut out = Vec::new();
         for h in p.household_ids() {
             if self.car_places.get(h).is_some() || !self.owns_car(h) {
@@ -134,18 +133,23 @@ impl World {
                 } else {
                     CarlessReason::LotNotOnRoad
                 }
-            } else if fee > fee_cap(savings) {
-                CarlessReason::FeeTooHigh
             } else {
-                let has_room = near.iter().any(|(_, c, spaces)| {
-                    let mut lot = self.trips.shared_lot(*c);
-                    lot.rented = rented.get(c).copied().unwrap_or(0);
-                    lot.has_room(*spaces)
-                });
-                if has_room {
+                let affords = |(_, c, _): &(i128, TilePos, u32)| self.affords_lot(*c, savings);
+                let open: Vec<_> = near
+                    .iter()
+                    .filter(|(_, c, spaces)| {
+                        let mut lot = self.trips.shared_lot(*c);
+                        lot.rented = rented.get(c).copied().unwrap_or(0);
+                        lot.has_room(*spaces)
+                    })
+                    .copied()
+                    .collect();
+                if open.iter().any(affords) {
                     CarlessReason::Waiting
-                } else {
+                } else if open.is_empty() && near.iter().any(affords) {
                     CarlessReason::Full
+                } else {
+                    CarlessReason::FeeTooHigh
                 }
             };
             out.push(Carless {
@@ -162,6 +166,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::car_place::fee_cap;
     use crate::car_place::testing::set_home_spaces_limit;
     use crate::clock::TICKS_PER_DAY;
     use crate::command::{Command, ServiceKind, ZoneKind};
@@ -507,7 +512,7 @@ mod tests {
             tax_permille: w.tax_permille,
             car_places: &w.car_places,
             facilities: &w.facilities,
-            parking_fee: w.parking_fee,
+            lot_fees: &w.lot_fees,
             environment: &w.environment,
         };
         let p = w.population();
