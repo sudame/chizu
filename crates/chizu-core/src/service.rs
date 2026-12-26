@@ -231,7 +231,8 @@ pub struct FacilityLevel {
 impl ServiceKind {
     /// 段 `level` の値。改良できない種類の施設は段 1 だけを持つ。ない段なら `None`。
     ///
-    /// 供給量あたりの費用と維持費は、同じ施設を足すより高い。代わりに、敷地も新しい汚染の出どころも増えない。
+    /// 増える供給量あたりの費用は、段 2 では同じ施設を足すのと同じで、段 3 では少し安い。1 回に要るお金は大きいが、
+    /// 敷地も新しい汚染の出どころも増えない。
     pub fn level(self, level: u8) -> Option<FacilityLevel> {
         let upgraded = |cost, upkeep, capacity, emission_percent, milestone| {
             Some(FacilityLevel {
@@ -250,10 +251,10 @@ impl ServiceKind {
                 emission_percent: 100,
                 milestone: 0,
             }),
-            (ServiceKind::PowerPlant, 2) => upgraded(45_000, 2_000, 5_400, 100, 2),
-            (ServiceKind::PowerPlant, 3) => upgraded(150_000, 3_600, 7_200, 40, 5),
-            (ServiceKind::WaterPump, 2) => upgraded(19_000, 1_000, 4_500, 100, 2),
-            (ServiceKind::WaterPump, 3) => upgraded(60_000, 1_600, 6_000, 100, 5),
+            (ServiceKind::PowerPlant, 2) => upgraded(120_000, 3_600, 10_800, 100, 2),
+            (ServiceKind::PowerPlant, 3) => upgraded(220_000, 7_200, 25_200, 40, 5),
+            (ServiceKind::WaterPump, 2) => upgraded(50_000, 1_800, 9_000, 100, 2),
+            (ServiceKind::WaterPump, 3) => upgraded(90_000, 3_600, 21_000, 100, 5),
             _ => None,
         }
     }
@@ -1151,9 +1152,10 @@ mod tests {
         assert_eq!(headroom_people(500, 0, 0), None);
     }
 
-    /// 改良は、同じ施設を足すより供給量あたりの費用も維持費も高い。段を上げるほど、供給量は増え続ける。
+    /// 改良は、供給量あたりの費用と維持費が同じ施設を足すより高くならない。代わりに 1 回に要るお金は大きい。
+    /// 安すぎると足す意味がなくなるので、供給量あたりの費用は足すときの 8 割より下げない。
     #[test]
-    fn upgrading_costs_more_per_supply_than_adding() {
+    fn upgrading_is_worth_the_larger_outlay() {
         for kind in ServiceKind::UTILITIES {
             let first = kind.level(1).unwrap();
             for l in 2..=MAX_FACILITY_LEVEL {
@@ -1161,9 +1163,11 @@ mod tests {
                 let extra = now.capacity.checked_sub(prev.capacity).unwrap() as i64;
                 let base = first.capacity as i64;
                 assert!(extra > 0);
-                assert!(now.cost.0 * base > first.cost.0 * extra, "{kind:?} {l}");
+                let (cost, added) = (now.cost.0 * base, first.cost.0 * extra);
+                assert!(cost <= added && cost * 5 >= added * 4, "{kind:?} {l}");
+                assert!(now.cost.0 > first.cost.0, "{kind:?} {l}");
                 assert!(
-                    (now.upkeep.0 - prev.upkeep.0) * base > first.upkeep.0 * extra,
+                    (now.upkeep.0 - prev.upkeep.0) * base <= first.upkeep.0 * extra,
                     "{kind:?} {l}"
                 );
             }
