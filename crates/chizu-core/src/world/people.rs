@@ -563,7 +563,7 @@ impl World {
         let at = leave_home_at(self.shift_at(id, workplace), &mut self.schedule_rng(id));
         let mut leave = next_time_of_day(self.tick, at);
         while day_off(self.seed, id, leave) {
-            leave = leave + TICKS_PER_DAY;
+            leave += TICKS_PER_DAY;
         }
         leave
     }

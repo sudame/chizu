@@ -136,9 +136,10 @@ const sumBy = (links: readonly InspectLink[]) => links.reduce((s, l) => s + l.co
 
 /** 通勤する人と、ほかの用で出かけている人の数。 */
 const travellers = (d: InspectDetail) =>
-  (["commute", "errand"] as const).map((role) =>
-    sumBy(d.links.filter((l) => l.role === role)),
-  ) as [number, number];
+  (["commute", "errand"] as const).map((role) => sumBy(d.links.filter((l) => l.role === role))) as [
+    number,
+    number,
+  ];
 
 /** 家と職場を結ぶ帯。左が家、右が行き先で、真ん中に通勤の時間を置く。押すと、つながる建物がすべて入るまで地図を引く。 */
 function commuteBand(d: InspectDetail, left: string, right: string): string {

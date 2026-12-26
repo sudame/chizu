@@ -171,12 +171,14 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  at 待っているマス。交差点の横断歩道で待つ人は、どの腕を渡るかによらず交差点のマスに数える。
                  people 待っている人数。地図では map の --layer walkers で見る。
                  最高速（288 倍）では、待つ所を 1 人ずつ決めないので、waiting はいつも 0 になる。
-  traffic.trips  通勤や買い物の移動。inProgress 移動中の数（歩くのも含む）。today と yesterday は
+  traffic.trips  通勤や用の外出の移動。inProgress 移動中の数（歩くのも含む）。today と yesterday は
                  ゲーム内の日ごとの結果で、arrived 着いた数、abandoned 道路が変わるなどして途中で着けなくなった数、
                  noRoute 出発のときに経路がなく始められなかった数、avgTravelTicks と avgTravelMinutes 着いた移動の平均の移動時間
                  （1 tick は 12 秒）。着いた移動がなければ null。yesterday は始まって 1 日たつまでは null。
                  byMode 着いた移動の手段ごとの数。walk 歩いて向かった、car 車で走り始めた（駐車場で待ちきれず歩きに
                  切り替えたものも含む）、rail 鉄道に乗った（駅まで歩き、駅から歩く区切りを含む）。
+                 byPurpose 着いた移動の目的ごとの数。toWork 家から職場へ、errand 通勤でない用（買い物、食事、用事、
+                 人に会う、外回り）の行き先へ、back 家か、外回りや昼食から職場へ戻る。
   parking        建物の駐車場。byZone 区画の種類ごとに、spaces 停められる台数の合計（surface 敷地を切り欠いた平面の駐車場、
                  indoor 建物の中の駐車場の内訳）、parked 停めてある台数、reserved 向かっている車のために押さえた台数、
                  occupiedPermille 停めてある台数と押さえた台数の和の、台数に対する千分率（台数 0 なら null）、

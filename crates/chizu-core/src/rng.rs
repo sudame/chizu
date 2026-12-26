@@ -29,7 +29,7 @@ pub enum RngPurpose {
     TrunkLine = 6,
     /// 幸福度の低い世帯が街を出ていく。
     Emigration = 7,
-    /// 買い物の外出。
+    /// 通勤でない用の外出。
     Errand = 8,
     /// 世帯が車を持つか。
     CarOwnership = 9,

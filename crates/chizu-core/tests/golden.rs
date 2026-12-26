@@ -14,10 +14,10 @@ use std::path::PathBuf;
 use chizu_core::movement::signal;
 
 use chizu_core::{
-    Activity, BuildingId, ChunkCoord, CitizenRow, Command, CommandLog, DenyReason, Heading, HouseholdCar,
-    LaneMode, LaneOffset, LineId, Money, RecordedCommand, ReplayStats, RngPurpose, RoadKind,
-    ServiceKind, SidewalkPos, SimSpeed, StateHasher, StationId, TICKS_PER_DAY, Tick, TilePos,
-    TileRect, World, Zone, ZoneKind, replay, rng,
+    Activity, BuildingId, ChunkCoord, CitizenRow, Command, CommandLog, DenyReason, Heading,
+    HouseholdCar, LaneMode, LaneOffset, LineId, Money, RecordedCommand, ReplayStats, RngPurpose,
+    RoadKind, ServiceKind, SidewalkPos, SimSpeed, StateHasher, StationId, TICKS_PER_DAY, Tick,
+    TilePos, TileRect, World, Zone, ZoneKind, replay, rng,
 };
 
 /// 却下した件数の内訳。挙げなかった理由は 0 件とみなす。
