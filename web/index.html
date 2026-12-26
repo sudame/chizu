@@ -2806,6 +2806,18 @@
         #hud-time {
           display: none;
         }
+        /* 信号と横断歩道の 4 枚を 1 段に収める。長い名前は 2 行に折る */
+        #menu-signal .row {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+        #menu-signal .tool-card {
+          justify-content: flex-start;
+          min-width: 0;
+          line-height: 1.25;
+          white-space: normal;
+          word-break: auto-phrase;
+        }
         /* 取り消しとやり直しは、右上の丸いボタンの下に縦に並べる */
         #history {
           position: fixed;
