@@ -290,3 +290,51 @@ fn buses_keep_running_at_every_speed() {
     }
     assert!(bused > 0);
 }
+
+/// 路線をなくすと、乗っている人は向かっていた停留所から歩く。その場で着いたことにはしない。
+#[test]
+fn riders_of_a_removed_line_walk_on() {
+    let (mut w, line) = bus_town(4);
+    let riding = |w: &World| w.rail().riders().filter(|(_, r)| r.train.is_some()).count();
+    while riding(&w) == 0 {
+        w.step();
+        assert!(w.tick().0 < 4 * TICKS_PER_DAY, "だれも乗らない");
+    }
+    let before = w.traffic().today;
+    ok(w.apply(&Command::RemoveLine { line }));
+    let after = w.traffic().today;
+    assert_eq!((after.arrived, after.bused), (before.arrived, before.bused));
+    assert_eq!(w.rail().bus_stops().count(), 0);
+    run(&mut w, 200);
+    w.check_refs().unwrap();
+}
+
+/// 余って消えるバスは、最後の停留所で人を乗せない。
+#[test]
+fn a_leaving_bus_takes_no_one_aboard() {
+    let (mut w, line) = bus_town(6);
+    for _ in 0..3 {
+        run(&mut w, TICKS_PER_DAY / 3);
+        let evicted = w.rail().ride_tally().evicted;
+        for trains in [1, 6] {
+            ok(w.apply(&Command::SetLineTrains { line, trains }));
+            run(&mut w, TICKS_PER_DAY / 6);
+        }
+        assert_eq!(w.rail().ride_tally().evicted, evicted);
+    }
+}
+
+/// 交差点を避けてずれた先の近くにバス停があれば、それを使う。答えた位置を指し直しても、同じ答えになる。
+#[test]
+fn pressing_the_answered_spot_gives_the_same_answer() {
+    let (w, _) = bus_town(2);
+    for x in -140..140 {
+        let Ok(call) = w.bus_call(at(x, 0)) else {
+            continue;
+        };
+        let spot = w.call_spot(call).unwrap().tile;
+        let again = w.bus_call(spot).unwrap();
+        assert_eq!(again.existing(), call.existing(), "{x}");
+        assert_eq!(w.call_spot(again).unwrap().tile, spot, "{x}");
+    }
+}

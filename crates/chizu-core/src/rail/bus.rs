@@ -143,12 +143,7 @@ pub struct BusLine {
 impl BusLine {
     /// 止まる所を、1 周ぶん進む順に並べたもの。
     pub fn calls(&self) -> Vec<StopInfo> {
-        let mut calls = line_stops_of(&self.stops, self.looped);
-        if self.looped {
-            // 往復の路線と同じく、最初の停留所を最後にする。
-            calls.rotate_left(1);
-        }
-        calls
+        calls_of(&self.stops, self.looped)
     }
 
     pub fn segment_ticks(&self) -> &[u32] {
@@ -244,6 +239,15 @@ impl Buses {
     pub(super) fn is_unused(&self) -> bool {
         self.stops.0.is_unused() && self.lines.0.is_unused() && self.buses.0.is_unused()
     }
+}
+
+fn calls_of(stops: &[StationId], looped: bool) -> Vec<StopInfo> {
+    let mut calls = line_stops_of(stops, looped);
+    if looped {
+        // 往復の路線と同じく、最初の停留所を最後にする。
+        calls.rotate_left(1);
+    }
+    calls
 }
 
 /// 止まる所の並び `calls` で、停留所 `from` から向き `dir` に乗り、`to` で降りられるなら、乗る所と降りる所の番号。
@@ -413,17 +417,9 @@ impl Rail {
         looped: bool,
         segments: Vec<u32>,
     ) -> Vec<TripId> {
-        let line = self.bus.lines.get_mut(id).expect("路線がない");
-        let before = line.calls();
-        line.stops = stops;
-        line.looped = looped;
-        line.crowd = LineCrowd::new(segments.len());
-        line.slot_ticks = SlotTicks::new(segments.len());
-        line.free_ticks.clone_from(&segments);
-        line.seg_ticks = segments;
-        line.departed.clear();
-        let after = line.calls();
-        assert_eq!(after.len(), line.seg_ticks.len(), "区間の数が合わない");
+        let before = self.bus.lines.get(id).expect("路線がない").calls();
+        let after = calls_of(&stops, looped);
+        assert_eq!(after.len(), segments.len(), "区間の数が合わない");
         let place = |k: u32| -> Option<u32> {
             let c = &before[k as usize];
             let same = |x: &StopInfo| x.station == c.station;
@@ -433,15 +429,26 @@ impl Rail {
                 .or_else(|| after.iter().position(same))?;
             Some(u32::try_from(i).expect("止まる所が多すぎる"))
         };
+        // 乗っている人が降りる所は前の並びから求めるので、並びを替える前に消す。
         let mut gone = Vec::new();
         for bus in self.bus_ids(id) {
             let b = self.bus.buses.get_mut(bus).expect("バスがない");
-            b.last = None;
             match place(b.next) {
-                Some(k) => b.next = k,
+                Some(k) => {
+                    b.next = k;
+                    b.last = None;
+                }
                 None => gone.extend(self.drop_bus(bus)),
             }
         }
+        let line = self.bus.lines.get_mut(id).expect("路線がない");
+        line.stops = stops;
+        line.looped = looped;
+        line.crowd = LineCrowd::new(segments.len());
+        line.slot_ticks = SlotTicks::new(segments.len());
+        line.free_ticks.clone_from(&segments);
+        line.seg_ticks = segments;
+        line.departed.clear();
         self.settle_riders();
         self.settle_bus_riders();
         gone
@@ -532,7 +539,8 @@ impl Rail {
             line.slot_ticks.measure(prev as usize, at, took);
         }
         let c = calls[b.next as usize];
-        let moved = self.exchange(id, b.line, c, now);
+        // ここで消えるバスには乗せない。
+        let moved = self.exchange_if(id, b.line, c, now, !self.bus_ends_here(id));
         let busy = moved.div_ceil(BUS_BOARDINGS_PER_TICK) as u64;
         let b = self.bus.buses.get_mut(id).expect("バスがない");
         b.last = Some((b.next, now));
@@ -571,12 +579,24 @@ impl Rail {
     /// 停まっているバス `id` が、台数を減らしたために要らなくなり、ここで消えてよいか。終点か、環状の路線の最初の停留所で
     /// 消える。
     pub(crate) fn bus_retires(&self, id: TrainId) -> bool {
+        let stopped = |b: &Bus| b.state != BusState::Driving;
+        self.bus.buses.get(id).is_some_and(stopped) && self.bus_ends_here(id)
+    }
+
+    /// バス `id` が、向かっているか停まっている所で消える余りか。
+    fn bus_ends_here(&self, id: TrainId) -> bool {
         let Some(b) = self.bus.buses.get(id) else {
             return false;
         };
         let line = self.bus.lines.get(b.line).expect("路線がない");
         let ends = line.calls()[b.next as usize].terminal || b.next == line.home();
-        ends && b.state != BusState::Driving && self.buses_on(b.line) > usize::from(line.buses)
+        ends && self.buses_on(b.line) > usize::from(line.buses)
+    }
+
+    /// バス停 `id` で降りるか、待つのをやめた人が歩き出す所。
+    pub(super) fn bus_stop_exit(&self, id: StationId) -> ExitFrom {
+        let at = self.bus.stops.get(id).copied();
+        at.map_or(ExitFrom::Nowhere, ExitFrom::Door)
     }
 
     /// バス `id` が停留所を出た。着いたあとに並んだ人を乗せ、混み具合を測る。

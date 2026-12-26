@@ -203,6 +203,8 @@ impl Sim {
         } else {
             None
         };
+        // 道路が変わると、バスの路線は通る道が変わるか、なくなる。
+        let had_buses = self.world.rail().bus_lines().next().is_some();
         let outcome = self.world.apply_recorded(seq, &command);
         if matches!(
             command,
@@ -216,10 +218,12 @@ impl Sim {
                 | Command::SetLineTrains { .. }
                 | Command::CreateBusLine { .. }
                 | Command::ExtendBusLine { .. }
-        ) || self.world.rail().bus_lines().next().is_some()
+        ) || had_buses
             && matches!(
                 command,
-                Command::BuildRoad { .. } | Command::UpgradeRoad { .. }
+                Command::BuildRoad { .. }
+                    | Command::UpgradeRoad { .. }
+                    | Command::SetCrosswalk { .. }
             )
         {
             self.rail_revision += 1;

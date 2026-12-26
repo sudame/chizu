@@ -515,6 +515,11 @@ impl Rail {
     /// 乗る人 `id` を消して、`from` から歩きに戻す。待ち行列と列車の並びからは、呼ぶ側が外しておく。
     /// 読み取り用の数は呼ぶ側で数える。
     pub(super) fn evict(&mut self, id: RiderId, from: ExitFrom, rode: bool) {
+        // バス停は、使う路線がなくなると人を歩きに戻す前に消えるので、位置に直しておく。
+        let from = match from {
+            ExitFrom::Station(s) if s.is_bus() => self.bus_stop_exit(s),
+            other => other,
+        };
         let r = self.riders.remove(id).expect("乗る人がいない");
         self.by_trip.remove(&r.trip);
         self.exits.push(Exit {
@@ -664,12 +669,9 @@ impl Rail {
         DWELL_TICKS.max(u16::try_from(busy).unwrap_or(u16::MAX))
     }
 
-    /// 停留所に着いた列車かバス `id` の乗り降りをし、乗り降りした人数を返す。終点では、乗っている人をみな降ろす。
-    pub(super) fn exchange(&mut self, id: TrainId, line: LineId, c: StopInfo, now: u64) -> usize {
-        self.exchange_if(id, line, c, now, true)
-    }
-
-    fn exchange_if(
+    /// 停留所に着いた列車かバス `id` の乗り降りをし、乗り降りした人数を返す。終点では、乗っている人をみな降ろす。`board` が
+    /// 偽なら乗せない。
+    pub(super) fn exchange_if(
         &mut self,
         id: TrainId,
         line: LineId,

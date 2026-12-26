@@ -1080,6 +1080,8 @@ impl World {
                     | Command::UpgradeRoad { .. }
                     | Command::BuildRail { .. }
                     | Command::Bulldoze { .. }
+                    // 停まれる所は停止線から測り、停止線の位置は横断歩道の有無で変わる。
+                    | Command::SetCrosswalk { .. }
             )
         {
             self.prune_bus_lines();

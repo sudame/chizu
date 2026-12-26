@@ -245,4 +245,26 @@ mod tests {
         assert!(sim.rail_revision() > before);
         assert!(sim.bus_network().contains(&28.0));
     }
+
+    /// 道路を引いて路線がなくなったら、控えていた道も捨てる。
+    #[test]
+    fn a_road_that_ends_the_last_line_clears_the_drawing() {
+        let mut sim = Sim::new(1);
+        let kind = RoadKind::Small;
+        let road = |a: (i64, i64), b: (i64, i64)| Command::BuildRoad {
+            from: at(a.0, a.1),
+            to: at(b.0, b.1),
+            kind,
+        };
+        submit(&mut sim, road((0, 5), (60, 5)));
+        let (from, to) = (at(8, 5), at(30, 5));
+        submit(&mut sim, Command::CreateBusLine { from, to });
+        assert_eq!(sim.bus_network()[1], 1.0);
+        let before = sim.rail_revision();
+        for x in [26, 30, 34] {
+            submit(&mut sim, road((x, 5), (x, 14)));
+        }
+        assert!(sim.rail_revision() > before);
+        assert_eq!(sim.bus_network()[..2], [0.0, 0.0]);
+    }
 }

@@ -80,13 +80,16 @@ test("詳細の欄の開閉は、読み直しても覚えている", async ({ pa
   await expect(details).toBeHidden();
 });
 
-test("お金を押すと収支の欄が開き、鉄道がなくても鉄道の維持費の行がある", async ({ page, game }) => {
+test("お金を押すと収支の欄が開き、鉄道がなくても公共交通の維持費の行がある", async ({
+  page,
+  game,
+}) => {
   await game.start();
   await page.locator("#finance-toggle").click();
   await expect(page.locator("#finance")).toBeVisible();
   await expect(page.locator("#finance-toggle")).toHaveAttribute("aria-expanded", "true");
   await expect(page.locator("#finance .finance-net")).toBeVisible();
-  await expect(page.getByText("鉄道の維持費")).toBeVisible();
+  await expect(page.getByText("公共交通の維持費")).toBeVisible();
 });
 
 test("収支の欄は、お金をもう一度押すか、地図を押すか、Esc で閉じる", async ({ page, game }) => {

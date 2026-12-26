@@ -71,20 +71,28 @@ impl World {
             return Err(DenyReason::NoBusRoad);
         }
         // 駅やバス停の近くを指したら、いちばん近いものを使う。
-        let ids = self.rail.stations().map(|(id, _)| id);
-        let near = ids
-            .chain(self.rail.bus_stops().map(|(id, _)| id))
-            .filter_map(|id| Some((self.bus_spot(id)?.tile, id)))
-            .filter(|(t, _)| within(*t, at, MERGE_TILES))
-            .min_by_key(|(t, id)| (t.x.abs_diff(at.x).pow(2) + t.y.abs_diff(at.y).pow(2), *id));
-        if let Some((_, id)) = near {
+        if let Some(id) = self.stop_near(at) {
             return Ok(BusCall::Existing(id));
         }
+        // 交差点を避けてずらした先でも確かめる。ずらした位置を指し直しても、同じ答えになる。
         self.road_spots(at)
             .filter_map(|p| self.bus_curb(p))
             .find(|p| self.clear_of_crossings(*p) && self.owns_tile(p.tile))
-            .map(BusCall::New)
+            .map(|p| {
+                self.stop_near(p.tile)
+                    .map_or(BusCall::New(p), BusCall::Existing)
+            })
             .ok_or(DenyReason::NoBusStopSpace)
+    }
+
+    /// マス `at` の近くの、バスが停まれる駅かバス停のうち、いちばん近いもの。
+    fn stop_near(&self, at: TilePos) -> Option<StationId> {
+        let ids = self.rail.stations().map(|(id, _)| id);
+        ids.chain(self.rail.bus_stops().map(|(id, _)| id))
+            .filter_map(|id| Some((self.bus_spot(id)?.tile, id)))
+            .filter(|(t, _)| within(*t, at, MERGE_TILES))
+            .min_by_key(|(t, id)| (t.x.abs_diff(at.x).pow(2) + t.y.abs_diff(at.y).pow(2), *id))
+            .map(|(_, id)| id)
     }
 
     fn bus_curb(&self, door: SidewalkPos) -> Option<SidewalkPos> {

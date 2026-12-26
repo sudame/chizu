@@ -5,7 +5,6 @@
 import { demandBar } from "../city-panel.ts";
 import type { LayerCode, ServiceName } from "../protocol/messages.ts";
 import { PUBLIC_ICONS, PUBLIC_SERVICES, type PublicServiceId } from "../public-services.ts";
-import { BUS_WALK_RADIUS } from "./bus.ts";
 import { HIGHWAY_CODE } from "./lanes.ts";
 import {
   GREEN_LAYER,
@@ -26,7 +25,7 @@ import {
 import { type Color, facilityStyle, hex } from "./palette.ts";
 import { buildingEdgeColor, roadStyle } from "./roads.ts";
 import { stageWeights } from "./stages.ts";
-import { STATION_WALK_RADIUS, type Tool } from "./tools.ts";
+import type { Tool } from "./tools.ts";
 import { TRAFFIC_UNCOUNTED_COLOR } from "./traffic.ts";
 import { CROWD_LEVELS } from "./transit.ts";
 
@@ -401,7 +400,7 @@ export function themeLegend(
     case "transit":
       return [
         {
-          label: `歩いて乗れる範囲（駅 ${STATION_WALK_RADIUS} マス、バス ${BUS_WALK_RADIUS} マス）`,
+          label: "歩いて乗れる範囲",
           kind: "fill",
           color: cssColor(hex("#1a73e8", 0.35)),
         },
