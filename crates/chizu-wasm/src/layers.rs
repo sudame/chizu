@@ -214,7 +214,7 @@ fn parking_version(sim: &Sim) -> u64 {
 
 /// 騒音と汚染と緑を求め直すと変わる。
 fn environment_version(sim: &Sim) -> u64 {
-    sim.world().environment().version()
+    sim.screen_version(sim.world().environment().version())
 }
 
 /// 住民の幸福度に使うのと同じ、マスごとの騒音、汚染、緑を段階に直して塗る。
