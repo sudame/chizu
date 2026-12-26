@@ -14,5 +14,15 @@
     "rules": {
       "preset": "recommended"
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["src/**"],
+      "linter": {
+        "domains": {
+          "playwright": "none"
+        }
+      }
+    }
+  ]
 }

@@ -12,7 +12,7 @@ import type { AddressInfo } from "node:net";
 import { loadavg } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { chromium } from "@playwright/test";
 
 const TIMEOUT_MS = 30 * 60_000;
 const repo = fileURLToPath(new URL("../..", import.meta.url));

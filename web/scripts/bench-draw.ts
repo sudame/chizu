@@ -14,7 +14,7 @@ import { loadavg } from "node:os";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { chromium, type Page } from "playwright-core";
+import { chromium, type Page } from "@playwright/test";
 import { type PreviewServer, preview } from "vite";
 import { findOnPath } from "./ui.ts";
 
