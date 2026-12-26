@@ -222,10 +222,11 @@ impl World {
             base[r] = add(base[r], mul(hired, wage_per_day(b.level)));
             base[z] = add(base[z], mul(hired, PROFIT_PER_WORKER_PER_DAY[z]));
         }
-        // 名所を見に来る客が、店の売り上げを増やす。
-        let shops = &mut base[ZoneKind::Commercial.index()];
-        for l in self.facilities.iter().filter_map(|f| f.kind.landmark()) {
-            *shops = round::div_floor(mul(*shops, l.shop_sales_percent), 100);
+        // 名所は、街じゅうの同じ区画の稼ぎを増やす。
+        let landmarks = self.facilities.iter().filter_map(|f| f.kind.landmark());
+        for (zone, percent) in landmarks.filter_map(|l| l.earnings) {
+            let earned = &mut base[zone.index()];
+            *earned = round::div_floor(mul(*earned, percent), 100);
         }
         let mut f = Finances::default();
         for zone in ZoneKind::ALL {
@@ -403,49 +404,73 @@ mod tests {
         }
     }
 
-    /// 名所は、人口のマイルストーンに届くと街に 1 つだけ建てられ、壊せば建て直せる。展望タワーは商業の税収を 2 倍にする。
+    /// 名所は、人口のマイルストーンに届くと街に 1 つだけ建てられ、壊せば建て直せる。
+    /// 展望タワーは商業、大学はオフィス、見本市会場は工業の税収を増やし、ほかの区画の税収は変えない。
     #[test]
-    fn landmarks_are_unlocked_unique_and_draw_shoppers() {
-        let mut w = grown_city();
+    fn landmarks_are_unlocked_unique_and_raise_earnings() {
+        // 倍率は、画面の EARNINGS（web/src/map/tools.ts）とそろえる。
+        let expected = [
+            (ServiceKind::ObservationTower, ZoneKind::Commercial, 200),
+            (ServiceKind::University, ZoneKind::Office, 300),
+            (ServiceKind::ExhibitionHall, ZoneKind::Industrial, 200),
+        ];
+        let listed: Vec<_> = ServiceKind::ALL
+            .into_iter()
+            .filter_map(|k| {
+                k.landmark()?
+                    .earnings
+                    .map(|(zone, percent)| (k, zone, percent))
+            })
+            .collect();
+        assert_eq!(listed, expected);
+        let grown = grown_city();
+        for (kind, zone, percent) in expected {
+            check_landmark(grown.clone(), kind, zone, percent);
+        }
+    }
+
+    fn check_landmark(mut w: World, kind: ServiceKind, zone: ZoneKind, percent: i64) {
         w.money = Money(10_000_000);
         w.milestone = 0;
         let spot = (-60..60)
             .flat_map(|x| (-60..60).map(move |y| TilePos::new(x, y)))
             .flat_map(|at| [0, 1, 2, 3].map(|rotation| (at, rotation)));
-        let tower = ServiceKind::ObservationTower;
-        let build = |w: &mut World, at, rotation| {
-            w.apply(&Command::PlaceBuilding {
-                kind: tower,
-                at,
-                rotation,
-            })
-        };
+        let build =
+            |w: &mut World, at, rotation| w.apply(&Command::PlaceBuilding { kind, at, rotation });
         let first = TilePos::new(0, 0);
         assert_eq!(
             build(&mut w, first, 0),
             ApplyOutcome::Denied(DenyReason::NotUnlocked)
         );
-        w.milestone = tower.landmark().unwrap().milestone;
-        let shops = |w: &World| {
+        w.milestone = kind.landmark().unwrap().milestone;
+        let accounts = |w: &World| {
             let f = w.finances();
-            (f.taxes[ZoneKind::Commercial.index()].0, f.park_upkeep.0)
+            (f.taxes.map(|t| t.0), f.park_upkeep.0)
         };
-        // 店を潰さない場所を選ぶ。
+        // 建物を潰さない場所を選ぶ。
         let (at, rotation, before) = spot
-            .filter(|(at, r)| w.check_service(tower, *at, *r).is_ok())
+            .filter(|(at, r)| w.check_service(kind, *at, *r).is_ok())
             .find_map(|(at, r)| {
-                let before = shops(&w);
+                let before = accounts(&w);
                 let mut trial = w.clone();
                 assert_eq!(build(&mut trial, at, r), ApplyOutcome::Applied);
                 let kept = trial.buildings().len() == w.buildings().len();
                 kept.then_some((at, r, before))
             })
             .expect("建てる場所がない");
-        assert!(before.0 > 0);
+        assert!(before.0[zone.index()] > 0);
         assert_eq!(build(&mut w, at, rotation), ApplyOutcome::Applied);
-        let after = shops(&w);
-        assert!((2 * before.0..=2 * before.0 + 1).contains(&after.0));
-        assert_eq!(after.1 - before.1, tower.upkeep_per_day().0);
+        let after = accounts(&w);
+        for z in ZoneKind::ALL {
+            let (old, new) = (before.0[z.index()], after.0[z.index()]);
+            let times = if z == zone { percent / 100 } else { 1 };
+            // 税収は端数を切り捨てるので、前の端数の分だけ増えることがある。
+            assert!(
+                (times * old..times * (old + 1)).contains(&new),
+                "{kind:?} {z:?}"
+            );
+        }
+        assert_eq!(after.1 - before.1, kind.upkeep_per_day().0);
         assert_eq!(
             build(&mut w, first, 0),
             ApplyOutcome::Denied(DenyReason::AlreadyBuilt)

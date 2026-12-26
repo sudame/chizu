@@ -84,7 +84,9 @@ export type FacilityGlyph =
   | "flame"
   | "badge"
   | "flower"
-  | "tower";
+  | "tower"
+  | "columns"
+  | "hall";
 
 /**
  * 施設の見た目（docs/map-style.md の「施設の記号」）。色は sRGB の 16 進である。
@@ -126,9 +128,17 @@ export const FACILITY_STYLES: Readonly<Record<number, FacilityStyle>> = {
   // 交番と警察署
   16: { circle: "#1a73e8", glyph: "badge", site: "#dfe9fb", siteEdge: "#a9c4f2", name: "#174ea6" },
   17: { circle: "#1a73e8", glyph: "badge", site: "#dfe9fb", siteEdge: "#a9c4f2", name: "#174ea6" },
-  // 名所の植物園と展望タワー。植物園の敷地は公園と同じ芝の緑にする
+  // 名所の植物園、展望タワー、大学、見本市会場。植物園の敷地は公園と同じ芝の緑にする
   18: { circle: "#c2185b", glyph: "flower", site: "#c8e6c0", siteEdge: "#a9d3a0", name: "#ad1457" },
   19: { circle: "#c2185b", glyph: "tower", site: "#ece7df", siteEdge: "#cbbfae", name: "#ad1457" },
+  20: {
+    circle: "#c2185b",
+    glyph: "columns",
+    site: "#d3e8c8",
+    siteEdge: "#b0cfa2",
+    name: "#ad1457",
+  },
+  21: { circle: "#c2185b", glyph: "hall", site: "#ece7df", siteEdge: "#cbbfae", name: "#ad1457" },
 };
 
 /** 知らない種類の施設の見た目。決まりの「交通」の系統の灰青にする。 */

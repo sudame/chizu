@@ -34,7 +34,7 @@ pub const LEGEND: &str = "\
   e u      教育（e 小さな学校、u 大きな学校）
   f y      消防（f 消防分署、y 消防署）
   k q      警察（k 交番、q 警察署）
-  b t      名所（b 植物園、t 展望タワー）
+  b t a v  名所（b 植物園、t 展望タワー、a 大学、v 見本市会場）
   E        駅（駅の中の線路のマスも E にする）
   F        踏切（道路と線路が交わるマス。交差点と道路より先に出す）
   S s      信号のある交差点（s は横断歩道を外した腕がある。--layer traffic では混み具合の文字を先に出す）
@@ -293,6 +293,8 @@ fn facility_letter(k: ServiceKind) -> char {
         ServiceKind::PoliceStation => 'q',
         ServiceKind::BotanicalGarden => 'b',
         ServiceKind::ObservationTower => 't',
+        ServiceKind::University => 'a',
+        ServiceKind::ExhibitionHall => 'v',
     }
 }
 

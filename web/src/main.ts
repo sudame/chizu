@@ -176,6 +176,8 @@ import {
   chooseRotation,
   clampArea,
   crosswalkCommand,
+  earningsNote,
+  landmarkEarnings,
   MAX_ZONE_SIDE,
   PARK_RADIUS,
   paintZoneCommand,
@@ -197,8 +199,6 @@ import {
   signalCommand,
   snapToEightDirections,
   type Tile,
-  TOWER_NOTE,
-  TOWER_SALES,
   type Tool,
   toolHint,
   upgradePlan,
@@ -1611,9 +1611,10 @@ function updatePreview(): void {
       cost = `${parkRangeNote(tool.service)}・${cost}`;
       chips.push({ icon: "i-face-good" });
     }
-    if (tool.service === "ObservationTower") {
-      cost = `${TOWER_NOTE}・${cost}`;
-      chips.push({ icon: "i-shop", text: `×${TOWER_SALES}` });
+    const earnings = landmarkEarnings(tool.service);
+    if (earnings !== null) {
+      cost = `${earningsNote(earnings)}・${cost}`;
+      chips.push({ icon: earnings.icon, text: `×${earnings.times}` });
     }
     if (info.people > 0) {
       cost = `${publicReachNote(info)}・${cost}`;

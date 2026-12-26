@@ -35,6 +35,8 @@ export const POLICY_ICONS: Readonly<Record<PolicyName, string>> = {
 export const LANDMARKS: Partial<Record<ServiceName, { label: string; icon: string }>> = {
   BotanicalGarden: { label: "植物園", icon: "i-flower" },
   ObservationTower: { label: "展望タワー", icon: "i-tower" },
+  University: { label: "大学", icon: "i-university" },
+  ExhibitionHall: { label: "見本市会場", icon: "i-hall" },
 };
 
 /** 段階 milestone の街で、名所 service を建てるのに要る人口。もう建てられるか、名所でなければ null。 */

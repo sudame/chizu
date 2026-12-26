@@ -83,7 +83,9 @@ fn add_facility(w: &mut World, kind: ServiceKind) {
         | ServiceKind::PoliceBox
         | ServiceKind::PoliceStation
         | ServiceKind::BotanicalGarden
-        | ServiceKind::ObservationTower => {
+        | ServiceKind::ObservationTower
+        | ServiceKind::University
+        | ServiceKind::ExhibitionHall => {
             unreachable!("電気と水道の施設だけを置く")
         }
     };

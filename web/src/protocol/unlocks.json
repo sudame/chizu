@@ -5,5 +5,7 @@
   { "milestone": 5, "kind": "facilityLevel", "level": 3 },
   { "milestone": 6, "kind": "policy", "policy": "CleanIndustry" },
   { "milestone": 6, "kind": "landmark", "service": "BotanicalGarden", "population": 10000 },
-  { "milestone": 7, "kind": "landmark", "service": "ObservationTower", "population": 20000 }
+  { "milestone": 7, "kind": "landmark", "service": "ObservationTower", "population": 20000 },
+  { "milestone": 8, "kind": "landmark", "service": "University", "population": 40000 },
+  { "milestone": 9, "kind": "landmark", "service": "ExhibitionHall", "population": 70000 }
 ]

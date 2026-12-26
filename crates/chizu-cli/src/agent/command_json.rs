@@ -110,7 +110,9 @@ mirror_enum!(
         PoliceBox,
         PoliceStation,
         BotanicalGarden,
-        ObservationTower
+        ObservationTower,
+        University,
+        ExhibitionHall
     }
 );
 
