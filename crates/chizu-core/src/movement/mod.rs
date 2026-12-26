@@ -260,7 +260,9 @@ impl Trip {
             | parking::Then::Ride(_)
             | parking::Then::Unload
             | parking::Then::Curb
-            | parking::Then::Base => None,
+            | parking::Then::Base
+            | parking::Then::SchoolCurb
+            | parking::Then::SchoolHome => None,
             parking::Then::Drive { lot, to, .. } | parking::Then::Walk { lot, to } => {
                 lot.map(|lot| (lot, to))
             }
@@ -348,6 +350,14 @@ impl Trip {
     /// 宅配の車か。
     pub fn is_van(&self) -> bool {
         matches!(self.then, parking::Then::Curb | parking::Then::Base)
+    }
+
+    /// 子どもの送り迎えの車か。
+    pub fn is_school_car(&self) -> bool {
+        matches!(
+            self.then,
+            parking::Then::SchoolCurb | parking::Then::SchoolHome
+        )
     }
 
     /// 描くときの車の形。
@@ -1521,6 +1531,17 @@ impl Trips {
         self.spawn_vehicles(net, router, drives, parking::Then::Curb, now)
     }
 
+    /// 送り迎えの車をまとめて作る。宅配の車と同じく、行き先に着くと路肩に停まる。
+    pub fn spawn_school_cars(
+        &mut self,
+        net: &Network,
+        router: &mut AstarRouter,
+        drives: &[(SidewalkPos, SidewalkPos)],
+        now: Tick,
+    ) -> Vec<Option<TripId>> {
+        self.spawn_vehicles(net, router, drives, parking::Then::SchoolCurb, now)
+    }
+
     fn spawn_vehicles(
         &mut self,
         net: &Network,
@@ -1621,8 +1642,8 @@ impl Trips {
     }
 
     /// 区切りの終わりに着いた車を、走り始めたリンクと着いたリンクの交通量に数える。どちらも途中までしか走らないので、
-    /// 所要時間の表が抜けた車として数えていない。宅配の車は、前に停まったリンクから続けて走るので、
-    /// 走り始めたリンクは数えない。
+    /// 所要時間の表が抜けた車として数えていない。宅配の車と、送り迎えから家へ帰る車は、前に停まったリンクから
+    /// 続けて走るので、走り始めたリンクは数えない。
     fn count_partial_links(&mut self, done: &[usize]) {
         for i in done {
             let Some(t) = self.rows[*i].as_ref().filter(|t| t.mode == LaneMode::Car) else {
@@ -1635,7 +1656,7 @@ impl Trips {
             if links.len() > 1 {
                 self.stats.passed_partly(*last);
             }
-            if !t.is_van() {
+            if !t.is_van() && t.then != parking::Then::SchoolHome {
                 self.stats.passed_partly(*first);
             }
         }
@@ -1662,7 +1683,9 @@ impl Trips {
                 // トラックは車のまま着く。車線に出られずにやめたトラックは着いていない。
                 let reached = match t.then {
                     parking::Then::Arrive => t.mode == LaneMode::Sidewalk,
-                    parking::Then::Unload | parking::Then::Base => !t.waiting,
+                    parking::Then::Unload | parking::Then::Base | parking::Then::SchoolHome => {
+                        !t.waiting
+                    }
                     _ => false,
                 };
                 self.finished.insert(

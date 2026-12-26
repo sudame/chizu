@@ -159,6 +159,8 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  unloading 工場か店の敷地で荷を扱っている台数。外の世界への道路がなければ、街の中の工場と店のあいだだけを走る。
   traffic.vans   家を何軒か回る宅配の車。昼に多い。driving 走っている台数（traffic.cars にも入る）、stopped 家の前の
                  路肩に停まっている台数。停まっている車は車線の外にいて、後ろの車を止めないので、traffic.cars には入らない。
+  traffic.schoolCars 遠い家の子どもを学校へ送り迎えする車。7 時台の登校と 15 時台の下校に走る。driving 走っている台数
+                 （traffic.cars にも入る）、stopped 学校の前の路肩に停まっている台数（traffic.cars には入らない）。
   traffic.walkers 車道を渡るところの歩く人。atCrosswalks 交差点の横断歩道を渡っているか渡るのを待っている人、
                  midblock 区間の途中で道路を横切っているか横切るのを待っている人。横断歩道は 3 本以上の道路が集まる
                  交差点の、高速道路でないどの腕にも自動で置かれ、人が渡っているあいだ、その腕から入る車と出る車は止まる。
@@ -175,7 +177,8 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  peakHour いちばん多い時間帯（0〜23）、peakCars その 1 時間の台数、peakPermille その時間帯の、混んでいるほうの
                  向きの、流せる台数に対する千分率（500 で混み、800 で詰まる目安）。
                  終わった時間帯だけを数える。引いたばかりか種類を変えたばかりの道路は、そのときからの数になる。
-  traffic.trips  通勤や買い物の移動。inProgress 移動中の数（歩くのも含む）。today と yesterday は
+  traffic.trips  通勤や買い物の移動。inProgress 移動中の住民の数（歩く人と鉄道の人も含む。
+                 子どもの通学は入らない）。today と yesterday は
                  ゲーム内の日ごとの結果で、arrived 着いた数、abandoned 道路が変わるなどして途中で着けなくなった数、
                  noRoute 出発のときに経路がなく始められなかった数、avgTravelTicks と avgTravelMinutes 着いた移動の平均の移動時間
                  （1 tick は 12 秒）。着いた移動がなければ null。yesterday は始まって 1 日たつまでは null。
@@ -1744,6 +1747,8 @@ fn traffic(world: &World, before: &CarSample) -> Value {
     } = world.trips().rescues();
     let trucks = world.trucks();
     let vans = world.vans();
+    let school = world.school_cars();
+    let places = world.citizen_places();
     json!({
         "cars": cars(world, before),
         "busiestRoads": busiest_roads(world),
@@ -1754,6 +1759,7 @@ fn traffic(world: &World, before: &CarSample) -> Value {
         },
         "trucks": {"driving": trucks.driving, "unloading": trucks.unloading},
         "vans": {"driving": vans.driving, "stopped": vans.stopped},
+        "schoolCars": {"driving": school.driving, "stopped": school.stopped},
         "walkers": {
             "atCrosswalks": crosswalks,
             "midblock": midblock,
@@ -1761,9 +1767,8 @@ fn traffic(world: &World, before: &CarSample) -> Value {
             "crowds": rank_crowds(&crowds),
         },
         "trips": {
-            // トラックと宅配の車は住民の移動ではないので除く。
-            "inProgress": (world.trips().len() as u64)
-                .saturating_sub(trucks.driving + vans.driving + vans.stopped),
+            // 住民の側から数える。トラック、宅配の車、通学の移動は、住民の予定とつながないので入らない。
+            "inProgress": places.walking + places.driving + places.riding,
             "today": day_traffic(Some(today)),
             "yesterday": day_traffic(yesterday),
         },

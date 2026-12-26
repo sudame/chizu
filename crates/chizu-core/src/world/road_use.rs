@@ -54,7 +54,7 @@ pub enum RoadEnd {
     Outside(TilePos),
     /// 宅配の車が次に回る家の前のマス。
     Delivery(TilePos),
-    /// 行き先の建物が分からない（取り壊されたなど）移動の、経路の終わりのマス。
+    /// 行き先の建物が分からない（通学や、取り壊されたなど）移動の、経路の終わりのマス。
     Roadside(TilePos),
 }
 
@@ -156,6 +156,7 @@ impl World {
                     Depot::Outside => None,
                 }),
         );
+        found.extend(self.school_cars_going_home());
         found
             .into_iter()
             .filter(|(trip, b)| passing.contains_key(trip) && self.buildings.get(*b).is_some())
