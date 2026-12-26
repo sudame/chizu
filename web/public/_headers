@@ -1,0 +1,8 @@
+# SharedArrayBuffer を使うので、すべての応答を cross-origin isolated にする。値は vite.config.ts の開発サーバーと同じ
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+
+# Vite が名前に中身のハッシュを付けたファイル。中身が変われば名前も変わるので、ずっとキャッシュさせる
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

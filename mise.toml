@@ -22,6 +22,8 @@ ripgrep = "15.2.0"
 rumdl = "0.3.2"
 sccache = "0.19.0"
 shellcheck = "0.11.0"
+# deploy と test:deploy で、Cloudflare Workers の静的アセットに出す。設定はルートの wrangler.jsonc にある
+"npm:wrangler" = "4.177.0"
 # crates/chizu-wasm の wasm-bindgen と同じ版にする
 "github:wasm-bindgen/wasm-bindgen" = "0.2.130"
 
@@ -106,8 +108,15 @@ run = [
 description = "scripts/play.sh の小さな関数を確かめる"
 run = "bash scripts/play-test.sh"
 
+[tasks."test:deploy"]
+description = "ビルドした web/dist の _headers に COOP と COEP があるかを見て、wrangler deploy --dry-run で配信の設定を確かめる"
+# test:wasm と同じビルドを使う。build:web に頼ると、test:wasm のビルドと同時に web/dist を書き合う
+depends = ["build:web-test"]
+env = { WRANGLER_SEND_METRICS = "false" }
+run = "scripts/check-deploy.sh"
+
 [tasks.test]
-depends = ["test:rust", "test:web", "test:wasm", "test:play"]
+depends = ["test:rust", "test:web", "test:wasm", "test:play", "test:deploy"]
 
 [tasks.bench]
 description = "ネイティブのベンチマークを criterion で回す。CI では回さない"
@@ -157,6 +166,16 @@ run = "pnpm exec vite build"
 
 [tasks.build]
 depends = ["build:wasm", "build:web"]
+
+[tasks.deploy]
+description = "配る WASM と画面をビルドし、https://chizu.sudame.net に出す。CLOUDFLARE_API_TOKEN と CLOUDFLARE_ACCOUNT_ID が要る"
+depends = ["build:web"]
+run = [{ task = "deploy:upload" }]
+
+[tasks."deploy:upload"]
+description = "ビルドずみの web/dist を wrangler deploy で出す。CI はトークンを依存のビルドに渡さないよう、build:web と分けて呼ぶ"
+env = { WRANGLER_SEND_METRICS = "false" }
+run = "wrangler deploy"
 
 [tasks.dev]
 depends = ["install:web", "build:wasm"]

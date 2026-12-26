@@ -51,6 +51,9 @@ mise run build:web     # Vite で web/dist にビルドする
 mise run build:wasm-test  # test:wasm と lint:web が使う WASM。手元では LTO のない wasm-dev、CI では wasm-release でビルドする
 mise run build:web-test   # test:wasm が使う。build:wasm-test の WASM で、build:web と同じく Vite で web/dist にビルドする
 mise run dev           # WASM をビルドしてから Vite の開発サーバーを立てる
+mise run deploy        # build:web のあと deploy:upload で本番に出す。ふだんは CI が出す
+mise run deploy:upload # ビルドずみの web/dist を wrangler deploy で出す。CI はトークンをビルドに渡さないよう、これだけを secret つきで呼ぶ
+mise run test:deploy   # build:web-test の web/dist で、_headers の COOP と COEP と wrangler deploy --dry-run を確かめる
 mise run play          # 遊ぶ用の開発サーバーを立てっぱなしにし、origin の main が進んだら立て直す
 mise run test:play     # scripts/play.sh の小さな関数を確かめる
 mise run bench         # ネイティブのベンチマーク（criterion）。CI では回さない
@@ -87,6 +90,16 @@ mise は `mise.toml` の `idiomatic_version_file_enable_tools` でこのファ�
 
 ツールを足すときは、`mise.toml` の `[tools]` に版を固定して書く。`npx` などで実行時に取ってこない。
 タスクを足したり変えたりしたら、`.github/workflows/ci.yml` のジョブもそろえる。
+
+## 公開
+
+main に入ったコミットは、CI の deploy ジョブが <https://chizu.sudame.net> に出す。ほかのジョブがすべて通ってから出し、Renovate が自動でマージした PR でも出る。
+
+- Cloudflare Workers の静的アセットだけで配り、Worker のスクリプトは持たない。設定はルートの `wrangler.jsonc`、応答のヘッダーは `web/public/_headers` にある。ダッシュボードでは設定を変えない。
+- SharedArrayBuffer を使うので、`_headers` で全パスに COOP と COEP を付ける。値は `web/vite.config.ts` の開発サーバーとそろえる。
+- ゾーン `sudame.net` のルート `chizu.sudame.net/*` で受ける。DNS のレコードは別のリポジトリで持つので、ここでは作らない（`custom_domain` は使わない）。`workers.dev` とプレビューの URL は出さない。
+- main の CI は取り消さずに 1 本ずつ走り、deploy は main の先頭のコミットのときだけ出す。
+- GitHub の secret に `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` が要る。アカウント ID はファイルに書かない。
 
 ## フィードバック
 

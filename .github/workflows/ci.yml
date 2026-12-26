@@ -12,9 +12,12 @@ permissions:
 env:
   MISE_AUTO_INSTALL: "false"
 
+# PR は新しい push で前の走りを取り消す。main は取り消さずに 1 本ずつ走らせる。
+# 途中の deploy を止めず、古いコミットの走りが新しいコミットの後に本番へ出ることもない。
+# 待っている走りは新しい push に置き換わるので、溜まっても最新の 1 本しか残らない
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint-md:
@@ -235,3 +238,85 @@ jobs:
         with:
           path: target
           key: cargo-target-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+
+  test-deploy:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: cargo-cache
+        uses: ./.github/actions/cargo-cache-restore
+        with:
+          registry: wasm
+      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+        with:
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+          install_args: rust github:wasm-bindgen/wasm-bindgen node pnpm npm:wrangler
+      - run: mise run test:deploy
+      - if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.target-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: cargo-target-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+
+  # main に入ったコミットを、ほかのジョブがすべて通ってから https://chizu.sudame.net に出す
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs:
+      - lint-md
+      - lint-actions
+      - lint-rust
+      - test-rust
+      - lint-wasm
+      - lint-web
+      - test-web
+      - test-wasm
+      - test-play
+      - build
+      - build-bench
+      - test-deploy
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # 古い走りをあとから再実行したときに、新しいコミットを古いもので上書きしないよう、main の先頭のときだけ出す
+      - id: head
+        shell: bash
+        run: |
+          head=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "latest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::main の先頭が $head に進んでいるので、$GITHUB_SHA は出さない"
+            echo "latest=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.head.outputs.latest == 'true'
+        id: cargo-cache
+        uses: ./.github/actions/cargo-cache-restore
+        with:
+          registry: wasm
+      - if: steps.head.outputs.latest == 'true'
+        uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+        with:
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+          install_args: rust github:wasm-bindgen/wasm-bindgen node pnpm npm:wrangler
+      # ビルドでは依存のビルドスクリプトなどが動くので、トークンは渡さない
+      - if: steps.head.outputs.latest == 'true'
+        run: mise run build:web
+      - if: steps.head.outputs.latest == 'true' && steps.cargo-cache.outputs.target-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: cargo-target-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+      - if: steps.head.outputs.latest == 'true'
+        run: mise run deploy:upload
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

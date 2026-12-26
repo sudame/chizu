@@ -6,3 +6,6 @@ feedback/
 # wasm-bindgen が作るつなぎのコード。package.json だけは手で書いたものを置く
 web/wasm/*
 !web/wasm/package.json
+
+# wrangler が手元に置く一時ファイル
+.wrangler/
