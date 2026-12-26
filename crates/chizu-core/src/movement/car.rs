@@ -103,6 +103,19 @@ fn from_lane(conn: &[Connector], node: NodeId, from: LaneId) -> &[Connector] {
     &conn[lo..hi]
 }
 
+/// 車線 `from` から、ノード `node` の先のリンク `next` へ、車線を移らずに進めるか。
+pub(super) fn leads_to(
+    net: &Network,
+    conn: &[Connector],
+    from: LaneId,
+    node: NodeId,
+    next: LinkId,
+) -> bool {
+    from_lane(conn, node, from)
+        .iter()
+        .any(|c| net.link_lanes(next).any(|l| l == c.to))
+}
+
 /// 車線の上を走っている車か。出発を待っている車は、まだ車線の上にいない。
 pub(super) fn on_road(t: &Trip) -> bool {
     t.mode == LaneMode::Car && !t.waiting

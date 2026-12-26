@@ -1091,6 +1091,8 @@ impl World {
         if tick.0 % BAND_TICKS == DELAY_PHASE {
             self.estimate_delays();
         }
+        let router = &mut self.router.router;
+        self.trips.divert(&self.network, router, &self.delays, tick);
         self.update_people();
         let crossings = self.crossings_at_tick_start();
         let (net, router) = (&self.network, &mut self.router.router);
