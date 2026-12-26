@@ -237,7 +237,8 @@ import {
 import { type SnapshotHeader, SnapshotReader } from "./protocol/snapshot.ts";
 import { GaveUpWindow, RecentRides, railNotices } from "./rail-notice.ts";
 import { parseRoadProbe, RoadProbeGate, roadProbeText } from "./road-probe.ts";
-import { setupSaves } from "./save/main-side.ts";
+import { type SaveLook, setupSaves } from "./save/main-side.ts";
+import { drawCityPicture } from "./save/picture.ts";
 import { setupScaleBar } from "./scale-bar.ts";
 import { SHARE_ADDRESS, type ShareImages, setupShare } from "./share.ts";
 import { cityBox, cityShot, composeImage, type Shot, viewFrame, viewShot } from "./share-image.ts";
@@ -458,8 +459,29 @@ let railStats: RailStats | null = null;
 const gaveUpWindow = new GaveUpWindow();
 const recentRides = new RecentRides();
 // 別の街になるので、駅の乗った人と歩いた人の控えは前の街のものを捨てる
-const currentView = () => ({ x: camera.x, y: camera.y, zoom: camera.zoom });
-setupSaves(worker, element<HTMLElement>("#controls"), currentView, (isNew, view) => {
+/** 保存データに添える、見ている所と街の絵。 */
+function currentLook(): SaveLook {
+  const tables = {
+    buildings: cityBuildings,
+    facilities: cityFacilities,
+    segments: roadSegments,
+    tracks: cityTracks,
+  };
+  let picture: string | null = null;
+  try {
+    const box = cityBox(cityBuildings, cityFacilities, roadSegments, cityTracks);
+    picture = box === null ? null : drawCityPicture(tables, box);
+  } catch (error) {
+    // 絵は飾りなので、描けなくても街は保存する
+    console.warn("街の絵を描けなかった", error);
+  }
+  return {
+    view: { x: camera.x, y: camera.y, zoom: camera.zoom },
+    picture,
+    population: overview?.population ?? 0,
+  };
+}
+setupSaves(worker, element<HTMLElement>("#controls"), currentLook, (isNew, view) => {
   firstSteps.begin(isNew);
   frameStart = isNew;
   frameCityAfter = new Set(isNew || view !== null ? [] : (["roads", "buildings"] as const));
