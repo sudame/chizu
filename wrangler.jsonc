@@ -1,0 +1,18 @@
+// https://chizu.sudame.net に出す Cloudflare Workers の設定。Worker のスクリプトは持たず、web/dist の静的ファイルだけを配る。
+// 応答のヘッダーは web/public/_headers に書き、Vite が web/dist に写す。
+// アカウント ID は書かず、CLOUDFLARE_ACCOUNT_ID で渡す
+{
+  "name": "chizu",
+  "compatibility_date": "2026-12-22",
+  "assets": {
+    "directory": "./web/dist",
+    // 画面は index.html の 1 枚で、パスで画面を切り替えない。ないパスに index.html を返すと、
+    // 古いハッシュのスクリプトに HTML を返して分かりにくく壊れるので、404 を返す
+    "not_found_handling": "none"
+  },
+  // DNS のレコードは別のリポジトリで持つ。custom_domain はレコードを作ってしまうので使わず、ゾーンのルートで受ける
+  "routes": [{ "pattern": "chizu.sudame.net/*", "zone_name": "sudame.net" }],
+  // 公開先を chizu.sudame.net の 1 つにする
+  "workers_dev": false,
+  "preview_urls": false
+}

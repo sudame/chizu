@@ -45,7 +45,7 @@ pub const USAGE: &str = r#"使い方:
                                              いまの tick でコマンドを順に適用し、記録に足す
   chizu-cli agent advance <dir> <tick 数>    時間を進める（1 tick はゲーム内の 12 秒、1 日は 7200 tick）
   chizu-cli agent observe <dir>              街の様子を JSON で出す（前の observe からの増減つき）
-  chizu-cli agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail|noise|pollution|park]
+  chizu-cli agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail|noise|pollution|park|walkers]
                                              範囲の地図を、1 マス 1 文字のマス目のテキストで出す
   chizu-cli agent export <dir>               セッションの再現手順を、Issue にそのまま貼れる markdown で出す
 
@@ -162,6 +162,11 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  短ければ横切らない。信号のある交差点では、歩く人も信号に従う。
                  横断歩道は SetCrosswalk で腕ごとに外せる。外した腕は渡らずに交差点のまわりを回り、
                  どちらに回っても越えるときだけ、横断歩道があるときと同じく車を止めて渡る。
+                 waiting 渡り始めるのを待っている人と、閉じた踏切の手前で待っている人の合計。渡っている途中の人は入らない。
+                 crowds waiting の人を、待っている所ごとに数えた上位 10 件。人数の多い順で、同じなら位置（x、y の順）。
+                 at 待っているマス。交差点の横断歩道で待つ人は、どの腕を渡るかによらず交差点のマスに数える。
+                 people 待っている人数。地図では map の --layer walkers で見る。
+                 最高速（288 倍）では、待つ所を 1 人ずつ決めないので、waiting はいつも 0 になる。
   traffic.trips  通勤や買い物の移動。inProgress 移動中の数（歩くのも含む）。today と yesterday は
                  ゲーム内の日ごとの結果で、arrived 着いた数、abandoned 道路が変わるなどして途中で着けなくなった数、
                  noRoute 出発のときに経路がなく始められなかった数、avgTravelTicks と avgTravelMinutes 着いた移動の平均の移動時間
@@ -417,6 +422,7 @@ observe の removedCrosswalks:
   --scale N を付けると、N×N マスを 1 文字にまとめる（既定は 1）。まとめた文字は、
   公共施設、駅（E）、踏切（F）、信号のある交差点（S s）、信号のない交差点（Z Y）、道路、線路（T）、駐車場（p）、建物、区画、水辺、買っていない土地、空きマスの順で、
   最初に当てはまるものにする。ただし --layer traffic では、道路の混み具合を交差点の文字より先に出す。
+  --layer walkers では、歩く人の溜まり場の文字を、ほかのどれよりも先に出す。
   建物は、電気か水が届いていないものが 1 つでもあれば * ^ % にする（まとめた文字では、セルの中の建物のうち 1 つでも届いていなければ印が付く）。
   どの網の電気や水が足りないかは observe の utilities の shortAt を見て、その at を map で眺める。
   同じ種類が混ざるときは数の多いほう（道路は大きいほう）にする。水辺と買った土地は、セルの中の見本のマスの多数決である。
@@ -431,6 +437,8 @@ observe の removedCrosswalks:
   ほかに何も載らない空きマスは : にする（画面の「公共交通」の主題図と同じ物差し）。凡例の下に、路線ごとの本数、走っている本数、
   いちばん混んだ列車の乗車率、待っている人、止まっているか走れないかを 1 行ずつ付ける。
   --layer noise、pollution、park を付けると、騒音、汚染、公園の緑の強さを、- + # X の 4 段階で、建物や空きマスの文字の代わりに出す。
+  --layer walkers を付けると、渡るのを待っている歩く人の溜まり場を、待っている人数の段階（- + # X。人数は凡例に出る）にする
+  （画面の「歩く人」のレイヤーと同じ数え方。画面は人数の多い所ほど大きい丸で塗るが、map は待っているマスだけを文字にする）。
   --layer traffic の文字は、「-」空いている、「+」やや混んでいる、「#」混んでいる、「X」詰まっている（車が多く、半分以上が止まっている）。
   区間の上の車の台数を、その区間に並べる台数（車線ごとに長さを 7m で割った台数の合計。最低 1 台）で割った占有率で決め、向きの違う 2 方向のうち混んでいるほうを取る。
   車が 1 台以下の区間は空いている（1 台しか並べない短い区間で、その 1 台が止まっているときを除く）。高速道路は H のままである。
@@ -1623,6 +1631,19 @@ fn day_traffic(d: Option<DayTraffic>) -> Value {
     })
 }
 
+/// observe の `traffic.walkers.crowds` に出す所の数の上限。
+const CROWD_LIMIT: usize = 10;
+
+/// 待っている人の多い順に、同じなら位置（x、y の順）で並べ、上位だけを JSON にする。
+fn rank_crowds(crowds: &BTreeMap<TilePos, u32>) -> Vec<Value> {
+    let mut rows: Vec<_> = crowds.iter().map(|(t, n)| (*n, t.x, t.y)).collect();
+    rows.sort_by_key(|(n, x, y)| (std::cmp::Reverse(*n), *x, *y));
+    rows.into_iter()
+        .take(CROWD_LIMIT)
+        .map(|(n, x, y)| json!({"at": [x, y], "people": n}))
+        .collect()
+}
+
 fn traffic(world: &World, before: &CarSample) -> Value {
     let Traffic { today, yesterday } = world.traffic();
     let (mut crosswalks, mut midblock) = (0, 0);
@@ -1633,6 +1654,7 @@ fn traffic(world: &World, before: &CarSample) -> Value {
             None => {}
         }
     }
+    let crowds = world.walker_crowds();
     let Rescues {
         passed_stuck,
         teleported,
@@ -1647,7 +1669,12 @@ fn traffic(world: &World, before: &CarSample) -> Value {
             "passedStuck": passed_stuck,
         },
         "trucks": {"driving": trucks.driving, "unloading": trucks.unloading},
-        "walkers": {"atCrosswalks": crosswalks, "midblock": midblock},
+        "walkers": {
+            "atCrosswalks": crosswalks,
+            "midblock": midblock,
+            "waiting": crowds.values().map(|n| u64::from(*n)).sum::<u64>(),
+            "crowds": rank_crowds(&crowds),
+        },
         "trips": {
             // トラックは住民の移動ではないので除く。
             "inProgress": (world.trips().len() as u64).saturating_sub(trucks.driving),
@@ -3086,6 +3113,7 @@ const WATCHED: &[&str] = &[
     "/traffic/cars/stopped",
     "/traffic/cars/queued",
     "/traffic/cars/waitingAtCurb",
+    "/traffic/walkers/waiting",
     "/parking/redirectedCars",
     "/parking/households/home",
     "/parking/households/shared",
@@ -4172,6 +4200,26 @@ mod tests {
             waiting,
             long,
         }
+    }
+
+    /// 待っている人の多い順で、同じなら位置の順。上位 10 件だけを出す。
+    #[test]
+    fn crowds_are_ranked_by_people_then_position() {
+        let mut crowds = BTreeMap::from([
+            (TilePos::new(9, 1), 3),
+            (TilePos::new(3, 8), 5),
+            (TilePos::new(3, 2), 3),
+        ]);
+        assert_eq!(
+            rank_crowds(&crowds),
+            [
+                json!({"at": [3, 8], "people": 5}),
+                json!({"at": [3, 2], "people": 3}),
+                json!({"at": [9, 1], "people": 3}),
+            ]
+        );
+        crowds.extend((0..20).map(|x| (TilePos::new(x, 50), 1)));
+        assert_eq!(rank_crowds(&crowds).len(), CROWD_LIMIT);
     }
 
     /// 待っている台数の多い順で、同じなら点の位置の順。上位だけを出し、台数の和は元の和を超えない。

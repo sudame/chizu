@@ -51,8 +51,11 @@ mise run build         # build:wasm と build:web をまとめて回す
 mise run build:wasm    # chizu-wasm をスレッドつきでビルドし、wasm-bindgen で web/wasm につなぎのコードを作る
 mise run build:web     # Vite で web/dist にビルドする
 mise run build:wasm-test  # 手元の test:wasm と lint:web が使う WASM。LTO のない wasm-dev でビルドする。CI は build の結果（wasm-release）を使う
-mise run build:web-test   # test:wasm が使う。build:wasm-test の WASM で、build:web と同じく Vite で web/dist にビルドする
+mise run build:web-test   # test:wasm が使う。build:wasm-test の WASM で、開発用の UI を残した e2e のモードで web/dist にビルドする
 mise run dev           # WASM をビルドしてから Vite の開発サーバーを立てる
+mise run deploy        # build:web のあと deploy:upload で本番に出す。ふだんは CI が出す
+mise run deploy:upload # ビルドずみの web/dist を wrangler deploy で出す。CI はトークンをビルドに渡さないよう、これだけを secret つきで呼ぶ
+mise run test:deploy   # build:web-test の web/dist で、_headers の COOP と COEP と wrangler deploy --dry-run を確かめる
 mise run play          # 遊ぶ用の開発サーバーを立てっぱなしにし、origin の main が進んだら立て直す
 mise run test:play     # scripts/play.sh の小さな関数を確かめる
 mise run golden:update # ゴールデンと書き出しをまとめて書き直す。CI では回さない
@@ -66,9 +69,13 @@ mise run bench:draw    # 段ごとに 1 フレームの描画の時間を測る�
 ビルドに失敗した版は飛ばし、前の版を配信し続ける。ポートは既定で 5173 で、`mise run play -- --port 5180` か `CHIZU_PLAY_PORT` で変える。フィードバックはリポジトリ本体の `feedback/` に書く。
 1 つの置き場所で動かせるのは 1 つだけで、2 つ動かすときは `CHIZU_PLAY_DIR` とポートを変える。
 
+フィードバックと「歩く人を出す」道具は開発用の UI で、開発サーバー（`mise run dev` と `mise run play`）と e2e のモードのビルドにだけ出す。
+`mise run build:web` の本番のビルドでは、`web/dev-tools.ts` の決まりで部品とコードを外し、代わりに開発中であることの断りを左下に出す。
+`index.html` の開発用の部品は `<!-- dev-only -->` で、本番だけの部品は `<!-- prod-only -->` で囲む。本番のビルドの形は test:wasm の `e2e/prod-build.e2e.ts` で確かめる。
+
 `test` と `lint` は、`test:*` と `lint:*` のタスクを束ねたものである。CI はそれぞれを別のジョブで呼ぶ。
 `test:wasm` は、`mise run test:wasm -- save.e2e.ts` のようにファイルの名前や `-g` を付けると、一部だけを回せる。CI では、Playwright の `--shard` で 4 つのジョブに分ける。
-CI の WASM は `build` のジョブが 1 回だけビルドし、`lint-web` と `test-wasm` に渡す。
+CI の WASM は `build` のジョブが 1 回だけビルドし、`lint-web` と `test-wasm` に渡す。一緒に渡す `web/dist` は e2e のモードでビルドし直したもので、本番には出せない。
 
 ブラウザのテストは `web/e2e/` に Playwright Test で書く。
 
@@ -103,6 +110,18 @@ mise は `mise.toml` の `idiomatic_version_file_enable_tools` でこのファ�
 
 ツールを足すときは、`mise.toml` の `[tools]` に版を固定して書く。`npx` などで実行時に取ってこない。
 タスクを足したり変えたりしたら、`.github/workflows/ci.yml` のジョブもそろえる。
+
+## 公開
+
+main に入ったコミットは、CI の deploy ジョブが <https://chizu.sudame.net> に出す。ほかのジョブがすべて通ってから出し、Renovate が自動でマージした PR でも出る。
+
+- Cloudflare Workers の静的アセットだけで配り、Worker のスクリプトは持たない。設定はルートの `wrangler.jsonc`、応答のヘッダーは `web/public/_headers` にある。ダッシュボードでは設定を変えない。
+- SharedArrayBuffer を使うので、`_headers` で全パスに COOP と COEP を付ける。値は `web/vite.config.ts` の開発サーバーとそろえる。
+- ゾーン `sudame.net` のルート `chizu.sudame.net/*` で受ける。DNS のレコードは別のリポジトリで持つので、ここでは作らない（`custom_domain` は使わない）。`workers.dev` とプレビューの URL は出さない。
+- deploy ジョブは、出すコミットから `mise run build:web` で本番の形をビルドし直す。`build` ジョブが渡す `web/dist` は e2e のモードなので使わない。`deploy:upload` は、本番のビルドでない `web/dist` を断る。
+- 応答のキャッシュは Cloudflare の既定（毎回 ETag で確かめる）に任せる。`_headers` の規則は 404 の応答にも付くので、`/assets/*` に長いキャッシュを付けると、版が入れ替わる途中の 404 をブラウザが覚えてしまう。
+- main の CI は取り消さずに 1 本ずつ走り、deploy は main の先頭のコミットのときだけ出す。
+- GitHub の secret に `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` が要る。アカウント ID はファイルに書かない。
 
 ## クラウド環境
 
@@ -149,7 +168,7 @@ cargo run -p chizu-cli -- agent act <dir> <commands.json> [--verbose]  # いま�
 cargo run -p chizu-cli -- agent advance <dir> <ticks>     # 時間を進める
 cargo run -p chizu-cli -- agent observe <dir>             # 街の様子を JSON で出す
 cargo run -p chizu-cli -- agent export <dir>              # 再現の手順を、Issue に貼れる markdown で出す
-cargo run -p chizu-cli -- agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail|noise|pollution|park]  # 範囲の地図を文字のマス目で出す（traffic は道路を混み具合で、rail は線路を路線の色の番号で、noise と pollution と park は騒音と汚染と公園の緑の強さで出す）
+cargo run -p chizu-cli -- agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail|noise|pollution|park|walkers]  # 範囲の地図を文字のマス目で出す（traffic は道路を混み具合で、rail は線路を路線の色の番号で、noise と pollution と park は騒音と汚染と公園の緑の強さで、walkers は渡るのを待つ歩く人の溜まり場を人数の段階で出す）
 ```
 
 map は observe と同じく何も書かず、フィードバックのディレクトリにも打てる。1 マスを 1 文字にして、先頭に凡例、上に x、行頭に y の目盛りを付ける。

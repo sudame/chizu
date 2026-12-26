@@ -75,12 +75,12 @@ test("キーボードで 2 段目を開くとフォーカスが中へ動き、Es
   await expect(zone).toBeFocused();
 });
 
-test("レイヤーのパネルに 10 の主題図と凡例があり、外を押すと閉じる", async ({ page, game }) => {
+test("レイヤーのパネルに 11 の主題図と凡例があり、外を押すと閉じる", async ({ page, game }) => {
   await game.start();
   const panel = page.locator("#layer-panel");
   await page.locator("#layers-open").click();
   await expect(panel).toBeVisible();
-  await expect(page.locator("#layers button")).toHaveCount(10);
+  await expect(page.locator("#layers button")).toHaveCount(11);
   await expect(panel.locator("#legend")).toHaveCount(1);
   await page.mouse.click(640, 360);
   await expect(panel).toBeHidden();

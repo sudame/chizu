@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::movement::Trips;
+use crate::tile::TilePos;
 use crate::units::{Mm, WorldPos};
 use crate::{LaneMode, TripId};
 
@@ -255,6 +256,14 @@ impl World {
     /// 車のいる区間の混み具合。空いている区間は載せない。状態は変えず、状態ハッシュにも入れない。
     pub fn road_congestion(&self) -> BTreeMap<SegmentId, Congestion> {
         self.trips.congestion(&self.network)
+    }
+
+    /// 車道を渡り始めるのか、閉じた踏切が開くのを待っている歩く人の、マスごとの人数。交差点の横断歩道で待つ人は、
+    /// 交差点のマスに数える。待っている人のいないマスは載せない。一括の計算（最高速）では、いつも空である。
+    /// 状態は変えず、状態ハッシュにも入れない。
+    pub fn walker_crowds(&self) -> BTreeMap<TilePos, u32> {
+        let crossings = self.crossings_at_tick_start();
+        self.trips.crowds(crossings.as_ref().map(|(_, rail)| rail))
     }
 
     /// 通勤の直線距離の分布。状態は変えず、状態ハッシュにも入れない。

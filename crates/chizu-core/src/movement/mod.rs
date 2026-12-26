@@ -20,6 +20,9 @@ mod consistency_tests;
 pub mod crossing;
 #[cfg(test)]
 mod crossing_tests;
+mod crowds;
+#[cfg(test)]
+mod crowds_tests;
 mod divert;
 mod junction;
 #[cfg(test)]
@@ -56,6 +59,7 @@ use rayon::prelude::*;
 pub use car::{CAR_ACCEL, CAR_DECEL, CAR_LENGTH, MIN_GAP};
 pub use commute::{CommuteRequest, Commuter, DRIVE_MIN_MM, HouseholdCar, OWNER_DRIVE_MIN_MM};
 pub use congestion::{Congestion, classify as classify_congestion};
+pub use crowds::{CROWD_LEVELS, crowd_level};
 pub use junction::Rescues;
 pub use parking::{
     CurbWait, DailyLotMisses, Lot, LotEnd, LotId, LotMisses, PARK_RADIUS, ParkingTally,

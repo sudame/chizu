@@ -108,11 +108,17 @@ export const NOISE_LAYER: LayerCode = 5;
 export const POLLUTION_LAYER: LayerCode = 6;
 export const GREEN_LAYER: LayerCode = 7;
 
+/** 歩く人の溜まり場のレイヤーの番号。chizu-wasm の layers::LAYERS の番号である。 */
+export const WALKER_LAYER: LayerCode = 8;
+
 /** 騒音、汚染、緑の面の濃さ。下の地図の道路と建物が読めるように透かす。 */
 const ENVIRONMENT_ALPHA = 0.62;
 
-const levels = (names: readonly string[], colors: readonly string[]) =>
-  names.map((label, i) => ({ label, color: hex(colors[i] ?? "#000000", ENVIRONMENT_ALPHA) }));
+/** 歩く人の溜まり場の丸の濃さ。引いた地図の小さな丸でも見つけられるよう、面で広がる騒音などより濃くする。 */
+const WALKER_ALPHA = 0.85;
+
+const levels = (names: readonly string[], colors: readonly string[], alpha = ENVIRONMENT_ALPHA) =>
+  names.map((label, i) => ({ label, color: hex(colors[i] ?? "#000000", alpha) }));
 
 /**
  * 騒音、汚染、緑の段階の色と凡例の名前。値は chizu-wasm の layers::ENVIRONMENT_LEVELS の段階で、
@@ -131,12 +137,22 @@ export const GREEN_LEVELS = levels(
   ["#ceead6", "#81c995", "#34a853", "#0d652d"],
 );
 
+/**
+ * 渡るのを待つ歩く人の溜まり場の段階の色と凡例の名前。人数の境目は chizu-core の CROWD_LEVELS である。
+ * 歩く人の印と同じ赤紫の系統で、段が上がるほど暗くし、明るさの順でも読めるようにする。
+ */
+export const WALKER_LEVELS = levels(
+  ["渡るのを待つ人 5 人以上", "20 人以上", "50 人以上", "100 人以上"],
+  ["#f7a8c4", "#e64980", "#a61e4d", "#5c0f2b"],
+  WALKER_ALPHA,
+);
+
 const fills = (items: readonly { color: Color }[]): readonly ValueStyle[] => [
   { kind: "none" },
   ...items.map((l): ValueStyle => ({ kind: "fill", color: l.color })),
 ];
 
-/** マスの面で塗るデータレイヤー（電気、水道、駐車場、騒音、汚染、公園）。 */
+/** マスの面で塗るデータレイヤー（電気、水道、駐車場、騒音、汚染、公園、歩く人）。 */
 export const DATA_LAYERS: readonly DataLayer[] = [
   { code: 1, label: "電気", styles: SUPPLY_STYLES },
   { code: 2, label: "水道", styles: SUPPLY_STYLES },
@@ -144,6 +160,7 @@ export const DATA_LAYERS: readonly DataLayer[] = [
   { code: NOISE_LAYER, label: "騒音", styles: fills(NOISE_LEVELS) },
   { code: POLLUTION_LAYER, label: "汚染", styles: fills(POLLUTION_LEVELS) },
   { code: GREEN_LAYER, label: "公園", styles: fills(GREEN_LEVELS) },
+  { code: WALKER_LAYER, label: "歩く人", styles: fills(WALKER_LEVELS) },
 ];
 
 // 塗り方の番号。シェーダーの u_style と同じ
