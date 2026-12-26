@@ -973,6 +973,11 @@ impl Paths {
         }
     }
 
+    /// 網が別のものに差し替わった。版の数が同じでも、次の [`Paths::sync`] で形の決め手を比べ直す。
+    pub fn network_replaced(&mut self) {
+        self.version = None;
+    }
+
     /// 形の決め手が変わったリンクの道筋と、そのリンクを使う `raw` を忘れる。求められなかった鍵も忘れる。
     fn invalidate(&mut self, net: &Network) {
         let mut changed: FastMap<LinkBits, ()> = FastMap::default();

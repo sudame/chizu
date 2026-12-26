@@ -30,7 +30,8 @@ export const GAVE_UP_MIN_SPAN = TICKS_PER_DAY / 4;
 /**
  * 待ちきれずに歩いた人の積み上げから、1 日あたりの数を求める。
  * 直近 1 日の差を取る。見ている長さが短いうちは null にする。別の街になるときは `reset` で捨てて数え直す
- * （tick も積み上げも前の街より大きい街を開くと、標本だけでは別の街と気づけない）。tick や積み上げが戻ったときも捨てる。
+ * （tick も積み上げも前の街より大きい街を開くと、標本だけでは別の街と気づけない）。
+ * 取り消しで tick が戻ったときは、先の時点の標本だけを捨てる。同じ街で積み上げが戻ることはないので、戻ったらすべて捨てる。
  */
 export class GaveUpWindow {
   #samples: { tick: number; gaveUp: number }[] = [];
@@ -41,10 +42,11 @@ export class GaveUpWindow {
   }
 
   update(tick: number, gaveUp: number): void {
-    const last = this.#samples[this.#samples.length - 1];
-    if (last !== undefined && (tick < last.tick || gaveUp < last.gaveUp)) {
+    this.#samples = this.#samples.filter((s) => s.tick <= tick);
+    if (this.#samples.some((s) => s.gaveUp > gaveUp)) {
       this.#samples = [];
     }
+    const last = this.#samples[this.#samples.length - 1];
     if (last === undefined || tick > last.tick) {
       this.#samples.push({ tick, gaveUp });
     }
@@ -79,7 +81,7 @@ type RideSample = { tick: number; boarded: Map<string, number> };
 /**
  * 駅ごとの直近の乗った人の数。中核が持つのは始まりからの積み上げだけなので、`UNUSED_DAYS` 日前の標本との差を取る。
  * 駅が `UNUSED_DAYS` 日より前から見えていなければ、その駅は null（まだ判断できない）。
- * 別の街になるときは `reset` で捨てる。tick や積み上げが戻ったときも捨てる。
+ * 別の街になるときは `reset` で捨てる。取り消しで tick が戻ったときは、先の時点の標本だけを捨てる。積み上げが戻ったらすべて捨てる。
  */
 export class RecentRides {
   #samples: RideSample[] = [];
@@ -94,11 +96,17 @@ export class RecentRides {
 
   update(stats: RailStats): void {
     const boarded = new Map(stats.stations.map((st) => [stationKey(st), st.boarded]));
+    if (this.#latest !== null && stats.tick < this.#latest.tick) {
+      this.#samples = this.#samples.filter((s) => s.tick <= stats.tick);
+      this.#latest = this.#samples[this.#samples.length - 1] ?? null;
+      for (const [k, tick] of [...this.#firstSeen]) {
+        if (tick > stats.tick) {
+          this.#firstSeen.delete(k);
+        }
+      }
+    }
     const last = this.#latest;
-    if (
-      last !== null &&
-      (stats.tick < last.tick || [...boarded].some(([k, v]) => v < (last.boarded.get(k) ?? 0)))
-    ) {
+    if (last !== null && [...boarded].some(([k, v]) => v < (last.boarded.get(k) ?? 0))) {
       this.reset();
     }
     for (const k of [...this.#firstSeen.keys()]) {

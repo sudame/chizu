@@ -201,12 +201,14 @@
       #hud-deficit[data-deficit="true"] {
         color: var(--bad);
       }
-      #speeds {
+      #speeds,
+      #history {
         display: flex;
         gap: 2px;
         align-items: center;
       }
       #speeds button,
+      #history button,
       #hud-toggle {
         min-width: 28px;
         height: 28px;
@@ -224,6 +226,7 @@
         padding: 0;
       }
       #speeds button:hover,
+      #history button:hover:not(:disabled),
       #hud-toggle:hover {
         background: var(--hover);
       }
@@ -233,10 +236,16 @@
         color: var(--accent);
         background: var(--accent-bg);
       }
-      #pause {
+      #pause,
+      #history button {
         padding: 0;
       }
+      #history button:disabled {
+        opacity: 0.35;
+        cursor: default;
+      }
       #pause svg,
+      #history svg,
       #hud-toggle svg {
         width: 16px;
         height: 16px;
@@ -1313,6 +1322,16 @@
           padding: 4px 12px 4px 8px;
           border-radius: var(--r-bar);
         }
+        /* 幅 360px でも、速度、取り消し、「⋯」のボタンが 1 行に収まるように詰める */
+        #hudbar {
+          column-gap: 6px;
+        }
+        #speeds button[data-speed] {
+          width: 42px;
+        }
+        #hud-toggle {
+          padding: 0;
+        }
         /* 帯が折り返すので、速度の文字をボタンの行に出し、行が増えないようにする */
         #hud {
           order: 1;
@@ -1348,6 +1367,8 @@
         <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12" /></symbol>
         <symbol id="i-minus" viewBox="0 0 20 20"><path d="M4 10h12" /></symbol>
         <symbol id="i-pause" viewBox="0 0 20 20"><path d="M7 4.5v11M13 4.5v11" /></symbol>
+        <symbol id="i-undo" viewBox="0 0 20 20"><path d="M7 4L3.5 7.5 7 11M3.5 7.5H12a4.25 4.25 0 010 8.5H8" /></symbol>
+        <symbol id="i-redo" viewBox="0 0 20 20"><path d="M13 4l3.5 3.5L13 11M16.5 7.5H8a4.25 4.25 0 000 8.5h4" /></symbol>
         <symbol id="i-more" viewBox="0 0 20 20"><circle cx="4.5" cy="10" r="1" /><circle cx="10" cy="10" r="1" /><circle cx="15.5" cy="10" r="1" /></symbol>
         <symbol id="i-bell" viewBox="0 0 20 20"><path d="M5 14.5V9a5 5 0 0110 0v5.5l1.5 1H3.5zM8.2 17.5h3.6" /></symbol>
         <symbol id="i-chat" viewBox="0 0 20 20"><path d="M4 4.5h12v8H9.5L6 15.5v-3H4z" /></symbol>
@@ -1364,6 +1385,10 @@
           <button type="button" data-speed="1" aria-pressed="false">1 倍</button>
           <button type="button" data-speed="6" aria-pressed="false">6 倍</button>
           <button type="button" data-speed="48" aria-pressed="false">48 倍</button>
+        </div>
+        <div id="history" role="toolbar" aria-label="操作の取り消し">
+          <button type="button" id="undo" aria-label="取り消す" disabled><svg class="icon" aria-hidden="true"><use href="#i-undo" /></svg></button>
+          <button type="button" id="redo" aria-label="やり直す" disabled><svg class="icon" aria-hidden="true"><use href="#i-redo" /></svg></button>
         </div>
         <button type="button" id="hud-toggle" aria-label="詳細" aria-controls="hud-details" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-more" /></svg></button>
         <span class="vsep" aria-hidden="true"></span>

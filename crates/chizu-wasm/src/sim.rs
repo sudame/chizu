@@ -18,6 +18,7 @@ use chizu_core::{
 };
 
 use crate::snapshot::{Header, Mover, TripleBuffer};
+use crate::undo::{History, Moved, Step};
 
 /// [`Sim::overview`] が返す数のうち、固定の並びの個数。そのあとに止まっている道路網の並びが続く。画面の側の `OVERVIEW_LENGTH` と合わせる。
 pub const OVERVIEW_LENGTH: usize = 23;
@@ -108,6 +109,10 @@ pub struct Sim {
     utility_cache: Cell<Option<(u64, [f64; 17])>>,
     /// 線路と駅の版。線路や駅を変えうるコマンドを受けるたびに上げる。画面向けで、状態には入れない。
     rail_revision: u64,
+    /// 取り消しとやり直しのための控え。状態にも保存データにも入れない。
+    history: History,
+    /// 取り消しとやり直しで街を差し替えた回数。中核の版は差し替えると前の値に戻りうるので、画面向けの版に混ぜる。
+    epoch: u32,
 }
 
 /// 記録したコマンドを適用した結果。
@@ -145,6 +150,8 @@ impl Sim {
             buildings_version: Cell::new(None),
             utility_cache: Cell::new(None),
             rail_revision: 0,
+            history: History::default(),
+            epoch: 0,
             edge_signatures: BTreeMap::new(),
         };
         sim.note_edge_changes();
@@ -179,6 +186,7 @@ impl Sim {
     /// 一時停止のあいだも tick T のままなので、止めたまま建てられる。
     pub fn submit(&mut self, command: Command) -> Result<u64, RecordError> {
         command.validate().map_err(RecordError::Invalid)?;
+        let before = self.history.before(&self.world, &self.log, &command);
         let seq = self.log.record(self.world.tick(), command)?;
         let touched = self.lines_touched_by(&command);
         let site = if let Command::PlaceBuilding { kind, at, rotation } = command {
@@ -219,6 +227,14 @@ impl Sim {
             }
         }
         self.note_edge_changes();
+        if let Some(before) = before
+            && matches!(
+                outcome,
+                ApplyOutcome::Applied | ApplyOutcome::AppliedPartly(_)
+            )
+        {
+            self.history.push(before);
+        }
         let site = site.unwrap_or_default();
         let note = match outcome {
             ApplyOutcome::Applied => demolished_text(&site),
@@ -229,6 +245,70 @@ impl Sim {
         };
         self.reports.push(Report { seq, outcome, note });
         Ok(seq)
+    }
+
+    /// 次に取り消す操作と、次にやり直す操作の、種類と移る先の tick。なければ `None` である。
+    pub fn next_steps(&self) -> (Option<Step>, Option<Step>) {
+        (self.history.next_undo(), self.history.next_redo())
+    }
+
+    /// 最後の操作を取り消し、街をその直前に戻す。取り消した操作の種類を返す。
+    /// 時刻も戻る。速度と一時停止はいまのままにする。
+    pub fn undo(&mut self) -> Option<&'static str> {
+        let moved = self.history.undo(&self.world, &self.log)?;
+        Some(self.replace(moved))
+    }
+
+    /// 最後に取り消した操作をやり直し、街を取り消す直前に戻す。やり直した操作の種類を返す。
+    pub fn redo(&mut self) -> Option<&'static str> {
+        let moved = self.history.redo(&self.log)?;
+        Some(self.replace(moved))
+    }
+
+    /// 取り消しとやり直しで街を差し替えた回数。
+    pub fn epoch(&self) -> u32 {
+        self.epoch
+    }
+
+    /// 街と記録を差し替え、前の街から求めた控えを捨てる。
+    fn replace(&mut self, moved: Moved) -> &'static str {
+        let speed = self.world.speed();
+        let before = std::mem::replace(&mut self.world, moved.world);
+        self.log = moved.log;
+        self.epoch = self.epoch.wrapping_add(1);
+        self.rail_revision += 1;
+        // どちらかの街でメモリにあるチャンクの版を、どちらの街でも使ったことのない値にする。
+        let coords: BTreeSet<ChunkCoord> = before
+            .chunks()
+            .chain(self.world.chunks())
+            .map(|c| c.coord())
+            .chain(self.near_road_changes.keys().copied())
+            .collect();
+        for coord in coords {
+            let n = self.near_road_changes.entry(coord).or_insert(0);
+            *n = n.wrapping_add(1);
+        }
+        self.edge_signatures.clear();
+        self.note_edge_changes();
+        self.buildings_version.set(None);
+        self.utility_cache.set(None);
+        // 時刻が同じなら移動体の位置も同じなので、前に描いたものを使い続ける。
+        let same_tick = before.tick() == self.world.tick();
+        self.movers_key = None;
+        self.mover_memory.world_replaced(same_tick);
+        if !same_tick {
+            self.movers.clear();
+        }
+        if self.world.speed() != speed {
+            self.submit(Command::SetSimSpeed { speed })
+                .expect("速度のコマンドを記録できない");
+        }
+        moved.kind
+    }
+
+    /// 中核の版に、街を差し替えた回数を混ぜる。JS の数で誤差なく表せるよう、回数は下位 20 ビットだけを使う。
+    pub(crate) fn screen_version(&self, version: u64) -> u64 {
+        (u64::from(self.epoch) & ((1 << 20) - 1)) << 32 | (version & u64::from(u32::MAX))
     }
 
     /// チャンクの版。メモリに置いていないチャンクは、種から作ったばかりのチャンクと同じ 0 を返す。
@@ -342,6 +422,8 @@ impl Sim {
         for _ in 0..ticks {
             self.world.step();
         }
+        let speed = self.world.speed().ticks_per_second();
+        self.history.advanced(ticks, speed, self.world.tick());
         self.note_edge_changes();
     }
 
@@ -397,7 +479,7 @@ impl Sim {
 
     /// 道路網の版。画面は、この値が変わったときだけ道路の形を受け取り直す。
     pub fn network_version(&self) -> u64 {
-        self.world.network().version()
+        self.screen_version(self.world.network().version())
     }
 
     /// 道路の区間を、1 本につき `[a の x, a の y, b の x, b の y, 種類]` の 5 つの数で返す。
@@ -464,6 +546,7 @@ impl Sim {
     /// 出せなくても経路探索の作り直しなどで状態が変わりうるので、記録に入らない操作として数える。
     pub fn spawn_dev_walks(&mut self, from: TilePos, to: TilePos, count: u32) -> u32 {
         self.unrecorded_ops = self.unrecorded_ops.saturating_add(1);
+        self.history.clear();
         crate::movers::spawn_dev_walks(&mut self.world, from, to, count)
     }
 

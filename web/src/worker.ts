@@ -15,6 +15,8 @@ import { hasMoverPaths } from "./map/mover-interpolation.ts";
 import type {
   ChunkData,
   CommandMessage,
+  HistoryMove,
+  HistoryStep,
   MainToWorker,
   MoverArea,
   Outcome,
@@ -327,6 +329,50 @@ function sendHappinessCauses(sim: Simulation, now: number, force = false): void 
   reply({ kind: "happiness-causes", causes: [...sim.happiness_causes()], tick });
 }
 
+// 次に取り消す操作と、次にやり直す操作。時間がたつと取り消せなくなるので、タイマーからも確かめる
+let sentHistory = "";
+function sendHistory(sim: Simulation, moved: HistoryMove | null = null): void {
+  const steps = sim.next_steps() as (string | number | null)[];
+  const key = steps.join(",");
+  if (key === sentHistory && moved === null) {
+    return;
+  }
+  sentHistory = key;
+  const step = (at: number) =>
+    steps[at] === null
+      ? null
+      : ({ command: steps[at], tick: steps[at + 1] } as unknown as HistoryStep);
+  reply({ kind: "history", undo: step(0), redo: step(2), moved });
+}
+
+function moveInHistory(sim: Simulation, action: "undo" | "redo"): void {
+  const from = sim.current_tick();
+  const command = (action === "undo" ? sim.undo() : sim.redo()) as
+    | HistoryMove["command"]
+    | undefined;
+  if (command !== undefined) {
+    sendHistory(sim, { action, command, from, to: sim.current_tick() });
+  }
+  sendAfterChange(sim);
+}
+
+// 操作で変わったものを、タイマーを待たずにすぐ送る
+function sendAfterChange(sim: Simulation): void {
+  sendOutcomes(sim);
+  sendRoads(sim);
+  sendRail(sim);
+  sendSignals(sim);
+  sendBuildings(sim);
+  sendParked(sim, performance.now(), false, true);
+  sendCityStats(sim, performance.now(), true);
+  sendFinance(sim, performance.now(), true);
+  sendOverview(sim, performance.now(), false, true);
+  sendHappinessCauses(sim, performance.now(), true);
+  layerSender.send(sim, reply, CHUNKS_PER_FRAME);
+  trafficSender.send(sim, reply);
+  sendHistory(sim);
+}
+
 // 実時間に合わせて tick を進める。何 tick 進めるかはここで決め、中核には整数の tick 数だけを渡す
 function run(sim: Simulation): {
   setPaused: (paused: boolean) => void;
@@ -363,6 +409,7 @@ function run(sim: Simulation): {
     sendRailStats(sim, now);
     sendOverview(sim, now, paused);
     sendHappinessCauses(sim, now);
+    sendHistory(sim);
     sendChunks(sim);
     layerSender.send(sim, reply, CHUNKS_PER_FRAME, now);
     trafficSender.send(sim, reply, now);
@@ -418,18 +465,11 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
       case "command":
         // 適用はその場で済むので、止めているときも結果と道路をすぐ返す
         submit(sim, message.id, message.command);
-        sendOutcomes(sim);
-        sendRoads(sim);
-        sendRail(sim);
-        sendSignals(sim);
-        sendBuildings(sim);
-        sendParked(sim, performance.now(), false, true);
-        sendCityStats(sim, performance.now(), true);
-        sendFinance(sim, performance.now(), true);
-        sendOverview(sim, performance.now(), false, true);
-        sendHappinessCauses(sim, performance.now(), true);
-        layerSender.send(sim, reply, CHUNKS_PER_FRAME);
-        trafficSender.send(sim, reply);
+        sendAfterChange(sim);
+        break;
+      case "undo":
+      case "redo":
+        moveInHistory(sim, message.kind);
         break;
       case "layers":
         layerSender.setActive(message.active);
