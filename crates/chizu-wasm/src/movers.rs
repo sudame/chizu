@@ -95,6 +95,19 @@ pub struct Memory {
     pub paths: car_path::Paths,
 }
 
+impl Memory {
+    /// 取り消しなどで街を差し替えたときに呼ぶ。道筋は形の決め手を比べ直して、同じものを使い続ける。
+    /// 時刻も変わったなら（`same_tick` が偽）、車ごとの覚え書きは別の時点のものなので捨てる。
+    pub fn world_replaced(&mut self, same_tick: bool) {
+        self.paths.network_replaced();
+        if !same_tick {
+            self.arcs.clear();
+            self.entries.clear();
+            self.drawn_tick = None;
+        }
+    }
+}
+
 /// 前の回に描いた移動体。`out` は前の回の `visible_movers` の結果で、`base` はそのときの基準のチャンクである。
 pub struct Before<'a> {
     pub out: &'a [Mover],
