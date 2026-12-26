@@ -1,0 +1,166 @@
+//! 読み戻した街の表のあいだの参照が食い違っていないかの確かめ。
+//!
+//! 書き出しは検査の値と形だけでは守りきれず、参照が食い違ったまま読めると、開いたあとの `step` で止まる。
+//! ここで断れば、呼び出し側は操作の記録から街を作り直せる。
+//! 見るのは表のあいだの参照だけで、所持金や時刻のような数の大きさまでは見ない。
+
+use super::World;
+use crate::chunk::Layer;
+use crate::routing;
+use crate::snapshot::SnapshotError;
+use crate::tile::{TilePos, TileRect};
+
+fn rect_contains(r: TileRect, t: TilePos) -> bool {
+    (r.min.x..=r.max.x).contains(&t.x) && (r.min.y..=r.max.y).contains(&t.y)
+}
+
+impl World {
+    pub(crate) fn check_refs(&self) -> Result<(), SnapshotError> {
+        // 道路網の線は、端のノードがあることを前提に求めるので、先に確かめる。
+        routing::check(&self.network).map_err(SnapshotError::Network)?;
+        let synced = self.router.router.version() == self.network.version();
+        // 後の確かめは前の確かめを前提にするので、順に見て、最初に食い違ったところで止める。
+        let checks: [(&'static str, &dyn Fn() -> bool); 8] = [
+            ("道路網", &|| self.network.is_consistent()),
+            ("鉄道", &|| self.rail.is_consistent()),
+            ("土地", &|| self.land_is_consistent()),
+            ("建物と施設", &|| self.buildings_are_consistent()),
+            ("住民", &|| self.population.is_consistent()),
+            ("移動", &|| {
+                self.trips.is_consistent(&self.network, synced)
+            }),
+            ("住民の行き先と移動", &|| {
+                self.citizens_are_consistent()
+            }),
+            ("鉄道に乗る人の移動", &|| {
+                // 駅を離れた人は同じ tick のうちに歩く移動へ戻すので、休ませた移動には必ず乗る人がいる。
+                self.trips.suspended_count() == self.rail.rider_count()
+                    && self
+                        .rail
+                        .riders()
+                        .all(|(_, r)| self.trips.is_suspended(r.trip))
+            }),
+        ];
+        checks
+            .iter()
+            .find(|(_, ok)| !ok())
+            .map_or(Ok(()), |(what, _)| Err(SnapshotError::Inconsistent(what)))
+    }
+
+    fn on_land(&self, t: TilePos) -> bool {
+        t.chunk().is_some_and(|c| self.chunks.contains_key(&c))
+    }
+
+    fn land_is_consistent(&self) -> bool {
+        self.chunks
+            .iter()
+            .all(|(c, chunk)| chunk.coord() == *c && chunk.layer(Layer::Ground).is_some())
+            && self.lots.is_consistent(|t| self.on_land(t))
+    }
+
+    fn buildings_are_consistent(&self) -> bool {
+        // 敷地の辺は短いので、四隅が土地の上にあれば、途中のチャンクも土地の上にある。
+        let on_land = |a: TileRect| {
+            a.min.x <= a.max.x
+                && a.min.y <= a.max.y
+                && [
+                    a.min,
+                    a.max,
+                    TilePos::new(a.min.x, a.max.y),
+                    TilePos::new(a.max.x, a.min.y),
+                ]
+                .into_iter()
+                .all(|t| self.on_land(t))
+        };
+        self.buildings.is_consistent()
+            && self
+                .buildings
+                .iter()
+                .all(|(_, b)| rect_contains(b.area, b.front) && on_land(b.area))
+            && self.facilities.iter().all(|f| on_land(f.area))
+    }
+
+    fn citizens_are_consistent(&self) -> bool {
+        let p = &self.population;
+        let exists = |b| self.buildings.get(b).is_some();
+        let mut moving = 0;
+        let citizens = p.citizen_ids().all(|id| {
+            p.citizen(id).is_some_and(|row| {
+                moving += usize::from(row.trip.is_some());
+                row.workplace.is_none_or(exists)
+                    && row.trip.is_none_or(|t| {
+                        self.trips
+                            .commuter(t)
+                            .is_some_and(|c| c.citizen == id && c.household == row.household)
+                    })
+            })
+        });
+        citizens
+            && moving == self.trips.commuter_count()
+            && p.household_ids()
+                .all(|h| p.home(h).flatten().is_none_or(exists))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rail::rider_tests::busy_rail_town;
+    use crate::units::{Mm, WorldPos};
+
+    /// 断る表の名前と、食い違いを作る書き換え。
+    type Case<'a> = (&'static str, &'a dyn Fn(&mut World));
+
+    /// 表の片方だけを変えた街は、検査の値を通っても、開く前に断る。
+    #[test]
+    fn a_state_with_broken_references_is_refused() {
+        let w = busy_rail_town();
+        assert!(World::from_snapshot(&w.to_snapshot()).unwrap() == w);
+        let p = &w.population;
+        let home = p.home(p.household_ids().next().unwrap()).flatten().unwrap();
+        let mover = p
+            .citizen_ids()
+            .find(|id| p.citizen(*id).unwrap().trip.is_some())
+            .unwrap();
+        let rider = w.rail.riders().next().unwrap().1.trip;
+        let segment = w.network.segments().next().unwrap().0;
+        let cases: [Case; 7] = [
+            ("土地", &|w| {
+                drop(
+                    w.chunks
+                        .pop_first()
+                        .map(|(_, c)| w.chunks.insert(crate::tile::ChunkCoord::new(99, 99), c)),
+                )
+            }),
+            ("道路網", &|w| w.network.forget_lanes(segment)),
+            ("道路網", &|w| {
+                // 向きは変えずに、端を遠くへ動かす。
+                let s = w.network.segment(segment).unwrap();
+                let (a, step) = (s.a, w.network.segment_line(segment).unwrap().step);
+                let far = 1_000_000_000_000_000 * crate::network::TILE_MM;
+                let at = w.network.node(a).unwrap().pos;
+                w.network.node_mut(a).unwrap().pos =
+                    WorldPos::new(Mm(at.x.0 - step.0 * far), Mm(at.y.0 - step.1 * far));
+            }),
+            ("建物と施設", &|w| {
+                let area = &mut w.facilities[0].area;
+                (area.min.x, area.max.x) = (1 << 20, (1 << 20) + 1);
+            }),
+            ("住民の行き先と移動", &|w| {
+                _ = w.buildings.remove(home)
+            }),
+            ("住民の行き先と移動", &|w| {
+                w.population.set_trip(mover, None)
+            }),
+            ("鉄道に乗る人の移動", &|w| w.rail.drop_rider(rider)),
+        ];
+        for (what, edit) in cases {
+            let mut broken = w.clone();
+            edit(&mut broken);
+            assert_eq!(
+                World::from_snapshot(&broken.to_snapshot()),
+                Err(SnapshotError::Inconsistent(what))
+            );
+        }
+    }
+}

@@ -27,6 +27,7 @@ use rayon::prelude::*;
 use astar::{Marks, astar_near, extract, search_many};
 pub use astar::{Route, Scratch, Toward, astar, astar_variants, one_to_many, reach_within};
 pub use delay::{Delay, Delays};
+pub(crate) use graph::check;
 pub use graph::{
     Connector, Graph, GraphError, WALK_SPEED, connectors, speed_limit, try_connectors, walk_ms,
 };
