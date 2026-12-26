@@ -49,12 +49,11 @@ impl Cars {
     fn change(&mut self, from: (i64, i64), to: (i64, i64), kind: RoadKind) {
         let line = Line::between(TilePos::new(from.0, from.1), TilePos::new(to.0, to.1)).unwrap();
         let change = self.net.plan_road_kind(&line, kind).unwrap();
-        let noted = self.trips.note_before_change(&self.net, &change.segments);
+        self.trips
+            .note_before_change(&self.net, &change.segments.iter().copied().collect());
         self.net.change_road_kind(&change);
         assert!(self.router.sync(&self.net));
-        let lost = self
-            .trips
-            .reroute_noted(&self.net, &mut self.router, &noted);
+        let lost = self.trips.reroute(&self.net, &mut self.router);
         assert!(lost.is_empty(), "通れなくなった車がある {lost:?}");
         self.check();
     }

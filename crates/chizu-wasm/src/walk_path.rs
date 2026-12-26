@@ -22,7 +22,7 @@
 
 use chizu_core::movement::crossing;
 use chizu_core::movement::{WALK_WINDOW_MM, WalkAhead, WalkPath};
-use chizu_core::{Network, NodeId, SegmentId};
+use chizu_core::{Network, NodeId, SegmentId, TILE_MM, TilePos};
 use smallvec::SmallVec;
 
 use crate::car_path::{
@@ -243,8 +243,8 @@ pub enum Walk {
     /// この位置と向きに描く。
     At(Drawn),
     /// 網が変わったあと、次の `step` で探し直すまでのあいだで、網から描く位置を求められない。
-    /// 前に描いた位置があればそこに描く。なければ、値があればそこに、なければ中核の位置に描く。
-    Lost(Option<Drawn>),
+    /// 前に描いた位置があればそこに、なければこの位置に描く。
+    Lost(Drawn),
 }
 
 impl Walk {
@@ -252,8 +252,7 @@ impl Walk {
     pub fn position(self) -> Option<Drawn> {
         match self {
             Walk::Core => None,
-            Walk::At(d) => Some(d),
-            Walk::Lost(d) => d,
+            Walk::At(d) | Walk::Lost(d) => Some(d),
         }
     }
 }
@@ -270,22 +269,35 @@ pub fn draw(net: &Network, wp: &WalkPath) -> Walk {
     }
 }
 
-/// いまのリンクの上の、横断歩道の手前の角より交差点の側へは出ない位置。網が変わって道筋を求められない
-/// ときに、交差点の中心に描かないための代わりの位置である。リンクかノードがなくなっていれば `None`。
-fn curb(net: &Network, wp: &WalkPath) -> Option<Drawn> {
-    let g = geom(net, wp.link)?;
-    let start = center(net, g.from)?;
+/// いまのリンクの上の、両端の横断歩道の角より交差点の側へは出ない位置。網が変わって道筋を求められない
+/// ときに、交差点の中心に描かないための代わりの位置である。いまのリンクの区間がなくなっていても、
+/// 端のノードから求める。
+fn curb(net: &Network, wp: &WalkPath) -> Drawn {
+    let end = wp.end.world();
+    let end = (end.x.0 as f64, end.y.0 as f64);
+    let step = (i64::from(wp.end.step.0), i64::from(wp.end.step.1));
+    let u = unit(step);
     let len = f64::from(wp.len.0);
-    let node = Node::of(net, g.to)?;
-    let step = arm_step(net, g.to, wp.link.segment)?;
-    let stop = node.along((-step.0, -step.1)).min(len / 2.0);
-    let along = f64::from(wp.offset.0).min(len - stop);
+    let start = (end.0 - u.0 * len, end.1 - u.1 * len);
+    let node = |p: V| {
+        let tile = |v: f64| (v / TILE_MM as f64).floor() as i64;
+        let node = net.node_at(TilePos::new(tile(p.0), tile(p.1)))?;
+        windowed(net, node).then(|| Node::of(net, node)).flatten()
+    };
+    let stop = |n: Option<Node>, step| n.map_or(0.0, |n| n.along(step).min(len / 2.0));
+    let first = if wp.entered {
+        stop(node(start), step)
+    } else {
+        0.0
+    };
+    let last = len - stop(node(end), (-step.0, -step.1));
+    let along = f64::from(wp.offset.0).min(last).max(first);
     let lat = mm(wp.lane_shift);
-    Some(Drawn {
-        x: start.0 + g.dir.0 * along + lat.0,
-        y: start.1 + g.dir.1 * along + lat.1,
-        angle: g.dir.1.atan2(g.dir.0),
-    })
+    Drawn {
+        x: start.0 + u.0 * along + lat.0,
+        y: start.1 + u.1 * along + lat.1,
+        angle: u.1.atan2(u.0),
+    }
 }
 
 /// 描く位置と向き。写し替えない人は `Some(None)`、網から位置を求められなければ `None`。
@@ -392,12 +404,17 @@ fn pass(net: &Network, ahead: &WalkAhead, node: &Node, we: f64) -> Option<Points
 mod tests {
     use super::*;
     use crate::movers::spawn_dev_walks;
-    use chizu_core::network::TILE_MM;
     use chizu_core::{
-        Command, Dir, LaneMode, LaneOffset, LinkId, Mm, RoadKind, TilePos, TileRect, World,
+        Command, Dir, LaneMode, LaneOffset, LinkId, Mm, RoadKind, SidewalkPos, TileRect, World,
     };
 
     const TILE: f64 = TILE_MM as f64;
+
+    /// 長さ `len` のリンク `link` の終わり。
+    fn end_of(net: &Network, link: LinkId, len: u32) -> SidewalkPos {
+        SidewalkPos::on_link(net, link, LaneOffset(len)).expect("リンクがない")
+    }
+
     /// 交差点 (10, 10) の中心。
     const NODE: V = (10.0 * TILE + TILE / 2.0, 10.0 * TILE + TILE / 2.0);
 
@@ -533,6 +550,7 @@ mod tests {
                 link,
                 offset: LaneOffset(o),
                 len: LaneOffset(80_000),
+                end: end_of(net, link, 80_000),
                 lane_shift: lane,
                 entered: true,
                 from: LaneOffset(0),
@@ -602,6 +620,7 @@ mod tests {
             link: from,
             offset: LaneOffset(offset),
             len: LaneOffset(len),
+            end: end_of(net, from, len),
             lane_shift: (Mm(0), Mm(2_880)),
             entered: false,
             from: LaneOffset(0),
@@ -647,7 +666,7 @@ mod tests {
 
     // ここから、網の変化、出入口、横断歩道の取り外し、1 マスのリンクの確かめ。
 
-    use chizu_core::{Heading, Money, SidewalkPos};
+    use chizu_core::{Heading, Money};
 
     fn big_world() -> World {
         World::new_with_money(1, Money(1_000_000_000))
@@ -849,6 +868,7 @@ mod tests {
                     link: to,
                     offset: LaneOffset(o),
                     len: LaneOffset(len),
+                    end: end_of(w.network(), to, len),
                     lane_shift: lane,
                     entered: true,
                     from: LaneOffset(0),
@@ -879,6 +899,7 @@ mod tests {
                     link: from,
                     offset: LaneOffset(o),
                     len: LaneOffset(len),
+                    end: end_of(w.network(), from, len),
                     lane_shift: lane,
                     entered: false,
                     from: LaneOffset(door),
@@ -1101,14 +1122,12 @@ mod tests {
                 );
                 assert!(dist(now, before) < 1.0, "{tee}: {before:?} -> {now:?}");
             }
-            // 前に描いていなくても、いまのリンクが残っていれば、交差点の手前の角に描く。
-            if !tee {
-                let fresh = Screen::default().walkers(&w)[0].1;
-                assert!(
-                    dist(fresh, NODE) > 3_500.0,
-                    "交差点の中心に描かれた {fresh:?}"
-                );
-            }
+            // 前に描いていなくても、交差点の手前の角に描く。
+            let fresh = Screen::default().walkers(&w)[0].1;
+            assert!(
+                dist(fresh, NODE) > 3_500.0,
+                "{tee}: 交差点の中心に描かれた {fresh:?}"
+            );
             // T 字なら、探し直したあとも続けて描く。渡っている腕を壊したときは、中核が渡り終えたものとして
             // 次のリンクへ移すので、描く位置もそこへ移る。
             w.step();

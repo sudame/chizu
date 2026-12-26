@@ -238,7 +238,19 @@ fn draw_movers(
             }
             LaneMode::Car => Walk::Core,
         };
-        if let Walk::Lost(_) = walk {
+        // 車も、網が変わって道筋を求められなければ、前の回に描いた位置に描き続ける。探し直したあとに
+        // 同じ曲線の続きを描けるよう、覚え書きは残す。
+        let car_lost = m.mode == LaneMode::Car && m.path.is_none();
+        if car_lost {
+            let key = (m.id.index, m.id.generation);
+            if let Some((t, _)) = entries.get_mut(&key) {
+                *t = tick;
+            }
+            if let Some(k) = arcs.get_mut(&key).filter(|k| valid(k) && k.tick != tick) {
+                (k.tick, k.before) = (tick, k.last);
+            }
+        }
+        if car_lost || matches!(walk, Walk::Lost(_)) {
             let prev = prev.get_or_insert_with(|| before.positions(base));
             if let Some(&(x, y, heading)) = prev.get(&(m.id.index, u32::from(m.id.generation))) {
                 drawn.push(mover(x, y, heading));
@@ -401,6 +413,105 @@ mod tests {
         }
         visible_movers(&w, all(), &mut later, &mut Memory::default(), none());
         assert!(later.is_empty());
+    }
+
+    /// 交差点で曲がっている車の、これから走る区間を途中で分ける。止めたまま何度描いても同じ所に描き、
+    /// 次に進めたときも、分けなかった街と同じ所に描く。
+    #[test]
+    fn a_turning_car_stays_on_its_arc_when_its_road_is_split() {
+        use chizu_core::{ApplyOutcome, CommandLog, replay};
+        let log = CommandLog::decode(include_bytes!("../tests/fixtures/town.rec"))
+            .expect("記録が読めない");
+        let mut w = World::new(0);
+        replay(&mut w, &log, 30_600);
+        let view = TileRect {
+            min: TilePos::new(-256, -256),
+            max: TilePos::new(255, 255),
+        };
+        let mut memory = Memory::default();
+        let mut control = Memory::default();
+        let mut shown = Vec::new();
+        // ノードを越える前（次のリンクへ入る途中）と、越えたあとの両方を確かめる
+        let mut done = [0; 2];
+        for _ in 0..1_200 {
+            if done.iter().all(|d| *d >= 3) {
+                break;
+            }
+            w.step();
+            for memory in [&mut memory, &mut control] {
+                let last = std::mem::take(&mut shown);
+                let before = Before {
+                    out: &last,
+                    base: view.min.chunk().unwrap(),
+                };
+                visible_movers(&w, view, &mut shown, memory, before);
+            }
+            let found = w.movers_in(view).into_iter().find_map(|m| {
+                let path = m.path?;
+                let at = *shown
+                    .iter()
+                    .find(|s| (s.id, s.generation) == (m.id.index, u32::from(m.id.generation)))?;
+                let after = usize::from(path.along >= 0);
+                let turning = at.path != 0 && !at.heading.is_multiple_of(8_192);
+                (turning && done[after] < 3).then_some((m.id, path, at, after))
+            });
+            let Some((id, path, at, after)) = found else {
+                continue;
+            };
+            let line = w.network().segment_line(path.link.segment).unwrap();
+            let split = (3..line.len.saturating_sub(2)).find_map(|k| {
+                let t = line.tile(k);
+                let (dx, dy) = line.step;
+                [(dy, dx), (-dy, -dx)].into_iter().find_map(|(x, y)| {
+                    let mut split = w.clone();
+                    let out = split.apply(&Command::BuildRoad {
+                        from: t,
+                        to: TilePos::new(t.x + x, t.y + y),
+                        kind: RoadKind::Small,
+                    });
+                    (out == ApplyOutcome::Applied).then_some(split)
+                })
+            });
+            let Some(mut split) = split else { continue };
+            assert!(split.network().segment(path.link.segment).is_none());
+            let mut draw = |w: &World, memory: &mut Memory| {
+                let last = shown.clone();
+                let before = Before {
+                    out: &last,
+                    base: view.min.chunk().unwrap(),
+                };
+                let mut out = Vec::new();
+                visible_movers(w, view, &mut out, memory, before);
+                let car = out
+                    .iter()
+                    .find(|s| (s.id, s.generation) == (id.index, u32::from(id.generation)))
+                    .copied();
+                shown = out;
+                car
+            };
+            for _ in 0..2 {
+                let now = draw(&split, &mut memory).expect("車が消えた");
+                assert_eq!((now.x, now.y, now.heading), (at.x, at.y, at.heading));
+            }
+            split.step();
+            w.step();
+            let now = draw(&split, &mut memory);
+            let want = draw(&w, &mut control);
+            if let (Some(now), Some(want)) = (now, want) {
+                let gap = (now.x - want.x).hypot(now.y - want.y);
+                assert!(
+                    gap < 0.2,
+                    "{after}: {at:?} -> {now:?}、分けなければ {want:?}"
+                );
+                done[after] += 1;
+            }
+            // 分けた街を描いた覚え書きは、分けなかった街には使えない
+            memory = Memory::default();
+        }
+        assert!(
+            done.iter().all(|d| *d >= 1),
+            "曲がっている車が足りない {done:?}"
+        );
     }
 
     #[test]
