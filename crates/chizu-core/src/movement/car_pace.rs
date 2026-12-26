@@ -59,13 +59,13 @@ pub const AREA_PRIOR_MM: u64 = 5_000_000;
 const AREA_KEEP_FRACTION: u64 = 20;
 
 /// 地区。マスの座標を [`AREA_TILES`] で割った値である。
-type Area = (i16, i16);
+type Area = (i32, i32);
 
 /// 出発の地区、行き先の地区、時間帯。
 type AreaKey = (Area, Area, u8);
 
 fn area(t: TilePos) -> Area {
-    let part = |v: i64| i16::try_from(v.div_euclid(AREA_TILES)).expect("地区の番号があふれた");
+    let part = |v: i64| i32::try_from(v.div_euclid(AREA_TILES)).expect("地区の番号があふれた");
     (part(t.x), part(t.y))
 }
 
@@ -142,7 +142,9 @@ impl CarPace {
             }
             let city = &self.expected;
             self.areas.retain(|(_, _, i), a| {
-                let city = city[usize::from(*i)];
+                let Some(&city) = city.get(usize::from(*i)) else {
+                    return false;
+                };
                 let took = a.took * 1_000_000 + city * AREA_PRIOR_MM;
                 let mean = took / (a.mm + AREA_PRIOR_MM);
                 let next = u64::midpoint(a.expected.unwrap_or(city), mean);

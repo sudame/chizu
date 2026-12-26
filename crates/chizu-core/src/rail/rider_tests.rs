@@ -851,6 +851,41 @@ fn the_morning_crowd_is_measured_on_the_segment_towards_work() {
     assert!(tracks.iter().all(|(_, load)| *load == out), "{tracks:?}");
 }
 
+/// 駅 3 つの往復の路線で、線路ごとの混み具合は、駅のあいだごとに、上りと下りの混んだほうになる。
+/// 走る列車がなければ見せない。
+#[test]
+fn track_crowds_follow_the_span_between_stations() {
+    let (mut w, line, [west, middle, _]) = far_town(1, true);
+    run(&mut w, 300);
+    let mut rail = w.rail().clone();
+    let l = rail.lines.get_mut(line).unwrap();
+    let stops = choice::line_stops(l);
+    // 西と真ん中のあいだは下りだけを混ませ、真ん中と東のあいだは空ける。
+    let k = stops.iter().position(|s| s.station == west).unwrap();
+    assert_eq!(stops[(k + 1) % stops.len()].station, middle);
+    l.crowd = crowd::LineCrowd::new(stops.len());
+    l.crowd.measure(k, 0, TRAIN_CAPACITY, 1);
+    let first = rail.stations.get(west).unwrap().area;
+    let mid = rail.stations.get(middle).unwrap().area;
+    let now = crate::units::Tick(0);
+    let tracks = rail.track_crowds(line, now);
+    assert!(!tracks.is_empty());
+    for (t, load) in &tracks {
+        let seg = rail.track_line(*t).unwrap();
+        let x = (seg.start.x + seg.end().x) / 2;
+        // 駅の線路は、着く区間と出る区間の混んだほうにするので、真ん中の駅までを混んだ側とみる。
+        let busy = x >= first.min.x && x <= mid.max.x;
+        assert_eq!(*load, if busy { 1_000 } else { 0 }, "x {x}");
+    }
+    rail.trains = crate::network::Arena::new();
+    assert!(rail.segment_crowds(line, now).is_empty());
+    assert!(
+        rail.track_crowds(line, now)
+            .iter()
+            .all(|(_, load)| *load == 0)
+    );
+}
+
 /// 開けた日のうちから、その日に測った混み具合を見せる。選び方の見込みには、日が変わるまで入れない。
 #[test]
 fn a_new_line_shows_its_crowd_on_the_first_day() {

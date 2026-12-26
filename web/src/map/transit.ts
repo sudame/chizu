@@ -140,7 +140,7 @@ const CATCHMENT_EDGE_PX = 1.5;
 export const LINE_HALF = 0.3;
 export const LINE_PX = 1.2;
 /** 路線を横に並べる幅を、ふだんの地図の並べ方（`laneLayout`）の何倍にするか。 */
-const LANE_SPREAD = 4;
+const LANE_SPREAD = 5.4;
 /** 混み具合の縁取りの幅（マス）の、空いている段と、いちばん混んだ段での値。線の片側に足す。 */
 export const CROWD_BAND_MIN = 0.25;
 export const CROWD_BAND_MAX = 0.75;

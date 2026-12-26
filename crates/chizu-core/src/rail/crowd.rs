@@ -53,8 +53,8 @@ pub fn felt_extra(ticks: u64, permille: u64) -> u64 {
 /// 1 つの区間の 1 つの時間帯。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Cell {
-    /// 見込み（1 本あたりの人数 × 走っている本数）。
-    expected: u32,
+    /// 見込み（1 本あたりの人数 × 走っている本数）。まだ測っていなければ `None`。
+    expected: Option<u32>,
     /// その日に測った値の和と、測った列車の数。
     sum: u32,
     trains: u32,
@@ -105,7 +105,7 @@ impl LineCrowd {
     pub(super) fn end_day(&mut self) {
         for c in self.cells.iter_mut().flatten() {
             if let Some(mean) = c.sum.checked_div(c.trains) {
-                c.expected = c.expected.midpoint(mean);
+                c.expected = Some(c.expected.map_or(mean, |before| before.midpoint(mean)));
             }
             (c.sum, c.trains) = (0, 0);
         }
@@ -114,20 +114,17 @@ impl LineCrowd {
     /// `running` 本を走らせたときの、区間 `k` の時間帯 `slot` の乗車率の見込み（‰）。乗りきれない人がいれば
     /// 1,000 を超える。
     pub fn load_permille(&self, k: usize, slot: usize, running: u32) -> u64 {
-        let people = self.cells.get(k).map_or(0, |r| u64::from(r[slot].expected));
+        let expected = self.cells.get(k).and_then(|r| r[slot].expected);
+        let people = u64::from(expected.unwrap_or(0));
         permille(people, running)
     }
 
     /// 画面と chizu-cli に見せる、区間 `k` の時間帯 `slot` の乗車率（‰）。見込みがまだなければ、その日に測った分の平均を返す。
     /// 開けたばかりの路線でも、最初の日から混み具合が見えるようにする。選び方には使わない。
     fn shown_permille(&self, k: usize, slot: usize, running: u32) -> u64 {
-        let expected = self.load_permille(k, slot, running);
-        if expected > 0 {
-            return expected;
-        }
         let c = self.cells.get(k).map_or(Cell::default(), |r| r[slot]);
-        let people = u64::from(c.sum.checked_div(c.trains).unwrap_or(0));
-        permille(people, running)
+        let today = || c.sum.checked_div(c.trains).unwrap_or(0);
+        permille(u64::from(c.expected.unwrap_or_else(today)), running)
     }
 }
 
@@ -155,12 +152,16 @@ impl Rail {
         u32::try_from(n).expect("列車が多すぎる")
     }
 
-    /// 路線 `id` の区間ごとの混み具合。止まる要素の順に並べる。読み取り用で、走らせ方と選び方には使わない。
+    /// 路線 `id` の区間ごとの混み具合。止まる要素の順に並べる。走る列車がなければ、1 本あたりの人数が決まらないので
+    /// 空にする。読み取り用で、走らせ方と選び方には使わない。
     pub fn segment_crowds(&self, id: LineId, now: Tick) -> Vec<SegmentCrowd> {
         let Some(line) = self.line(id) else {
             return Vec::new();
         };
         let running = self.running(id);
+        if running == 0 {
+            return Vec::new();
+        }
         let stops = line_stops(line);
         let shown = |k, slot| line.crowd().shown_permille(k, slot, running);
         (0..stops.len())
@@ -182,7 +183,8 @@ impl Rail {
     }
 
     /// 路線 `id` の通る線路ごとの、いまの時間帯の乗車率（‰）。上りと下りで同じ線路を通るなら、混んだほうを取る。
-    /// 線路は、進路に最初に出てきた順に、重ならないように並べる。読み取り用である。
+    /// 線路は、進路に最初に出てきた順に、重ならないように並べる。走る列車がなければ、どの線路も 0 にする。
+    /// 読み取り用である。
     pub fn track_crowds(&self, id: LineId, now: Tick) -> Vec<(TrackId, u64)> {
         let Some(line) = self.line(id) else {
             return Vec::new();
@@ -193,12 +195,19 @@ impl Rail {
         let mut out: Vec<(TrackId, u64)> = Vec::new();
         let mut at = BTreeMap::new();
         for (i, step) in (0_u32..).zip(&line.path) {
-            // 最初の止まる要素より前は、1 周した最後の区間の続きである。
-            let k = match stops.partition_point(|s| *s <= i) {
+            if self.track_line(step.track).is_none() {
+                continue;
+            }
+            // 列車は止まる要素の先の端に止まるので、止まる要素は、そこへ着く区間に入る。最初の止まる要素までは、
+            // 1 周した最後の区間の続きである。
+            let k = match stops.partition_point(|s| *s < i) {
                 0 => stops.len().saturating_sub(1),
                 n => n - 1,
             };
-            let load = line.crowd().shown_permille(k, slot, running);
+            let load = match running {
+                0 => 0,
+                n => line.crowd().shown_permille(k, slot, n),
+            };
             let j = *at.entry(step.track).or_insert_with(|| {
                 out.push((step.track, 0));
                 out.len() - 1
@@ -237,11 +246,15 @@ mod tests {
         c.measure(0, SEVEN + 9, 0, 2);
         assert_eq!(c.load_permille(0, 7, 2), 0);
         c.end_day();
-        // 2 本の平均は定員の半分で、前の見込みの 0 と半分ずつ混ざる。
-        assert_eq!(c.load_permille(0, 7, 2), 250);
+        // 初めての日は、2 本の平均（定員の半分）をそのまま見込みにする。
+        assert_eq!(c.load_permille(0, 7, 2), 500);
         assert_eq!(c.load_permille(1, 7, 2), 0);
         assert_eq!(c.load_permille(0, 8, 2), 0);
         // 列車が出なかった日は、見込みを変えない。
+        c.end_day();
+        assert_eq!(c.load_permille(0, 7, 2), 500);
+        // 次に測った日からは、前の見込みと半分ずつ混ぜる。
+        c.measure(0, SEVEN, 0, 2);
         c.end_day();
         assert_eq!(c.load_permille(0, 7, 2), 250);
     }
