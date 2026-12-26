@@ -1173,6 +1173,70 @@ impl Trips {
         id
     }
 
+    /// 一括の計算で、tick `until` より前に始まる見込みの移動 `requests` と区切りの経路を、まとめて探して
+    /// `router` に覚えさせる。車を取りに行く駐車場と停める駐車場は、空きの変わらない見込みで選ぶ。
+    pub(crate) fn look_ahead(
+        &self,
+        net: &Network,
+        router: &mut AstarRouter,
+        (buildings, facilities): (&Buildings, &[Facility]),
+        requests: &[super::CommuteRequest],
+        until: Tick,
+    ) {
+        router.sync(net);
+        let spot_of = |lot: LotId| match lot {
+            LotId::Building(b) => lot_spot(net, buildings.get(b)?, buildings.seed()),
+            LotId::Shared(c) | LotId::Rented(c) => {
+                facility_spot(net, shared_facility(facilities, c)?)
+            }
+        };
+        let legs = |r: &super::CommuteRequest| -> Option<[Option<(LaneMode, Ends)>; 2]> {
+            let door = building_spot(net, buildings.get(r.from)?)?;
+            let dest = building_spot(net, buildings.get(r.to)?)?;
+            let ends = |mode, a: SidewalkPos, b: SidewalkPos| {
+                Some((mode, a.resolve_on(net, mode).zip(b.resolve_on(net, mode))?))
+            };
+            let walk = [ends(LaneMode::Sidewalk, door, dest), None];
+            let Some(lot) = self.expected_lot(r, buildings) else {
+                return Some(walk);
+            };
+            let to = (r.to, buildings.get(r.to)?);
+            let Some(park) =
+                self.parking
+                    .first_choice((buildings, facilities), to, r.own_lot(), r.home)
+            else {
+                return Some(walk);
+            };
+            let (origin, park) = (spot_of(lot)?, spot_of(park)?);
+            Some([
+                ends(LaneMode::Sidewalk, door, origin),
+                ends(LaneMode::Car, origin, park),
+            ])
+        };
+        let next = |i: &usize| {
+            let t = self.rows[*i].as_ref()?;
+            let (mode, to) = match t.then {
+                Then::Drive { park_at, .. } => (LaneMode::Car, park_at),
+                Then::Walk { to, .. } => (LaneMode::Sidewalk, to),
+                Then::Arrive | Then::Ride(_) => return None,
+            };
+            Some((
+                mode,
+                t.dest.resolve_on(net, mode).zip(to.resolve_on(net, mode))?,
+            ))
+        };
+        let first = super::map_many(requests, legs);
+        let later = super::map_many(&self.due_before(until), next);
+        let all = || {
+            let first = first.iter().flatten().flatten().flatten();
+            first.chain(later.iter().flatten())
+        };
+        for mode in [LaneMode::Sidewalk, LaneMode::Car] {
+            let ends: Vec<Ends> = all().filter(|(m, _)| *m == mode).map(|(_, e)| *e).collect();
+            plan(router, net, mode, &ends, false);
+        }
+    }
+
     /// 出入口 `door` から駐車場の出入りの位置 `origin` まで歩き、そこから建物 `to`（出入口 `dest`）へ
     /// 車で向かう移動を作る。運転する人の世帯の枠のある駐車場と家は `(own, home)` である。
     #[allow(clippy::too_many_arguments)]
@@ -1297,6 +1361,7 @@ impl Trips {
 
     /// 主体を消す。押さえていた駐車場の空きは返す。
     pub(super) fn remove(&mut self, id: TripId) {
+        self.unschedule(id.slot());
         // 駅で休ませている移動は、行がない。
         if self.slots.release(id.index, id.generation)
             && let Some(t) = self.rows[id.slot()].take()
@@ -1417,8 +1482,9 @@ impl Trips {
             let ends: Vec<Ends> = resolved.iter().flatten().copied().collect();
             let mut routes = plan(router, net, mode, &ends, false).into_iter();
             // 置き直す行はまだ歩いているので、車線の上の車には入らない。
-            let mut ix = (mode == LaneMode::Car).then(|| car::LaneIndex::of(&self.rows, net));
-            let (zones, entering) = if mode == LaneMode::Car && !legs.is_empty() {
+            let on_lanes = mode == LaneMode::Car && !self.coarse;
+            let mut ix = on_lanes.then(|| car::LaneIndex::of(&self.rows, net));
+            let (zones, entering) = if on_lanes && !legs.is_empty() {
                 (
                     super::crossing::jay_zones(net, &self.rows),
                     car::Entering::of(&self.rows, net, router.connectors()),
@@ -1445,6 +1511,10 @@ impl Trips {
                     let (index, generation) = self.slots.current(i).expect("着いた主体がない");
                     self.commuters
                         .car_started(TripId { index, generation }, now);
+                }
+                if self.coarse {
+                    self.schedule(net, i);
+                    continue;
                 }
                 // 出発と同じく、空いた車線に置き、前の車と重なるなら下げ、空きがなければ待たせる。
                 if let Some(ix) = ix.as_mut() {

@@ -12,6 +12,7 @@ mod car;
 mod car_pace;
 #[cfg(test)]
 mod car_tests;
+mod coarse;
 mod commute;
 mod congestion;
 #[cfg(test)]
@@ -24,6 +25,7 @@ mod junction;
 #[cfg(test)]
 mod junction_tests;
 pub(crate) mod lane_shift;
+mod link_stats;
 mod parking;
 #[cfg(test)]
 mod parking_tests;
@@ -136,6 +138,10 @@ pub struct Trip {
     /// 移動の手段。車で走り始めた移動は車、鉄道に乗った移動は鉄道で、着いた移動を手段ごとに数えるのに使う。
     /// 読み取り用で、状態ハッシュには入れない。
     via: Via,
+    /// いまのリンクに、始まりのノードから入った tick。リンクの途中から出た主体は `None` で、所要時間を測らない。
+    entered: Option<Tick>,
+    /// 一括の計算での、リンクを抜ける tick。`leg` と `offset` は、予定を立てたときの位置のままにする。
+    schedule: Option<coarse::Schedule>,
     /// 車線や歩道が変わった直後の、描くずれの移り変わり。描画のためだけの値で、状態ハッシュには入れない。
     blend: Option<lane_shift::Blend>,
     /// 経路の最初のリンクのどこから歩き出したか。描画のためだけの値で、状態ハッシュにも保存データにも
@@ -339,7 +345,7 @@ impl Trip {
     /// 歩く人が、交差点の横断歩道か区間の途中の横切りで、車道を渡っているか渡るのを待っているか。
     /// 区間の途中なら `Some(true)`、横断歩道なら `Some(false)`。
     pub fn crossing(&self) -> Option<bool> {
-        if self.mode != LaneMode::Sidewalk {
+        if self.mode != LaneMode::Sidewalk || self.schedule.is_some() {
             return None;
         }
         if self.walk.jay.is_some() {
@@ -584,6 +590,8 @@ impl Trip {
         net: &Network,
         gate: &crossing::Gate,
         rail: &RailCrossings,
+        now: Tick,
+        passed: &mut SmallVec<[(LinkId, u64); 1]>,
     ) -> (bool, Option<crossing::Occ>) {
         let speed = u32::try_from(WALK_SPEED.0).expect("歩く速さが負");
         let waited = core::mem::take(&mut self.waited);
@@ -676,6 +684,9 @@ impl Trip {
             }
             let rest = p1 - at;
             self.across = None;
+            if let Some(from) = self.entered.replace(now) {
+                passed.push((self.link(), now.0 - from.0));
+            }
             self.leg += 1;
             self.enter(net, LaneOffset(rest), None);
             self.walk.far = far;
@@ -724,6 +735,14 @@ impl Trip {
     }
 }
 
+/// 歩く人を 1 tick 進めた結果。行、着いたか、渡っている所、抜けたリンクとかかった tick である。
+type Walked = (
+    usize,
+    bool,
+    Option<crossing::Occ>,
+    SmallVec<[(LinkId, u64); 1]>,
+);
+
 /// 移動の主体の表。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Trips {
@@ -749,6 +768,17 @@ pub struct Trips {
     counted_since: Tick,
     /// `exits` を数え始めたときの網の版。これより後に足した区間は、数え始めた tick より後から数えている。
     counted_version: u64,
+    /// リンクごとの所要時間の表。
+    stats: link_stats::LinkStats,
+    /// 一括の計算で動かしているか。
+    coarse: bool,
+    /// 進めている tick。一括の計算で、位置と予定を求めるのに使う。
+    clock: Tick,
+    /// 細かい計算に切り替えた tick。時間帯の途中で切り替えたら、その時間帯の測った値は使わない。
+    fine_since: Tick,
+    /// 一括の計算の主体の、着く tick と行。主体の予定から作り直せるので、書き出さない。
+    #[serde(skip)]
+    due: BTreeSet<(Tick, u32)>,
     /// 駅の出入口に着いて休ませた移動。`World` が同じ tick のうちに取り出すので、書き出さない。
     #[serde(skip)]
     boarding: Vec<Boarding>,
@@ -1270,6 +1300,9 @@ impl Trips {
                 let mut t = make_trip(net, route, e, *to, *started, jay);
                 t.via = *via;
                 self.rows[id.slot()] = Some(t);
+                if self.coarse {
+                    self.schedule(net, id.slot());
+                }
                 true
             })
             .collect()
@@ -1372,7 +1405,7 @@ impl Trips {
         // 車は、出発のリンクの車線のうち車の少ない車線に置く。前の車と重なるなら、その後ろの空いた
         // 位置まで下げる。どの車線にも空きがなければ、空くまで待たせる。
         // 歩く主体は車線に置かないので、車線の様子を調べない。
-        let (mut ix, zones, entering) = if mode == LaneMode::Car {
+        let (mut ix, zones, entering) = if mode == LaneMode::Car && !self.coarse {
             (
                 car::LaneIndex::of(&self.rows, net),
                 crossing::jay_zones(net, &self.rows),
@@ -1388,7 +1421,9 @@ impl Trips {
                 (*e)?;
                 let (route, e, jay) = routes.next().expect("探した経路の数が合わない")?;
                 let id = self.insert(make_trip(net, route, e, *to, now, jay));
-                if mode == LaneMode::Car {
+                if self.coarse {
+                    self.schedule(net, id.slot());
+                } else if mode == LaneMode::Car {
                     car::place(
                         &mut self.rows,
                         net,
@@ -1420,13 +1455,29 @@ impl Trips {
         rail: &RailCrossings,
     ) -> Vec<TripId> {
         self.finished.clear();
-        let done = self.advance(net, router.connectors(), now, rail);
+        let done = if self.coarse {
+            self.advance_coarse(net, router)
+        } else {
+            self.advance(net, router.connectors(), now, rail)
+        };
         let mut ended = self.next_legs(net, router, done, (rail, now));
+        if !self.coarse {
+            self.stop_waiting(net, router, &mut ended);
+        }
+        ended.sort_unstable();
+        self.finish(ended)
+    }
+
+    /// 車線に出られないまま待ち続けた車を、歩きに切り替える。
+    fn stop_waiting(&mut self, net: &Network, router: &mut AstarRouter, ended: &mut Vec<usize>) {
         let give_up: Vec<usize> = (0..self.rows.len())
             .filter(|i| self.rows[*i].as_ref().is_some_and(car::given_up))
             .collect();
-        self.walk_instead(net, router, give_up, &mut ended);
-        ended.sort_unstable();
+        self.walk_instead(net, router, give_up, ended);
+    }
+
+    /// 移動を終えた行 `ended` の主体を消し、結果を控えて ID を返す。
+    fn finish(&mut self, ended: Vec<usize>) -> Vec<TripId> {
         ended
             .into_iter()
             .map(|i| {
@@ -1468,11 +1519,12 @@ impl Trips {
         );
         let advance = |(i, t): (usize, &mut Option<Trip>)| {
             let t = t.as_mut().filter(|t| t.mode == LaneMode::Sidewalk)?;
-            let (arrived, occ) = t.advance(net, &gate, rail);
-            (arrived || occ.is_some()).then_some((i, arrived, occ))
+            let mut passed = SmallVec::new();
+            let (arrived, occ) = t.advance(net, &gate, rail, now, &mut passed);
+            (arrived || occ.is_some() || !passed.is_empty()).then_some((i, arrived, occ, passed))
         };
         #[cfg(feature = "parallel")]
-        let walked: Vec<(usize, bool, Option<crossing::Occ>)> = self
+        let walked: Vec<Walked> = self
             .rows
             .par_iter_mut()
             .with_min_len(PAR_MIN_WALKS)
@@ -1480,12 +1532,14 @@ impl Trips {
             .filter_map(advance)
             .collect();
         #[cfg(not(feature = "parallel"))]
-        let walked: Vec<(usize, bool, Option<crossing::Occ>)> = self
+        let walked: Vec<Walked> = self
             .rows
             .iter_mut()
             .enumerate()
             .filter_map(advance)
             .collect();
+        let mut passed: Vec<(LinkId, u64)> =
+            walked.iter().flat_map(|w| w.3.iter().copied()).collect();
         let mut arrived: Vec<usize> = walked.iter().filter(|w| w.1).map(|w| w.0).collect();
         let mut occupied = crossing::Occupied::of(net, walked.iter().filter_map(|w| w.2));
         // 長く待った人のいる横断歩道でも、止まりきれる車を止めて、人が渡り始められるようにする。
@@ -1501,7 +1555,11 @@ impl Trips {
             &gate.signals,
             rail,
             &mut self.exits,
+            &mut passed,
         ));
+        for (link, ticks) in passed {
+            self.stats.passed(link, ticks, now);
+        }
         self.lights = signal::Lights {
             now,
             demand: gate.signals,
@@ -1521,9 +1579,11 @@ impl Trips {
             row.as_ref()
                 .is_none_or(|t| self.slots.is_live(slot) && t.is_consistent(net, synced))
         });
-        rows && self
-            .commuters
-            .is_consistent(|id| self.slots.contains(id.index, id.generation))
+        rows && self.schedules_are_consistent()
+            && self.stats.covers(net)
+            && self
+                .commuters
+                .is_consistent(|id| self.slots.contains(id.index, id.generation))
             && self
                 .parking
                 .covers(self.rows.iter().flatten().filter_map(|t| t.then.lot()))
@@ -1563,6 +1623,8 @@ impl Trips {
     pub fn reroute(&mut self, net: &Network, router: &mut AstarRouter) -> Vec<TripId> {
         let noted = std::mem::take(&mut self.noted);
         router.sync(net);
+        // 予定を立て直すのに、新しい区間の所要時間も要る。
+        self.stats.sync(net);
         self.finished.clear();
         let broken: Vec<(TripId, LaneMode, SidewalkPos, SidewalkPos)> = self
             .iter()
@@ -1584,7 +1646,7 @@ impl Trips {
             }
             let ends: Vec<_> = found.iter().map(|f| f.1).collect();
             // 車線の上の車。1 台ごとに作り直すと全車を数え直すので、一度だけ作り、置き直した車の分だけ直す。
-            let mut ix = (mode == LaneMode::Car && !found.is_empty())
+            let mut ix = (mode == LaneMode::Car && !self.coarse && !found.is_empty())
                 .then(|| car::LaneIndex::of(&self.rows, net));
             for ((id, _, dest), route) in
                 found
@@ -1643,15 +1705,18 @@ impl Trips {
                     t.walk.jay = mismatch.then_some(0);
                     t.walk.hold = false;
                 }
+                self.unschedule(id.slot());
                 let old = self.rows[id.slot()].replace(t);
-                if let Some(ix) = &mut ix {
+                if self.coarse {
+                    self.schedule(net, id.slot());
+                } else if let Some(ix) = &mut ix {
                     ix.remove(net, &old.expect("探し直す主体がない"));
                     if !waiting {
                         car::keep_lane(&mut self.rows, net, ix, id.slot(), index);
                     }
                     ix.add(net, self.rows[id.slot()].as_ref().expect("置いた車がない"));
                 }
-                if let Some(t) = self.rows[id.slot()].as_mut() {
+                if let Some(t) = self.rows[id.slot()].as_mut().filter(|_| !self.coarse) {
                     t.blend = Some(lane_shift::Blend {
                         from: shown,
                         start: t.offset.0,
@@ -1694,9 +1759,14 @@ impl Trips {
         self.iter()
             .filter(|(_, t)| !t.waiting)
             .filter_map(|(id, t)| {
-                let pos = t.position().world();
+                let pos = self.position_of(net, t).world();
                 let inside = (min.x..max.x).contains(&pos.x) && (min.y..max.y).contains(&pos.y);
-                inside.then(|| Mover {
+                if !inside {
+                    return None;
+                }
+                let placed = t.schedule.is_some().then(|| self.placed(net, t));
+                let t = placed.as_ref().unwrap_or(t);
+                Some(Mover {
                     id,
                     pos,
                     heading: t.step,
@@ -1712,6 +1782,8 @@ impl Trips {
     /// 角の並びを求めるので軽くない。画面に描く人だけに呼ぶ。
     pub fn walk_path(&self, net: &Network, id: TripId) -> Option<WalkPath> {
         let t = self.get(id)?;
+        let placed = t.schedule.is_some().then(|| self.placed(net, t));
+        let t = placed.as_ref().unwrap_or(t);
         let mut path = t.walk_path(net)?;
         if net.segment(path.link.segment).is_none() {
             path.lane_shift = self.shift_of(net, id, t);
@@ -1753,6 +1825,8 @@ fn make_trip(
         across: None,
         departed: now,
         via: Via::Walk,
+        entered: None,
+        schedule: None,
         blend: None,
         origin: Origin::Door(from),
     };
@@ -1799,6 +1873,8 @@ impl StateHash for Trip {
             }
         }
         h.write(&self.departed);
+        h.write(&self.entered);
+        h.write(&self.schedule);
     }
 }
 
@@ -1817,6 +1893,10 @@ impl StateHash for Trips {
         }
         h.write(&self.counted_since.0);
         h.write(&self.counted_version);
+        h.write(&self.stats);
+        h.write(&self.coarse);
+        h.write(&self.clock);
+        h.write(&self.fine_since);
         // 控えがあるのは、網を変えてから次に進めるまでのあいだだけである。
         if !self.noted.is_empty() {
             h.write_len(self.noted.len());

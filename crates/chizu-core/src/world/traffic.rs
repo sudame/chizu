@@ -7,7 +7,7 @@ use super::World;
 use crate::citizens::Activity;
 use crate::clock::TICKS_PER_DAY;
 use crate::movement::{Congestion, CurbWait, Finished, Via};
-use crate::network::SegmentId;
+use crate::network::{Network, SegmentId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -75,7 +75,7 @@ const SAME_SPOT_MM: i64 = 5;
 pub struct CarSample(BTreeMap<TripId, (WorldPos, bool, bool, bool)>);
 
 impl CarSample {
-    pub(crate) fn of(trips: &Trips) -> CarSample {
+    pub(crate) fn of(trips: &Trips, net: &Network) -> CarSample {
         CarSample(
             trips
                 .iter()
@@ -84,7 +84,7 @@ impl CarSample {
                     (
                         id,
                         (
-                            t.position().world(),
+                            trips.position_of(net, t).world(),
                             t.waiting_to_depart(),
                             t.waiting(),
                             t.speed().0 == 0,
@@ -239,7 +239,7 @@ impl World {
 
     /// いま走っている車の位置。状態は変えない。
     pub fn car_sample(&self) -> CarSample {
-        CarSample::of(&self.trips)
+        CarSample::of(&self.trips, &self.network)
     }
 
     /// 車線に出る順番を待っている車を、出発の建物ごとに数える。待っている車のいない建物は載せない。

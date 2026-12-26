@@ -1418,6 +1418,7 @@ pub(super) fn step(
     signals: &signal::Demand,
     rail: &RailCrossings,
     exits: &mut BTreeMap<LinkId, u32>,
+    passed: &mut Vec<(LinkId, u64)>,
 ) -> Vec<usize> {
     // 出発を待っている車を、主体の番号の順に置き直す。
     let waiting: Vec<usize> = (0..rows.len())
@@ -1682,6 +1683,9 @@ pub(super) fn step(
         let shown = t.shift_at(net, stop_line(net, t.link()));
         let e = exits.entry(t.link()).or_insert(0);
         *e = e.saturating_add(1);
+        if let Some(from) = t.entered.replace(now) {
+            passed.push((t.link(), now.0 - from.0));
+        }
         t.leg += 1;
         (t.waited, t.yielded, t.bound) = (0, 0, None);
         t.enter(net, place, Some(lane));
