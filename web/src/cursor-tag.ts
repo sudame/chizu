@@ -1,0 +1,177 @@
+// カーソルのそばに出す小さな札。押す前に、置けるか、いくらか、何が起きるかを、文を読まずに絵と数で見せる。
+// 詳しい文は、道具の帯の上の見積もりの行に置く。
+
+/** 札に並べる 1 つ。絵と数で、文は持たない。 */
+export type Chip = {
+  /** index.html の symbol の id */
+  icon: string;
+  text?: string;
+  /** bad は足りない、消える。soft は添え物 */
+  tone?: "bad" | "soft";
+};
+
+export type CursorTag = {
+  /** 置けない理由の文。絵に直して見せる。置けるなら null */
+  refused: string | null;
+  chips: Chip[];
+};
+
+export const EMPTY_TAG: CursorTag = { refused: null, chips: [] };
+
+/**
+ * 断った理由の文に含まれる言葉と、代わりに見せる絵。上から順に、最初に当たったものを使う。
+ * 文は chizu-wasm の `deny_text` と、画面の側の見積もりが作る。
+ */
+const REASON_ICONS: readonly (readonly [string, string])[] = [
+  ["まだ調べていない", "i-clock"],
+  ["所持金", "i-coin"],
+  ["人口", "i-people"],
+  ["水辺", "i-wave"],
+  ["買っ", "i-land"],
+  ["踏切", "i-rail"],
+  ["線路", "i-rail"],
+  ["路線", "i-rail"],
+  ["駅", "i-rail"],
+  ["重なる", "i-overlap"],
+  ["ほかの施設、", "i-overlap"],
+  ["交わる", "i-overlap"],
+  ["信号", "i-signal"],
+  ["交差点", "i-signal"],
+  ["横断歩道", "i-signal"],
+  ["道路", "i-road"],
+  ["駐車場", "i-parking"],
+  ["施設", "i-service"],
+  ["マスがない", "i-zone"],
+];
+
+/** 断った理由の絵。知らない理由は × にする。 */
+export function reasonIcon(reason: string): string {
+  return REASON_ICONS.find(([word]) => reason.includes(word))?.[1] ?? "i-close";
+}
+
+const n = (v: number) => v.toLocaleString("ja-JP");
+
+/** 値段。所持金が足りなければ赤くする。 */
+export function costChip(cost: number, money: number): Chip {
+  return { icon: "i-coin", text: n(cost), ...(cost > money ? { tone: "bad" as const } : {}) };
+}
+
+/** 消えるものの数。0 なら並べない。 */
+export function lossChips(losses: readonly (readonly [icon: string, count: number])[]): Chip[] {
+  return losses
+    .filter(([, count]) => count > 0)
+    .map(([icon, count]) => ({ icon, text: `−${n(count)}`, tone: "bad" }));
+}
+
+/** 札とカーソルのすき間（px）。 */
+const OFFSET = 18;
+
+/** 札の左上の位置。右下に置き、画面からはみ出す側は、カーソルの反対側へ回す。 */
+export function tagPlace(
+  at: { x: number; y: number },
+  size: { width: number; height: number },
+  view: { width: number; height: number },
+): { x: number; y: number } {
+  const x = at.x + OFFSET + size.width > view.width ? at.x - OFFSET - size.width : at.x + OFFSET;
+  const y = at.y + OFFSET + size.height > view.height ? at.y - OFFSET - size.height : at.y + OFFSET;
+  return { x: Math.max(0, x), y: Math.max(0, y) };
+}
+
+const SVG = "http://www.w3.org/2000/svg";
+function iconOf(id: string): SVGSVGElement {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("class", "icon");
+  const use = document.createElementNS(SVG, "use");
+  use.setAttribute("href", `#${id}`);
+  svg.append(use);
+  return svg;
+}
+
+/** 断られた知らせを札に出しておく長さ（ミリ秒）。 */
+const REFUSE_MS = 2500;
+
+/** 札を動かす。`el` の中身は、見せるものが変わったときだけ作り直す。 */
+export function setupCursorTag(el: HTMLElement) {
+  let tag = EMPTY_TAG;
+  let at: { x: number; y: number } | null = null;
+  let shown = "";
+  let denied: string | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const place = () => {
+    if (at === null || el.hidden) {
+      return;
+    }
+    const p = tagPlace(
+      at,
+      { width: el.offsetWidth, height: el.offsetHeight },
+      { width: window.innerWidth, height: window.innerHeight },
+    );
+    el.style.translate = `${p.x}px ${p.y}px`;
+  };
+  const render = () => {
+    const refused = tag.refused ?? denied;
+    const next = JSON.stringify([refused, tag.chips]);
+    if (next !== shown) {
+      shown = next;
+      const parts = tag.chips.map(({ icon, text, tone }) => {
+        const chip = document.createElement("span");
+        chip.className = "tag-item";
+        if (tone !== undefined) {
+          chip.dataset.tone = tone;
+        }
+        chip.append(iconOf(icon), ...(text === undefined ? [] : [text]));
+        return chip;
+      });
+      if (refused !== null) {
+        const no = document.createElement("span");
+        no.className = "no";
+        no.append(iconOf(reasonIcon(refused)));
+        parts.unshift(no);
+      }
+      el.replaceChildren(...parts);
+      el.dataset.refused = refused === null ? "" : reasonIcon(refused);
+    }
+    el.hidden = at === null || (refused === null && tag.chips.length === 0);
+    place();
+  };
+  const forget = () => {
+    clearTimeout(timer);
+    denied = null;
+  };
+
+  return {
+    /** 指しているマスの見積もりを出す。 */
+    show(next: CursorTag): void {
+      tag = next;
+      render();
+    },
+    /** カーソルに付いて動く。地図の外なら null。 */
+    move(to: { x: number; y: number } | null): void {
+      at = to;
+      render();
+    },
+    /** 押したが断られたので、理由の絵を出して札を揺らす。 */
+    refuse(reason: string): void {
+      forget();
+      denied = reason;
+      timer = setTimeout(() => {
+        denied = null;
+        render();
+      }, REFUSE_MS);
+      render();
+      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        el.animate(
+          { translate: [0, -5, 5, -3, 3, 0].map((d) => `${d}px 0`) },
+          { duration: 320, composite: "add" },
+        );
+      }
+    },
+    /** 前の道具の断りを残さない。 */
+    clear(): void {
+      forget();
+      tag = EMPTY_TAG;
+      render();
+    },
+  };
+}

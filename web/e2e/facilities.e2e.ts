@@ -93,6 +93,12 @@ test("道路に面していない場所には、置けないと示す", async ({
   await game.open(WITH_ROAD, 1);
   await hoverService(page, game, "WaterPump", [45, 45], false);
   await expect(page.locator("#tool-info")).toContainText("置けない");
+  // カーソルのそばに、道路の絵の禁止の印と値段が出る。地図から出ると消える
+  const tag = page.locator("#cursor-tag");
+  await expect(tag).toHaveAttribute("data-refused", "i-road");
+  await expect(tag).toContainText("25,000");
+  await page.locator("#undo").hover({ force: true });
+  await expect(tag).toBeHidden();
 });
 
 test("道路から離れた所を押しても、施設は道路沿いに寄って置かれる", async ({ page, game }) => {

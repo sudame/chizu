@@ -6,6 +6,7 @@ import {
   utilityNotices,
 } from "./city-panel.ts";
 import { setupCoach } from "./coach.ts";
+import { type Chip, costChip, EMPTY_TAG, lossChips, setupCursorTag } from "./cursor-tag.ts";
 import { DEV_TOOLS } from "./dev-tools.ts";
 import { DEV_WALK_TOOL, setupDevWalks } from "./dev-walks.ts";
 import { closeEscapePanels, closeWithEscape, escapeStep, handlesEscape } from "./escape.ts";
@@ -265,6 +266,7 @@ renderLegend(element<HTMLElement>("#legend-body"));
 const pauseButton = element<HTMLButtonElement>("#pause");
 const toolInfo = element<HTMLElement>("#tool-info");
 const toolMessage = element<HTMLElement>("#tool-message");
+const cursorTag = setupCursorTag(element<HTMLElement>("#cursor-tag"));
 const toolButtons = [...document.querySelectorAll<HTMLButtonElement>("button[data-tool]")];
 drawToolPictures(toolButtons, null);
 
@@ -1126,6 +1128,7 @@ function updatePreview(): void {
   let geometry: Geometry | null = null;
   let info = "";
   let infoText = "";
+  let tag = EMPTY_TAG;
   if (tool.kind === "upgrade" && cursor !== null) {
     const { from, to } = roadEndpoints(
       roadIndex,
@@ -1154,6 +1157,10 @@ function updatePreview(): void {
           : plan.segments.length === 0
             ? "道路はもうその種類になっている"
             : `区間 ${plan.segments.length} 本・費用 ${plan.cost.toLocaleString("ja-JP")}`;
+      tag =
+        plan.segments.length === 0
+          ? { refused: info, chips: [] }
+          : { refused: null, chips: [costChip(plan.cost, money)] };
       mapCanvas.dataset.previewCost = String(plan.cost);
       if (plan.segments.length > 0) {
         info += roadProbeSuffix(upgradeRoadCommand(tool.road, from, to));
@@ -1187,6 +1194,10 @@ function updatePreview(): void {
         answer?.reason == null
           ? `長さ ${length} マス${cost}`
           : `引けない：${answer.reason}・長さ ${length} マス${cost}`;
+      tag = {
+        refused: answer?.reason ?? null,
+        chips: answer === null || answer.cost === 0 ? [] : [costChip(answer.cost, money)],
+      };
       // test:wasm が読む
       mapCanvas.dataset.railPlaceable = String(ok);
       mapCanvas.dataset.previewCost = String(answer?.cost ?? 0);
@@ -1244,8 +1255,11 @@ function updatePreview(): void {
       info = `${refused === null ? "" : `引けない：${refused}・`}長さ ${length} マス・費用 ${cost.toLocaleString("ja-JP")}`;
       // test:wasm が読む
       mapCanvas.dataset.roadPlaceable = String(refused === null);
+      tag = { refused, chips: [costChip(cost, money)] };
       if (refused === null && isDisconnected(roadIndex, from, to)) {
         info += `・${DISCONNECTED_NOTICE}`;
+        // 引けるが、電気も水道も届かない
+        tag.chips.push({ icon: "i-bolt", text: "×", tone: "bad" });
       }
       info += roadProbeSuffix(buildRoadCommand(tool.road, from, to));
       mapCanvas.dataset.previewCost = String(cost);
@@ -1284,6 +1298,16 @@ function updatePreview(): void {
           footprintOutline(geometry, s.from, s.to, BULLDOZE_EDGE_COLOR, AREA_EDGE_PX);
         }
         infoText = bulldozeSummary(preview);
+        tag = {
+          refused: null,
+          chips: lossChips([
+            ["i-road", preview.roadTiles],
+            ["i-rail", preview.railTiles],
+            ["i-office", preview.buildings.length],
+            ["i-service", preview.facilities.length + preview.stations.length],
+            ["i-people", preview.displacedHouseholds],
+          ]),
+        };
         // test:wasm が読む
         mapCanvas.dataset.bulldozeRoadTiles = String(preview.roadTiles);
         mapCanvas.dataset.bulldozeBuildings = String(preview.buildings.length);
@@ -1386,26 +1410,33 @@ function updatePreview(): void {
     // test:wasm が読む
     mapCanvas.dataset.serviceBlocked = String(site?.blocked.length ?? "");
     mapCanvas.dataset.serviceDemolishes = String(site?.buildings.length ?? "");
+    const chips: Chip[] = [costChip(info.cost, money)];
     let cost = `費用 ${info.cost.toLocaleString("ja-JP")}・R で回す`;
     if (tool.service === "Station") {
       const near =
         stationDoor === null
           ? ""
           : `・${householdsText({ households: stationDoor[2] ?? 0, carless: stationDoor[3] ?? 0 })}`;
+      if (stationDoor !== null) {
+        chips.push({ icon: "i-people", text: (stationDoor[2] ?? 0).toLocaleString("ja-JP") });
+      }
       cost = `徒歩圏 ${STATION_WALK_RADIUS} マス${near}・${cost}`;
       // test:wasm が読む
       mapCanvas.dataset.stationCatchment = stationDoor === null ? "" : stationDoor.join(",");
     }
     if (isPark(tool.service)) {
       cost = `${parkRangeNote(tool.service)}・${cost}`;
+      chips.push({ icon: "i-face-good" });
     }
     if (info.people > 0) {
       cost = `${publicReachNote(info)}・${cost}`;
+      chips.push({ icon: "i-people", text: info.people.toLocaleString("ja-JP") });
     }
     if (parking) {
       const fresh = probe?.service === tool.service && probe.x === at.x && probe.y === at.y;
       const carless = fresh && probe !== null ? probe.carless : null;
       cost = `${parkingRangeNote(carless, info.spaces)}・${cost}`;
+      chips.push({ icon: "i-parking", text: info.spaces.toLocaleString("ja-JP") });
       // test:wasm が読む
       mapCanvas.dataset.parkingCarless = String(carless ?? "");
     }
@@ -1413,6 +1444,14 @@ function updatePreview(): void {
     if (choice.placeable && demolishes !== "") {
       cost = `${demolishes}・${cost}`;
     }
+    chips.push(
+      ...lossChips([
+        ["i-office", site?.buildings.length ?? 0],
+        ["i-people", site?.displacedHouseholds ?? 0],
+      ]),
+      { icon: "i-rotate", text: "R", tone: "soft" },
+    );
+    tag = { refused: choice.placeable ? null : choice.reason, chips };
     infoText = choice.placeable ? cost : `置けない：${choice.reason}・${cost}`;
     // test:wasm が読む
     mapCanvas.dataset.serviceRotation = String(choice.rotation);
@@ -1468,10 +1507,17 @@ function updatePreview(): void {
         );
       }
       info = offer.text;
+      if (offer.state !== "owned" && overview !== null) {
+        tag = {
+          refused: offer.state === "denied" ? offer.text.replace("買えない：", "") : null,
+          chips: [costChip(overview.chunkPrice, money)],
+        };
+      }
     }
   }
   renderer?.roads.setPreview(geometry);
   toolInfo.textContent = infoText || info || toolHint(tool);
+  cursorTag.show(tag);
 }
 
 /** 買った土地や値段、所持金が変わったら、土地の道具の文と枠を書き直す。 */
@@ -1780,6 +1826,7 @@ function selectTool(next: Tool, button: HTMLButtonElement): void {
   closeInspector();
   // 前の道具の結果を、次の道具の結果と取り違えないようにする
   clearToolMessage();
+  cursorTag.clear();
   cancelTool();
 }
 
@@ -2020,6 +2067,7 @@ mapCanvas.addEventListener("pointermove", (event) => {
   }
   const at = tileAt(event);
   hover = fingerAt(event);
+  cursorTag.move(hover);
   cursorPoint = pointAt(event);
   const picked =
     tool.kind === "crosswalk" && pickCrosswalk(crosswalks, cursorPoint, tool.on) !== shownCrosswalk;
@@ -2063,6 +2111,7 @@ mapCanvas.addEventListener("pointerup", (event) => {
   }
   updatePreview();
 });
+mapCanvas.addEventListener("pointerleave", () => cursorTag.move(null));
 mapCanvas.addEventListener("pointercancel", (event) => {
   liftFinger(event.pointerId);
   if (pointer?.id === event.pointerId) {
@@ -2200,6 +2249,9 @@ function showOutcome(command: CommandMessage["kind"], outcome: Outcome, reason?:
     NotImplemented: "まだ使えない",
   };
   showToolMessage(text[outcome]);
+  if ((outcome === "Denied" || outcome === "Rejected") && tool.kind !== "none") {
+    cursorTag.refuse(reason ?? "");
+  }
   // test:wasm が読む
   toolMessage.dataset.command = command;
   toolMessage.dataset.outcome = outcome;
