@@ -361,9 +361,7 @@ export function describeInspect(view: InspectView, rides: StationRides | null = 
   const e = view.environment;
   rows.push(
     { label: "環境", value: `${e.score} / ${HAPPINESS_MAX}` },
-    { label: "　騒音", value: String(e.noise) },
-    { label: "　汚染", value: String(e.pollution) },
-    { label: "　公園の緑", value: String(e.green) },
+    { label: "　騒音・汚染・緑", value: `${e.noise}・${e.pollution}・${e.green}` },
   );
   const c = view.carPlaces;
   if (c !== null) {

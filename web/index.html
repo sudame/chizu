@@ -132,10 +132,13 @@
         max-width: calc(100vw - 68px);
         max-height: calc(100vh - 2 * var(--edge));
         box-sizing: border-box;
+        /* 欄と欄の脇の何もない所は、下の地図への操作を妨げない */
+        pointer-events: none;
       }
       /* 欄が縦に積まれて足りなくなるときは、収支の欄だけが縮んでスクロールする */
       #overlay > * {
         flex-shrink: 0;
+        pointer-events: auto;
       }
       #hudbar {
         display: flex;

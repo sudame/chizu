@@ -99,9 +99,7 @@ describe("describeInspect", () => {
       { label: "水道", value: "届いていない" },
       { label: "通勤の所要時間", value: "約 66 分" },
       { label: "環境", value: "43 / 100" },
-      { label: "　騒音", value: "50" },
-      { label: "　汚染", value: "0" },
-      { label: "　公園の緑", value: "1" },
+      { label: "　騒音・汚染・緑", value: "50・0・1" },
       { label: "自宅の駐車場", value: "4 台" },
       { label: "　自宅の枠の世帯", value: "1 世帯" },
       { label: "　借りている世帯", value: "0 世帯" },
@@ -155,9 +153,7 @@ describe("describeInspect", () => {
       "電気",
       "水道",
       "環境",
-      "　騒音",
-      "　汚染",
-      "　公園の緑",
+      "　騒音・汚染・緑",
     ]);
     expect(text.rows[1]?.value).toBe("0 人");
   });
