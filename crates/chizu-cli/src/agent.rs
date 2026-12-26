@@ -20,6 +20,7 @@ use cache::Cache;
 use chizu_core::building::{
     Building, CityStats, demand, demand_factors, jobs_kept_permille, residential_tax_pull,
 };
+use chizu_core::policy::Policy;
 use chizu_core::service::{
     HeadroomTrend, MIN_TREND_TICKS, demand_trend, facility_people, headroom_people,
     interpolate_demand, supply_balance,
@@ -80,7 +81,9 @@ observe の facilityLevels: 発電所と浄水場の 1 つずつの、kind、at�
   next（次の段の level、cost、capacity、upkeep、emissionPercent（騒音と汚染の、段 1 に対する割合）、
   milestone（要る人口の段階）、unlocked（もう上げられるか。所持金は見ない）。上げきっていれば null）。
 observe の unlocks: 人口のマイルストーンで使えるようになるものの一覧。milestone（段階）、population（その段階の人口）、what、unlocked。
-  what の FacilityLevel は、発電所と浄水場をその level に上げられることを表す。いまの段階は land.milestone にある。
+  what の FacilityLevel は、発電所と浄水場をその level に上げられることを、Policy は、政策 policy を入れられることを表す。いまの段階は land.milestone にある。
+observe の policies: 街の政策（SetPolicy）ごとの、policy、on（入れているか）、unlocked（入れられるか）、milestone（要る人口の段階）、
+  costPerDay（入れたときの、いまの街での 1 日の費用。切っていても出す）。入れている政策の費用の合計は financesPerDay.policies にある。
 observe の utilities（power と water）:
   capacity と demand 道路網をまたいだ供給量と需要の合計。この合計から余りは出さない。つながっていない施設の分まで足されて、
   主の網が足りないのに余っているように見えるからである。余りは次の 2 つに分けて読む。
@@ -594,6 +597,11 @@ observe の removedCrosswalks:
       供給量が増え、維持費も上がる。発電所の段 3 は騒音と汚染も減る。施設を足すより供給量あたりの費用は高いが、土地も汚染の出どころも増えない。
       段ごとの値と、いま上げられるかは observe の facilityLevels の next にある。人口のマイルストーンに届いていなければ Denied（NotUnlocked）、
       改良できる施設がないか段が 1 つ上でなければ Denied（NoFacilityToUpgrade）。
+  {"type":"SetPolicy","policy":"ParkCare"|"QuietRoads"|"CleanIndustry","on":true|false}
+      街の政策を入れるか切る。入れているあいだ、家のある住民 1 人あたり 1 日に、順に 2、3、3 の費用がかかる。
+      ParkCare（公園の手入れ）は公園から届く緑を 1.5 倍に、QuietRoads（静かな舗装）は道路の騒音を 4 割に、
+      CleanIndustry（工場の公害対策）は工業の建物と発電所の騒音と汚染を半分にする。環境はすぐに変わる。
+      人口のマイルストーンに届いていなければ、入れるのは Denied（NotUnlocked）。切るのはいつでもできる。
   {"type":"SetSimSpeed","speed":1..288}
       画面での速さの倍率。1 倍は実時間の 1 秒に 5 tick で、288 倍は 1 日を 5 秒で回す。advance の進み方は変わらない。
 
@@ -2123,6 +2131,23 @@ fn facility_levels(world: &World) -> Vec<Value> {
         .collect()
 }
 
+/// 街の政策ごとの、入れているか、入れられるか、入れたときの 1 日の費用。
+fn policies_json(world: &World) -> Vec<Value> {
+    let costs = world.policy_costs();
+    Policy::ALL
+        .into_iter()
+        .map(|p| {
+            json!({
+                "policy": format!("{p:?}"),
+                "on": world.policies().is_on(p),
+                "unlocked": world.milestone() >= p.milestone(),
+                "milestone": p.milestone(),
+                "costPerDay": costs[p.index()].0,
+            })
+        })
+        .collect()
+}
+
 /// 人口のマイルストーンで使えるようになるものの一覧。
 fn unlocks_json(world: &World) -> Vec<Value> {
     unlocks()
@@ -2130,6 +2155,7 @@ fn unlocks_json(world: &World) -> Vec<Value> {
         .map(|(milestone, unlock)| {
             let what = match unlock {
                 Unlock::FacilityLevel(level) => json!({"type": "FacilityLevel", "level": level}),
+                Unlock::Policy(p) => json!({"type": "Policy", "policy": format!("{p:?}")}),
             };
             json!({
                 "milestone": milestone,
@@ -2276,6 +2302,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
         park_upkeep: _,
         rail_upkeep,
         fares,
+        policies: policy_costs,
     } = finances;
     let upkeep_of = |k: ServiceKind| match k.utility_slot() {
         Some(slot) => facility_upkeep[slot].0,
@@ -2327,6 +2354,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
             "roadUpkeep": road_upkeep.0,
             "facilityUpkeep": by_service(upkeep_of),
             "railUpkeep": rail_upkeep.0,
+            "policies": policy_costs.iter().map(|m| m.0).sum::<i64>(),
         },
         "taxPermille": by_zone(|z| world.tax_permille(z)),
         "population": {
@@ -2381,6 +2409,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
         "facilities": facilities,
         "facilityLevels": facility_levels(world),
         "unlocks": unlocks_json(world),
+        "policies": policies_json(world),
         "utilities": utilities,
         "shortages": shortages,
         // 需要があるのに建たないとき、新築の候補の間口のうち、電気か水道の余裕がなくて建たないものの数。
@@ -3096,6 +3125,7 @@ const WATCHED: &[&str] = &[
     "/utilities/water/shortNetworks",
     "/land/milestone",
     "/financesPerDay/railUpkeep",
+    "/financesPerDay/policies",
     "/rail/tiles",
     "/rail/trainCount",
     "/rail/deadlock",

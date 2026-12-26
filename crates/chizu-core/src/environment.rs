@@ -5,11 +5,13 @@
 //! - 汚染：工業の建物と発電所から出て、[`POLLUTION_RADIUS`] マス先まで弱まりながら届く。
 //! - 緑：公園（[`ServiceKind::park`]）から届く。
 //!
+//! 街の政策（[`Policy`]）は、出どころの強さに割合をかけて効く。
+//!
 //! 道路の騒音は、いま走っている車ではなく、ならした 1 日の交通量で決める。朝夕だけ値が跳ねて、幸福度が
 //! 揺れないようにするためである。交通量は区間ではなく区切りごとに持つので、道路が分かれて区間の ID が
 //! 変わっても引き継がれる。
 //!
-//! 値は [`REFRESH_TICKS`] ごとと、施設を置いたとき、施設を改良したとき、施設か建物を取り壊したとき、土地を買ったときに求め直す。住民の幸福度の「環境」の点
+//! 値は [`REFRESH_TICKS`] ごとと、施設を置いたとき、施設を改良したとき、施設か建物を取り壊したとき、土地を買ったとき、政策を入れるか切ったときに求め直す。住民の幸福度の「環境」の点
 //! （[`Reading::score`]）は、家の正面のマスの値から決める。
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,6 +22,7 @@ use crate::building::{Building, Buildings};
 use crate::citizens::HAPPINESS_MAX;
 use crate::command::{ServiceKind, ZoneKind};
 use crate::network::{Dir, LinkId, Network};
+use crate::policy::{Policies, Policy};
 use crate::routing::{BAND_TICKS, TIME_BANDS};
 use crate::service::Facility;
 use crate::state_hash::{StateHash, StateHasher};
@@ -271,36 +274,40 @@ impl Environment {
         }
     }
 
-    /// 建物、施設、交通量から、`chunks` の値を求め直す。
+    /// 建物、施設、交通量と、入れている政策から、`chunks` の値を求め直す。
     pub(crate) fn refresh(
         &mut self,
         buildings: &Buildings,
         facilities: &[Facility],
+        policies: Policies,
         chunks: impl Iterator<Item = ChunkCoord>,
     ) {
         let (mut noise, mut pollution) = (Sources::new(), Sources::new());
+        let clean = policies.percent(Policy::CleanIndustry);
         for (_, b) in buildings.iter() {
             let Some([n, p]) = building_emission(b) else {
                 continue;
             };
             for t in crate::zone::tiles_of(b.area) {
-                emit(&mut noise, cell_of(t), n);
-                emit(&mut pollution, cell_of(t), p);
+                emit(&mut noise, cell_of(t), n * clean / 100);
+                emit(&mut pollution, cell_of(t), p * clean / 100);
             }
         }
         for f in facilities
             .iter()
             .filter(|f| f.kind == ServiceKind::PowerPlant)
         {
-            let share = f.stats().emission_percent;
+            let share = f.stats().emission_percent * clean / 100;
             for t in crate::zone::tiles_of(f.area) {
                 emit(&mut noise, cell_of(t), POWER_NOISE * share / 100);
                 emit(&mut pollution, cell_of(t), POWER_POLLUTION * share / 100);
             }
         }
+        let quiet = policies.percent(Policy::QuietRoads);
         for (cell, v) in &self.traffic {
-            emit(&mut noise, *cell, road_noise(*v));
+            emit(&mut noise, *cell, road_noise(*v) * quiet / 100);
         }
+        let care = policies.percent(Policy::ParkCare);
         let mut green = BTreeMap::<(i64, i64), u32>::new();
         for f in facilities {
             let Some(park) = f.kind.park() else {
@@ -311,7 +318,7 @@ impl Environment {
             let hi = cell_of(TilePos::new(f.area.max.x + r, f.area.max.y + r));
             for y in lo.1..=hi.1 {
                 for x in lo.0..=hi.0 {
-                    let g = green_at(f, park, (x, y));
+                    let g = green_at(f, park, (x, y)) * care / 100;
                     if g > 0 {
                         *green.entry((x, y)).or_default() += g;
                     }
@@ -486,13 +493,50 @@ mod tests {
         assert!(top.noise * 2 < first.noise, "{first:?} {top:?}");
     }
 
+    #[test]
+    fn policies_change_only_their_own_sources() {
+        let plant = [facility(ServiceKind::PowerPlant, 1, 1)];
+        let park = [facility(ServiceKind::SmallPark, 1, 1)];
+        let read = |f: &[Facility], on: Option<Policy>| {
+            let mut policies = Policies::default();
+            if let Some(p) = on {
+                policies.set(p, true);
+            }
+            let mut e = Environment::default();
+            e.refresh(&Buildings::with_seed(1), f, policies, chunks());
+            e.at(TilePos::new(9, 4))
+        };
+        let (dirty, green) = (read(&plant, None), read(&park, None));
+        for p in Policy::ALL {
+            let (d, g) = (read(&plant, Some(p)), read(&park, Some(p)));
+            if p == Policy::CleanIndustry {
+                assert!(
+                    d.noise < dirty.noise && d.pollution < dirty.pollution,
+                    "{d:?}"
+                );
+            } else {
+                assert_eq!(d, dirty, "{p:?}");
+            }
+            if p == Policy::ParkCare {
+                assert!(g.green > green.green, "{g:?}");
+            } else {
+                assert_eq!(g, green, "{p:?}");
+            }
+        }
+    }
+
     fn chunks() -> impl Iterator<Item = ChunkCoord> {
         (-1..=1).flat_map(|cy| (-1..=1).map(move |cx| ChunkCoord::new(cx, cy)))
     }
 
     fn with(facilities: &[Facility]) -> Environment {
         let mut e = Environment::default();
-        e.refresh(&Buildings::with_seed(1), facilities, chunks());
+        e.refresh(
+            &Buildings::with_seed(1),
+            facilities,
+            Policies::default(),
+            chunks(),
+        );
         e
     }
 
@@ -558,7 +602,12 @@ mod tests {
         let plant = [facility(ServiceKind::PowerPlant, 60, 60)];
         let refresh = |owned: &[ChunkCoord]| {
             let mut e = Environment::default();
-            e.refresh(&Buildings::with_seed(1), &plant, owned.iter().copied());
+            e.refresh(
+                &Buildings::with_seed(1),
+                &plant,
+                Policies::default(),
+                owned.iter().copied(),
+            );
             e
         };
         let alone = refresh(&[ChunkCoord::new(0, 0)]);
@@ -620,16 +669,25 @@ mod tests {
         }
         let cars = e.cars_per_day(TilePos::new(20, 2));
         assert!((1_880..=1_920).contains(&cars), "{cars}");
-        e.refresh(&Buildings::with_seed(1), &[], chunks());
+        e.refresh(&Buildings::with_seed(1), &[], Policies::default(), chunks());
         let beside = e.at(TilePos::new(20, 5)).noise;
         assert!((60..=95).contains(&beside), "{beside}");
         assert_eq!(e.at(TilePos::new(20, 20)).noise, 0);
         assert_eq!(e.at(TilePos::new(20, 5)).pollution, 0);
+        // 静かな舗装は、道路の騒音を減らす
+        let mut quiet = Policies::default();
+        quiet.set(Policy::QuietRoads, true);
+        e.refresh(&Buildings::with_seed(1), &[], quiet, chunks());
+        let calmer = e.at(TilePos::new(20, 5)).noise;
+        assert!(
+            (beside / 3..=beside / 2).contains(&calmer),
+            "{beside} {calmer}"
+        );
         for _ in 0..u32::from(TIME_BANDS) * 20 {
             e.count_traffic(&net, [].into_iter(), |_| true);
         }
         assert!(e.traffic.is_empty());
-        e.refresh(&Buildings::with_seed(1), &[], chunks());
+        e.refresh(&Buildings::with_seed(1), &[], Policies::default(), chunks());
         assert!(e.chunks.is_empty());
         // 買っていない土地の交通は数えない
         e.count_traffic(&net, [(s, 20)].into_iter(), |_| false);
