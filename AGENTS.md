@@ -59,6 +59,7 @@ mise run golden:update # ゴールデンと書き出しをまとめて書き直�
 mise run bench         # ネイティブのベンチマーク（criterion）。CI では回さない
 mise run build:bench   # ベンチマークをビルドだけする。CI はこれでベンチが壊れていないかを見る
 mise run bench:wasm    # スレッドつきの WASM をヘッドレスの Chrome で測り、ネイティブと並べた JSON を出す。CI では回さない
+mise run bench:draw    # 段ごとに 1 フレームの描画の時間を測る。比べる dist を 名前=パス で並べると交互に測る。CI では回さない
 ```
 
 `mise run play` は `~/.cache/chizu-play` に origin を clone し、60 秒ごとに main を見て、進んでいたらビルドし直して立て直す。開いているページは自動で読み直され、右下に配信している版が出る。

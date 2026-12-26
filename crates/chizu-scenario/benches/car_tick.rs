@@ -4,6 +4,8 @@
 //!
 //! `car_upgrade_10k` は、同じ状態で車のいちばん多い区間の種類を変え、経路探索のグラフを作り直して、
 //! 通れなくなった車の経路を探し直す時間である。道路の種類を変えるコマンドの重さの目安にする。
+//! `car_split_10k` は同じ区間の途中に道路をつないで区間を分けたとき、`car_bulldoze_10k` は同じ区間を
+//! 取り壊したときの、同じ時間である。
 
 use std::collections::BTreeMap;
 use std::hint::black_box;
@@ -11,7 +13,7 @@ use std::hint::black_box;
 use chizu_core::Tick;
 use chizu_core::Trips;
 use chizu_core::routing::AstarRouter;
-use chizu_core::{KindChange, LaneMode, Money, RoadKind, SegmentKind};
+use chizu_core::{KindChange, LaneMode, Line, Money, RoadKind, SegmentKind, TilePos, TileRect};
 use chizu_scenario::{city_grid_100k, walk_ends};
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 
@@ -58,6 +60,37 @@ fn car_tick(c: &mut Criterion) {
                 let noted = t.note_before_change(&n, &change.segments);
                 n.change_road_kind(&change);
                 black_box(t.reroute_noted(&n, &mut r, &noted))
+            },
+            BatchSize::LargeInput,
+        );
+    });
+
+    // 区間の真ん中から、直角に 1 マスだけ道路を出す。
+    let line = net.segment_line(busy).unwrap();
+    let mid = line.tile(line.len / 2);
+    let across = if line.tile(0).x == line.end().x {
+        TilePos::new(mid.x + 1, mid.y)
+    } else {
+        TilePos::new(mid.x, mid.y + 1)
+    };
+    let stub = Line::between(mid, across).unwrap();
+    c.bench_function("car_split_10k", |b| {
+        b.iter_batched(
+            || (net.clone(), router.clone(), trips.clone()),
+            |(mut n, mut r, mut t)| {
+                n.build_road(&stub, RoadKind::Small).unwrap();
+                black_box(t.reroute(&n, &mut r))
+            },
+            BatchSize::LargeInput,
+        );
+    });
+    let area = TileRect::from_corners(mid, mid);
+    c.bench_function("car_bulldoze_10k", |b| {
+        b.iter_batched(
+            || (net.clone(), router.clone(), trips.clone()),
+            |(mut n, mut r, mut t)| {
+                n.bulldoze(area).unwrap();
+                black_box(t.reroute(&n, &mut r))
             },
             BatchSize::LargeInput,
         );
