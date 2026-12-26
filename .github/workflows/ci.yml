@@ -166,7 +166,15 @@ jobs:
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
           install_args: rust github:wasm-bindgen/wasm-bindgen node pnpm http:chrome-headless-shell
-      - run: mise run test:wasm
+      # test:wasm の中身を並べて回す。先にビルドを済ませるので、テストの側では依存のタスクを飛ばす
+      - parallel:
+          - run: mise run build:web-test
+          - run: mise run build:cli-test
+      - parallel:
+          - run: mise run --skip-deps test:wasm:city
+          - run: mise run --skip-deps test:wasm:screen
+          - run: mise run --skip-deps test:wasm:trains
+          - run: mise run --skip-deps test:wasm:save
       - if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.target-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

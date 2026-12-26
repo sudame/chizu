@@ -47,6 +47,7 @@ mise run lint:wasm     # wasm32 のターゲットで chizu-wasm に cargo clipp
 mise run lint:web      # Biome と tsc --noEmit
 mise run test:web      # Vitest
 mise run test:wasm     # ビルドしたページをヘッドレスの Chrome で開き、スレッドつきの WASM が動くかを確かめる
+mise run test:wasm:city  # test:wasm の一部だけを回す。ほかに :screen、:trains、:save がある
 mise run build         # build:wasm と build:web をまとめて回す
 mise run build:wasm    # chizu-wasm をスレッドつきでビルドし、wasm-bindgen で web/wasm につなぎのコードを作る
 mise run build:web     # Vite で web/dist にビルドする
@@ -66,6 +67,7 @@ mise run bench:wasm    # スレッドつきの WASM をヘッドレスの Chrome
 1 つの置き場所で動かせるのは 1 つだけで、2 つ動かすときは `CHIZU_PLAY_DIR` とポートを変える。
 
 `test` と `lint` は、`test:*` と `lint:*` のタスクを束ねたものである。CI はそれぞれを別のジョブで呼ぶ。
+`test:wasm` は、さらに `test:wasm:*` の 4 つを束ねたもので、手元でも CI でも並べて回る。CI では `parallel` で 1 つのジョブの中のステップとして並べるので、`test:wasm:*` を足したら `ci.yml` にも足す。
 
 test:rust は nextest で回すので、doctest は回らない。`cargo test --workspace --doc` は cdylib と bin のクレートを外してビルドするので、依存まで別の成果物になり、ビルドし直しになる。
 そのため、いまは doctest を置かず、lint:rust の `scripts/check-no-doctest.sh` で doctest になるコードのブロックを断る。doctest を足すときは、test:rust に `cargo test --workspace --doc` を足し、この検査を外す。

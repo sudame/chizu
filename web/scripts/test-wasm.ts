@@ -75,8 +75,21 @@ function check(ok: boolean, label: string): void {
   }
 }
 
+// 引数でグループの名前を渡すと、そのグループだけを確かめる。渡さなければすべて確かめる。
+// グループは互いに別のページで動くので、CI では別々のプロセスで並べて回す
+const GROUPS = ["city", "screen", "trains"] as const;
+type Group = (typeof GROUPS)[number];
+const isGroup = (arg: string): arg is Group => GROUPS.some((g) => g === arg);
 // 引数で URL を渡すと、preview を立てずにその URL を開く。開発サーバーを確かめるときに使う
-const givenUrl = process.argv[2];
+const isUrl = (arg: string) => /^https?:/.test(arg);
+const args = process.argv.slice(2);
+const unknown = args.filter((arg) => !isGroup(arg) && !isUrl(arg));
+if (unknown.length > 0) {
+  throw new Error(`知らない引数：${unknown.join(" ")}（グループは ${GROUPS.join("、")}）`);
+}
+const givenUrl = args.find(isUrl);
+const groups = args.filter(isGroup);
+const runs = (group: Group) => groups.length === 0 || groups.includes(group);
 // フィードバックは一時ディレクトリに書かせる。preview はこの値を読んでから立ち上がる
 const feedbackDir = mkdtempSync(join(tmpdir(), "chizu-feedback-"));
 process.env.CHIZU_FEEDBACK_DIR = feedbackDir;
@@ -1091,14 +1104,12 @@ async function checkDevWalks(page: Page, at: string): Promise<void> {
   );
 }
 
-const browser = await chromium.launch({ executablePath: findOnPath("chrome-headless-shell") });
-
-try {
-  const page = await browser.newPage();
+/** 道路を引くところから街を育てるところまでを 1 つのページで続けて確かめ、最後にその記録を chizu-cli で再生する。 */
+async function checkCity(page: Page, pageUrl: string): Promise<void> {
   page.on("console", (message) => console.log(`[console.${message.type()}] ${message.text()}`));
   page.on("pageerror", (error) => console.log(`[pageerror] ${error.message}`));
 
-  await page.goto(url);
+  await page.goto(pageUrl);
   const status = page.locator("#status");
   await status.and(page.locator(":is([data-state=running], [data-state=error])")).waitFor({
     timeout: TIMEOUT_MS,
@@ -2778,14 +2789,26 @@ try {
   const afterClose = await ticksIn(500);
   check(afterClose > 0, `フィードバックの欄を閉じると再開する（${afterClose} tick）`);
 
-  // 歩く人を出す道具は記録に入らず、上の再生の確かめと食い違うので、新しいページで確かめる
   await page.close();
-  await checkHudPanel(await browser.newPage(), url);
-  await checkDevWalks(await browser.newPage(), url);
-  await checkRail(await browser.newPage(), url);
-  await checkTrains(await browser.newPage(), url);
-  await checkCrossings(await browser.newPage(), url);
-  await checkLabels(await browser.newPage(), url);
+}
+
+const browser = await chromium.launch({ executablePath: findOnPath("chrome-headless-shell") });
+
+try {
+  if (runs("city")) {
+    await checkCity(await browser.newPage(), url);
+  }
+  if (runs("screen")) {
+    await checkHudPanel(await browser.newPage(), url);
+    // 歩く人を出す道具は記録に入らず、checkCity の再生の確かめと食い違うので、別のページで確かめる
+    await checkDevWalks(await browser.newPage(), url);
+    await checkRail(await browser.newPage(), url);
+    await checkLabels(await browser.newPage(), url);
+  }
+  if (runs("trains")) {
+    await checkTrains(await browser.newPage(), url);
+    await checkCrossings(await browser.newPage(), url);
+  }
 } finally {
   await browser.close();
   await server?.close();
