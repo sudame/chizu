@@ -25,6 +25,7 @@ use crate::happiness;
 use crate::id::{BuildingId, CitizenId, HouseholdId};
 use crate::jobs::{assign_jobs, workers_by_building};
 use crate::movement::map_many;
+use crate::public_service::{PublicService, shortfall};
 use crate::rng::{Pcg32, RngPurpose, mix_words, rng};
 use crate::service::Components;
 use crate::units::Tick;
@@ -295,16 +296,18 @@ impl World {
             };
             s.zoned[zone.index()] = built || self.lots.has_zone(zone);
         }
-        let [working_age, happy_sum, housed, filled @ ..] = p.sum_citizens(|_, row| {
-            let mut n = [0; 3 + ZoneKind::ALL.len()];
+        let education = PublicService::Education.index();
+        let [working_age, happy_sum, housed, unschooled, filled @ ..] = p.sum_citizens(|_, row| {
+            let mut n = [0; 4 + ZoneKind::ALL.len()];
             n[0] = u64::from(WORKING_AGES.contains(&row.age));
             let home = p.home(row.household).flatten();
-            if home.is_some_and(|b| self.buildings.get(b).is_some()) {
+            if let Some(b) = home.and_then(|b| self.buildings.get(b)) {
                 n[1] = u64::from(happiness::total(row.happiness));
                 n[2] = 1;
+                n[3] = shortfall(self.public.need[education], b.public[education]);
             }
             if let Some(b) = row.workplace.and_then(|w| self.buildings.get(w)) {
-                n[3 + b.zone.kind().index()] = 1;
+                n[4 + b.zone.kind().index()] = 1;
             }
             n
         });
@@ -315,6 +318,7 @@ impl World {
             0 => happiness::total(HappinessParts::NEUTRAL),
             n => (happy_sum / n) as u8,
         };
+        s.schooled = 100 - unschooled.checked_div(housed).unwrap_or(0) as u8;
         s
     }
 

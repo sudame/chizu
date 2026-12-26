@@ -462,6 +462,8 @@ export function factorLabel(zone: number, kind: number, value: number): string {
       return "働く年齢の住民に職場が要る";
     case KIND.existing:
       return `いまの${ZONE_NAMES[zone] ?? ""}の職場`;
+    case KIND.schooling:
+      return "学校が足りず、オフィスの働き手が少ない";
     default:
       return "そのほか";
   }

@@ -372,7 +372,7 @@ describe("需要の内訳", () => {
   });
 
   test("要因の番号の表は Rust から書き出した JSON と同じで、言い方がすべての番号にある", () => {
-    expect(Object.values(FACTOR_KIND).sort()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(Object.values(FACTOR_KIND).sort()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
     for (const kind of Object.values(FACTOR_KIND)) {
       expect(factorLabel(0, kind, 1)).not.toBe("そのほか");
     }
