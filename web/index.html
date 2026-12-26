@@ -90,6 +90,7 @@
         background: var(--hover);
       }
       .chip:disabled,
+      .upgrade-button:disabled,
       #save-open:disabled {
         color: var(--ink-sub);
         cursor: default;
@@ -656,6 +657,17 @@
       #inspector dd {
         margin: 0;
         text-align: right;
+      }
+      .upgrade-note {
+        margin: 8px 0 4px;
+        color: var(--ink-sub);
+      }
+      .upgrade-button {
+        width: 100%;
+        padding: 6px 8px;
+        background: none;
+        border: 1px solid var(--line);
+        border-radius: 8px;
       }
 
       /* 下の中央。道具の帯、その上に開く 2 段目、選んだ道具の見積もりを縦に積む */
@@ -1245,6 +1257,10 @@
           <button type="button" id="inspector-close" data-inspector-close aria-label="閉じる">×</button>
         </header>
         <dl data-inspector-rows></dl>
+        <div data-inspector-upgrade hidden>
+          <p class="upgrade-note"></p>
+          <button type="button" class="upgrade-button"></button>
+        </div>
       </aside>
     </div>
     <div id="notices">

@@ -1343,7 +1343,7 @@ fn cars_waiting_at_the_curb_are_grouped_by_point_with_the_facing_buildings() {
         .collect();
     s.board(&cars);
     let waits = |s: &Street, long| s.trips.curb_waits(&s.net, &s.buildings, long);
-    let sample = crate::world::CarSample::of(&s.trips);
+    let sample = crate::world::CarSample::of(&s.trips, &s.net);
     let now = waits(&s, 0);
     // 向かい合う 2 つの建物は同じ点で、どちらも並ぶ。
     let here = |b: BuildingId| {
@@ -1422,6 +1422,7 @@ fn shared_lot(s: &Street, front_x: i64) -> Facility {
             dir: Dir::Backward,
             mode: LaneMode::Sidewalk,
         }),
+        level: 1,
     }
 }
 

@@ -137,10 +137,14 @@ pub enum DenyReason {
     CrossingTooClose = 31,
     /// 路線を作るか延ばすと、その路線の本数の上限が 0 になって走れないうえに、ほかの路線の上限を下げる。
     LineStarvesSelf = 32,
+    /// マスに発電所も浄水場もないか、指した段がいまの段の 1 つ上でない（もう上げきっているときを含む）。
+    NoFacilityToUpgrade = 33,
+    /// 人口のマイルストーンに届いていないので、まだ使えない。
+    NotUnlocked = 34,
 }
 
 impl DenyReason {
-    pub const ALL: [DenyReason; 33] = [
+    pub const ALL: [DenyReason; 35] = [
         DenyReason::NotOwned,
         DenyReason::Water,
         DenyReason::NotEnoughMoney,
@@ -174,6 +178,8 @@ impl DenyReason {
         DenyReason::NodeOnCrossing,
         DenyReason::CrossingTooClose,
         DenyReason::LineStarvesSelf,
+        DenyReason::NoFacilityToUpgrade,
+        DenyReason::NotUnlocked,
     ];
 
     pub fn index(self) -> usize {
@@ -802,6 +808,7 @@ impl World {
     pub(crate) fn restore_derived(&mut self) {
         self.buildings.set_seed(self.seed);
         self.rail.restore_plans();
+        self.trips.restore_due();
     }
 
     /// 次に進める tick。これまでに進めた tick 数でもある。
@@ -1001,6 +1008,7 @@ impl World {
             | Command::SetParkingFee { .. }
             | Command::SetFare { .. }
             | Command::PaintZone { .. }
+            | Command::UpgradeFacility { .. }
             | Command::SetSignal { .. }
             | Command::SetCrosswalk { .. } => {}
             Command::BuyChunk { .. }
@@ -1025,6 +1033,12 @@ impl World {
     }
 
     fn apply_valid(&mut self, command: &Command) -> ApplyOutcome {
+        if matches!(
+            command,
+            Command::BuildRoad { .. } | Command::UpgradeRoad { .. } | Command::Bulldoze { .. }
+        ) {
+            self.trips.catch_up(&self.network);
+        }
         match *command {
             Command::SetSimSpeed { speed } => {
                 self.speed = speed;
@@ -1063,6 +1077,7 @@ impl World {
             Command::Bulldoze { area } => self.bulldoze(area),
             Command::PaintZone { area, zone } => self.paint_zone(area, zone),
             Command::PlaceBuilding { kind, at, rotation } => self.place_service(kind, at, rotation),
+            Command::UpgradeFacility { at, level } => self.upgrade_facility(at, level),
             Command::SetSignal { node, on } => match self.network.set_signal(node, on) {
                 Ok(()) => {
                     self.router.router.set_signals(&self.network);
@@ -1090,6 +1105,12 @@ impl World {
         F: Fn(&CitizenContext, CitizenId, CitizenRow) -> Option<CitizenChange> + Sync,
     {
         self.sync_router();
+        // 計算を切り替えるのは tick の頭だけである。
+        let coarse = self.speed.is_coarse();
+        if let Some(delays) = self.trips.begin_tick(&self.network, self.tick, coarse) {
+            self.delays = delays;
+            self.router.router.set_delays(&self.delays);
+        }
         let (seed, tick, tax_permille) = (self.seed, self.tick, self.tax_permille);
         let buildings = &self.buildings;
         let (car_places, facilities, parking_fee) =
@@ -1113,13 +1134,20 @@ impl World {
         if tick.0 % BAND_TICKS == DELAY_PHASE {
             // 遅れを見積もると、抜けた車の数え上げが 0 に戻るので、その前に読む。
             self.count_road_traffic();
-            self.estimate_delays();
+            if !coarse {
+                self.estimate_delays();
+            }
         }
         if tick.0 % REFRESH_TICKS == DELAY_PHASE {
             self.refresh_environment();
         }
-        let router = &mut self.router.router;
-        self.trips.divert(&self.network, router, &self.delays, tick);
+        if coarse {
+            // 一括の計算の車は、出発のときに着く tick まで決めるので、途中で経路を見直さない。
+            self.look_ahead();
+        } else {
+            let router = &mut self.router.router;
+            self.trips.divert(&self.network, router, &self.delays, tick);
+        }
         self.update_people();
         let crossings = self.crossings_at_tick_start();
         let (net, router) = (&self.network, &mut self.router.router);
@@ -1140,7 +1168,7 @@ impl World {
     fn count_road_traffic(&mut self) {
         let chunks = &self.chunks;
         self.environment
-            .count_traffic(&self.network, self.trips.passed_cars(), |c| {
+            .count_traffic(&self.network, self.trips.passed_cars().into_iter(), |c| {
                 chunks.contains_key(&c)
             });
     }
@@ -1232,6 +1260,13 @@ impl StateHash for World {
             h.write(&1_u8);
             h.write(&self.rail);
         }
+        // 施設を改良していない街も同じく、段の欄を書かない。
+        if self.facilities.iter().any(|f| f.level > 1) {
+            h.write(&2_u8);
+            for f in &self.facilities {
+                h.write(&f.level);
+            }
+        }
     }
 }
 
@@ -1309,10 +1344,12 @@ mod tests {
             | DenyReason::CrossingNearJunction
             | DenyReason::NodeOnCrossing
             | DenyReason::CrossingTooClose
-            | DenyReason::LineStarvesSelf => DenyReason::ALL.contains(&r),
+            | DenyReason::LineStarvesSelf
+            | DenyReason::NoFacilityToUpgrade
+            | DenyReason::NotUnlocked => DenyReason::ALL.contains(&r),
         };
         assert!(DenyReason::ALL.into_iter().all(listed));
-        assert_eq!(DenyReason::ALL.len(), 33);
+        assert_eq!(DenyReason::ALL.len(), 35);
     }
     use crate::command::MAX_TAX_PERMILLE;
 

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chizu_core::building::{DemandFactorKind, demand_factors};
 use chizu_core::record::RecordError;
 use chizu_core::service::building_demand;
-use chizu_core::world::economy::{chunk_slots, milestone_population};
+use chizu_core::world::economy::{Unlock, chunk_slots, milestone_population, unlocks};
 use chizu_core::world::growth::GROWTH_INTERVAL;
 use chizu_core::zone::ZONE_DEPTH;
 use chizu_core::{
@@ -49,6 +49,22 @@ pub fn city_stats_layout_json() -> String {
         "{{\n  \"fixedLength\": {CITY_STATS_FIXED},\n  \"zones\": 4,\n  \"factorKinds\": {{\n{}\n  }}\n}}\n",
         kinds.join(",\n")
     )
+}
+
+/// 画面の側が読む、人口のマイルストーンで使えるようになるものの一覧。段階の小さい順に並ぶ。
+pub fn unlocks_json() -> String {
+    let rows: Vec<String> = unlocks()
+        .into_iter()
+        .map(|(milestone, unlock)| {
+            let what = match unlock {
+                Unlock::FacilityLevel(level) => {
+                    format!("\"kind\": \"facilityLevel\", \"level\": {level}")
+                }
+            };
+            format!("  {{ \"milestone\": {milestone}, {what} }}")
+        })
+        .collect();
+    format!("[\n{}\n]\n", rows.join(",\n"))
 }
 
 pub struct Sim {
@@ -1349,6 +1365,8 @@ pub fn deny_text(reason: DenyReason) -> &'static str {
         DenyReason::LineStarvesSelf => {
             "待てる所の枠が回ってこず、その路線は走れないうえに、ほかの路線の列車が減る"
         }
+        DenyReason::NoFacilityToUpgrade => "ここには、その段に改良できる施設がない",
+        DenyReason::NotUnlocked => "人口がまだ少なく、使えない",
     }
 }
 
@@ -2462,6 +2480,25 @@ mod tests {
         assert!(
             actual == expected,
             "{STATS_LAYOUT_FILE} が Rust 側の並びと食い違う。\
+             CHIZU_UPDATE_LAYOUT=1 cargo test -p chizu-wasm で書き直す"
+        );
+    }
+
+    const UNLOCKS_FILE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../web/src/protocol/unlocks.json"
+    );
+
+    #[test]
+    fn unlocks_file_matches() {
+        let expected = unlocks_json();
+        if std::env::var_os("CHIZU_UPDATE_LAYOUT").is_some() {
+            std::fs::write(UNLOCKS_FILE, &expected).unwrap();
+        }
+        let actual = std::fs::read_to_string(UNLOCKS_FILE).unwrap_or_default();
+        assert!(
+            actual == expected,
+            "{UNLOCKS_FILE} が Rust 側の一覧と食い違う。\
              CHIZU_UPDATE_LAYOUT=1 cargo test -p chizu-wasm で書き直す"
         );
     }
