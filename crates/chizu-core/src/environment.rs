@@ -83,7 +83,9 @@ fn facility_emission(kind: ServiceKind) -> Option<[u32; 2]> {
         | ServiceKind::SmallPark
         | ServiceKind::LargePark
         | ServiceKind::Clinic
-        | ServiceKind::Hospital => None,
+        | ServiceKind::Hospital
+        | ServiceKind::SmallSchool
+        | ServiceKind::LargeSchool => None,
     }
 }
 

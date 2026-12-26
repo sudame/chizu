@@ -47,7 +47,7 @@ pub const USAGE: &str = r#"使い方:
                                              いまの tick でコマンドを順に適用し、記録に足す
   chizu-cli agent advance <dir> <tick 数>    時間を進める（1 tick はゲーム内の 12 秒、1 日は 7200 tick）
   chizu-cli agent observe <dir>              街の様子を JSON で出す（前の observe からの増減つき）
-  chizu-cli agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail|noise|pollution|park|health|garbage|walkers]
+  chizu-cli agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail|noise|pollution|park|health|garbage|education|walkers]
                                              範囲の地図を、1 マス 1 文字のマス目のテキストで出す
   chizu-cli agent export <dir>               セッションの再現手順を、Issue にそのまま貼れる markdown で出す
 
@@ -302,15 +302,15 @@ observe の population.happinessCauses（幸福度が満点から下がってい
   parking の点: carless 車を持てない、farParking 借りた共同の駐車場が遠い、parkingFee 料金が高い。
   wealth の点: jobless 働く年齢で職がない、notWorkingAge 子どもか高齢者、lowSavings 世帯の蓄えが 100000 より少ない、
   tax 住宅の税率が 100‰ より高い（低ければ正）。environment の点: littleGreen 公園の緑が足りない、noise 騒音、pollution 汚染。
-  public の点: littleHealthcare 求められている医療が十分に届いていない、littleGarbage 求められているゴミ処理が十分に届いていない。
+  public の点: littleHealthcare 求められている医療が十分に届いていない、littleGarbage 求められているゴミ処理が十分に届いていない、littleEducation 求められている教育が十分に届いていない。
 
-observe の publicServices（公共サービス。health 医療、garbage ゴミ処理）:
-  need 求められている割合（%。医療は人口 1500 までは 0 で、5000 で 100 になるまで一様に上がる。ゴミ処理は 6000 から 15000 まで）、quality 届き方の質の住民ごとの平均（0〜100）、
+observe の publicServices（公共サービス。health 医療、garbage ゴミ処理、education 教育）:
+  need 求められている割合（%。医療は人口 1500 までは 0 で、5000 で 100 になるまで一様に上がる。ゴミ処理は 6000 から 15000 まで、教育は 4000 から 10000 まで）、quality 届き方の質の住民ごとの平均（0〜100）、
   citizens 家のある住民の数、served 施設が受け持っている住民の数、capacity 受け持てる人数の合計、
   sites 施設ごとの kind、at、served、capacity、reach（届く範囲。道のりのマス）。
   施設は道のりの近い家から順に受け持ち、埋まると次に近い施設が受け持つ。届き方は reach の半分までは満額で、reach で 0 になるまで弱まる。
-  need × (100 − quality) の分だけ幸福度が下がり、街全体に届かなければ医療は 6 点、ゴミ処理は 5 点下がる。上げるには、map の --layer health か garbage で
-  届いていない家（! と -）を見つけ、医療なら Clinic か Hospital、ゴミ処理なら Landfill か Incinerator を、道のりの届く所に置く。300 tick ごとと、施設を置くか壊したときに求め直す。
+  need × (100 − quality) の分だけ幸福度が下がり、街全体に届かなければ医療は 6 点、ゴミ処理と教育は 5 点ずつ下がる。上げるには、map の --layer health、garbage、education で
+  届いていない家（! と -）を見つけ、医療なら Clinic か Hospital、ゴミ処理なら Landfill か Incinerator、教育なら SmallSchool か LargeSchool を、道のりの届く所に置く。300 tick ごとと、施設を置くか壊したときに求め直す。
 
 observe の environment（環境。騒音、汚染、公園）:
   score は 60 ＋ 緑 × 0.4 − 騒音 × 0.35 − 汚染 × 0.5 を 0〜100 に収めた点で、騒音、汚染、緑はどれも 0〜100 である。
@@ -470,7 +470,7 @@ observe の removedCrosswalks:
   ほかに何も載らない空きマスは : にする（画面の「公共交通」の主題図と同じ物差し）。凡例の下に、路線ごとの本数、走っている本数、
   いちばん混んだ列車の乗車率、待っている人、止まっているか走れないかを 1 行ずつ付ける。
   --layer noise、pollution、park を付けると、騒音、汚染、公園の緑の強さを、- + # X の 4 段階で、建物や空きマスの文字の代わりに出す。
-  --layer health、garbage を付けると、住民のいる家を医療かゴミ処理の届き方の質（0〜100）で出す（! は 0、- は 40 未満、+ は 80 未満、# は 80 以上）。
+  --layer health、garbage、education を付けると、住民のいる家を医療、ゴミ処理、教育の届き方の質（0〜100）で出す（! は 0、- は 40 未満、+ は 80 未満、# は 80 以上）。
   --layer walkers を付けると、渡るのを待っている歩く人の溜まり場を、待っている人数の段階（- + # X。人数は凡例に出る）にする
   （画面の「歩く人」のレイヤーと同じ数え方。画面は人数の多い所ほど大きい丸で塗るが、map は待っているマスだけを文字にする）。
   --layer traffic の文字は、「-」空いている、「+」やや混んでいる、「#」混んでいる、「X」詰まっている（車が多く、半分以上が止まっている）。
@@ -519,7 +519,7 @@ observe の removedCrosswalks:
       そうでなければ NoZonableTile である。すでに同じ区画が載っているマスは、空きでも建物が建っていても、塗れたものとして数える。
       新しく塗れたマスがなく、塗れなかったマス（道路を除く）もないときは Denied（ZoneUnchanged）である。
       AppliedPartly と、この 2 つの理由と ZoneUnchanged の Denied には、結果に paint が付く（下の「act の結果」）。1 辺は 256 マスまで。
-  {"type":"PlaceBuilding","kind":"PowerPlant"|"WaterPump"|"ParkingLot"|"ParkingGarage"|"Station"|"SmallPark"|"LargePark"|"Clinic"|"Hospital"|"Landfill"|"Incinerator","at":[x,y],"rotation":0..3}
+  {"type":"PlaceBuilding","kind":"PowerPlant"|"WaterPump"|"ParkingLot"|"ParkingGarage"|"Station"|"SmallPark"|"LargePark"|"Clinic"|"Hospital"|"Landfill"|"Incinerator"|"SmallSchool"|"LargeSchool","at":[x,y],"rotation":0..3}
       施設を置く。発電所は 4×4 で 60000、浄水場は 2×2 で 25000。
       ParkingLot は平面の共同の駐車場で 2×2、12 台、3000（維持費 1 日 96）。ParkingGarage は駐車場ビルで 4×4、240 台、
       72000（維持費 1 日 2400。料金 10 で満車なら収支が合う）。共同の駐車場は電気も水道も供給しない。車を持つ世帯のうち自宅の枠のない世帯が枠を借り（月極）、
@@ -538,6 +538,8 @@ observe の removedCrosswalks:
       Hospital は病院で 6×6、250000（維持費 1 日 8800）、8000 人を受け持ち、192 マスまで届く（observe の publicServices）。
       Landfill はゴミの埋立地で 8×8、40000（維持費 1 日 3200）、4000 人を受け持つ。汚染を出すので、家から離す。
       Incinerator は清掃工場で 5×5、300000（維持費 1 日 12600）、14000 人を受け持つ。汚染は少ない。どちらも 320 マスまで届く。
+      SmallSchool は小さな学校で 4×4、45000（維持費 1 日 3200）、住民 4000 人の街を受け持ち、道のりで 96 マスまで届く。
+      LargeSchool は大きな学校で幅 8×奥行き 6、280000（維持費 1 日 12000）、住民 16000 人の街を受け持ち、256 マスまで届く。
       Station は鉄道の駅で、間口 10 × 奥行き 3、25000（維持費 1 日 400）。道路の側から、駅舎とホーム、複線の線路、
       ホームの 3 列で、真ん中の列に駅の線路が道路と平行に通る。駅の線路の両端のマス（observe の rail.stations の ends）
       から BuildRail で外へ線路を引いてつなぐ。線路の上には置けない（Occupied）ので、駅を先に置いてから線路をつなぐ。
@@ -1860,6 +1862,7 @@ fn public_services(world: &World) -> Value {
             let name = match s {
                 PublicService::Health => "health",
                 PublicService::Garbage => "garbage",
+                PublicService::Education => "education",
             };
             (name.to_owned(), one(s))
         })
@@ -3252,12 +3255,16 @@ const WATCHED: &[&str] = &[
     "/population/happinessCauses/pollution/happiness",
     "/population/happinessCauses/littleHealthcare/happiness",
     "/population/happinessCauses/littleGarbage/happiness",
+    "/population/happinessCauses/littleEducation/happiness",
     "/publicServices/health/quality",
     "/publicServices/health/served",
     "/publicServices/health/capacity",
     "/publicServices/garbage/quality",
     "/publicServices/garbage/served",
     "/publicServices/garbage/capacity",
+    "/publicServices/education/quality",
+    "/publicServices/education/served",
+    "/publicServices/education/capacity",
     "/environment/average/noise",
     "/environment/average/pollution",
     "/environment/average/green",

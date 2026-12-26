@@ -27,6 +27,7 @@
     "noise": 11,
     "pollution": 12,
     "littleHealthcare": 13,
-    "littleGarbage": 14
+    "littleGarbage": 14,
+    "littleEducation": 15
   }
 }

@@ -185,6 +185,10 @@ pub enum ServiceKind {
     Landfill = 10,
     /// ゴミを燃やす清掃工場。
     Incinerator = 11,
+    /// 小さな学校。
+    SmallSchool = 12,
+    /// 大きな学校。
+    LargeSchool = 13,
 }
 
 impl ServiceKind {
@@ -201,6 +205,8 @@ impl ServiceKind {
             9 => Some(ServiceKind::Hospital),
             10 => Some(ServiceKind::Landfill),
             11 => Some(ServiceKind::Incinerator),
+            12 => Some(ServiceKind::SmallSchool),
+            13 => Some(ServiceKind::LargeSchool),
             _ => None,
         }
     }

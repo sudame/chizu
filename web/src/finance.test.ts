@@ -25,16 +25,16 @@ import {
 import { FINANCE_LENGTH, isWorkerToMain } from "./protocol/messages.ts";
 
 // 税率の上限、税率 4 つ、税収 4 つ、道路、発電所、浄水場、駐車場の維持費、駐車場の料金、料金の上限、料金の収入、鉄道の維持費、
-// 運賃、運賃の上限、運賃の収入、公園の維持費。続けて政策ごとに、入れているか、使えるようになる人口、費用。最後に医療とゴミ処理の維持費
+// 運賃、運賃の上限、運賃の収入、公園の維持費。続けて政策ごとに、入れているか、使えるようになる人口、費用。最後に医療、ゴミ処理、教育の維持費
 const SAMPLE = [
   300, 100, 120, 100, 0, 1_000, 400, 300, 0, 180, 1_200, 0, 96, 10, 50, 120, 24, 5, 20, 60, 150, 0,
-  0, 40, 0, 0, 60, 0, 10_000, 60, 70, 30,
+  0, 40, 0, 0, 60, 0, 10_000, 60, 70, 20, 10,
 ];
 /** 切っている政策と、公共サービスの維持費。 */
-const NO_POLICIES = Array.from({ length: 11 }, () => 0);
+const NO_POLICIES = Array.from({ length: 12 }, () => 0);
 const DEFICIT = [
   300, 100, 100, 100, 100, 0, 0, 0, 0, 180, 1_200, 0, 96, 10, 50, 0, 0, 5, 20, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0,
 ];
 
 describe("parseFinance", () => {
@@ -55,7 +55,7 @@ describe("parseFinance", () => {
       parkingUpkeep: 96,
       railUpkeep: 24,
       parkUpkeep: 150,
-      publicUpkeep: [70, 30],
+      publicUpkeep: [70, 20, 10],
       parkingFee: 10,
       maxParkingFee: 50,
       parkingFees: 120,
@@ -165,7 +165,8 @@ describe("文言と数字の整形", () => {
       { label: "鉄道の維持費", value: "-24" },
       { label: "公園の維持費", value: "-150" },
       { label: "医療の維持費", value: "-70" },
-      { label: "ゴミ処理の維持費", value: "-30" },
+      { label: "ゴミ処理の維持費", value: "-20" },
+      { label: "教育の維持費", value: "-10" },
     ]);
     expect(rows.parkingFees).toEqual({ label: "駐車場の料金", value: "+120" });
     expect(rows.fares).toEqual({ label: "鉄道の運賃", value: "+60" });

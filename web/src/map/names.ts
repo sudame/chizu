@@ -107,6 +107,8 @@ const FACILITY_NAMES: Record<number, string> = {
   9: "病院",
   10: "埋立地",
   11: "清掃工場",
+  12: "小学校",
+  13: "学園",
 };
 const FACILITY_FALLBACK = "施設";
 

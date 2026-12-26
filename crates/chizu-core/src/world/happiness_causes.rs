@@ -53,10 +53,12 @@ pub enum HappinessCause {
     LittleHealthcare = 13,
     /// 求められているゴミ処理が、家に十分届いていない。
     LittleGarbage = 14,
+    /// 求められている教育が、家に十分届いていない。
+    LittleEducation = 15,
 }
 
 /// [`HappinessCause`] の数。
-pub const CAUSES: usize = 15;
+pub const CAUSES: usize = 16;
 
 /// [`HappinessCause::part`] の、公共サービスの番号。
 const PUBLIC_PART: usize = WEIGHTS.len();
@@ -82,6 +84,7 @@ impl HappinessCause {
         Self::Pollution,
         Self::LittleHealthcare,
         Self::LittleGarbage,
+        Self::LittleEducation,
     ];
 
     /// 画面と chizu-cli に出す名前。
@@ -102,6 +105,7 @@ impl HappinessCause {
             Self::Pollution => "pollution",
             Self::LittleHealthcare => "littleHealthcare",
             Self::LittleGarbage => "littleGarbage",
+            Self::LittleEducation => "littleEducation",
         }
     }
 
@@ -113,7 +117,7 @@ impl HappinessCause {
             Self::Carless | Self::FarParking | Self::ParkingFee => 2,
             Self::Jobless | Self::NotWorkingAge | Self::LowSavings | Self::Tax => 3,
             Self::LittleGreen | Self::Noise | Self::Pollution => 4,
-            Self::LittleHealthcare | Self::LittleGarbage => PUBLIC_PART,
+            Self::LittleHealthcare | Self::LittleGarbage | Self::LittleEducation => PUBLIC_PART,
         }
     }
 
@@ -122,6 +126,7 @@ impl HappinessCause {
         match service {
             PublicService::Health => Self::LittleHealthcare,
             PublicService::Garbage => Self::LittleGarbage,
+            PublicService::Education => Self::LittleEducation,
         }
     }
 }

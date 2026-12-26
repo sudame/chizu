@@ -482,7 +482,7 @@ fn observe_shows_why_happiness_is_low() {
     let seen = json(&cli(&["agent", "observe", d]));
     assert!(seen["population"]["housedCitizens"].as_u64().unwrap() > 0);
     let causes = seen["population"]["happinessCauses"].as_object().unwrap();
-    assert_eq!(causes.len(), 15);
+    assert_eq!(causes.len(), 16);
     // 住民のいない街とは比べない
     let changes = &seen["sinceLastObserve"]["changes"];
     assert!(changes["population.happinessCauses.lowSavings.happiness"]["delta"].is_null());

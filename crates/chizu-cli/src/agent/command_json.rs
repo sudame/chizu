@@ -102,7 +102,9 @@ mirror_enum!(
         Clinic,
         Hospital,
         Landfill,
-        Incinerator
+        Incinerator,
+        SmallSchool,
+        LargeSchool
     }
 );
 
