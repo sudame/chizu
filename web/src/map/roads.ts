@@ -19,8 +19,19 @@ import {
   roadHalfWidth,
   SIDEWALK_WIDTH,
 } from "./lanes.ts";
-import { addLot, bodyShape, lotKey, parseLots, siteOf } from "./lots.ts";
+import {
+  addGarageDeck,
+  addLot,
+  bodyShape,
+  homeCount,
+  lotKey,
+  parseLots,
+  type Rect,
+  SERVICE_PARKING_GARAGE,
+  siteOf,
+} from "./lots.ts";
 import { type Color, facilityStyle, GROUND_COLOR, hex } from "./palette.ts";
+import { addPark, isParkKind } from "./parks.ts";
 import { stageWeights } from "./stages.ts";
 
 export type { Color };
@@ -35,7 +46,8 @@ export const THIN_PX = 0.5;
 
 // 半分の太さは、世界の単位の a_half を画面に直した値と、画面のピクセルの下限 a_min の大きいほうに、
 // 画面のピクセルの a_extra を足した値にする。a_dash が正なら、a_along（世界の距離）に沿って、
-// 画面で a_dash ピクセルの周期の破線にする。
+// 画面で a_dash ピクセルの周期の破線にする。a_dash が負なら、a_along（世界の距離）に沿って、
+// 世界で -a_dash マスの周期の破線にする（拡大しても間隔が変わらない枕木に使う）。
 // u_alpha は、拡大したときだけ描く路面の線を、縮尺に合わせて薄くするのに使う。
 // u_fade は、色を地面の色から本来の色へ寄せる割合で、引いたときの小の道路を薄く描くのに使う。
 // 不透明のまま色を薄めるので、帯とノードの四角が重なる所だけ濃くなることがない
@@ -63,7 +75,7 @@ void main() {
   vec2 p = (a_pos * u_zoom + u_offset + a_normal * half_px) / (u_viewport * 0.5);
   gl_Position = vec4(p.x, -p.y, 0.0, 1.0);
   v_color = vec4(mix(${glslVec3(GROUND_COLOR)}, a_color.rgb, u_fade), a_color.a * u_alpha);
-  v_distance = a_along * u_zoom;
+  v_distance = a_dash < 0.0 ? a_along : a_along * u_zoom;
   v_dash = a_dash;
 }`;
 
@@ -75,7 +87,8 @@ flat in float v_dash;
 out vec4 color;
 void main() {
   // 破線は、discard せずに不透明度で抜く（実線は v_dash が 0）
-  float on = v_dash > 0.0 ? step(mod(v_distance, v_dash), v_dash * 0.5) : 1.0;
+  float period = abs(v_dash);
+  float on = period > 0.0 ? step(mod(v_distance, period), period * 0.5) : 1.0;
   color = vec4(v_color.rgb, v_color.a * on);
 }`;
 
@@ -248,6 +261,9 @@ const corners = (sides: number) =>
   });
 const DISC_CORNERS = corners(DISC_SIDES);
 const HEX_CORNERS = corners(6);
+// 施設の届く範囲の円を描く正多角形の辺の数。半径 32 マスでも角が目立たない
+const CIRCLE_SIDES = 64;
+const CIRCLE_CORNERS = corners(CIRCLE_SIDES);
 
 /** 頂点を三角形の列として積む。座標は基準のマスからの相対のマスの単位で、マスの中心は +0.5 にある。 */
 export class Geometry {
@@ -319,6 +335,7 @@ export class Geometry {
    * 半分の太さ `half` は世界の単位で、画面では `min` ピクセルを下回らない。
    * 両端は `trimA` と `trimB`（マス）だけ内側に縮める。`offset` の正は進む向き（a から b）の右である。
    * `extra` は画面で半分の太さに足すピクセル数、`dashPx` が正なら画面でその周期の破線にする。
+   * 破線の位置は、a の端で `alongStart`（世界の距離）から数え始める。
    */
   strip(
     a: Tile,
@@ -331,6 +348,7 @@ export class Geometry {
     trimB = 0,
     extra = 0,
     dashPx = 0,
+    alongStart = 0,
   ): void {
     const dx = b.x - a.x;
     const dy = b.y - a.y;
@@ -344,15 +362,33 @@ export class Geometry {
     const ay = a.y + 0.5 + uy * trimA + ny * offset;
     const bx = b.x + 0.5 - ux * trimB + nx * offset;
     const by = b.y + 0.5 - uy * trimB + ny * offset;
-    const along = len - trimA - trimB;
+    const along = len - trimA - trimB + alongStart;
     const v = (x: number, y: number, s: number, d: number) =>
       this.#vertex(x, y, nx * s, ny * s, half, min, color, extra, d, dashPx);
-    v(ax, ay, 1, 0);
-    v(ax, ay, -1, 0);
+    v(ax, ay, 1, alongStart);
+    v(ax, ay, -1, alongStart);
     v(bx, by, 1, along);
     v(bx, by, 1, along);
-    v(ax, ay, -1, 0);
+    v(ax, ay, -1, alongStart);
     v(bx, by, -1, along);
+  }
+
+  /** ワールド座標の頂点を、最初の頂点から扇に三角形に分けて塗る凸の多角形。縮尺によらず世界の大きさで描く。 */
+  polygon(points: readonly (readonly [number, number])[], color: Color): void {
+    const first = points[0];
+    if (first === undefined) {
+      return;
+    }
+    for (let k = 1; k + 1 < points.length; k++) {
+      const p = points[k];
+      const q = points[k + 1];
+      if (p === undefined || q === undefined) {
+        continue;
+      }
+      this.#vertex(first[0], first[1], 0, 0, 0, 0, color);
+      this.#vertex(p[0], p[1], 0, 0, 0, 0, color);
+      this.#vertex(q[0], q[1], 0, 0, 0, 0, color);
+    }
   }
 
   /** マスの中心に置く正方形。 */
@@ -416,6 +452,29 @@ export class Geometry {
       this.#vertex(x, y, 0, 0, half, min, color);
       this.#vertex(x, y, c0, s0, half, min, color);
       this.#vertex(x, y, c1, s1, half, min, color);
+    }
+  }
+
+  /**
+   * ワールド座標 (x, y) を中心にした、半径 `radius`（マス）の円。`fill` で塗り、縁を `edge` の画面で `edgePx` ピクセルの線で引く。
+   * 施設の届く範囲を見せるのに使う。縁は塗りの外にはみ出さず、半径の上に引く。
+   */
+  circle(x: number, y: number, radius: number, fill: Color, edge: Color, edgePx: number): void {
+    for (let k = 0; k < CIRCLE_SIDES; k++) {
+      const [c0, s0] = CIRCLE_CORNERS[k] ?? [1, 0];
+      const [c1, s1] = CIRCLE_CORNERS[k + 1] ?? [1, 0];
+      this.#vertex(x, y, 0, 0, radius, 0, fill);
+      this.#vertex(x, y, c0, s0, radius, 0, fill);
+      this.#vertex(x, y, c1, s1, radius, 0, fill);
+      this.line(
+        x + c0 * radius,
+        y + s0 * radius,
+        x + c1 * radius,
+        y + s1 * radius,
+        0,
+        edge,
+        edgePx / 2,
+      );
     }
   }
 
@@ -528,6 +587,14 @@ export const ZONE_COLORS: Record<number, ZoneColors> = {
     building: hex("#c2e0e3"),
     edge: hex("#84bbc1"),
   },
+  // 低密度の住宅。高密度の緑より黄に寄せ、工業の黄とは取り違えない淡い黄緑にする
+  5: {
+    ground: hex("#f0f5d6"),
+    blockEmpty: hex("#e7efc3"),
+    block: hex("#d6e59c"),
+    building: hex("#dce8ad"),
+    edge: hex("#a9c24f"),
+  },
 };
 const UNKNOWN_ZONE: ZoneColors = {
   ground: hex("#f4f2ec"),
@@ -600,7 +667,7 @@ export const CLUSTER_INSET = 0.06;
 export type BuildingMeshes = {
   /** 駐車場の面（標準の段から）。 */
   lots: Geometry;
-  /** 駐車場の縁（寄りの段から）。 */
+  /** 駐車場の縁と、公園の木（寄りの段から）。 */
   lotEdges: Geometry;
   /** 駐車場の枠の白線（寄りの段で、車と人と同じ倍率で溶け込む）。 */
   lotLines: Geometry;
@@ -636,6 +703,8 @@ export function buildingMeshes(
     marks: new Geometry(origin),
   };
   const facilityBoxes: Box[] = [];
+  const parks: { site: Rect; kind: number }[] = [];
+  const garageDecks: Rect[] = [];
   for (let i = 0; i + FACILITY_STRIDE <= facilities.length; i += FACILITY_STRIDE) {
     const [x0 = 0, y0 = 0, x1 = 0, y1 = 0, kind = 0] = facilities.subarray(i, i + FACILITY_STRIDE);
     facilityBoxes.push({
@@ -646,6 +715,18 @@ export function buildingMeshes(
       color: facilitySiteColor(kind),
       edge: facilitySiteEdgeColor(kind),
     });
+    if (isParkKind(kind)) {
+      parks.push({ site: { x0, y0, x1: x1 + 1, y1: y1 + 1 }, kind });
+    }
+    // 共同の駐車場は、枠の白線を敷地の上に引く（駐車場ビルは屋上の面と縁を足す）
+    const lot = lots.get(lotKey(x0, y0));
+    if (lot !== undefined) {
+      const site = siteOf(x0, y0, x1, y1);
+      if (kind === SERVICE_PARKING_GARAGE) {
+        garageDecks.push(site);
+      }
+      addLot(meshes, site, lot);
+    }
   }
   // 建物の本体は、駐車場に切り欠いた所を除いた長方形に分ける。縁と本体は、切り欠きの側も縁の幅だけ内に縮める
   const buildingBoxes: Box[] = [];
@@ -653,25 +734,26 @@ export function buildingMeshes(
   const marks: [number, number, number][] = [];
   const e = BUILDING_EDGE;
   for (let i = 0; i + BUILDING_STRIDE <= buildings.length; i += BUILDING_STRIDE) {
-    const [x0 = 0, y0 = 0, x1 = 0, y1 = 0, zone = 0, , supply = 0] = buildings.subarray(
+    const [x0 = 0, y0 = 0, x1 = 0, y1 = 0, zone = 0, level = 1, supply = 0] = buildings.subarray(
       i,
       i + BUILDING_STRIDE,
     );
     const site = siteOf(x0, y0, x1, y1);
     const lot = lots.get(lotKey(x0, y0));
-    if (lot !== undefined) {
-      addLot(meshes, site, lot);
-    }
     const color = buildingColor(zone);
     const edge = buildingEdgeColor(zone);
-    const shape = bodyShape(site, BUILDING_INSET, e, lot);
+    const homes = homeCount(zone, level, site, lot);
+    const shape = bodyShape(site, BUILDING_INSET, e, lot, homes);
+    if (lot !== undefined) {
+      addLot(meshes, site, lot, shape.detached);
+    }
     for (const r of shape.outer) {
       buildingBoxes.push({ x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1, color, edge });
     }
     for (const r of shape.inner) {
       bodyBoxes.push({ x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1, color, edge });
     }
-    for (const r of bodyShape(site, CLUSTER_INSET, 0, lot).outer) {
+    for (const r of bodyShape(site, CLUSTER_INSET, 0, lot, homes).outer) {
       meshes.clusters.box(r.x0, r.y0, r.x1, r.y1, color);
     }
     marks.push([x0, y0, supply]);
@@ -686,6 +768,13 @@ export function buildingMeshes(
     meshes.facilities.box(x0, y0 + e, x0 + e, y1 - e, edge);
     meshes.facilities.box(x1 - e, y0 + e, x1, y1 - e, edge);
     meshes.facilities.box(x0 + e, y0 + e, x1 - e, y1 - e, color);
+  }
+  for (const { site, kind } of parks) {
+    addPark(meshes.facilities, meshes.lotEdges, site, kind);
+  }
+  // 駐車場ビルの屋上は、敷地の壁の内側に明るい面を重ね、寄りでは縁を引く
+  for (const site of garageDecks) {
+    addGarageDeck(meshes, site);
   }
   // 寄りの段に移るあいだは、本体を濃く描いたまま縁を濃くしていくので、縁と本体を分ける
   for (const { x0, y0, x1, y1, edge } of buildingBoxes) {
@@ -1264,12 +1353,27 @@ const MESH_NAMES = [
   "lotLines",
   "parked",
   "parkedFine",
+  "ridges",
   "roofs",
   "marks",
+  "railFar",
+  "railMid",
+  "railBed",
+  "railRails",
+  "railSleepers",
+  "railStation",
+  "railStationFine",
+  "railLines",
+  "railLinesNear",
   "minor",
   "major",
   "lanes",
   "markings",
+  "crossings",
+  "crossingArms",
+  "crossingLampsA",
+  "crossingLampsB",
+  "nearTrees",
   "streets",
   "signals",
   "lamps",
@@ -1277,15 +1381,33 @@ const MESH_NAMES = [
   "trafficBusy",
   "trafficBands",
   "trafficFineBands",
+  "transitCircles",
+  "transitLines",
+  "transitStations",
   "preview",
 ] as const;
 export type MeshName = (typeof MESH_NAMES)[number];
+
+/** detail.ts が、要るときだけ作るメッシュ。 */
+const DETAIL_MESH_NAMES = ["ridges", "nearTrees", "roofs", "streets", "lamps"] as const;
+type DetailMeshName = (typeof DETAIL_MESH_NAMES)[number];
+
+/** メッシュを描く順の区分。 */
+function drawPart(name: MeshName): "map" | "theme" | "preview" {
+  if (name === "preview") {
+    return "preview";
+  }
+  return name.startsWith("transit") ? "theme" : "map";
+}
+
+/** 踏切の警報灯が交互に点く間隔（ミリ秒）。日本の踏切は毎分 40〜50 回ほど点滅する。 */
+export const CROSSING_BLINK_MS = 600;
 
 /**
  * 倍率 zoom で、下から順に描くメッシュと、その不透明度と、地面の色から本来の色へ寄せる割合。
  * 不透明度が 0 のメッシュは描かない。段の境目の幅（stages.ts）のあいだだけ、前の段と次の段の両方を描く。
  */
-export function roadDrawOrder(zoom: number): [MeshName, number, number][] {
+export function roadDrawOrder(zoom: number, blink: 0 | 1 = 0): [MeshName, number, number][] {
   const w = stageWeights(zoom);
   // 線で描く道路は、寄りの描き方がそろうまでその下に残す。車線ごとの描き方は、
   // 歩道と植え込みでマスいっぱいを覆うので、上に重ねて濃くしていけば線が見えなくなる
@@ -1304,13 +1426,32 @@ export function roadDrawOrder(zoom: number): [MeshName, number, number][] {
     // 停まっている車は、車と人と同じ倍率で溶け込む。窓と屋根は細部の段で足す
     ["parked", w.movers],
     ["parkedFine", w.fine],
-    // 細部の段では、寄りの描き方に描き足す（detail.ts）
+    // 低い段階の住宅の棟の線は寄りの途中から描き、細部の段では屋根の形を同じ位置に描き足す（detail.ts）
+    ["ridges", w.ridges],
     ["roofs", w.fine],
     ["marks", w.marks],
+    // 線路は引き、標準、寄り、細部で描き方を替える（rail.ts）。駅のホームと駅舎は寄りから、白線は細部から
+    ["railFar", w.blocks],
+    ["railMid", w.clusters],
+    ["railBed", w.detail],
+    ["railRails", w.detail],
+    ["railSleepers", w.fine],
+    ["railStation", w.detail],
+    ["railStationFine", w.fine],
+    // 路線の色の線は、引きと標準で線路の上に太く、寄りに入るにつれて複線の真ん中の細い線に替わる（lines.ts）
+    ["railLines", 1 - w.detail],
+    ["railLinesNear", w.detail],
     ["minor", lines],
     ["major", lines],
     ["lanes", w.detail],
     ["markings", w.detail],
+    // 踏切は道路の上に踏板を敷き、閉じているあいだは棒を下ろして警報灯を交互に点ける（rail.ts）。細部の段でも描き方は同じ
+    ["crossings", w.detail],
+    ["crossingArms", w.detail],
+    ["crossingLampsA", blink === 0 ? w.detail : 0],
+    ["crossingLampsB", blink === 1 ? w.detail : 0],
+    // 大きい道路の街路樹は寄りから、すべての道路の街路樹は細部から描く
+    ["nearTrees", w.nearTrees],
     ["streets", w.fine],
     // 信号の灯火は、細部の段で 1 つから 3 つの並びに替わる
     ["signals", w.detail * (1 - w.fine)],
@@ -1321,6 +1462,10 @@ export function roadDrawOrder(zoom: number): [MeshName, number, number][] {
     ["trafficBusy", 1 - w.detail],
     ["trafficBands", w.detail * (1 - w.fine)],
     ["trafficFineBands", w.fine],
+    // 公共交通の主題図（transit.ts）。徒歩圏の円、路線、駅の順に重ねる。主題図を選んでいないあいだは空にしておく
+    ["transitCircles", 1],
+    ["transitLines", 1],
+    ["transitStations", 1],
     ["preview", 1],
   ];
   // 小の道路は不透明に描き、色を地面の色に寄せて薄くする
@@ -1415,6 +1560,43 @@ export class RoadLayer {
     this.#upload("markings", meshes.markings);
   }
 
+  /** 線路と駅（rail.ts）。 */
+  setRail(meshes: {
+    far: MeshSource;
+    mid: MeshSource;
+    bed: MeshSource;
+    rails: MeshSource;
+    sleepers: MeshSource;
+    station: MeshSource;
+    stationFine: MeshSource;
+  }): void {
+    this.#upload("railFar", meshes.far);
+    this.#upload("railMid", meshes.mid);
+    this.#upload("railBed", meshes.bed);
+    this.#upload("railRails", meshes.rails);
+    this.#upload("railSleepers", meshes.sleepers);
+    this.#upload("railStation", meshes.station);
+    this.#upload("railStationFine", meshes.stationFine);
+  }
+
+  /** 路線の色の線（lines.ts）。 */
+  setRailLines(meshes: { far: MeshSource; near: MeshSource }): void {
+    this.#upload("railLines", meshes.far);
+    this.#upload("railLinesNear", meshes.near);
+  }
+
+  /** 形の決まっている踏切（rail.ts）。 */
+  setCrossings(meshes: { base: MeshSource }): void {
+    this.#upload("crossings", meshes.base);
+  }
+
+  /** 閉じている踏切の棒と警報灯（rail.ts）。 */
+  setClosedCrossings(meshes: { arms: MeshSource; lampsA: MeshSource; lampsB: MeshSource }): void {
+    this.#upload("crossingArms", meshes.arms);
+    this.#upload("crossingLampsA", meshes.lampsA);
+    this.#upload("crossingLampsB", meshes.lampsB);
+  }
+
   setSignals(geometry: Geometry): void {
     this.#upload("signals", geometry);
   }
@@ -1435,9 +1617,9 @@ export class RoadLayer {
     this.#upload("trafficFineBands", meshes?.fineBands ?? empty);
   }
 
-  /** 細部の段で描き足すもの（detail.ts）。作り直したものだけを渡す。 */
-  setDetail(meshes: { roofs?: MeshSource; streets?: MeshSource; lamps?: MeshSource }): void {
-    for (const name of ["roofs", "streets", "lamps"] as const) {
+  /** 寄りと細部の段で描き足すもの（detail.ts）。作り直したものだけを渡す。 */
+  setDetail(meshes: Partial<Record<DetailMeshName, MeshSource>>): void {
+    for (const name of DETAIL_MESH_NAMES) {
       const mesh = meshes[name];
       if (mesh !== undefined) {
         this.#upload(name, mesh);
@@ -1445,15 +1627,26 @@ export class RoadLayer {
     }
   }
 
+  /** 公共交通の主題図（transit.ts）。null なら消す。 */
+  setTransit(
+    meshes: { circles: MeshSource; lines: MeshSource; stations: MeshSource } | null,
+  ): void {
+    const empty = new Geometry({ x: 0, y: 0 });
+    this.#upload("transitCircles", meshes?.circles ?? empty);
+    this.#upload("transitLines", meshes?.lines ?? empty);
+    this.#upload("transitStations", meshes?.stations ?? empty);
+  }
+
   setPreview(geometry: Geometry | null): void {
     this.#upload("preview", geometry ?? new Geometry({ x: 0, y: 0 }));
   }
 
   /**
-   * メッシュを下から順に描く。`part` が "map" なら道具の仮の表示を除いて描き、"preview" なら仮の表示だけを描く。
+   * メッシュを下から順に描く。`part` が "map" なら道具の仮の表示と公共交通の主題図を除いて描き、"theme" なら
+   * 公共交通の主題図だけを、"preview" なら仮の表示だけを描く。公共交通の主題図は、下の地図を薄めたあとに描く。
    * 仮の表示は、主題図（電気、水道、需要の面）より上に出すので、主題図のあとに分けて描く。
    */
-  draw(camera: Camera, viewport: Viewport, part: "map" | "preview" = "map"): void {
+  draw(camera: Camera, viewport: Viewport, part: "map" | "theme" | "preview" = "map"): void {
     const gl = this.#gl;
     gl.useProgram(this.#program);
     gl.uniform1f(this.#u.zoom, camera.zoom);
@@ -1461,8 +1654,10 @@ export class RoadLayer {
     gl.enable(gl.BLEND);
     // 色だけを重ね、フレームバッファのアルファは 1 のまま保つ（キャンバスがページの背景と混ざって白く飛ばないように）
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
-    for (const [name, alpha, fade] of roadDrawOrder(camera.zoom)) {
-      if ((name === "preview") !== (part === "preview")) {
+    // 踏切の警報灯は、実時間で交互に点く。止めていても点滅する
+    const blink = Math.floor(performance.now() / CROSSING_BLINK_MS) % 2 === 0 ? 0 : 1;
+    for (const [name, alpha, fade] of roadDrawOrder(camera.zoom, blink)) {
+      if (drawPart(name) !== part) {
         continue;
       }
       const mesh = this.#meshes[name];

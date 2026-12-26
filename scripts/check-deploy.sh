@@ -27,10 +27,11 @@ for expected in \
 done
 
 # wrangler は設定の知らない欄（書き間違い）を警告に留めて 0 で終わるので、警告が出たら落とす。
-# 版の案内などの見出しは WRANGLER_HIDE_BANNER で消してあるので、ふだんは警告が出ない
+# 版の案内などの見出しは WRANGLER_HIDE_BANNER で消してあるので、ふだんは警告が出ない。
+# プロキシの環境変数があるという知らせは、設定の誤りではないので除く
 output=$(WRANGLER_HIDE_BANNER=true wrangler deploy --dry-run 2>&1)
 echo "$output"
-if grep -q 'WARNING' <<<"$output"; then
+if grep 'WARNING' <<<"$output" | grep -qv 'Proxy environment variables detected'; then
   echo "wrangler deploy --dry-run が警告を出した" >&2
   exit 1
 fi

@@ -9,18 +9,23 @@ import {
   parseOverview,
 } from "./overview.ts";
 
-// 人口、幸福度、通勤、生活サービス、暮らし向き、段階、次の人口、いまの枠、次の枠
+// 区画ごとの数（4 種類 × 3）。駐車場と環境の点数はそのあとにある
+const blocks = Array<number>(12).fill(0);
+
+// 人口、幸福度、通勤、生活サービス、暮らし向き、段階、次の人口、いまの枠、次の枠、区画ごとの数、駐車場、環境
 const at = (population: number, milestone: number, slots: number) =>
-  parseOverview([population, 64, 80, 90, 41, milestone, 600, slots, slots + 4]);
+  parseOverview([population, 64, 80, 90, 41, milestone, 600, slots, slots + 4, ...blocks, 70, 55]);
 
 describe("overview", () => {
   test("overview の並びを読む", () => {
-    expect(parseOverview([300, 64, 80, 90, 41, 1, 600, 9, 13])).toEqual({
+    expect(parseOverview([300, 64, 80, 90, 41, 1, 600, 9, 13, ...blocks, 70, 55])).toEqual({
       population: 300,
       happiness: 64,
       commute: 80,
       services: 90,
+      parking: 70,
       wealth: 41,
+      environment: 55,
       milestone: 1,
       nextPopulation: 600,
       slots: 9,
@@ -48,15 +53,23 @@ describe("overview", () => {
 
   test("次の段階で増える枠を出す", () => {
     expect(formatNextMilestone(parseOverview([100, 50, 0, 0, 0, 0, 250, 6, 9]))).toBe(
-      "250 人に届くと、買える土地の枠が 3 増える",
+      "250 人に届くと、買える土地の枠が 3 増える。政策「公園の手入れ」を収支のパネルで入れられるようになる",
     );
   });
 
-  test("幸福度の内訳は通勤・生活サービス・暮らし向きの順", () => {
+  test("次の段階で使えるようになるものも出す", () => {
+    expect(formatNextMilestone(at(300, 1, 9))).toBe(
+      "600 人に届くと、買える土地の枠が 4 増える。発電所と浄水場を段 2 に改良できるようになる",
+    );
+  });
+
+  test("幸福度の内訳は通勤・生活サービス・駐車場・暮らし向き・環境の順", () => {
     expect(happinessParts(at(0, 0, 6)).map((p) => p.text)).toEqual([
       "通勤 80 / 100",
       "生活サービス 90 / 100",
+      "駐車場 70 / 100",
       "暮らし向き 41 / 100",
+      "環境 55 / 100",
     ]);
   });
 });
@@ -72,7 +85,8 @@ describe("MilestoneTracker", () => {
     expect(t.observe(at(240, 0, 6))).toBeNull();
     expect(t.observe(at(251, 1, 9))).toEqual({
       headline: "人口が段階 1 に届いた",
-      detail: "買える土地の枠が 3 増えて 9 になった",
+      detail:
+        "買える土地の枠が 3 増えて 9 になった。政策「公園の手入れ」を収支のパネルで入れられるようになった",
     });
     // 同じ段階の間は知らせない
     expect(t.observe(at(260, 1, 9))).toBeNull();
@@ -81,7 +95,9 @@ describe("MilestoneTracker", () => {
   test("一度に何段階も進んだら、増えた枠をまとめて知らせる", () => {
     const t = new MilestoneTracker();
     t.observe(at(10, 0, 6));
-    expect(t.observe(at(1_300, 3, 18))?.detail).toBe("買える土地の枠が 12 増えて 18 になった");
+    expect(t.observe(at(1_300, 3, 18))?.detail).toBe(
+      "買える土地の枠が 12 増えて 18 になった。政策「公園の手入れ」を収支のパネルで入れられるようになった。発電所と浄水場を段 2 に改良できるようになった。政策「静かな舗装」を収支のパネルで入れられるようになった",
+    );
   });
 
   test("人口が減っても段階は戻らないので知らせない", () => {

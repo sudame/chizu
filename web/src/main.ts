@@ -5,6 +5,7 @@ import {
   setupDemandFactors,
   utilityNotices,
 } from "./city-panel.ts";
+import { DEV_TOOLS } from "./dev-tools.ts";
 import { DEV_WALK_TOOL, setupDevWalks } from "./dev-walks.ts";
 import { handlesEscape, nextEscapeStep } from "./escape.ts";
 import { setupFeedback } from "./feedback.ts";
@@ -19,6 +20,7 @@ import {
 import {
   growthNotices,
   type LotShortageSince,
+  parseCarless,
   parseGrowthBlocks,
   parseIsolated,
   parseParkingShortage,
@@ -27,8 +29,16 @@ import {
   trackLotShortage,
 } from "./growth-notice.ts";
 import { setupHudPanel, trackHeight } from "./hud-panel.ts";
-import { applyInspectReply, setupInspector } from "./inspector.ts";
+import { applyInspectReply, type InspectView, setupInspector } from "./inspector.ts";
 import { renderLegend } from "./legend.ts";
+import { renderLines } from "./line-panel.ts";
+import {
+  type BulldozePreview,
+  bulldozeSummary,
+  parseBulldozePreview,
+  removedRailTiles,
+  removedRoadTiles,
+} from "./map/bulldoze-preview.ts";
 import {
   Camera,
   type ChunkRange,
@@ -40,15 +50,31 @@ import {
 import { ChunkStore } from "./map/chunk-sync.ts";
 import { DetailCache, roofBody } from "./map/detail.ts";
 import { LabelLayer } from "./map/label-layer.ts";
-import { lotKey, parseLots } from "./map/lots.ts";
+import {
+  abandonPending,
+  adoptCreated,
+  clickStation,
+  EMPTY_DRAFT,
+  extendTarget,
+  insertTarget,
+  type LineDraft,
+  type LineRef,
+  lineKey,
+  lineToolHint,
+  stationAt,
+} from "./map/line-tool.ts";
+import { lineColorCode, lineMeshes, lineName, parseLines, type RailLineInfo } from "./map/lines.ts";
+import { homeCount, lotKey, parseLots, siteOf } from "./map/lots.ts";
 import { MoverPaths } from "./map/mover-interpolation.ts";
 import { KIND_CAR, KIND_WALK, moverArea } from "./map/movers.ts";
 import {
   BULLDOZE_EDGE_COLOR,
   BULLDOZE_FILL_COLOR,
+  BULLDOZE_REACH_FILL_COLOR,
   CLEAR_ZONE_COLOR,
   HINT_EDGE_COLOR,
   HINT_FILL_COLOR,
+  hex,
   PREVIEW_BAD_COLOR,
   PREVIEW_BAD_EDGE_COLOR,
   PREVIEW_LINE_COLOR,
@@ -57,6 +83,19 @@ import {
   PREVIEW_ROAD_FILL_ALPHA,
 } from "./map/palette.ts";
 import { ParkedCache, parseIndoorParked, parseParked } from "./map/parked.ts";
+import {
+  type CrossingMeshes,
+  closedCrossingMeshes,
+  crossingMeshes,
+  parseCrossings,
+  parseStations,
+  parseTracks,
+  RAIL_MID_COLOR,
+  type RailCrossing,
+  type RailMeshes,
+  type RailStation,
+  railMeshes,
+} from "./map/rail.ts";
 import { MapRenderer } from "./map/renderer.ts";
 import {
   type BuildingMeshes,
@@ -78,6 +117,7 @@ import {
   unsuppliedCount,
   zoneBlockColor,
 } from "./map/roads.ts";
+import { demolishText, parseServiceSite } from "./map/service-site.ts";
 import {
   buildRoadIndex,
   DISCONNECTED_NOTICE,
@@ -98,6 +138,7 @@ import {
   themeStorage,
 } from "./map/themes.ts";
 import {
+  buildRailCommand,
   buildRoadCommand,
   bulldozeCommand,
   buyChunkCommand,
@@ -105,7 +146,10 @@ import {
   clampArea,
   crosswalkCommand,
   MAX_ZONE_SIDE,
+  PARK_RADIUS,
   paintZoneCommand,
+  parkingRangeNote,
+  parkRangeNote,
   parseRoadCostTable,
   parseServiceTable,
   pickCrosswalk,
@@ -114,15 +158,26 @@ import {
   roadCost,
   type ServiceInfo,
   type ServiceProbe,
+  SHARED_LOT_RADIUS,
+  STATION_WALK_RADIUS,
   screenToTile,
   serviceFootprint,
   signalCommand,
+  snapToEightDirections,
   type Tile,
   type Tool,
   upgradePlan,
   upgradeRoadCommand,
 } from "./map/tools.ts";
 import { TrafficLines } from "./map/traffic.ts";
+import {
+  householdsText,
+  parseRailStats,
+  type RailStats,
+  RideDays,
+  transitMeshes,
+  transitTexts,
+} from "./map/transit.ts";
 import { setupNoticeCenter } from "./notice-center.ts";
 import { parseOverview, renderOverview } from "./overview.ts";
 import { createPopovers } from "./popover.ts";
@@ -131,6 +186,8 @@ import {
   type CommandMessage,
   FACILITY_STRIDE,
   type InspectQuery,
+  isPark,
+  isParking,
   isWorkerToMain,
   type MainToWorker,
   type Outcome,
@@ -138,12 +195,16 @@ import {
   SEGMENT_STRIDE,
   type ServiceName,
   SIGNAL_STRIDE,
+  serviceCode,
   type ZoneName,
 } from "./protocol/messages.ts";
 import { type SnapshotHeader, SnapshotReader } from "./protocol/snapshot.ts";
+import { GaveUpWindow, RecentRides, railNotices } from "./rail-notice.ts";
+import { parseRoadProbe, RoadProbeGate, roadProbeText } from "./road-probe.ts";
 import { setupSaves } from "./save/main-side.ts";
 import { setupScaleBar } from "./scale-bar.ts";
 import { BAR_SPEEDS, describeSpeed, nearestSpeed } from "./speed.ts";
+import { canUpgradeAt } from "./unlocks.ts";
 
 function element<T extends Element>(selector: string): T {
   const found = document.querySelector<T>(selector);
@@ -168,7 +229,6 @@ const toolMessage = element<HTMLElement>("#tool-message");
 const toolButtons = [...document.querySelectorAll<HTMLButtonElement>("button[data-tool]")];
 
 const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-setupSaves(worker, element<HTMLElement>("#controls"));
 setupDemandFactors();
 
 function send(message: MainToWorker): void {
@@ -279,6 +339,33 @@ const labels = new LabelLayer(element<HTMLCanvasElement>("#labels"));
 let roads: RoadMeshes | null = null;
 let buildings: BuildingMeshes | null = null;
 let signals: Geometry | null = null;
+// 最後に届いた線路と駅
+let rail: RailMeshes | null = null;
+// 最後に届いた踏切。閉じている踏切は枠ごとに届くので、マスから形を引けるようにしておく
+let crossingBase: CrossingMeshes | null = null;
+let crossingInfo = new Map<string, RailCrossing>();
+// 最後に描いた、閉じている踏切の並び。変わったときだけ、棒と警報灯を作り直す
+let closedKey: string | null = null;
+// 最後に届いた駅と路線。路線の道具が駅を指すのと、路線の一覧に使う
+let railStations: RailStation[] = [];
+let railLines: RailLineInfo[] = [];
+let lineMeshesLast: { far: Geometry; near: Geometry } | null = null;
+// 最後に届いた、駅と路線の読み取り用の数。公共交通の主題図、駅の検査の欄、鉄道の知らせが読む
+let railStats: RailStats | null = null;
+const rideDays = new RideDays();
+const gaveUpWindow = new GaveUpWindow();
+const recentRides = new RecentRides();
+// 別の街になるので、駅の乗り降りと歩いた人の控えは前の街のものを捨てる
+setupSaves(worker, element<HTMLElement>("#controls"), () => {
+  rideDays.reset();
+  gaveUpWindow.reset();
+  recentRides.reset();
+  railStats = null;
+});
+// 路線の道具の途中の状態。路線を作るコマンドを送った時点で知っていた路線を覚え、できた路線を見分ける
+let lineDraft: LineDraft = EMPTY_DRAFT;
+const LOOPED_NOTICE = "環状にした路線は、これ以上駅を足せない";
+let knownLines = new Set<string>();
 // 細部の段で描き足すもの。細部の段に入っているときだけ、見えている範囲のぶんを作る
 const detail = new DetailCache();
 // 駐車場に停まっている車の頂点（寄りの段から、見えている範囲のぶんだけ作る）
@@ -293,6 +380,7 @@ let activeLayers: number[] = layersOf(theme);
 // 交通の主題図の線。区間ごとの値か道路網が変わったときだけ作り直す
 const trafficLines = new TrafficLines();
 let trafficBuilds = 0;
+let trafficValues = 0;
 // 需要の主題図と凡例に使う、住宅・商業・工業・オフィスの需要（街の数字の値）
 let demand: number[] | null = null;
 // 電気か水道が届いていない建物の数。街の数字だけを送り直されたときの表示に使う
@@ -310,6 +398,8 @@ trackHeight(element<HTMLElement>("#toolstack"), "--toolbar-h");
 trackHeight(element<HTMLElement>("#toolbar"), "--bar-h");
 trackHeight(element<HTMLElement>("#hudbar"), "--hudbar-h");
 trackHeight(element<HTMLElement>("#map-meta"), "--meta-h");
+// 知らせの高さ。狭い画面で、左上の欄を積む列の高さを、知らせの上までに収めるのに使う
+trackHeight(element<HTMLElement>("#notices"), "--notices-h");
 const updateScale = setupScaleBar(element<HTMLElement>("#scale"));
 const popovers = createPopovers();
 for (const toggle of document.querySelectorAll<HTMLButtonElement>("button[data-menu]")) {
@@ -322,6 +412,8 @@ const noticePopover = popovers.add(
   element<HTMLElement>("#notice-bell"),
   element<HTMLElement>("#notice-panel"),
 );
+// overview で届いた、人口のマイルストーンの段階
+let milestone = 0;
 // 知らせの覚えに使う、overview で届いた最後のゲームの tick
 let latestTick = 0;
 const noticeCenter = setupNoticeCenter(
@@ -368,7 +460,26 @@ function applyTheme(): void {
   send({ kind: "layers", active: activeLayers });
   trafficLines.clear();
   updateDemandTheme();
+  rebuildTransit();
   updateThemeLegend();
+}
+/** 公共交通の主題図を選んでいるあいだだけ、徒歩圏の円、路線、駅と、駅の下の世帯の数を作り直して渡す。 */
+function rebuildTransit(): void {
+  const on = theme === "transit";
+  if (renderer !== null) {
+    renderer.transit = on;
+    renderer.roads.setTransit(
+      on ? transitMeshes(railLines, railStations, railStats, (s) => rideDays.today(s)) : null,
+    );
+  }
+  labels.setTransit(on ? transitTexts(railStations, railStats) : []);
+}
+/** 鉄道の知らせを出し直す。 */
+function updateRailNotices(): void {
+  noticeCenter.set(
+    "rail",
+    railNotices(railLines, railStats, gaveUpWindow.perDay(), stationLabel, recentRides),
+  );
 }
 function updateDemandTheme(): void {
   if (renderer !== null) {
@@ -404,6 +515,16 @@ mapCanvas.addEventListener("webglcontextrestored", () => {
   if (signals !== null) {
     renderer?.roads.setSignals(signals);
   }
+  if (rail !== null) {
+    renderer?.roads.setRail(rail);
+  }
+  if (lineMeshesLast !== null) {
+    renderer?.roads.setRailLines(lineMeshesLast);
+  }
+  if (crossingBase !== null) {
+    renderer?.roads.setCrossings(crossingBase);
+  }
+  closedKey = null;
   detail.invalidate();
   parkedCars.invalidate();
   applyTheme();
@@ -440,11 +561,28 @@ function sendView(range: ChunkRange): void {
   });
 }
 
+// 閉じている踏切は、列車と同じ枠で届く。前の枠と変わったときだけ、遮断機の棒と警報灯を作り直す
+function rebuildClosedCrossings(closed: Int32Array): void {
+  const key = closed.join(",");
+  if (key === closedKey) {
+    return;
+  }
+  closedKey = key;
+  renderer?.roads.setClosedCrossings(closedCrossingMeshes(crossingInfo, closed));
+  // test:wasm が読む
+  mapCanvas.dataset.closedCrossings = String(closed.length / 2);
+}
+let trainDrawMs = 0;
+let mapDrawMs = 0;
 function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
+  const drawStart = performance.now();
   const vp = viewport();
   const range = camera.visibleChunks(vp);
   sendView(range);
   rebuildTraffic();
+  if (header !== null) {
+    rebuildClosedCrossings(reader.closedCrossings(header.closedCrossingCount));
+  }
   rebuildDetail(vp);
   rebuildParked(vp);
   updateThemeLegend();
@@ -461,7 +599,25 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
           performance.now(),
           moverPaths,
         ) ?? 0);
-  // test:wasm が読む
+  const trainStart = performance.now();
+  const trains =
+    header === null
+      ? 0
+      : (renderer?.trains.draw(
+          camera,
+          vp,
+          header,
+          reader.cars(header.trainCarCount),
+          performance.now(),
+        ) ?? 0);
+  // test:wasm が読む。列車を描くのにかかった時間（ミリ秒）と、地図を描くのにかかった時間を、指数移動平均で均す
+  trainDrawMs += (performance.now() - trainStart - trainDrawMs) * 0.1;
+  mapDrawMs += (performance.now() - drawStart - mapDrawMs) * 0.1;
+  mapCanvas.dataset.trainDrawMs = trainDrawMs.toFixed(3);
+  mapCanvas.dataset.mapDrawMs = mapDrawMs.toFixed(3);
+  mapCanvas.dataset.drawnTrainCars = String(trains);
+  const firstTrain = renderer?.trains.first;
+  mapCanvas.dataset.firstTrainCar = firstTrain ? `${firstTrain.x},${firstTrain.y}` : "";
   mapCanvas.dataset.drawnMovers = String(movers);
   mapCanvas.dataset.moverPaths = String(moverPaths.size);
   mapCanvas.dataset.moversAlongPath = String(renderer?.movers.alongPaths.along ?? 0);
@@ -508,16 +664,16 @@ function rebuildParked(vp: Viewport): void {
   mapCanvas.dataset.parkedVertices = String(meshes.cars.vertexCount);
 }
 
-/** 細部の段に入っていて、画面が前に作った範囲を出たか、形が変わっていれば、細部の頂点を作り直す。 */
+/** 寄りか細部の段に入っていて、画面が前に作った範囲を出たか、形が変わっていれば、描き足すものの頂点を作り直す。 */
 function rebuildDetail(vp: Viewport): void {
   const min = camera.screenToWorld(0, 0, vp);
   const max = camera.screenToWorld(vp.width, vp.height, vp);
-  const meshes = detail.update(camera.zoom, {
-    minX: min.x,
-    minY: min.y,
-    maxX: max.x,
-    maxY: max.y,
-  });
+  const view = { minX: min.x, minY: min.y, maxX: max.x, maxY: max.y };
+  const near = detail.updateNear(camera.zoom, view);
+  if (near !== null) {
+    renderer?.roads.setDetail(near);
+  }
+  const meshes = detail.update(camera.zoom, view);
   if (meshes === null) {
     return;
   }
@@ -584,6 +740,7 @@ const ZONE_CODE: Partial<Record<ZoneName, number>> = {
   Commercial: 2,
   Industrial: 3,
   Office: 4,
+  ResidentialLow: 5,
 };
 const zoneArea = (zone: ZoneName): { fill: Color; edge: Color } => {
   const code = ZONE_CODE[zone];
@@ -593,7 +750,11 @@ const zoneArea = (zone: ZoneName): { fill: Color; edge: Color } => {
 };
 // 縁の太さと、破線の周期（画面のピクセル）
 const AREA_EDGE_PX = 1.5;
+// 共同の駐車場の届く範囲の円の塗りの濃さ
+const PARKING_RANGE_FILL_ALPHA = 0.12;
 const BUY_EDGE_PX = 2;
+// 線路を引く仮の表示の塗り。標準の段の線路の色の 70% にする
+const RAIL_PREVIEW_COLOR: Color = [RAIL_MID_COLOR[0], RAIL_MID_COLOR[1], RAIL_MID_COLOR[2], 0.7];
 const DASH_PX = 8;
 
 const ROAD_CODE: Record<RoadKindName, number> = { Small: 1, Medium: 2, Large: 3 };
@@ -624,8 +785,31 @@ let services: Record<ServiceName, ServiceInfo> | null = null;
 // 施設の向き。近くの道路に向くよう自動で決め、R キーで回すと手で決めた向きを使う
 let manualRotation: number | null = null;
 // 施設を置けるかの、中核の答え。カーソルのマスが変わるたびに Worker に問い合わせる
-let probe: { service: ServiceName; x: number; y: number; results: ServiceProbe } | null = null;
+let probe: {
+  service: ServiceName;
+  x: number;
+  y: number;
+  results: ServiceProbe;
+  sites: number[][];
+  carless: number;
+  /** 駅だけ。向きごとの `[出入口の x, y, 徒歩圏の世帯, 車を持てない世帯]`。 */
+  doors: (number[] | null)[];
+} | null = null;
 let probeSent = "";
+// 答えを待つあいだは次を送らない。大きな街でカーソルを走らせても、問い合わせが Worker に溜まらないようにする
+let probeWaiting = false;
+// 取り壊しで消えるものの、中核の答え。範囲が変わるたびに Worker に問い合わせ、答えを待つあいだは次を送らない
+let bulldozeShown: { key: string; preview: BulldozePreview | null } | null = null;
+let bulldozeSent = "";
+let bulldozeWaiting = false;
+// 線路を引けるかと建設費の、中核の答え。引く直線が変わるたびに Worker に問い合わせる
+let railShown: { key: string; reason: string | null; cost: number } | null = null;
+let railSent = "";
+// 道路を引いたときの踏切と路線の上限への響きの、中核の答え。道路の直線が変わるたびに Worker に問い合わせ、
+// 答えを待つあいだは次を送らない。街が変わったときと道具を変えたときは捨てる
+const roadProbe = new RoadProbeGate();
+// 最後に問い合わせた tick。カーソルが動かなくても、街の数字が届いたときに円の中の数と、消える建物を問い合わせ直す
+let probeAskedTick = 0;
 let money = 0;
 // 空き区画がない状態が続いた長さは、Worker の tick で数える（描画は背景のタブで止まる）
 let lotShortageSince: LotShortageSince = [];
@@ -694,8 +878,72 @@ function updatePreview(): void {
             ? "道路はもうその種類になっている"
             : `区間 ${plan.segments.length} 本・費用 ${plan.cost.toLocaleString("ja-JP")}`;
       mapCanvas.dataset.previewCost = String(plan.cost);
+      if (plan.segments.length > 0) {
+        info += roadProbeSuffix(upgradeRoadCommand(tool.road, from, to));
+      }
     }
     geometry.square(from, ROAD_VISUAL_HALF, PREVIEW_OK_COLOR, MIN_PX);
+  } else if (tool.kind === "rail" && cursor !== null) {
+    const from = roadStart ?? cursor;
+    const to = roadStart === null ? cursor : snapToEightDirections(roadStart, cursor);
+    geometry = new Geometry(from);
+    if (roadStart === null) {
+      info = "線路の始点のマスを押す。縦横と 45 度に引ける";
+    } else if (to.x !== from.x || to.y !== from.y) {
+      const key = requestRailProbe(from, to);
+      const answer = railShown?.key === key ? railShown : null;
+      // 答えが届くまでは、引けるものとして示す
+      const ok = answer === null || answer.reason === null;
+      const length = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y));
+      roadFootprint(geometry, from, to, ok ? RAIL_PREVIEW_COLOR : PREVIEW_BAD_COLOR, 0);
+      footprintOutline(
+        geometry,
+        from,
+        to,
+        ok ? PREVIEW_OK_EDGE_COLOR : PREVIEW_BAD_EDGE_COLOR,
+        AREA_EDGE_PX,
+        ok ? 0 : DASH_PX,
+      );
+      const cost =
+        answer === null || answer.cost === 0 ? "" : `・費用 ${answer.cost.toLocaleString("ja-JP")}`;
+      info =
+        answer?.reason == null
+          ? `長さ ${length} マス${cost}`
+          : `引けない：${answer.reason}・長さ ${length} マス${cost}`;
+      // test:wasm が読む
+      mapCanvas.dataset.railPlaceable = String(ok);
+      mapCanvas.dataset.previewCost = String(answer?.cost ?? 0);
+    }
+    geometry.square(from, ROAD_VISUAL_HALF, PREVIEW_OK_COLOR, MIN_PX);
+  } else if (tool.kind === "line") {
+    const g = new Geometry(railStations[0]?.min ?? { x: 0, y: 0 });
+    geometry = g;
+    const target = extendTarget(lineDraft, railLines) ?? insertTarget(lineDraft, railLines);
+    // 延ばしている路線の駅は、路線の色で縁取る。最初に押した駅は濃く、指している駅は薄く塗る
+    const box = (st: RailStation, fill: Color, edge: Color) => {
+      g.rect(st.min, st.max, fill);
+      g.outline(st.min.x, st.min.y, st.max.x + 1, st.max.y + 1, edge, AREA_EDGE_PX);
+    };
+    const same = (a: Tile, b: Tile) => a.x === b.x && a.y === b.y;
+    if (target !== null) {
+      const edge = hex(lineColorCode(target.index));
+      for (const s of railStations) {
+        if (target.stations.some((t) => same(t, s.min))) {
+          box(s, hex(lineColorCode(target.index), 0.25), edge);
+        }
+      }
+    }
+    const first = lineDraft.first;
+    for (const s of railStations) {
+      if (first !== null && same(first, s.min)) {
+        box(s, PREVIEW_OK_COLOR, PREVIEW_OK_EDGE_COLOR);
+      }
+    }
+    const hovered = cursor === null ? null : stationAt(railStations, cursor);
+    if (hovered !== null && !(first !== null && same(first, hovered.min))) {
+      box(hovered, HINT_FILL_COLOR, HINT_EDGE_COLOR);
+    }
+    info = lineToolHint(lineDraft, stationLabel, (line) => lineName(line.index));
   } else if (tool.kind === "road" && cursor !== null) {
     const { from, to } = roadEndpoints(roadIndex, roadStart, cursor, noSnap);
     shownRoad = { start: roadStart, cursor, noSnap, from, to };
@@ -709,6 +957,7 @@ function updatePreview(): void {
       if (isDisconnected(roadIndex, from, to)) {
         info += `・${DISCONNECTED_NOTICE}`;
       }
+      info += roadProbeSuffix(buildRoadCommand(tool.road, from, to));
       mapCanvas.dataset.previewCost = String(cost);
     }
     geometry.square(from, ROAD_VISUAL_HALF, PREVIEW_OK_COLOR, MIN_PX);
@@ -719,6 +968,54 @@ function updatePreview(): void {
     const area = tool.kind === "zone" ? zoneArea(tool.zone) : null;
     const min = { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y) };
     const max = { x: Math.max(start.x, end.x), y: Math.max(start.y, end.y) };
+    if (tool.kind === "bulldoze") {
+      // 実際に消える区間、施設、建物を、範囲より先に（下に）塗る
+      const key = requestBulldozePreview(min, max);
+      const preview = bulldozeShown?.key === key ? bulldozeShown.preview : null;
+      if (preview !== null) {
+        for (const t of removedRoadTiles(preview)) {
+          geometry.square(t, ROAD_VISUAL_HALF, BULLDOZE_REACH_FILL_COLOR, MIN_PX);
+        }
+        for (const t of removedRailTiles(preview)) {
+          geometry.square(t, ROAD_VISUAL_HALF, BULLDOZE_REACH_FILL_COLOR, MIN_PX);
+        }
+        for (const b of [...preview.buildings, ...preview.facilities, ...preview.stations]) {
+          geometry.rect(b.min, b.max, BULLDOZE_REACH_FILL_COLOR);
+          geometry.outline(
+            b.min.x,
+            b.min.y,
+            b.max.x + 1,
+            b.max.y + 1,
+            BULLDOZE_EDGE_COLOR,
+            AREA_EDGE_PX,
+          );
+        }
+        for (const s of preview.segments) {
+          footprintOutline(geometry, s.from, s.to, BULLDOZE_EDGE_COLOR, AREA_EDGE_PX);
+        }
+        infoText = bulldozeSummary(preview);
+        // test:wasm が読む
+        mapCanvas.dataset.bulldozeRoadTiles = String(preview.roadTiles);
+        mapCanvas.dataset.bulldozeBuildings = String(preview.buildings.length);
+        mapCanvas.dataset.bulldozeFacilities = String(preview.facilities.length);
+        mapCanvas.dataset.bulldozeHouseholds = String(preview.displacedHouseholds);
+        mapCanvas.dataset.bulldozeSegments = String(preview.segments.length);
+        mapCanvas.dataset.bulldozeRailTiles = String(preview.railTiles);
+        mapCanvas.dataset.bulldozeStations = String(preview.stations.length);
+      } else {
+        for (const k of [
+          "RoadTiles",
+          "Buildings",
+          "Facilities",
+          "Households",
+          "Segments",
+          "RailTiles",
+          "Stations",
+        ]) {
+          delete mapCanvas.dataset[`bulldoze${k}`];
+        }
+      }
+    }
     geometry.rect(min, max, area?.fill ?? BULLDOZE_FILL_COLOR);
     geometry.outline(
       min.x,
@@ -734,10 +1031,94 @@ function updatePreview(): void {
     const choice = serviceChoice(tool.service, cursor);
     const { min, max } = serviceFootprint(cursor, choice.rotation, info.width, info.depth);
     geometry = new Geometry(min);
-    const base = facilityCircleColor(tool.service === "PowerPlant" ? 1 : 2);
+    const base = facilityCircleColor(serviceCode(tool.service));
     const color: Color = choice.placeable ? [base[0], base[1], base[2], 0.7] : PREVIEW_BAD_COLOR;
+    const parking = isParking(tool.service);
+    if (parking) {
+      // 借りる世帯を探す範囲を、施設の丸の色の円で見せる。カーソルのマスの真ん中から測る
+      geometry.circle(
+        cursor.x + 0.5,
+        cursor.y + 0.5,
+        SHARED_LOT_RADIUS,
+        [base[0], base[1], base[2], PARKING_RANGE_FILL_ALPHA],
+        [base[0], base[1], base[2], 1],
+        AREA_EDGE_PX,
+      );
+    }
+    if (isPark(tool.service)) {
+      // 緑の届く範囲を、敷地の真ん中から描く
+      geometry.circle(
+        (min.x + max.x + 1) / 2,
+        (min.y + max.y + 1) / 2,
+        PARK_RADIUS[tool.service],
+        [base[0], base[1], base[2], PARKING_RANGE_FILL_ALPHA],
+        [base[0], base[1], base[2], 1],
+        AREA_EDGE_PX,
+      );
+    }
+    // 駅は、中核が乗る駅を探す物差し（家の正面から駅の出入口まで）と同じ出入口から円を描く。出入口は中核の答えから受ける
+    let stationDoor: number[] | null = null;
+    if (tool.service === "Station") {
+      const fresh = probe?.service === tool.service && probe.x === cursor.x && probe.y === cursor.y;
+      stationDoor = fresh && probe !== null ? (probe.doors[choice.rotation] ?? null) : null;
+      if (stationDoor !== null) {
+        geometry.circle(
+          (stationDoor[0] ?? 0) + 0.5,
+          (stationDoor[1] ?? 0) + 0.5,
+          STATION_WALK_RADIUS,
+          [base[0], base[1], base[2], PARKING_RANGE_FILL_ALPHA],
+          [base[0], base[1], base[2], 1],
+          AREA_EDGE_PX,
+        );
+      }
+    }
     geometry.rect(min, max, color);
-    const cost = `費用 ${info.cost.toLocaleString("ja-JP")}・R で回す`;
+    const siteFresh =
+      probe?.service === tool.service && probe.x === cursor.x && probe.y === cursor.y;
+    const site = siteFresh ? parseServiceSite(probe?.sites[choice.rotation]) : null;
+    // 置くと消える建物と、置けない理由になったマスを、敷地の上に重ねて示す
+    for (const b of site?.buildings ?? []) {
+      geometry.rect(b.min, b.max, BULLDOZE_REACH_FILL_COLOR);
+      geometry.outline(
+        b.min.x,
+        b.min.y,
+        b.max.x + 1,
+        b.max.y + 1,
+        BULLDOZE_EDGE_COLOR,
+        AREA_EDGE_PX,
+      );
+    }
+    for (const t of site?.blocked ?? []) {
+      geometry.rect(t, t, BULLDOZE_REACH_FILL_COLOR);
+      geometry.outline(t.x, t.y, t.x + 1, t.y + 1, PREVIEW_BAD_EDGE_COLOR, AREA_EDGE_PX);
+    }
+    // test:wasm が読む
+    mapCanvas.dataset.serviceBlocked = String(site?.blocked.length ?? "");
+    mapCanvas.dataset.serviceDemolishes = String(site?.buildings.length ?? "");
+    let cost = `費用 ${info.cost.toLocaleString("ja-JP")}・R で回す`;
+    if (tool.service === "Station") {
+      const near =
+        stationDoor === null
+          ? ""
+          : `・${householdsText({ households: stationDoor[2] ?? 0, carless: stationDoor[3] ?? 0 })}`;
+      cost = `徒歩圏 ${STATION_WALK_RADIUS} マス${near}・${cost}`;
+      // test:wasm が読む
+      mapCanvas.dataset.stationCatchment = stationDoor === null ? "" : stationDoor.join(",");
+    }
+    if (isPark(tool.service)) {
+      cost = `${parkRangeNote(tool.service)}・${cost}`;
+    }
+    if (parking) {
+      const fresh = probe?.service === tool.service && probe.x === cursor.x && probe.y === cursor.y;
+      const carless = fresh && probe !== null ? probe.carless : null;
+      cost = `${parkingRangeNote(carless, info.spaces)}・${cost}`;
+      // test:wasm が読む
+      mapCanvas.dataset.parkingCarless = String(carless ?? "");
+    }
+    const demolishes = site === null ? "" : demolishText(site);
+    if (choice.placeable && demolishes !== "") {
+      cost = `${demolishes}・${cost}`;
+    }
     infoText = choice.placeable ? cost : `置けない：${choice.reason}・${cost}`;
     // test:wasm が読む
     mapCanvas.dataset.serviceRotation = String(choice.rotation);
@@ -809,10 +1190,90 @@ function roadAt(at: Tile): { from: Tile; to: Tile } {
   return roadEndpoints(roadIndex, roadStart, at, noSnap);
 }
 
+/** 同じマスへの問い合わせを、これだけの tick が空くまで繰り返さない（移住を見る間隔と同じ）。 */
+const PROBE_REFRESH_TICKS = 60;
+let latestProbeTick = 0;
+let bulldozeAskedTick = 0;
+let railAskedTick = 0;
+
+/** 街の数字が届いたとき、道具が同じマスに出していた数と消えるものを、間隔を空けて問い合わせ直す。 */
+function refreshProbe(tick: number): void {
+  latestProbeTick = tick;
+  // 取り壊す範囲は、街が動くと消えるものが変わるので、間隔を空けて問い合わせ直す
+  if (
+    tool.kind === "bulldoze" &&
+    cursor !== null &&
+    tick - bulldozeAskedTick >= PROBE_REFRESH_TICKS
+  ) {
+    bulldozeAskedTick = tick;
+    bulldozeSent = "";
+    updatePreview();
+  }
+  // 線路の見積もりは、所持金が動くと「お金が足りない」かどうかが変わるので、同じ直線でも間隔を空けて問い直す
+  if (tool.kind === "rail" && tick - railAskedTick >= PROBE_REFRESH_TICKS) {
+    railAskedTick = tick;
+    railSent = "";
+    updatePreview();
+  }
+  if (tool.kind === "service" && cursor !== null) {
+    if (tick - probeAskedTick >= PROBE_REFRESH_TICKS) {
+      probeSent = "";
+      updatePreview();
+    }
+  }
+}
+
+/** 範囲を取り壊したときに消えるものを問い合わせる。範囲の印を返す。答えを待っているあいだは、答えが届いてから最新の範囲を送る。 */
+function requestBulldozePreview(min: Tile, max: Tile): string {
+  const key = `${min.x},${min.y},${max.x},${max.y}`;
+  if (key !== bulldozeSent && !bulldozeWaiting) {
+    bulldozeSent = key;
+    bulldozeWaiting = true;
+    send({ kind: "bulldoze-preview", x0: min.x, y0: min.y, x1: max.x, y1: max.y });
+  }
+  return key;
+}
+
+/**
+ * 道路のコマンドが踏切を作り、路線の本数の上限を下げるときの見積もりの文（先頭に「・」を付ける）。線路も路線もなければ空。
+ * 直線の端が変わるたびに、状態を変えずに Worker へ問い合わせる。答えが届くまでは出さない。
+ */
+function roadProbeSuffix(command: CommandMessage): string {
+  if (railLines.length === 0) {
+    delete mapCanvas.dataset.roadCrossings;
+    delete mapCanvas.dataset.roadLowered;
+    return "";
+  }
+  const key = roadProbe.keyOf(command);
+  if (roadProbe.shouldSend(key)) {
+    send({ kind: "probe-road", key, command });
+  }
+  const probe = roadProbe.answer(key);
+  // test:wasm が読む
+  mapCanvas.dataset.roadCrossings = String(probe?.crossings ?? 0);
+  mapCanvas.dataset.roadLowered = (probe?.lowered ?? [])
+    .map((l) => `${l.index}.${l.generation}:${l.before}>${l.after}`)
+    .join(",");
+  const text = roadProbeText(probe);
+  return text === "" ? "" : `・${text}`;
+}
+
+/** 線路を引けるかを問い合わせる。直線の印を返す。同じ直線は問い合わせ直さない。 */
+function requestRailProbe(from: Tile, to: Tile): string {
+  const key = `${from.x},${from.y},${to.x},${to.y}`;
+  if (key !== railSent) {
+    railSent = key;
+    send({ kind: "probe-rail", x0: from.x, y0: from.y, x1: to.x, y1: to.y });
+  }
+  return key;
+}
+
 function requestProbe(service: ServiceName, at: Tile): void {
   const key = `${service},${at.x},${at.y}`;
-  if (key !== probeSent) {
+  if (key !== probeSent && !probeWaiting) {
     probeSent = key;
+    probeWaiting = true;
+    probeAskedTick = latestProbeTick;
     send({ kind: "probe-service", service, x: at.x, y: at.y });
   }
 }
@@ -827,9 +1288,29 @@ function serviceChoice(service: ServiceName, at: Tile) {
 const INSPECT_INTERVAL_MS = 400;
 // 最初はマスで引き、答えが届いたら押したものの識別子で引く。消えたら閉じる
 let inspected: InspectQuery | null = null;
-const inspector = setupInspector(element<HTMLElement>("#inspector"), () => {
-  inspected = null;
-});
+const inspector = setupInspector(
+  element<HTMLElement>("#inspector"),
+  () => {
+    inspected = null;
+  },
+  (command) => {
+    sendCommand(command);
+    requestInspect();
+  },
+);
+/** 検査の欄に出す駅は、その日の乗り降りを添える。駅以外は null。 */
+function stationRides(view: InspectView | null) {
+  if (view === null || view.kind !== "station") {
+    return null;
+  }
+  const stat = railStats?.stations.find(
+    (s) => s.index === view.target[1] && s.generation === view.target[2],
+  );
+  if (stat === undefined) {
+    return null;
+  }
+  return { ...rideDays.today(stat), fullDay: rideDays.fullDay };
+}
 function closeInspector(): void {
   inspected = null;
   inspector.close();
@@ -841,17 +1322,73 @@ function requestInspect(): void {
 }
 setInterval(requestInspect, INSPECT_INTERVAL_MS);
 
+const lineList = element<HTMLElement>("#line-list");
+const linesPanel = element<HTMLElement>("#lines-panel");
+const railMenu = element<HTMLElement>("#menu-rail");
+/** 路線の一覧は、路線の道具を使っているか、鉄道の帯を開いているあいだ、路線があれば出す。 */
+function updateLinesPanel(): void {
+  linesPanel.hidden = railLines.length === 0 || !(tool.kind === "line" || !railMenu.hidden);
+}
+let lineListShown = "";
+/** 駅の名前。地図に出している施設の名前を引き、まだ名前がないあいだは「駅」とする。 */
+function stationLabel(min: Tile): string {
+  const st = railStations.find((s) => s.min.x === min.x && s.min.y === min.y);
+  return st === undefined ? "駅" : (labels.stationName(st.min, st.max) ?? "駅");
+}
+/** 路線の一覧を書き直す。中身が変わっていないときは、押している途中のボタンを作り直さない。 */
+function showLines(): void {
+  updateLinesPanel();
+  const key = JSON.stringify([
+    railLines,
+    railLines.flatMap((l) => l.stations.map(stationLabel)),
+    lineDraft.extend,
+    lineDraft.insert?.line,
+  ]);
+  if (key === lineListShown) {
+    return;
+  }
+  lineListShown = key;
+  renderLines(lineList, railLines, stationLabel, lineDraft.extend, lineDraft.insert?.line ?? null, {
+    send: sendCommand,
+    extend: (line: LineRef) => {
+      const button = toolButtons.find((b) => b.dataset.tool === "line");
+      if (button !== undefined) {
+        selectTool({ kind: "line" }, button);
+        lineDraft = { ...EMPTY_DRAFT, extend: line };
+        showLines();
+        updatePreview();
+      }
+    },
+    insert: (line: LineRef) => {
+      const button = toolButtons.find((b) => b.dataset.tool === "line");
+      if (button !== undefined) {
+        selectTool({ kind: "line" }, button);
+        lineDraft = { ...EMPTY_DRAFT, insert: { line, after: null } };
+        showLines();
+        updatePreview();
+      }
+    },
+  });
+}
+// 駅の名前は、地図の名前の置き場所を求めたあとに決まるので、遅れて届いたぶんを直す
+setInterval(showLines, 1000);
+
 function cancelTool(): void {
   roadStart = null;
+  lineDraft = EMPTY_DRAFT;
+  showLines();
   if (pointer?.mode === "area") {
     pointer = null;
   }
-  devWalks.cancel();
+  devWalks?.cancel();
   updatePreview();
 }
 
 function selectTool(next: Tool, button: HTMLButtonElement): void {
   tool = next;
+  bulldozeSent = "";
+  bulldozeShown = null;
+  roadProbe.reset();
   for (const b of toolButtons) {
     b.setAttribute("aria-pressed", String(b === button));
   }
@@ -860,6 +1397,7 @@ function selectTool(next: Tool, button: HTMLButtonElement): void {
     toggle.setAttribute("aria-pressed", String(menu.contains(button)));
   }
   mapCanvas.dataset.tool = button.dataset.tool;
+  updateLinesPanel();
   manualRotation = null;
   if (renderer !== null) {
     renderer.showZonable = next.kind === "zone";
@@ -881,6 +1419,46 @@ function clickTile(at: Tile): void {
         roadStart = end;
       }
     }
+  } else if (tool.kind === "rail") {
+    if (roadStart === null) {
+      roadStart = at;
+    } else {
+      const end = snapToEightDirections(roadStart, at);
+      if (end.x !== roadStart.x || end.y !== roadStart.y) {
+        sendCommand(buildRailCommand(roadStart, end));
+        // 道路と同じく、引いた終点から続けて引ける
+        roadStart = end;
+      }
+    }
+  } else if (tool.kind === "line") {
+    const station = stationAt(railStations, at);
+    if (station === null) {
+      toolMessage.textContent = "駅を押す";
+      return;
+    }
+    if (extendTarget(lineDraft, railLines)?.looped === true) {
+      // 環状にした路線は延ばせない。環状にしたのが届く前に押された場合
+      lineDraft = EMPTY_DRAFT;
+      toolMessage.textContent = LOOPED_NOTICE;
+      showLines();
+      updatePreview();
+      return;
+    }
+    const known = new Set(railLines.map(lineKey));
+    const step = clickStation(
+      lineDraft,
+      station.min,
+      insertTarget(lineDraft, railLines)?.stations ?? [],
+    );
+    lineDraft = step.draft;
+    if (step.command?.kind === "CreateLine") {
+      knownLines = known;
+    }
+    if (step.command !== null) {
+      sendCommand(step.command);
+    }
+    showLines();
+    updatePreview();
   } else if (tool.kind === "buy") {
     sendCommand(buyChunkCommand(at));
   } else if (tool.kind === "signal") {
@@ -891,7 +1469,7 @@ function clickTile(at: Tile): void {
     if (arm !== null) {
       sendCommand(crosswalkCommand(arm, tool.on));
     }
-  } else if (mapCanvas.dataset.tool === DEV_WALK_TOOL) {
+  } else if (devWalks !== null && mapCanvas.dataset.tool === DEV_WALK_TOOL) {
     devWalks.click(at);
   } else if (tool.kind === "service") {
     // 答えの届いていないマスでも送り、置けるかは中核に決めさせる
@@ -906,7 +1484,13 @@ function clickTile(at: Tile): void {
 /** Esc 1 回ぶん。順は escape.ts が決める */
 function escapeOnce(): void {
   const step = nextEscapeStep({
-    drawing: roadStart !== null || pointer?.mode === "area" || devWalks.pending(),
+    drawing:
+      roadStart !== null ||
+      lineDraft.first !== null ||
+      lineDraft.extend !== null ||
+      lineDraft.insert !== null ||
+      pointer?.mode === "area" ||
+      devWalks?.pending() === true,
     popoverOpen: popovers.anyOpen(),
     toolSelected: mapCanvas.dataset.tool !== "none",
     inspectorOpen: inspected !== null,
@@ -1058,26 +1642,31 @@ pauseButton.addEventListener("click", () => setPaused(!paused));
 type FeedbackState = { state: string; commands: ArrayBuffer };
 let feedbackWaiter: { resolve: (v: FeedbackState) => void; reject: (e: Error) => void } | null =
   null;
-setupFeedback({
-  isPaused: () => paused,
-  setPaused,
-  requestState: () =>
-    new Promise((resolve, reject) => {
-      feedbackWaiter = { resolve, reject };
-      send({ kind: "feedback" });
-    }),
-  map: mapCanvas,
-  overlays: [labels.canvas],
-  camera: () => ({ x: camera.x, y: camera.y, zoom: camera.zoom }),
-});
+// 開発用の UI は、本番のビルドでは index.html から外してある
+if (DEV_TOOLS) {
+  setupFeedback({
+    isPaused: () => paused,
+    setPaused,
+    requestState: () =>
+      new Promise((resolve, reject) => {
+        feedbackWaiter = { resolve, reject };
+        send({ kind: "feedback" });
+      }),
+    map: mapCanvas,
+    overlays: [labels.canvas],
+    camera: () => ({ x: camera.x, y: camera.y, zoom: camera.zoom }),
+  });
+}
 
-const devWalks = setupDevWalks({
-  button: element<HTMLButtonElement>(`button[data-tool="${DEV_WALK_TOOL}"]`),
-  info: element<HTMLElement>("#dev-info"),
-  flag: element<HTMLElement>("#dev-flag"),
-  map: mapCanvas,
-  send,
-});
+const devWalks = DEV_TOOLS
+  ? setupDevWalks({
+      button: element<HTMLButtonElement>(`button[data-tool="${DEV_WALK_TOOL}"]`),
+      info: element<HTMLElement>("#dev-info"),
+      flag: element<HTMLElement>("#dev-flag"),
+      map: mapCanvas,
+      send,
+    })
+  : null;
 
 for (const button of toolButtons) {
   button.addEventListener("click", () => {
@@ -1099,7 +1688,7 @@ for (const button of toolButtons) {
                 ? { kind: "signal", on: name === "signal-on" }
                 : name === "crosswalk-on" || name === "crosswalk-off"
                   ? { kind: "crosswalk", on: name === "crosswalk-on" }
-                  : name === "bulldoze" || name === "buy"
+                  : name === "bulldoze" || name === "buy" || name === "rail" || name === "line"
                     ? { kind: name }
                     : { kind: "none" };
     selectTool(next, button);
@@ -1108,6 +1697,12 @@ for (const button of toolButtons) {
 
 const DONE: Record<CommandMessage["kind"], string> = {
   BuildRoad: "道路を引いた",
+  BuildRail: "線路を引いた",
+  CreateLine: "路線を引いた",
+  ExtendLine: "路線に駅を足した",
+  InsertLineStation: "路線に駅を挿した",
+  RemoveLine: "路線を消した",
+  SetLineTrains: "本数を変えた",
   UpgradeRoad: "道路の種類を変えた",
   Bulldoze: "取り壊した",
   BuyChunk: "土地を買った",
@@ -1117,10 +1712,14 @@ const DONE: Record<CommandMessage["kind"], string> = {
   SetCrosswalk: "横断歩道を切り替えた",
   SetSimSpeed: "速度を変えた",
   SetTaxRate: "税率を変えた",
+  SetParkingFee: "駐車場の料金を変えた",
+  SetFare: "運賃を変えた",
+  UpgradeFacility: "施設を改良した",
+  SetPolicy: "政策を変えた",
 };
 function showOutcome(command: CommandMessage["kind"], outcome: Outcome, reason?: string): void {
   const text: Record<Outcome, string> = {
-    Applied: DONE[command],
+    Applied: reason === undefined ? DONE[command] : `${DONE[command]}（${reason}）`,
     AppliedPartly: `${DONE[command]}（塗れないマスは塗らなかった。奥行きの外、買っていない土地、道路に面していない、建物のあるマスなど）`,
     Denied: `できなかった：${reason ?? ""}`,
     Rejected: `受け付けなかった：${reason ?? ""}`,
@@ -1169,6 +1768,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "traffic") {
+    // test:wasm が読む
+    mapCanvas.dataset.trafficValues = String(++trafficValues);
     if (theme === "traffic") {
       trafficLines.setValues(message.revision, new Uint8Array(message.values));
     }
@@ -1192,6 +1793,75 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     mapCanvas.dataset.roadSegments = String(message.segments.length / SEGMENT_STRIDE);
     return;
   }
+  if (message.kind === "rail") {
+    const tracks = parseTracks(message.tracks);
+    const stations = parseStations(message.stations);
+    rail = railMeshes(tracks, stations);
+    renderer?.roads.setRail(rail);
+    railStations = stations;
+    const crossings = parseCrossings(message.crossings);
+    crossingBase = crossingMeshes(crossings);
+    detail.setCrossings(crossings.map((c) => c.at));
+    renderer?.roads.setCrossings(crossingBase);
+    crossingInfo = new Map(crossings.map((c) => [`${c.at.x},${c.at.y}`, c]));
+    closedKey = null;
+    railLines = parseLines(message.lines);
+    lineMeshesLast = lineMeshes(railLines);
+    renderer?.roads.setRailLines(lineMeshesLast);
+    lineDraft = adoptCreated(lineDraft, railLines, knownLines);
+    // 延ばしていた路線が消えるか、環状になったら、延ばすのをやめる
+    if (lineDraft.extend !== null) {
+      const target = extendTarget(lineDraft, railLines);
+      if (target === null || target.looped) {
+        lineDraft = EMPTY_DRAFT;
+        if (target?.looped === true) {
+          toolMessage.textContent = LOOPED_NOTICE;
+        }
+      }
+    }
+    // 駅を挿していた路線が消えたら、挿すのをやめる
+    if (lineDraft.insert !== null && insertTarget(lineDraft, railLines) === null) {
+      lineDraft = EMPTY_DRAFT;
+    }
+    showLines();
+    rebuildTransit();
+    updateRailNotices();
+    // test:wasm が読む
+    mapCanvas.dataset.railTracks = String(tracks.length);
+    mapCanvas.dataset.railStations = String(stations.length);
+    mapCanvas.dataset.railCrossings = String(crossings.length);
+    mapCanvas.dataset.railLines = String(railLines.length);
+    mapCanvas.dataset.railRevision = String(message.revision);
+    return;
+  }
+  if (message.kind === "rail-day") {
+    rideDays.markDay(message.tick, message.tally);
+    return;
+  }
+  if (message.kind === "rail-stats") {
+    railStats = parseRailStats(message.tick, message.stats);
+    rideDays.update(railStats);
+    gaveUpWindow.update(railStats.tick, railStats.gaveUp);
+    recentRides.update(railStats);
+    rebuildTransit();
+    updateRailNotices();
+    // test:wasm が読む
+    mapCanvas.dataset.railStats = railStats.stations
+      .map((st) => `${st.households}/${st.carless}/${st.waiting}`)
+      .join(",");
+    return;
+  }
+  if (message.kind === "rail-probe") {
+    const { x0, y0, x1, y1, reason, cost } = message;
+    railShown = { key: `${x0},${y0},${x1},${y1}`, reason, cost };
+    updatePreview();
+    return;
+  }
+  if (message.kind === "road-probe") {
+    roadProbe.receive(message.key, parseRoadProbe(message.info));
+    updatePreview();
+    return;
+  }
   if (message.kind === "mover-paths") {
     moverPaths.receive(message.data);
     return;
@@ -1207,20 +1877,32 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   if (message.kind === "buildings") {
     buildings = buildingMeshes(message.buildings, message.facilities, message.lots);
     detail.setBuildings(message.buildings, message.lots);
-    parkedCars.setLots(parseLots(message.lots));
+    const lots = parseLots(message.lots);
+    parkedCars.setLots(lots);
     renderer?.roads.setBuildings(buildings);
-    labels.setBuildings(message.buildings, message.facilities);
+    labels.setBuildings(message.buildings, message.facilities, lots);
     const stats = parseCityStats(message.stats);
     unsupplied = unsuppliedCount(message.buildings);
     renderCityStats(stats, unsupplied, message.tick);
-    noticeCenter.set("utility", utilityNotices(stats, unsupplied));
+    noticeCenter.set("utility", utilityNotices(stats, unsupplied, canUpgradeAt(milestone)));
     demand = [...stats.demand];
     updateDemandTheme();
     // test:wasm が読む
     mapCanvas.dataset.firstBuilding = Array.from(message.buildings.subarray(0, 4)).join(",");
     // 最初の建物の屋根を置く本体の長方形（駐車場に切り欠いた所を除く）
-    const [fx0 = 0, fy0 = 0, fx1 = 0, fy1 = 0] = message.buildings.subarray(0, 4);
-    const roof = roofBody(fx0, fy0, fx1, fy1, parseLots(message.lots).get(lotKey(fx0, fy0)));
+    const [fx0 = 0, fy0 = 0, fx1 = 0, fy1 = 0, fzone = 0, flevel = 1] = message.buildings.subarray(
+      0,
+      6,
+    );
+    const firstLot = lots.get(lotKey(fx0, fy0));
+    const roof = roofBody(
+      fx0,
+      fy0,
+      fx1,
+      fy1,
+      firstLot,
+      homeCount(fzone, flevel, siteOf(fx0, fy0, fx1, fy1), firstLot),
+    );
     mapCanvas.dataset.firstRoof =
       roof === undefined ? "" : [roof.minX, roof.minY, roof.maxX, roof.maxY].join(",");
     mapCanvas.dataset.unsupplied = String(unsuppliedCount(message.buildings));
@@ -1235,8 +1917,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   if (message.kind === "cityStats") {
     // 建物の表が変わらないまま動いた需要と内訳
     const stats = parseCityStats(message.stats);
+    refreshProbe(message.tick);
     renderCityStats(stats, unsupplied, message.tick);
-    noticeCenter.set("utility", utilityNotices(stats, unsupplied));
+    noticeCenter.set("utility", utilityNotices(stats, unsupplied, canUpgradeAt(milestone)));
     demand = [...stats.demand];
     updateDemandTheme();
     return;
@@ -1249,9 +1932,12 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "overview") {
-    renderOverview(parseOverview(message.overview));
+    const overview = parseOverview(message.overview);
+    milestone = overview.milestone;
+    renderOverview(overview);
     lotShortageSince = trackLotShortage(lotShortageSince, message.lotShortage, message.tick);
     latestTick = message.tick;
+    refreshProbe(message.tick);
     noticeCenter.set(
       "growth",
       growthNotices(
@@ -1260,6 +1946,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
         parseIsolated(message.isolated),
         persistedLotShortage(lotShortageSince, message.tick),
         parseParkingShortage(message.parkingShortage),
+        parseCarless(message.carless),
       ),
     );
     return;
@@ -1269,10 +1956,29 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     sentCommands.delete(message.id);
     // 街が変わったので、施設を置けるかを問い合わせ直す
     probeSent = "";
-    if (tool.kind === "service") {
+    // 取り壊しで消えるものも、街が変わったので古い見積もりを捨てて問い合わせ直す
+    bulldozeSent = "";
+    bulldozeShown = null;
+    // 引けるかも、街が変わったので古い答えを捨てて問い合わせ直す
+    railSent = "";
+    railShown = null;
+    roadProbe.reset();
+    if (tool.kind === "service" || tool.kind === "bulldoze" || tool.kind === "rail") {
       updatePreview();
     }
-    if (command === "SetTaxRate" && message.outcome !== "Applied") {
+    // 路線を作れなかったら、最初の駅を選んだ状態に戻す
+    if (command === "CreateLine" && message.outcome !== "Applied") {
+      lineDraft = abandonPending(lineDraft);
+      showLines();
+      updatePreview();
+    }
+    if (
+      (command === "SetTaxRate" ||
+        command === "SetParkingFee" ||
+        command === "SetFare" ||
+        command === "SetPolicy") &&
+      message.outcome !== "Applied"
+    ) {
       financePanel.rejected();
     }
     if (command !== undefined && command !== "SetSimSpeed") {
@@ -1286,7 +1992,15 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "service-probe") {
+    probeWaiting = false;
     probe = message;
+    updatePreview();
+    return;
+  }
+  if (message.kind === "bulldoze-preview") {
+    bulldozeWaiting = false;
+    const { x0, y0, x1, y1, info } = message;
+    bulldozeShown = { key: `${x0},${y0},${x1},${y1}`, preview: parseBulldozePreview(info) };
     updatePreview();
     return;
   }
@@ -1295,7 +2009,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     const result = applyInspectReply(inspected, message.query, message.info);
     if (!result.stale) {
       inspected = result.query;
-      inspector.show(result.view);
+      inspector.show(result.view, stationRides(result.view));
     }
     return;
   }
@@ -1305,7 +2019,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "dev-spawned") {
-    devWalks.spawned(message.count);
+    devWalks?.spawned(message.count);
     return;
   }
   if (message.kind === "error") {

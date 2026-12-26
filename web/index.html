@@ -90,6 +90,7 @@
         background: var(--hover);
       }
       .chip:disabled,
+      .upgrade-button:disabled,
       #save-open:disabled {
         color: var(--ink-sub);
         cursor: default;
@@ -122,6 +123,8 @@
 
       /* 上の帯。いつも見るもの（日時、お金と収支、人口、速度）だけを置く。右上のフィードバックの分を空ける */
       #overlay {
+        /* 中の欄より広がった透明な部分では、下の地図を押せるようにする */
+        pointer-events: none;
         position: fixed;
         top: var(--edge);
         left: var(--edge);
@@ -130,7 +133,14 @@
         align-items: flex-start;
         gap: var(--gap);
         max-width: calc(100vw - 68px);
+        /* 左下の部品（縮尺など）に重ならない高さまでにする */
+        max-height: calc(100vh - 2 * var(--edge) - var(--meta-h, 66px) - var(--gap));
         box-sizing: border-box;
+      }
+      /* 欄が縦に積まれて足りなくなるときは、収支の欄だけが縮んでスクロールする */
+      #overlay > * {
+        flex-shrink: 0;
+        pointer-events: auto;
       }
       #hudbar {
         display: flex;
@@ -245,6 +255,15 @@
         font-weight: 600;
         color: var(--bad);
       }
+      /* 公開する本番のビルドだけに出す、開発中であることの断り */
+      #dev-notice {
+        margin: 0;
+        padding: 2px 8px;
+        font-size: 11px;
+        color: var(--ink-sub);
+        background: rgb(255 255 255 / 85%);
+        border-radius: var(--r-button);
+      }
       #dev-flag {
         margin: 0;
         font-size: 12px;
@@ -263,8 +282,11 @@
       #finance {
         width: 280px;
         max-width: 100%;
-        max-height: calc(100vh - var(--hudbar-h, 40px) - 40px);
+        min-height: 6em;
         overflow-y: auto;
+      }
+      #overlay > #finance {
+        flex-shrink: 1;
       }
       #hud-extra {
         display: flex;
@@ -646,6 +668,17 @@
         margin: 0;
         text-align: right;
       }
+      .upgrade-note {
+        margin: 8px 0 4px;
+        color: var(--ink-sub);
+      }
+      .upgrade-button {
+        width: 100%;
+        padding: 6px 8px;
+        background: none;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+      }
 
       /* 下の中央。道具の帯、その上に開く 2 段目、選んだ道具の見積もりを縦に積む */
       #toolstack {
@@ -742,6 +775,46 @@
         margin-right: 6px;
         border-radius: 50%;
         vertical-align: baseline;
+      }
+
+      /* 鉄道の帯の中の路線の一覧。路線が多いときは縦にスクロールする */
+      .lines {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        max-height: 28vh;
+        padding: 0;
+        margin: 0;
+        overflow-y: auto;
+        list-style: none;
+      }
+      .lines li {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 6px;
+        align-items: center;
+        font-size: 12px;
+      }
+      .lines .line-swatch {
+        width: 12px;
+        height: 12px;
+        border-radius: 3px;
+      }
+      .lines .line-name {
+        font-weight: 600;
+      }
+      .lines .chip {
+        min-height: 24px;
+        padding: 0 8px;
+      }
+      .lines .line-stops,
+      .lines .line-note,
+      .lines .line-warn {
+        flex: 1 1 100%;
+        color: var(--ink-sub);
+      }
+      .lines .line-warn {
+        color: #d93025;
       }
 
       /* 右下。拡大縮小と、その上のレイヤーのボタン */
@@ -1003,6 +1076,25 @@
       #finance .finance-row button:hover {
         background: var(--hover);
       }
+      #finance .finance-effect {
+        margin: 0 0 2px;
+      }
+      #finance .finance-policy button {
+        width: auto;
+        min-width: 32px;
+      }
+      #finance .finance-policy button[aria-pressed="true"] {
+        font-weight: 600;
+        color: var(--accent);
+        background: var(--accent-bg);
+      }
+      #finance .finance-policy button:disabled {
+        color: var(--ink-sub);
+        cursor: default;
+      }
+      #finance .finance-policy.off .finance-amount {
+        color: var(--ink-sub);
+      }
 
       #inspector-close {
         width: 24px;
@@ -1028,6 +1120,13 @@
 
       /* 幅 900px 以下では、下の道具の帯が左下と右下の部品に届くので、部品を帯の上へ上げる */
       @media (max-width: 900px) {
+        /* 下の部品（左下の隅の部品と道具の帯）の上までに収める */
+        #overlay {
+          max-height: calc(
+            100vh - 2 * var(--edge) - var(--toolbar-h, 64px) - var(--meta-h, 66px) - var(--notices-h, 0px) -
+              4 * var(--gap)
+          );
+        }
         #map-controls,
         #map-meta {
           bottom: calc(var(--bar-h, 64px) + var(--edge) + var(--gap));
@@ -1095,6 +1194,15 @@
           display: none;
         }
       }
+      /* 幅 420px 以下では、道具が 8 つ並ぶ帯が折り返さないよう、ボタンを細くして間を詰める */
+      @media (max-width: 420px) {
+        #toolbar {
+          gap: 2px;
+        }
+        #toolbar .tool {
+          width: 38px;
+        }
+      }
     </style>
   </head>
   <body>
@@ -1104,6 +1212,7 @@
         <symbol id="i-road" viewBox="0 0 20 20"><path d="M7.5 3L4 17M12.5 3L16 17M10 4v2.5M10 9v2M10 13.5V16" /></symbol>
         <symbol id="i-zone" viewBox="0 0 20 20"><rect x="3.5" y="3.5" width="5.5" height="5.5" rx="1" /><rect x="11" y="3.5" width="5.5" height="5.5" rx="1" /><rect x="3.5" y="11" width="5.5" height="5.5" rx="1" /><rect x="11" y="11" width="5.5" height="5.5" rx="1" /></symbol>
         <symbol id="i-service" viewBox="0 0 20 20"><path d="M10 17.5s-5.5-4.6-5.5-9a5.5 5.5 0 0111 0c0 4.4-5.5 9-5.5 9z" /><circle cx="10" cy="8.5" r="2" /></symbol>
+        <symbol id="i-rail" viewBox="0 0 20 20"><path d="M7 3l-2.5 14M13 3l2.5 14M5.8 7h8.4M5 11h10M4.3 15h11.4" /></symbol>
         <symbol id="i-signal" viewBox="0 0 20 20"><rect x="6.5" y="2.5" width="7" height="15" rx="3" /><circle cx="10" cy="6.2" r=".8" /><circle cx="10" cy="10" r=".8" /><circle cx="10" cy="13.8" r=".8" /></symbol>
         <symbol id="i-land" viewBox="0 0 20 20"><path d="M3 5.5L7.5 3.5l5 2 4.5-2v11l-4.5 2-5-2-4.5 2zM7.5 3.5v11M12.5 5.5v11" /></symbol>
         <symbol id="i-bulldoze" viewBox="0 0 20 20"><path d="M3.5 16.5h13M5 13.5h10l-1.5-8h-7z" /></symbol>
@@ -1177,6 +1286,10 @@
           <button type="button" id="inspector-close" data-inspector-close aria-label="閉じる">×</button>
         </header>
         <dl data-inspector-rows></dl>
+        <div data-inspector-upgrade hidden>
+          <p class="upgrade-note"></p>
+          <button type="button" class="upgrade-button"></button>
+        </div>
       </aside>
     </div>
     <div id="notices">
@@ -1204,7 +1317,8 @@
       </div>
       <div id="menu-zone" class="tool-menu panel" hidden>
         <div class="row">
-          <button type="button" class="chip" data-tool="zone-Residential" aria-pressed="false"><span class="swatch" style="background: #a7c18e"></span>住宅</button>
+          <button type="button" class="chip" data-tool="zone-ResidentialLow" aria-pressed="false"><span class="swatch" style="background: #a9c24f"></span>住宅（低密度）</button>
+          <button type="button" class="chip" data-tool="zone-Residential" aria-pressed="false"><span class="swatch" style="background: #a7c18e"></span>住宅（高密度）</button>
           <button type="button" class="chip" data-tool="zone-Commercial" aria-pressed="false"><span class="swatch" style="background: #91a9d4"></span>商業</button>
           <button type="button" class="chip" data-tool="zone-Industrial" aria-pressed="false"><span class="swatch" style="background: #c0a462"></span>工業</button>
           <button type="button" class="chip" data-tool="zone-Office" aria-pressed="false"><span class="swatch" style="background: #84bbc1"></span>オフィス</button>
@@ -1215,7 +1329,21 @@
         <div class="row">
           <button type="button" class="chip" data-tool="service-PowerPlant" aria-pressed="false">発電所</button>
           <button type="button" class="chip" data-tool="service-WaterPump" aria-pressed="false">浄水場</button>
+          <button type="button" class="chip" data-tool="service-ParkingLot" aria-pressed="false">平面の駐車場</button>
+          <button type="button" class="chip" data-tool="service-ParkingGarage" aria-pressed="false">駐車場ビル</button>
+          <button type="button" class="chip" data-tool="service-Station" aria-pressed="false">駅</button>
+          <button type="button" class="chip" data-tool="service-SmallPark" aria-pressed="false">小さな公園</button>
+          <button type="button" class="chip" data-tool="service-LargePark" aria-pressed="false">大きな公園</button>
         </div>
+      </div>
+      <div id="menu-rail" class="tool-menu panel" hidden>
+        <div class="row">
+          <button type="button" class="chip" data-tool="rail" aria-pressed="false">線路を引く</button>
+          <button type="button" class="chip" data-tool="line" aria-pressed="false">路線を引く</button>
+        </div>
+      </div>
+      <div id="lines-panel" class="tool-menu panel" hidden>
+        <ul id="line-list" class="lines" aria-label="路線の一覧"></ul>
       </div>
       <div id="menu-signal" class="tool-menu panel" hidden>
         <div class="row">
@@ -1231,6 +1359,7 @@
         <button type="button" class="tool" data-menu="road" aria-pressed="false" aria-controls="menu-road" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-road" /></svg><span>道路</span></button>
         <button type="button" class="tool" data-menu="zone" aria-pressed="false" aria-controls="menu-zone" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-zone" /></svg><span>区画</span></button>
         <button type="button" class="tool" data-menu="service" aria-pressed="false" aria-controls="menu-service" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-service" /></svg><span>施設</span></button>
+        <button type="button" class="tool" data-menu="rail" aria-pressed="false" aria-controls="menu-rail" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-rail" /></svg><span>鉄道</span></button>
         <button type="button" class="tool" data-menu="signal" aria-pressed="false" aria-controls="menu-signal" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-signal" /></svg><span>信号</span></button>
         <button type="button" class="tool" data-tool="buy" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-land" /></svg><span>土地</span></button>
         <span class="vsep" aria-hidden="true"></span>
@@ -1257,11 +1386,16 @@
       </div>
     </div>
     <div id="map-meta" data-map-panel>
+      <!-- dev-only -->
       <div id="dev-tools">
         <p id="dev-flag" hidden>開発用の操作あり：再現不可</p>
         <button type="button" class="chip" data-tool="dev-walks" aria-pressed="false" hidden>歩く人を出す</button>
         <p id="dev-info"></p>
       </div>
+      <!-- /dev-only -->
+      <!-- prod-only -->
+      <p id="dev-notice">開発中のため、保存したデータは予告なく消えることがある</p>
+      <!-- /prod-only -->
       <p id="status" data-state="loading">WASM を読み込んでいる</p>
       <div id="scale">
         <div data-scale-label>100 m</div>
@@ -1270,13 +1404,16 @@
     </div>
     <div id="corner">
       <button type="button" id="notice-bell" data-map-panel data-count="0" aria-label="知らせ" title="知らせ" aria-controls="notice-panel" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-bell" /></svg><span id="notice-count" aria-hidden="true" hidden></span></button>
+      <!-- dev-only -->
       <button type="button" id="feedback-open" data-map-panel aria-label="フィードバック" title="フィードバック" hidden><svg class="icon" aria-hidden="true"><use href="#i-chat" /></svg></button>
+      <!-- /dev-only -->
     </div>
     <div id="notice-panel" data-map-panel class="panel" hidden>
       <h2>知らせ</h2>
       <p id="notice-empty">いまの知らせはない</p>
       <ul id="notice-list"></ul>
     </div>
+    <!-- dev-only -->
     <dialog id="feedback">
       <form method="dialog">
         <p>気づいたことを書く。画面、状態、これまでの操作の記録と一緒に保存する。</p>
@@ -1286,6 +1423,7 @@
         <button type="submit" class="chip" value="close" formnovalidate>閉じる</button>
       </form>
     </dialog>
+    <!-- /dev-only -->
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -8,11 +8,11 @@ import {
   ZONE_COUNT,
 } from "./protocol/city-stats.ts";
 import {
+  type DemandSample,
+  demandTrend,
   formatTimeUntilOut,
-  type HeadroomSample,
   type HeadroomTrend,
-  headroomTrend,
-  pushHeadroomSample,
+  pushDemandSample,
 } from "./utility-trend.ts";
 
 /** chizu-wasm の city_stats を読んだもの。 */
@@ -50,6 +50,11 @@ export type CityStats = {
   /** 発電所 1 基と浄水場 1 基で増える住民の数。peopleKnown が偽のときは使わない。 */
   powerFacilityPeople: number;
   waterFacilityPeople: number;
+  /** 主の網を見分ける印。主の網が別の網に替わったかを見る。主の網がなければ 0。 */
+  mainNetwork: number;
+  /** 主の網以外で、余りが 1 割を切って成長が鈍っている道路網の数。 */
+  powerTightOthers: number;
+  waterTightOthers: number;
   /** 住宅・商業・工業・オフィスの順の、需要の内訳。寄与の合計がその区画の需要である。 */
   demandFactors: DemandFactor[][];
 };
@@ -105,6 +110,9 @@ export function parseCityStats(stats: number[]): CityStats {
     peopleKnown: at(23) === 1,
     powerFacilityPeople: at(24),
     waterFacilityPeople: at(25),
+    mainNetwork: at(26),
+    powerTightOthers: at(27),
+    waterTightOthers: at(28),
   };
 }
 
@@ -159,11 +167,11 @@ export function formatUtilities(stats: CityStats): string {
   return `電気 ${n(m.power)} / 需要 ${n(m.demand)}${people(stats.powerPeople)}${others(m.powerOthers)}・水道 ${n(m.water)} / 需要 ${n(m.demand)}${people(stats.waterPeople)}${others(m.waterOthers)}`;
 }
 
-/** 電気と水道の、いまの余りの減り方。 */
+/** 電気と水道の、需要の伸びから見積もった、余りが尽きるまで。 */
 export type UtilityTrends = { power: HeadroomTrend | null; water: HeadroomTrend | null };
 
 /**
- * 電気と水道の、余りの減り方の手がかり。余りが減っているときだけ、
+ * 電気と水道の、余りが尽きるまでの手がかり。需要が伸びて余りが減っているときだけ、
  * 施設 1 基で増える人数と、このペースで足りなくなるまでの時間（時計の時間）を、種類ごとに 1 行返す。減っていないときは空。
  */
 export function utilityTrendHints(stats: CityStats, trends: UtilityTrends): string[] {
@@ -188,32 +196,30 @@ export function utilityTrendHints(stats: CityStats, trends: UtilityTrends): stri
   return hints;
 }
 
-/** 電気と水道の余りの人数の控え。renderCityStats が足していく。 */
-let powerSeries: HeadroomSample[] = [];
-let waterSeries: HeadroomSample[] = [];
+/** 主の網の需要の控え。renderCityStats が足していく。電気と水道で同じ値である。 */
+let demandSeries: DemandSample[] = [];
 
 /** 控えを捨てる。 */
 export function resetUtilityTrends(): void {
-  powerSeries = [];
-  waterSeries = [];
+  demandSeries = [];
 }
 
 /**
- * 控えに足して、いまの減り方を返す。人数が決まらないときは控えを捨てる。
+ * 控えに足して、いまの減り方を返す。1 日前の同じ時刻からの需要の伸びで見積もるので、
+ * 街が 1 日たつまでと、読み込みなどで控えを捨てた直後の 1 日は null である。
  * tick は Worker の tick である。
  */
 export function trackUtilityTrends(stats: CityStats, tick: number): UtilityTrends {
-  if (!stats.peopleKnown) {
-    resetUtilityTrends();
-    return { power: null, water: null };
-  }
-  powerSeries = pushHeadroomSample(powerSeries, tick, stats.powerPeople);
-  waterSeries = pushHeadroomSample(waterSeries, tick, stats.waterPeople);
+  const m = mainView(stats);
+  demandSeries = pushDemandSample(demandSeries, tick, m.demand, stats.mainNetwork);
   return {
-    power: headroomTrend(powerSeries, tick, stats.powerPeople),
-    water: headroomTrend(waterSeries, tick, stats.waterPeople),
+    power: demandTrend(demandSeries, tick, m.demand, m.power - m.demand, stats.mainNetwork),
+    water: demandTrend(demandSeries, tick, m.demand, m.water - m.demand, stats.mainNetwork),
   };
 }
+
+/** 足りないときの手の言い方。改良がまだ使えない街では、施設を足すことだけを勧める。 */
+const fixVerb = (canUpgrade: boolean) => (canUpgrade ? "を足すか、改良する" : "を足す");
 
 /**
  * 電気か水道が届いていない建物の数と、その理由。足りているときは null。
@@ -221,7 +227,12 @@ export function trackUtilityTrends(stats: CityStats, tick: number): UtilityTrend
  */
 export type UtilityShortage = { headline: string; reasons: string[] };
 
-export function utilityShortage(stats: CityStats, unsupplied: number): UtilityShortage | null {
+export function utilityShortage(
+  stats: CityStats,
+  unsupplied: number,
+  canUpgrade = false,
+): UtilityShortage | null {
+  const verb = fixVerb(canUpgrade);
   if (unsupplied <= 0) {
     return null;
   }
@@ -229,7 +240,7 @@ export function utilityShortage(stats: CityStats, unsupplied: number): UtilitySh
   const reasons: string[] = [];
   const add = (name: string, facility: string, gap: number, isolated: number) => {
     if (gap > 0) {
-      reasons.push(`${name}が ${n(gap)} 足りない。${facility}を足す`);
+      reasons.push(`${name}が ${n(gap)} 足りない。${facility}${verb}`);
     }
     if (isolated > 0) {
       reasons.push(
@@ -255,21 +266,41 @@ export const LOW_HEADROOM_PERCENT = 10;
  * 届いていない建物がまだないが、電気か水道の余りが少なくなっているときの知らせ。余裕があるときは null。
  * 余りは主の網の供給量と需要で見る。ほかの網にある施設の分は足さない。
  */
-export function utilityLowHeadroom(stats: CityStats): UtilityShortage | null {
+export function utilityLowHeadroom(stats: CityStats, canUpgrade = false): UtilityShortage | null {
+  const verb = fixVerb(canUpgrade);
   const reasons: string[] = [];
   const m = mainView(stats);
-  const add = (name: string, facility: string, supply: number, people: number) => {
+  // 成長は電気と水道の少ないほうで決まるので、片方が尽きていれば、もう片方の行では「鈍っている」と言わない
+  const stopped = m.demand > 0 && Math.min(m.power, m.water) <= m.demand;
+  const slow = stopped ? "になった" : "になり、街の成長が鈍っている";
+  const add = (
+    name: string,
+    facility: string,
+    supply: number,
+    people: number,
+    tightOthers: number,
+  ) => {
+    if (tightOthers > 0) {
+      reasons.push(
+        `主な道路網とつながっていない道路網のうち ${tightOthers.toLocaleString("ja-JP")} つで、${name}の余りが少ないか尽きている。その道路網に${facility}を足す`,
+      );
+    }
     if (supply <= 0 || m.demand > supply) {
       return;
     }
     const left = Math.floor(((supply - m.demand) * 100) / supply);
     if (left < LOW_HEADROOM_PERCENT) {
       const rest = stats.peopleKnown ? `（${formatPeople(people)}）` : "";
-      reasons.push(`${name}の余りが ${left}% になった${rest}。${facility}を足す用意をする`);
+      // 中核は、余りが 1 割を切ると新築と段階の上昇を間引き、尽きると止める
+      reasons.push(
+        m.demand >= supply
+          ? `${name}の余りがなくなり、街の成長が止まっている。${facility}${verb}`
+          : `${name}の余りが ${left}% ${slow}${rest}。${facility}${verb}用意をする`,
+      );
     }
   };
-  add("電気", "発電所", m.power, stats.powerPeople);
-  add("水道", "浄水場", m.water, stats.waterPeople);
+  add("電気", "発電所", m.power, stats.powerPeople, stats.powerTightOthers);
+  add("水道", "浄水場", m.water, stats.waterPeople, stats.waterTightOthers);
   if (reasons.length === 0) {
     return null;
   }
@@ -280,8 +311,9 @@ export function utilityLowHeadroom(stats: CityStats): UtilityShortage | null {
 export function utilityNotice(
   stats: CityStats,
   shortage: UtilityShortage | null,
+  canUpgrade = false,
 ): UtilityShortage | null {
-  const low = utilityLowHeadroom(stats);
+  const low = utilityLowHeadroom(stats, canUpgrade);
   if (shortage !== null && low !== null) {
     return { headline: shortage.headline, reasons: [...shortage.reasons, ...low.reasons] };
   }
@@ -438,9 +470,13 @@ export function utilityKey(reasons: string[], short: boolean): string {
   return `${short ? "short" : "low"}:${reasons.map((r) => r.replace(/[\d,]+/g, "#")).join("|")}`;
 }
 
-export function utilityNotices(stats: CityStats, unsupplied: number): Notice[] {
-  const shortage = utilityShortage(stats, unsupplied);
-  const shown = utilityNotice(stats, shortage);
+export function utilityNotices(
+  stats: CityStats,
+  unsupplied: number,
+  canUpgrade: boolean,
+): Notice[] {
+  const shortage = utilityShortage(stats, unsupplied, canUpgrade);
+  const shown = utilityNotice(stats, shortage, canUpgrade);
   if (shown === null) {
     return [];
   }

@@ -33,7 +33,7 @@ export function setupDevWalks(deps: {
   send: (message: MainToWorker) => void;
 }): DevWalks {
   const { button, info, flag, map, send } = deps;
-  // フィードバックを受けるサーバー（開発サーバーと preview）のときだけボタンを出す
+  // 開発用の UI を出すビルドでも、フィードバックを受けるサーバー（開発サーバーと preview）のときだけボタンを出す
   fetch("/__feedback")
     .then((response) => {
       button.hidden = response.status !== 204;

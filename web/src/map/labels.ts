@@ -11,6 +11,7 @@ import {
   SYMBOL_BORDER,
   symbolLook,
 } from "./facility-symbols.ts";
+import { detachedBody, homeCount, homeRects, type Lot, siteOf } from "./lots.ts";
 import {
   chunkOf,
   districtName,
@@ -642,10 +643,20 @@ const MAX_FACILITY_CANDIDATES = 100;
 // 名前の余白（LABEL_MARGIN の 4px）に当たらない広さにする
 const BELOW_GAP = 6;
 
+/** 文字列から決まる、散らばった順番（FNV-1a）。 */
+function scatter(key: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < key.length; i++) {
+    h = Math.imul(h ^ key.charCodeAt(i), 0x01000193);
+  }
+  return h >>> 0;
+}
+
 /**
  * 施設の名前の候補。画面に収まるものだけを出す。1 つのまとまりを 1 つの候補と数え、置き方の違いは
  * `alternatives` に、記号の右、左、下、上の順で持つ。寄りの段は記号が 1 つずつ並ぶので、
  * いちばん右の記号から順に試す。`placed` は layoutSymbols の結果で、渡さなければ求める。
+ * `shown` は前に出ていたラベルの識別子で、候補が多くて絞るときに先に残す。
  */
 export function facilityCandidates(
   facilities: readonly FacilityLabel[],
@@ -654,6 +665,7 @@ export function facilityCandidates(
   stage: number,
   measure: Measure,
   placed: readonly PlacedSymbol[] = layoutSymbols(facilities, camera, vp),
+  shown: ReadonlySet<string> = new Set(),
 ): Candidate[] {
   const ls = labelStyle("facility", stage);
   if (ls === null) return [];
@@ -706,29 +718,35 @@ export function facilityCandidates(
     const [first, ...rest] = options;
     if (first !== undefined) out.push({ ...first, alternatives: rest });
   }
-  // 候補が多いときは、画面の真ん中に近いものを残し、ほかの種類のラベルの枠を空けておく
+  // 候補が多いときは絞り、ほかの種類のラベルの枠を空けておく。画面の位置で選ぶと、パンするたびに名前が出入りするので、
+  // 前に出ていたものを先に残し、残りはまとまりごとに決まった、地図の上で散らばる順で選ぶ
   if (out.length > MAX_FACILITY_CANDIDATES) {
-    const cx = vp.width / 2;
-    const cy = vp.height / 2;
-    const dist = (c: Candidate) =>
-      ((c.box.x0 + c.box.x1) / 2 - cx) ** 2 + ((c.box.y0 + c.box.y1) / 2 - cy) ** 2;
-    return out.sort((a, b) => dist(a) - dist(b)).slice(0, MAX_FACILITY_CANDIDATES);
+    const rank = (c: Candidate) => {
+      const was = shown.has(c.id) || (c.alternatives ?? []).some((a) => shown.has(a.id));
+      return { c, was: was ? 0 : 1, order: scatter(c.owner ?? c.id) };
+    };
+    return out
+      .map(rank)
+      .sort((a, b) => a.was - b.was || a.order - b.order)
+      .slice(0, MAX_FACILITY_CANDIDATES)
+      .map((r) => r.c);
   }
   return out;
 }
 
 // ---- 建物の中の駐車場 ----
 
-/** 建物の中に車を停めてある建物。座標は建物の敷地の中心（マス）。 */
+/** 建物の中に車を停めてある建物。座標は建物の敷地（駐車場を分けて置く建物では本体）の中心（マス）。 */
 export type ParkingLabel = { key: string; x: number; y: number; count: number };
 
 /**
  * 建物の中の駐車場に停めてある台数（chizu-wasm の parked を parseIndoorParked で直したもの）を、
- * 建物の表（chizu-wasm の buildings）の位置に結ぶ。
+ * 建物の表（chizu-wasm の buildings）の位置に結ぶ。`lots` は parseLots で直した駐車場の表である。
  */
 export function parkingLabels(
   buildings: ArrayLike<number>,
   indoor: ReadonlyMap<string, number>,
+  lots: ReadonlyMap<string, Lot> = new Map(),
 ): ParkingLabel[] {
   const out: ParkingLabel[] = [];
   if (indoor.size === 0) return out;
@@ -740,7 +758,12 @@ export function parkingLabels(
     if (count === undefined || count <= 0) continue;
     const x1 = buildings[i + 2] ?? 0;
     const y1 = buildings[i + 3] ?? 0;
-    out.push({ key, x: (x0 + x1 + 1) / 2, y: (y0 + y1 + 1) / 2, count });
+    // 世帯ごとに棟へ割った低密度の家は、中心が棟のあいだの隙間に入るので、最初の棟の中心に置く
+    const site = siteOf(x0, y0, x1, y1);
+    const homes = homeCount(buildings[i + 4] ?? 0, buildings[i + 5] ?? 1, site, undefined);
+    const body = homes === 1 ? detachedBody(site, lots.get(key)) : null;
+    const r = body ?? homeRects(site, homes)[0] ?? site;
+    out.push({ key, x: (r.x0 + r.x1) / 2, y: (r.y0 + r.y1) / 2, count });
   }
   return out;
 }

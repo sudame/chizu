@@ -1,7 +1,7 @@
 //! 電気と水道の釣り合いを、街を育てて確かめる。
 
 use chizu_core::clock::TICKS_PER_DAY;
-use chizu_core::command::{Command, RoadKind, ServiceKind, ZoneKind};
+use chizu_core::command::{Command, RoadKind, ServiceKind, Zone, ZoneKind};
 use chizu_core::service::building_demand;
 use chizu_core::tile::{TilePos, TileRect};
 use chizu_core::units::Money;
@@ -50,7 +50,7 @@ fn town() -> World {
             &mut w,
             Command::PaintZone {
                 area,
-                zone: Some(zone),
+                zone: Some(Zone::from(zone)),
             },
         );
     }
@@ -67,6 +67,13 @@ fn add_facility(w: &mut World, kind: ServiceKind) {
     let (at, rotation) = match kind {
         ServiceKind::PowerPlant => (TilePos::new(-56 + 4 * i, -41), 2),
         ServiceKind::WaterPump => (TilePos::new(-55 + 2 * i, -39), 0),
+        ServiceKind::ParkingLot
+        | ServiceKind::ParkingGarage
+        | ServiceKind::Station
+        | ServiceKind::SmallPark
+        | ServiceKind::LargePark => {
+            unreachable!("電気と水道の施設だけを置く")
+        }
     };
     apply(w, Command::PlaceBuilding { kind, at, rotation });
 }
@@ -77,7 +84,7 @@ fn demand(w: &World) -> u64 {
 
 /// 供給量の合計が、需要に新しく建つ分の 1/4 を足した量に届くまで、施設を足す。
 fn add_facilities_for_demand(w: &mut World) {
-    for kind in ServiceKind::ALL {
+    for kind in ServiceKind::UTILITIES {
         while (count(w, kind) as u64) * kind.capacity() * 4 < demand(w) * 5 {
             add_facility(w, kind);
         }
@@ -115,12 +122,20 @@ fn one_plant_and_one_pump_serve_a_small_town() {
     add_facility(&mut w, ServiceKind::WaterPump);
     run_day(&mut w);
     assert!(served(&w) >= 40, "{} 棟にしか届かない", served(&w));
-    // 段階が上がって需要が伸びると、1 基ずつでは足りなくなる。足りない分は、
-    // 施設を置かない限り届かないまま残る。
-    for _ in 0..5 {
+    // 段階が上がって需要が伸びると、1 基ずつでは余りが尽きて、施設を足すまで街は育たない。
+    // 供給量を超えては建たないので、建った建物にはすべて届いている。
+    for _ in 0..8 {
         run_day(&mut w);
     }
-    assert!(served(&w) < w.buildings().len());
+    let supply = ServiceKind::WaterPump.capacity();
+    let before = demand(&w);
+    assert!(before <= supply, "{before}");
+    assert!(before * 10 > supply * 9, "余りを使い切らない {before}");
+    assert_eq!(served(&w), w.buildings().len());
+    add_facility(&mut w, ServiceKind::PowerPlant);
+    add_facility(&mut w, ServiceKind::WaterPump);
+    run_day(&mut w);
+    assert!(demand(&w) > supply + 100, "施設を足しても育たない");
 }
 
 /// 最初の発電所と浄水場の維持費は、街が育った日の収入の 2 割に収まる。

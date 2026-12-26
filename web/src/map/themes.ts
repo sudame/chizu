@@ -5,13 +5,36 @@
 import { demandBar } from "../city-panel.ts";
 import type { LayerCode } from "../protocol/messages.ts";
 import { HIGHWAY_CODE } from "./lanes.ts";
-import { THEME_COLORS, TRAFFIC_LAYER, TRAFFIC_LEVELS } from "./layers.ts";
-import type { Color } from "./palette.ts";
+import {
+  GREEN_LAYER,
+  GREEN_LEVELS,
+  NOISE_LAYER,
+  NOISE_LEVELS,
+  PARKING_LAYER,
+  PARKING_LOT_LEVELS,
+  POLLUTION_LAYER,
+  POLLUTION_LEVELS,
+  THEME_COLORS,
+  TRAFFIC_LAYER,
+  TRAFFIC_LEVELS,
+} from "./layers.ts";
+import { type Color, hex } from "./palette.ts";
 import { buildingEdgeColor, roadStyle } from "./roads.ts";
 import { stageWeights } from "./stages.ts";
+import { STATION_WALK_RADIUS } from "./tools.ts";
 import { TRAFFIC_UNCOUNTED_COLOR } from "./traffic.ts";
 
-export type ThemeId = "none" | "traffic" | "power" | "water" | "demand";
+export type ThemeId =
+  | "none"
+  | "traffic"
+  | "power"
+  | "water"
+  | "parking"
+  | "transit"
+  | "noise"
+  | "pollution"
+  | "park"
+  | "demand";
 
 export type Theme = {
   id: ThemeId;
@@ -22,12 +45,34 @@ export type Theme = {
   swatch: Color | null;
 };
 
+/** 公共交通の主題図のボタンの見本の色。駅の丸と同じ交通の系統の灰青である。 */
+const TRANSIT_SWATCH = "#5f6b7a";
+
+/** 段階の並びの i 番めの色。 */
+function levelColor(levels: readonly { color: Color }[], i: number): Color | null {
+  return levels[i]?.color ?? null;
+}
+
+/** 騒音、汚染、緑の段階の凡例。 */
+const levelLegend = (levels: readonly { label: string; color: Color }[]): ThemeLegendItem[] =>
+  levels.map((l) => ({ label: l.label, kind: "fill", color: overWash(l.color) }));
+
 /** パネルに並べる順。 */
 export const THEMES: readonly Theme[] = [
   { id: "none", label: "なし", layer: null, swatch: null },
   { id: "traffic", label: "交通", layer: TRAFFIC_LAYER, swatch: TRAFFIC_LEVELS[0]?.color ?? null },
   { id: "power", label: "電気", layer: 1, swatch: THEME_COLORS.suppliedBuilding },
   { id: "water", label: "水道", layer: 2, swatch: THEME_COLORS.enoughRoad },
+  { id: "parking", label: "駐車場", layer: PARKING_LAYER, swatch: THEME_COLORS.lotNearlyFull },
+  { id: "transit", label: "公共交通", layer: null, swatch: hex(TRANSIT_SWATCH) },
+  { id: "noise", label: "騒音", layer: NOISE_LAYER, swatch: levelColor(NOISE_LEVELS, 2) },
+  {
+    id: "pollution",
+    label: "汚染",
+    layer: POLLUTION_LAYER,
+    swatch: levelColor(POLLUTION_LEVELS, 2),
+  },
+  { id: "park", label: "公園", layer: GREEN_LAYER, swatch: levelColor(GREEN_LEVELS, 2) },
   { id: "demand", label: "需要", layer: null, swatch: demandColor(1) },
 ];
 
@@ -82,6 +127,11 @@ export function saveTheme(storage: Pick<Storage, "setItem"> | null, id: ThemeId)
   } catch {
     // 書けなくても、今の画面の主題図は変える
   }
+}
+
+/** 透かして塗る色を、白い紙の上に塗ったときの色にする。凡例の見本に使う。 */
+function overWash([r, g, b, a]: Color): string {
+  return cssColor([r, g, b].map((v) => v * a + (1 - a)));
 }
 
 function cssColor([r, g, b]: readonly number[]): string {
@@ -189,6 +239,43 @@ export function themeLegend(
           color: cssColor(THEME_COLORS.unconnectedRoad),
         },
       ];
+    case "parking":
+      return [
+        {
+          label: "車を持てない世帯の家",
+          kind: "hatch",
+          color: cssColor(THEME_COLORS.carlessHome),
+          accent: cssColor(THEME_COLORS.carlessHatch),
+        },
+        ...PARKING_LOT_LEVELS.map(
+          (l): ThemeLegendItem => ({
+            label: `共同の駐車場：${l.label}`,
+            kind: "fill",
+            color: cssColor(l.color),
+          }),
+        ),
+      ];
+    case "transit":
+      return [
+        {
+          label: `駅の徒歩圏（${STATION_WALK_RADIUS} マス）と世帯の数`,
+          kind: "fill",
+          color: cssColor(hex("#1a73e8", 0.35)),
+        },
+        { label: "路線：太いほど混んでいる", kind: "line", color: cssColor(hex("#0079c2")) },
+        {
+          label: "駅の丸：大きいほど乗り降りが多い",
+          kind: "fill",
+          color: cssColor(hex("#5f6b7a")),
+        },
+        { label: "乗りきれない人がいる駅", kind: "fill", color: cssColor(hex("#ea4335")) },
+      ];
+    case "noise":
+      return levelLegend(NOISE_LEVELS);
+    case "pollution":
+      return levelLegend(POLLUTION_LEVELS);
+    case "park":
+      return levelLegend(GREEN_LEVELS);
     case "demand":
       return ZONE_LABELS.map((label, i) => ({
         label,

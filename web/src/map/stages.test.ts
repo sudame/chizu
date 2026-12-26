@@ -82,6 +82,15 @@ describe("縮尺の段", () => {
     expect(top.clusters).toBe(0);
   });
 
+  test("大きい道路の街路樹は 10〜14、棟の線は 16〜20 で現れ、細部がそろうまで残る", () => {
+    expect(stageWeights(10)).toMatchObject({ nearTrees: 0, ridges: 0 });
+    expect(stageWeights(12).nearTrees).toBeCloseTo(0.5);
+    expect(stageWeights(16)).toMatchObject({ nearTrees: 1, ridges: 0 });
+    expect(stageWeights(18).ridges).toBeCloseTo(0.5);
+    expect(stageWeights(40)).toMatchObject({ nearTrees: 1, ridges: 1 });
+    expect(stageWeights(48)).toMatchObject({ nearTrees: 0, ridges: 0 });
+  });
+
   test("寄りの段より引いたら、Worker に移動体の範囲を頼まない", () => {
     expect(MIN_MOVER_ZOOM).toBe(12);
     expect(showsMovers(MIN_MOVER_ZOOM)).toBe(true);
@@ -89,5 +98,13 @@ describe("縮尺の段", () => {
     const range = { minCx: 0, maxCx: 1, minCy: 0, maxCy: 0 };
     expect(moverArea(range, 11.9)).toBeNull();
     expect(moverArea(range, 12)).toEqual({ minX: 0, minY: 0, maxX: 127, maxY: 63 });
+  });
+
+  test("列車は引きでは点、標準からは 4 両の形で、入れ替わるあいだは両方が出る", () => {
+    expect(stageWeights(2)).toMatchObject({ trainDot: 1, trains: 0 });
+    expect(stageWeights(8)).toMatchObject({ trainDot: 0, trains: 1 });
+    const mid = stageWeights(4);
+    expect(mid.trainDot).toBeCloseTo(0.5);
+    expect(mid.trains).toBeCloseTo(0.5);
   });
 });

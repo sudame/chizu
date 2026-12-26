@@ -12,6 +12,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::clock::TICKS_PER_SECOND_AT_NORMAL_SPEED;
 use crate::network::{Line, MAX_ROAD_TILES};
+use crate::policy::Policy;
+use crate::rail::line::MAX_LINE_TRAINS;
+use crate::rail::{LineId, MAX_FARE, StationId};
+use crate::service::MAX_FACILITY_LEVEL;
 use crate::tile::{ChunkCoord, TilePos, TileRect, WORLD_LIMIT};
 use crate::zone::{MAX_ZONE_SIDE, rect_size};
 
@@ -72,12 +76,107 @@ impl ZoneKind {
     }
 }
 
+/// 低密度の住宅が上がれる段階の上限。戸建ての段階（1〜2）で止め、集合住宅には上がらない。
+pub const LOW_DENSITY_MAX_LEVEL: u8 = 2;
+
+/// 塗る区画の種類。マスと建物はこれを持つ。税率、需要、職場、街の数字の表は [`ZoneKind`] で引く。
+///
+/// 番号と並びは [`ZoneKind`] とそろえ、低密度の住宅を最後に足した。低密度を塗らない街では、
+/// 状態ハッシュもスナップショットのバイト列も、`ZoneKind` で持っていたときと変わらない。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum Zone {
+    /// 高密度の住宅。段階 5 まで上がる。
+    Residential = 1,
+    Commercial = 2,
+    Industrial = 3,
+    Office = 4,
+    /// 低密度の住宅。一軒家と私道の敷地が建ち、段階 [`LOW_DENSITY_MAX_LEVEL`] で止まる。
+    ResidentialLow = 5,
+}
+
+/// 区画の密度。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Density {
+    Low,
+    High,
+}
+
+impl Zone {
+    pub const ALL: [Zone; 5] = [
+        Zone::Residential,
+        Zone::Commercial,
+        Zone::Industrial,
+        Zone::Office,
+        Zone::ResidentialLow,
+    ];
+
+    pub fn from_code(code: u8) -> Option<Zone> {
+        match code {
+            1 => Some(Zone::Residential),
+            2 => Some(Zone::Commercial),
+            3 => Some(Zone::Industrial),
+            4 => Some(Zone::Office),
+            5 => Some(Zone::ResidentialLow),
+            _ => None,
+        }
+    }
+
+    /// 税、需要、職場、街の数字で使う大きな種類。住宅の 2 つは [`ZoneKind::Residential`] である。
+    pub fn kind(self) -> ZoneKind {
+        match self {
+            Zone::Residential | Zone::ResidentialLow => ZoneKind::Residential,
+            Zone::Commercial => ZoneKind::Commercial,
+            Zone::Industrial => ZoneKind::Industrial,
+            Zone::Office => ZoneKind::Office,
+        }
+    }
+
+    /// 密度。低密度の住宅だけが [`Density::Low`] である。
+    pub fn density(self) -> Density {
+        match self {
+            Zone::ResidentialLow => Density::Low,
+            Zone::Residential | Zone::Commercial | Zone::Industrial | Zone::Office => Density::High,
+        }
+    }
+
+    /// 上がれる段階の上限。
+    pub fn max_level(self) -> u8 {
+        match self.density() {
+            Density::Low => LOW_DENSITY_MAX_LEVEL,
+            Density::High => crate::building::MAX_LEVEL,
+        }
+    }
+}
+
+impl From<ZoneKind> for Zone {
+    /// 大きな種類の区画。住宅は高密度になる。
+    fn from(kind: ZoneKind) -> Zone {
+        match kind {
+            ZoneKind::Residential => Zone::Residential,
+            ZoneKind::Commercial => Zone::Commercial,
+            ZoneKind::Industrial => Zone::Industrial,
+            ZoneKind::Office => Zone::Office,
+        }
+    }
+}
+
 /// プレイヤーが置く公共の建物の種類。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum ServiceKind {
     PowerPlant = 1,
     WaterPump = 2,
+    /// 平面の共同の駐車場。
+    ParkingLot = 3,
+    /// 共同の駐車場ビル（立体駐車場）。
+    ParkingGarage = 4,
+    /// 鉄道の駅。置くのは施設と同じ `PlaceBuilding` だが、施設の一覧には入れず、線路の網（`Rail`）に持つ。
+    Station = 5,
+    /// 小さな公園。
+    SmallPark = 6,
+    /// 大きな公園。
+    LargePark = 7,
 }
 
 impl ServiceKind {
@@ -85,6 +184,11 @@ impl ServiceKind {
         match code {
             1 => Some(ServiceKind::PowerPlant),
             2 => Some(ServiceKind::WaterPump),
+            3 => Some(ServiceKind::ParkingLot),
+            4 => Some(ServiceKind::ParkingGarage),
+            5 => Some(ServiceKind::Station),
+            6 => Some(ServiceKind::SmallPark),
+            7 => Some(ServiceKind::LargePark),
             _ => None,
         }
     }
@@ -158,6 +262,14 @@ impl SimSpeed {
     /// 最高速。1 日を 5 秒で回す。
     pub const MAX: SimSpeed = SimSpeed(288);
 
+    /// 1 秒に進める tick 数がこれを超える速さでは、移動を一括の計算で回す（`docs/design.md` の 3.1）。
+    pub const FINE_MAX_TICKS_PER_SECOND: u32 = 360;
+
+    /// 移動を一括の計算で回す速さか。
+    pub fn is_coarse(self) -> bool {
+        self.ticks_per_second() > SimSpeed::FINE_MAX_TICKS_PER_SECOND
+    }
+
     /// 等速の `multiplier` 倍。`1..=288` の外なら `None`。
     pub fn new(multiplier: u16) -> Option<SimSpeed> {
         (SimSpeed::NORMAL.0..=SimSpeed::MAX.0)
@@ -184,6 +296,9 @@ impl Default for SimSpeed {
 /// 税率の上限（‰）。
 pub const MAX_TAX_PERMILLE: u16 = 300;
 
+/// 共同の駐車場の料金の上限（借りた枠 1 つあたりの 1 日の額）。
+pub const MAX_PARKING_FEE: u16 = 50;
+
 /// プレイヤーの操作。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -198,7 +313,7 @@ pub enum Command {
     /// 長方形の中の、塗れるマスに区画を塗る。`zone` が `None` なら区画を消す。
     PaintZone {
         area: TileRect,
-        zone: Option<ZoneKind>,
+        zone: Option<Zone>,
     },
     /// 公共の施設を置く。`at` は道路に面する角のマスで、`rotation` は 0〜3 で
     /// `at` から道路へ向かう向き（上、右、下、左）を表す。敷地は `at` から道路と反対へ延びる。
@@ -228,12 +343,62 @@ pub enum Command {
     SetSimSpeed {
         speed: SimSpeed,
     },
+    /// 共同の駐車場の料金（借りた枠 1 つあたりの 1 日の額）を、街で 1 つ決める。`0..=MAX_PARKING_FEE` の外は受け付けない。
+    SetParkingFee {
+        fee: u16,
+    },
     /// `from` から `to` への直線と同じ 1 歩を通る道路の区間を、区間ごと `kind` の種類に変える。
     /// 上げるのにも下げるのにも使う。形とノードは変えない。高速道路は変えない。
     UpgradeRoad {
         from: TilePos,
         to: TilePos,
         kind: RoadKind,
+    },
+    /// `from` から `to` へ、複線の線路を引く。直線の形と長さの上限は道路と同じである。
+    BuildRail {
+        from: TilePos,
+        to: TilePos,
+    },
+    /// 駅 `from` から駅 `to` への路線を作る。列車の本数は 0 で始める。
+    CreateLine {
+        from: StationId,
+        to: StationId,
+    },
+    /// 路線 `line` の終点の先に駅 `station` を足す。最初の駅を指せば環状の路線にする。
+    ExtendLine {
+        line: LineId,
+        station: StationId,
+    },
+    /// 路線 `line` の `after_index` 番目（0 始まり）の駅の次に、駅 `station` を挿す。環状の路線にも挿せる。
+    /// `after_index` が駅の並びの外なら断る。
+    InsertLineStation {
+        line: LineId,
+        after_index: u8,
+        station: StationId,
+    },
+    /// 路線をなくす。走っている列車も消える。
+    RemoveLine {
+        line: LineId,
+    },
+    /// 路線を走らせる列車の本数を決める。`0..=MAX_LINE_TRAINS` の外は受け付けない。
+    SetLineTrains {
+        line: LineId,
+        trains: u8,
+    },
+    /// 鉄道の運賃（1 回の乗車の額）を、街で 1 つ決める。`0..=MAX_FARE` の外は受け付けない。
+    SetFare {
+        fare: u16,
+    },
+    /// マス `at` を敷地に含む発電所か浄水場を、同じ敷地のまま段 `level` に上げる。`level` はいまの段の 1 つ上で指す。
+    /// 上げた先の段で指すので、同じコマンドが 2 度届いても 2 段は上がらない。
+    UpgradeFacility {
+        at: TilePos,
+        level: u8,
+    },
+    /// 街の政策を入れるか（`on` が真）、切る。
+    SetPolicy {
+        policy: Policy,
+        on: bool,
     },
 }
 
@@ -248,6 +413,8 @@ pub enum InvalidCommand {
     UnorderedRect(TileRect),
     /// 税率が `MAX_TAX_PERMILLE` を超えている。
     TaxRateTooHigh(u16),
+    /// 駐車場の料金が `MAX_PARKING_FEE` を超えている。
+    ParkingFeeTooHigh(u16),
     /// 区画を塗る長方形の辺が `MAX_ZONE_SIDE` マスより長い。
     ZoneAreaTooLarge(TileRect),
     /// 道路の始点と終点が同じマスである。
@@ -256,6 +423,12 @@ pub enum InvalidCommand {
     RoadNotStraight { from: TilePos, to: TilePos },
     /// 道路が `MAX_ROAD_TILES` マスより長い。
     RoadTooLong { from: TilePos, to: TilePos },
+    /// 路線の列車の本数が `MAX_LINE_TRAINS` を超えている。
+    TooManyTrains(u8),
+    /// 運賃が `MAX_FARE` を超えている。
+    FareTooHigh(u16),
+    /// 施設の段が、上げられる段（`2..=MAX_FACILITY_LEVEL`）の外にある。
+    BadFacilityLevel(u8),
 }
 
 impl fmt::Display for InvalidCommand {
@@ -268,6 +441,12 @@ impl fmt::Display for InvalidCommand {
             ),
             InvalidCommand::TaxRateTooHigh(p) => {
                 write!(f, "税率 {p}‰ は上限の {MAX_TAX_PERMILLE}‰ を超えている")
+            }
+            InvalidCommand::ParkingFeeTooHigh(fee) => {
+                write!(
+                    f,
+                    "駐車場の料金 {fee} は上限の {MAX_PARKING_FEE} を超えている"
+                )
             }
             InvalidCommand::BadRotation(r) => write!(f, "建物の向き {r} は 0 から 3 の外にある"),
             InvalidCommand::OutOfWorld => {
@@ -291,6 +470,18 @@ impl fmt::Display for InvalidCommand {
                 "道路 ({}, {}) → ({}, {}) が上限の {MAX_ROAD_TILES} マスより長い",
                 from.x, from.y, to.x, to.y
             ),
+            InvalidCommand::TooManyTrains(n) => {
+                write!(f, "列車の本数 {n} は上限の {MAX_LINE_TRAINS} を超えている")
+            }
+            InvalidCommand::FareTooHigh(fare) => {
+                write!(f, "運賃 {fare} は上限の {MAX_FARE} を超えている")
+            }
+            InvalidCommand::BadFacilityLevel(level) => {
+                write!(
+                    f,
+                    "施設の段 {level} は 2 から {MAX_FACILITY_LEVEL} の外にある"
+                )
+            }
         }
     }
 }
@@ -301,16 +492,26 @@ impl Command {
     /// コマンドが指すマスとチャンクが、すべて [`WORLD_LIMIT`] の範囲の中か。
     fn in_world(&self) -> bool {
         match *self {
-            Command::BuildRoad { from, to, .. } | Command::UpgradeRoad { from, to, .. } => {
-                from.in_world() && to.in_world()
-            }
+            Command::BuildRoad { from, to, .. }
+            | Command::UpgradeRoad { from, to, .. }
+            | Command::BuildRail { from, to } => from.in_world() && to.in_world(),
             Command::Bulldoze { area } | Command::PaintZone { area, .. } => area.in_world(),
-            Command::PlaceBuilding { at, .. } => at.in_world(),
+            Command::PlaceBuilding { at, .. } | Command::UpgradeFacility { at, .. } => {
+                at.in_world()
+            }
             Command::BuyChunk { coord } => coord.in_world(),
             Command::SetSignal { .. }
             | Command::SetCrosswalk { .. }
             | Command::SetTaxRate { .. }
-            | Command::SetSimSpeed { .. } => true,
+            | Command::SetParkingFee { .. }
+            | Command::SetSimSpeed { .. }
+            | Command::CreateLine { .. }
+            | Command::ExtendLine { .. }
+            | Command::InsertLineStation { .. }
+            | Command::RemoveLine { .. }
+            | Command::SetLineTrains { .. }
+            | Command::SetFare { .. }
+            | Command::SetPolicy { .. } => true,
         }
     }
 
@@ -343,9 +544,16 @@ impl Command {
                     Err(InvalidCommand::TaxRateTooHigh(permille))
                 }
             }
-            Command::BuildRoad { from, to, .. } | Command::UpgradeRoad { from, to, .. } => {
-                Line::between(from, to).map(|_| ())
+            Command::SetParkingFee { fee } => {
+                if fee <= MAX_PARKING_FEE {
+                    Ok(())
+                } else {
+                    Err(InvalidCommand::ParkingFeeTooHigh(fee))
+                }
             }
+            Command::BuildRoad { from, to, .. }
+            | Command::UpgradeRoad { from, to, .. }
+            | Command::BuildRail { from, to } => Line::between(from, to).map(|_| ()),
             Command::PlaceBuilding { rotation, .. } => {
                 if rotation <= 3 {
                     Ok(())
@@ -353,11 +561,37 @@ impl Command {
                     Err(InvalidCommand::BadRotation(rotation))
                 }
             }
-            // 種類の enum と `SimSpeed` は、型そのものが範囲の外の値を持てない。
+            Command::SetLineTrains { trains, .. } => {
+                if trains <= MAX_LINE_TRAINS {
+                    Ok(())
+                } else {
+                    Err(InvalidCommand::TooManyTrains(trains))
+                }
+            }
+            Command::SetFare { fare } => {
+                if fare <= MAX_FARE {
+                    Ok(())
+                } else {
+                    Err(InvalidCommand::FareTooHigh(fare))
+                }
+            }
+            Command::UpgradeFacility { level, .. } => {
+                if (2..=MAX_FACILITY_LEVEL).contains(&level) {
+                    Ok(())
+                } else {
+                    Err(InvalidCommand::BadFacilityLevel(level))
+                }
+            }
+            // 種類の enum と `SimSpeed` は、型そのものが範囲の外の値を持てない。ID はどの値も指せる（ないものは断る）。
             Command::SetSignal { .. }
             | Command::SetCrosswalk { .. }
             | Command::BuyChunk { .. }
-            | Command::SetSimSpeed { .. } => Ok(()),
+            | Command::SetSimSpeed { .. }
+            | Command::CreateLine { .. }
+            | Command::ExtendLine { .. }
+            | Command::InsertLineStation { .. }
+            | Command::RemoveLine { .. }
+            | Command::SetPolicy { .. } => Ok(()),
         }
     }
 }
@@ -413,7 +647,7 @@ mod tests {
         let paint = |area| {
             Command::PaintZone {
                 area,
-                zone: Some(zone),
+                zone: Some(Zone::from(zone)),
             }
             .validate()
         };
@@ -437,6 +671,13 @@ mod tests {
         assert_eq!(
             tax(MAX_TAX_PERMILLE + 1),
             Err(InvalidCommand::TaxRateTooHigh(MAX_TAX_PERMILLE + 1))
+        );
+        let fee = |fee| Command::SetParkingFee { fee }.validate();
+        assert_eq!(fee(0), Ok(()));
+        assert_eq!(fee(MAX_PARKING_FEE), Ok(()));
+        assert_eq!(
+            fee(MAX_PARKING_FEE + 1),
+            Err(InvalidCommand::ParkingFeeTooHigh(MAX_PARKING_FEE + 1))
         );
     }
 
@@ -483,6 +724,16 @@ mod tests {
         assert_eq!(upgrade(0, 0, 2, 1), road(0, 0, 2, 1));
         assert_eq!(upgrade(0, 0, max + 1, 0), road(0, 0, max + 1, 0));
         assert_eq!(upgrade(-3, 0, i64::MAX, 0), Err(InvalidCommand::OutOfWorld));
+        // 線路も道路と同じ直線の決まりで確かめる。
+        let rail = |fx, fy, tx, ty| {
+            let (from, to) = (TilePos::new(fx, fy), TilePos::new(tx, ty));
+            Command::BuildRail { from, to }.validate()
+        };
+        assert_eq!(rail(3, 3, -2, -2), Ok(()));
+        assert_eq!(rail(1, 2, 1, 2), road(1, 2, 1, 2));
+        assert_eq!(rail(0, 0, 2, 1), road(0, 0, 2, 1));
+        assert_eq!(rail(0, 0, max + 1, 0), road(0, 0, max + 1, 0));
+        assert_eq!(rail(-3, 0, i64::MAX, 0), Err(InvalidCommand::OutOfWorld));
         for (fx, tx) in [(-3, i64::MAX), (i64::MIN, i64::MAX)] {
             assert_eq!(
                 road(fx, 0, tx, 0),

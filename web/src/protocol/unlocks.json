@@ -1,0 +1,7 @@
+[
+  { "milestone": 1, "kind": "policy", "policy": "ParkCare" },
+  { "milestone": 2, "kind": "facilityLevel", "level": 2 },
+  { "milestone": 3, "kind": "policy", "policy": "QuietRoads" },
+  { "milestone": 5, "kind": "facilityLevel", "level": 3 },
+  { "milestone": 6, "kind": "policy", "policy": "CleanIndustry" }
+]

@@ -3,6 +3,5 @@
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
 
-# Vite が名前に中身のハッシュを付けたファイル。中身が変われば名前も変わるので、ずっとキャッシュさせる
-/assets/*
-  Cache-Control: public, max-age=31536000, immutable
+# /assets/* に長いキャッシュは付けない。この規則は 404 の応答にも付くので、版が入れ替わる途中の 404 をブラウザが覚えてしまう。
+# 付けなければ、Cloudflare は毎回 ETag で確かめさせる

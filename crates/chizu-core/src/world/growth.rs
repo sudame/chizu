@@ -13,17 +13,20 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::World;
-use crate::building::{Building, DIAGONAL_LOT_SIDE, MAX_LEVEL, MAX_LOT_SIDE, demand};
+use crate::building::{
+    Building, DIAGONAL_LOT_SIDE, LANE_FRONTAGE, LANE_MIN_DEPTH, LotForm, MAX_LOT_SIDE, demand,
+};
 use crate::chunk::{Layer, TileUse};
 use crate::clock::TICKS_PER_DAY;
 use crate::command::ServiceKind;
-use crate::command::ZoneKind;
+use crate::command::{Density, Zone, ZoneKind};
 use crate::id::BuildingId;
-use crate::network::{DIAGONAL_TILE_MM, Dir, LaneMode, LinkId, TILE_MM};
+use crate::network::{DIAGONAL_TILE_MM, Dir, LaneMode, LinkId, SegmentId, TILE_MM};
+use crate::rail::STATION_TRACK_ROW;
 use crate::rng::{RngPurpose, rng};
 use crate::round;
 use crate::service::{
-    Facility, Headroom, IsolatedFacility, Supply, evaluate_supply, isolated_facilities,
+    Facility, GrowthTurn, Headroom, IsolatedFacility, Supply, evaluate_supply, isolated_facilities,
 };
 use crate::tile::{CHUNK_SIDE, ChunkCoord, TilePos, TileRect, local_index};
 use crate::units::LaneOffset;
@@ -43,12 +46,22 @@ pub const MAX_LOT_DEPTH: u64 = ZONE_DEPTH as u64;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct LotFronts {
     /// 間口のマスと、その区画の種類と、道路へ向かう向き（`FRONT_DIRS` の添え字）。
-    fronts: BTreeMap<TilePos, (ZoneKind, u8)>,
+    fronts: BTreeMap<TilePos, (Zone, u8)>,
     /// 区画の種類ごとの間口のマス。添え字は [`ZoneKind::index`]。
     by_zone: [BTreeSet<TilePos>; 4],
 }
 
 impl LotFronts {
+    /// 読み戻した 2 つの表の間口が合い、間口のマスがどれも `on_land` で、向きの番号が表の中にあるか。
+    pub(super) fn is_consistent(&self, on_land: impl Fn(TilePos) -> bool) -> bool {
+        self.by_zone.iter().map(BTreeSet::len).sum::<usize>() == self.fronts.len()
+            && self.fronts.iter().all(|(t, (zone, d))| {
+                on_land(*t)
+                    && usize::from(*d) < FRONT_DIRS.len()
+                    && self.by_zone[zone.kind().index()].contains(t)
+            })
+    }
+
     /// 区画の種類 `zone` に、建てる候補の間口があるか。
     pub(super) fn has_zone(&self, zone: ZoneKind) -> bool {
         !self.by_zone[zone.index()].is_empty()
@@ -63,6 +76,19 @@ pub const SPAWN_PER_DEMAND: i64 = 8;
 
 /// 1 回に、区画の種類ごとに建てる建物の数の上限。
 pub const MAX_SPAWN_PER_ZONE: u32 = 16;
+
+/// 低密度の住宅の、縦か横の道路沿いで試す大きさ（間口、奥行き）。この順に試し、収まる中で最初のものに建てる。
+/// 間口 2、奥行き [`LANE_MIN_DEPTH`] 以上は私道の敷地に、奥行き 1〜2 は通りに面した家になる。
+const LOW_DENSITY_SIZES: [(u64, u64); 8] = [
+    (2, 6),
+    (2, 5),
+    (2, 4),
+    (2, 3),
+    (2, 2),
+    (2, 1),
+    (1, 2),
+    (1, 1),
+];
 
 /// 段階が 1 つ上がるまでの時間（tick）。
 pub const LEVEL_UP_TICKS: u64 = TICKS_PER_DAY;
@@ -98,7 +124,7 @@ fn step(t: TilePos, d: (i64, i64), k: i64) -> TilePos {
 
 /// 間口 `w`、奥行き `k` の敷地のマス。`(i, j)` は間口に沿って `i`、奥へ `j` 進んだマスである。
 /// 斜めの道路に向くときは、x の向きに道路から `i`、y の向きに道路から `j` 離れたマスである。
-fn lot_tiles(
+pub(super) fn lot_tiles(
     front: TilePos,
     toward_road: (i64, i64),
     w: u64,
@@ -171,7 +197,7 @@ impl World {
         let demand = demand(&stats);
         let mut has_front = [false; 4];
         for (zone, _) in self.lots.fronts.values() {
-            has_front[zone.index()] = true;
+            has_front[zone.kind().index()] = true;
         }
         std::array::from_fn(|z| demand[z] > 0 && stats.zoned[z] && !has_front[z])
     }
@@ -184,10 +210,10 @@ impl World {
         let mut nets = BTreeMap::<usize, StalledNetwork>::new();
         let demand = demand(&self.city_stats());
         for (front, (zone, d)) in &self.lots.fronts {
-            let slot = &mut out[zone.index()];
+            let slot = &mut out[zone.kind().index()];
             slot.fronts += 1;
             // 新築は需要が正の区画にしか建たない。需要のない区画は、施設を置いても建たない。
-            if demand[zone.index()] <= 0 {
+            if demand[zone.kind().index()] <= 0 {
                 continue;
             }
             // 新築と同じく、1 マスの建物（需要 1）が入らなければ建たない。
@@ -219,7 +245,7 @@ impl World {
     }
 
     /// マスの区画と使い道。メモリにないチャンクのマスは `None` である。
-    pub(super) fn tile_state(&self, t: TilePos) -> Option<(Option<ZoneKind>, TileUse)> {
+    pub(super) fn tile_state(&self, t: TilePos) -> Option<(Option<Zone>, TileUse)> {
         let tiles = self.chunks.get(&t.chunk()?)?.layer(Layer::Ground)?;
         let (lx, ly) = t.local();
         let i = local_index(lx, ly);
@@ -233,6 +259,16 @@ impl World {
     /// 斜め `(dx, dy)` なら、`(dx, 0)` と `(0, dy)` の 1 歩先の 2 マスを続けて通る斜めの区間に面する。
     /// 出入口は 2 マスの中心のあいだの点である。
     fn frontage(&self, front: TilePos, toward_road: (i64, i64)) -> Option<(LinkId, LaneOffset)> {
+        self.frontage_without(front, toward_road, &BTreeSet::new())
+    }
+
+    /// [`World::frontage`] を、区間 `gone` がなかったものとして求める。取り壊す前に、面した道路が残るかを見るのに使う。
+    pub(super) fn frontage_without(
+        &self,
+        front: TilePos,
+        toward_road: (i64, i64),
+        gone: &BTreeSet<SegmentId>,
+    ) -> Option<(LinkId, LaneOffset)> {
         let (tx, ty) = toward_road;
         let diagonal = is_diagonal(toward_road);
         let (p, q) = if diagonal {
@@ -242,7 +278,7 @@ impl World {
             (road, road)
         };
         self.network.segments_through(p).into_iter().find_map(|s| {
-            if !self.network.segment(s)?.kind.has_sidewalks() {
+            if gone.contains(&s) || !self.network.segment(s)?.kind.has_sidewalks() {
                 return None;
             }
             let line = self.network.segment_line(s)?;
@@ -275,10 +311,30 @@ impl World {
         })
     }
 
+    /// 低密度の縦横の道路沿いで、間口 `front` を含む並びを、建てる向き（`lot_tiles` の `along`）の反対へたどった端から
+    /// 数え、`LANE_FRONTAGE` マスずつの組の頭を返す。並びは、同じ区画で同じ向きの道路に面した、空きの間口が
+    /// 途切れずに続くマスである。建物で途切れた並びは、そこから数え直す。
+    /// 並びの長さが `LANE_FRONTAGE` で割り切れないときの端数は、並びの建てる向きの端に残る。
+    fn low_density_anchor(&self, front: TilePos, zone: Zone, d: u8) -> TilePos {
+        let toward_road = FRONT_DIRS[usize::from(d)];
+        let back = (toward_road.1, -toward_road.0);
+        let mut offset = 0u64;
+        let mut at = front;
+        loop {
+            let prev = step(at, back, 1);
+            if self.lots.fronts.get(&prev) != Some(&(zone, d)) {
+                break;
+            }
+            at = prev;
+            offset += 1;
+        }
+        step(front, back, (offset % LANE_FRONTAGE) as i64)
+    }
+
     /// 敷地に `zone` の建物を建てられるか。
     fn lot_fits(
         &self,
-        zone: ZoneKind,
+        zone: Zone,
         front: TilePos,
         toward_road: (i64, i64),
         w: u64,
@@ -338,14 +394,14 @@ impl World {
         }
         for t in around {
             if let Some((zone, _)) = self.lots.fronts.remove(&t) {
-                self.lots.by_zone[zone.index()].remove(&t);
+                self.lots.by_zone[zone.kind().index()].remove(&t);
             }
             let Some((Some(zone), TileUse::Empty)) = self.tile_state(t) else {
                 continue;
             };
             if let Some(d) = self.front_dir(t) {
                 self.lots.fronts.insert(t, (zone, d));
-                self.lots.by_zone[zone.index()].insert(t);
+                self.lots.by_zone[zone.kind().index()].insert(t);
             }
         }
     }
@@ -366,7 +422,7 @@ impl World {
     /// `paint` が `Some(z)` なら、区画 `z` を `area` に塗るときの判定である。使えるマスは、`area` の中の
     /// 空きマスか、`area` の外ですでに `z` が塗ってあるマスである。`None` なら、区画を塗る道具に示す
     /// 目安で、買った陸の空きマスをすべて使えるものとして数える。道路、建物、施設のマスは、塗るときと同じく続かない。
-    pub fn buildable_mask(&self, area: TileRect, paint: Option<ZoneKind>) -> Vec<bool> {
+    pub fn buildable_mask(&self, area: TileRect, paint: Option<Zone>) -> Vec<bool> {
         let (w, h) = crate::zone::rect_size(area).expect("区画の長方形が大きすぎる");
         let width = usize::try_from(w).expect("区画の長方形が大きすぎる");
         let mut mask =
@@ -465,21 +521,25 @@ impl World {
             return;
         }
         // 電気と水道が届き、住む世帯か働く住民で埋まり（職場は税で雇えない分も埋まる必要があるので、高い税では育たない）、その区画に需要があり、網に余りのある建物だけが、段階を上げる。
-        let occupants = self.occupants();
+        let occupants = self.occupants().into_slots();
         let mut stats = self.city_stats();
         let ids: Vec<BuildingId> = self.buildings.iter().map(|(id, _)| id).collect();
         // 段階を上げると需要が増えるので、その網の電気と水道に増分の余りがあるときだけ上げる。
+        // 余りの少ない網では、この回が段階を上げる番か新築の番かを `Headroom::open` で見て、成長を間引く。
+        let growth_step = tick.0 / GROWTH_INTERVAL;
         let mut level_room = Headroom::of(&self.network, &self.facilities, &self.buildings);
+        let mut homes_grew = false;
         for id in ids {
             let b = *self.buildings.get(id).expect("建物がない");
             let supplied = b.supply.power && b.supply.water;
-            let full = occupants.get(&id).copied().unwrap_or(0) >= b.households() + b.workplaces();
-            let wanted = demand(&stats)[b.zone.index()] > 0;
+            let full = occupants[id.slot()] >= b.households() + b.workplaces();
+            let wanted = demand(&stats)[b.zone.kind().index()] > 0;
             if supplied
                 && full
                 && wanted
-                && b.level < MAX_LEVEL
+                && b.level < b.zone.max_level()
                 && tick.since(b.leveled_at) >= LEVEL_UP_TICKS
+                && level_room.open(&self.network, b.entrance, growth_step, GrowthTurn::LevelUp)
                 && level_room.take(&self.network, b.entrance, b.tile_count())
             {
                 let up = Building {
@@ -491,11 +551,22 @@ impl World {
                 *self.buildings.get_mut(id).expect("建物がない") = up;
                 // 需要が増えたので、次の tick の頭で供給を判定し直す。
                 self.supply_dirty = true;
+                homes_grew |= b.zone.kind() == ZoneKind::Residential;
             }
         }
+        // 住宅の段階が上がると駐車場の台数が変わるので、枠を配り直す。増えれば配り、減れば ID の大きい世帯から取り上げる。
+        if homes_grew {
+            self.assign_car_places();
+        }
         // 新しい建物は、その道路網の電気と水道に余りがあるときだけ建つ。施設のない網には数軒しか建たない。
+        // 余りの少ない網では 1 回に少しの建物しか建たないので、そうした網があれば需要の大きい区画から試す。
         let mut headroom = Headroom::of(&self.network, &self.facilities, &self.buildings);
-        for zone in ZoneKind::ALL {
+        let mut zones = ZoneKind::ALL;
+        if headroom.any_tight() {
+            let wants = demand(&stats);
+            zones.sort_by_key(|z| std::cmp::Reverse(wants[z.index()]));
+        }
+        for zone in zones {
             let pull = round::div_floor(demand(&stats)[zone.index()].max(0), SPAWN_PER_DEMAND);
             let spawns = u32::try_from(pull)
                 .unwrap_or(u32::MAX)
@@ -510,11 +581,24 @@ impl World {
                 let mut r = rng(self.seed, RngPurpose::BuildingGrowth, id, tick);
                 let len = u32::try_from(list.len()).expect("候補の数が u32 に収まらない");
                 let front = *list.iter().nth(r.below(len) as usize).expect("候補がない");
-                let toward_road = FRONT_DIRS[usize::from(self.lots.fronts[&front].1)];
+                // 住宅の候補には低密度と高密度の両方が入っているので、塗った区画は間口のマスから読む。
+                let (lot_zone, d) = self.lots.fronts[&front];
+                let toward_road = FRONT_DIRS[usize::from(d)];
+                let low = lot_zone.density() == Density::Low;
+                // 低密度は、引いた間口を乱数で使わず、並びの端から 2 マスずつの組の頭にそろえる。
+                let front = if low && !is_diagonal(toward_road) {
+                    self.low_density_anchor(front, lot_zone, d)
+                } else {
+                    front
+                };
                 let sizes: Vec<(u64, u64)> = if is_diagonal(toward_road) {
                     // 斜めの道路沿いは、引いた 1 辺の正方形から、収まるまで小さくする。
                     let side = 1 + u64::from(r.below(DIAGONAL_LOT_SIDE as u32));
                     (1..=side).rev().map(|s| (s, s)).collect()
+                } else if low {
+                    // 低密度は一軒家の並ぶ形だけにする。間口 2 の私道の敷地を深い順に試し、
+                    // 入らなければ通りに面した家にする。間口 1 の深い敷地は作らない。
+                    LOW_DENSITY_SIZES.to_vec()
                 } else {
                     // 間口は引いた幅から、奥行きは区画の奥行きいっぱいから、収まるまで小さくする。
                     let wt = 1 + u64::from(r.below(MAX_LOT_SIDE as u32));
@@ -526,18 +610,24 @@ impl World {
                 // 建ったときは段階 1 なので、需要は占めるマスの数である。
                 // 余裕に収まらない大きさは飛ばし、収まる中でいちばん大きな敷地に建てる。
                 let link = self.frontage(front, toward_road).map(|(l, _)| l);
-                let room = link.and_then(|l| headroom.room(&self.network, l));
+                let room = link
+                    .filter(|l| headroom.open(&self.network, *l, growth_step, GrowthTurn::Build))
+                    .and_then(|l| headroom.room(&self.network, l));
                 let fit = room.and_then(|room| {
                     sizes
                         .into_iter()
                         .filter(|(w, k)| w * k <= room)
-                        .find(|(w, k)| self.lot_fits(zone, front, toward_road, *w, *k))
+                        .find(|(w, k)| self.lot_fits(lot_zone, front, toward_road, *w, *k))
                 });
                 let (Some(link), Some((w, k))) = (link, fit) else {
                     continue;
                 };
                 assert!(headroom.take(&self.network, link, w * k));
-                let id = self.place_building(zone, front, toward_road, w, k);
+                // 私道の敷地は低密度にだけ建つ。私道の敷地にできる大きさなら必ず私道にする。
+                let lane =
+                    low && !is_diagonal(toward_road) && w == LANE_FRONTAGE && k >= LANE_MIN_DEPTH;
+                let form = if lane { LotForm::Lane } else { LotForm::Street };
+                let id = self.place_building(lot_zone, front, toward_road, w, k, form);
                 stats = stats.with(self.buildings.get(id).expect("建てた建物がない"));
             }
         }
@@ -545,11 +635,12 @@ impl World {
 
     fn place_building(
         &mut self,
-        zone: ZoneKind,
+        zone: Zone,
         front: TilePos,
         toward_road: (i64, i64),
         w: u64,
         k: u64,
+        form: LotForm,
     ) -> BuildingId {
         let tiles: Vec<TilePos> = lot_tiles(front, toward_road, w, k)
             .map(|(_, _, t)| t)
@@ -568,6 +659,7 @@ impl World {
             level: 1,
             leveled_at: self.tick,
             supply: Supply::default(),
+            form,
         });
         self.write_occupancy(tiles.into_iter().map(|t| (t, TileUse::Building)));
         self.supply_dirty = true;
@@ -619,6 +711,26 @@ impl World {
         Ok(entrance)
     }
 
+    /// 駅を `at` に `rotation` の向きで置いたときの出入口のマス。置けないなら `None`。状態は変えない。
+    /// 駅の徒歩圏の円を、置く前に出入口から描くのに使う。
+    pub fn station_door_if_placed(&self, at: TilePos, rotation: u8) -> Option<TilePos> {
+        let entrance = self
+            .check_service(ServiceKind::Station, at, rotation)
+            .ok()?;
+        let toward_road = DIRS[usize::from(rotation)];
+        let (w, k) = ServiceKind::Station.size();
+        let far = lot_tiles(at, toward_road, w, k).last().map(|(_, _, t)| t)?;
+        let site = Facility {
+            kind: ServiceKind::Station,
+            area: TileRect::from_corners(at, far),
+            front: at,
+            toward_road,
+            entrance: Some(entrance),
+            level: 1,
+        };
+        crate::movement::facility_spot(&self.network, &site).map(|p| p.tile)
+    }
+
     /// 公共の施設を置く。`at` から `DIRS[rotation]` へ 1 歩のマスが道路で、敷地は反対側へ延びる。
     pub(super) fn place_service(
         &mut self,
@@ -638,15 +750,30 @@ impl World {
         let cost = kind.cost();
         self.money = self.money - cost;
         let far = *tiles.last().expect("敷地が空");
-        self.facilities.push(Facility {
+        let site = Facility {
             kind,
             area: TileRect::from_corners(at, far),
             front: at,
             toward_road,
             entrance: Some(entrance),
-        });
+            level: 1,
+        };
+        let used = if kind == ServiceKind::Station {
+            // 駅は施設の一覧に入れず、線路の網に持つ。駅の線路は、間口に沿う真ん中の列の両端を結ぶ。
+            let (w, _) = kind.size();
+            let row: Vec<TilePos> = lot_tiles(at, toward_road, w, STATION_TRACK_ROW + 1)
+                .filter(|(_, j, _)| *j == STATION_TRACK_ROW)
+                .map(|(_, _, t)| t)
+                .collect();
+            let ends = (row[0], *row.last().expect("駅の線路の列が空"));
+            self.rail.add_station(&site, ends);
+            TileUse::Station
+        } else {
+            self.facilities.push(site);
+            TileUse::Facility
+        };
         // CS2 と同じく、施設の下の区画は消し、区画の建物は取り壊す。
-        let mut zones = BTreeMap::<ChunkCoord, Vec<(usize, Option<ZoneKind>)>>::new();
+        let mut zones = BTreeMap::<ChunkCoord, Vec<(usize, Option<Zone>)>>::new();
         for t in &tiles {
             let (lx, ly) = t.local();
             zones
@@ -656,7 +783,49 @@ impl World {
         }
         self.write_zones(zones);
         self.refresh_buildings();
-        self.write_occupancy(tiles.into_iter().map(|t| (t, TileUse::Facility)));
+        self.write_occupancy(tiles.into_iter().map(|t| (t, used)));
+        // 置いた公園や発電所の効き目を、次の見直しを待たずに見せる。
+        if used == TileUse::Facility {
+            self.refresh_environment();
+        }
+        ApplyOutcome::Applied
+    }
+
+    /// マス `at` を敷地に含む施設を、段 `level` に上げられるか。上げられるなら、施設の並びの添え字と費用を返す。
+    /// 状態は変えない。`level` はいまの段の 1 つ上でなければならない。
+    pub fn check_upgrade_facility(
+        &self,
+        at: TilePos,
+        level: u8,
+    ) -> Result<(usize, crate::units::Money), DenyReason> {
+        let spot = TileRect::from_corners(at, at);
+        let (i, next) = self
+            .facilities
+            .iter()
+            .enumerate()
+            .find(|(_, f)| overlaps(f.area, spot))
+            .and_then(|(i, f)| f.next_level().map(|n| (i, n)))
+            .filter(|(_, (next, _))| *next == level)
+            .map(|(i, (_, stats))| (i, stats))
+            .ok_or(DenyReason::NoFacilityToUpgrade)?;
+        if self.milestone < next.milestone {
+            return Err(DenyReason::NotUnlocked);
+        }
+        if self.money < next.cost {
+            return Err(DenyReason::NotEnoughMoney);
+        }
+        Ok((i, next.cost))
+    }
+
+    pub(super) fn upgrade_facility(&mut self, at: TilePos, level: u8) -> ApplyOutcome {
+        let (i, cost) = match self.check_upgrade_facility(at, level) {
+            Ok(found) => found,
+            Err(reason) => return ApplyOutcome::Denied(reason),
+        };
+        self.money = self.money - cost;
+        self.facilities[i].level = level;
+        self.update_supply();
+        self.refresh_environment();
         ApplyOutcome::Applied
     }
 
@@ -669,6 +838,12 @@ impl World {
         for (f, entrance) in self.facilities.iter_mut().zip(facilities) {
             f.entrance = entrance;
         }
+        let stations: Vec<_> = self
+            .rail
+            .stations()
+            .map(|(id, s)| (id, self.frontage(s.front, s.toward_road).map(|(l, _)| l)))
+            .collect();
+        self.rail.set_entrances(&stations);
         let all: Vec<(BuildingId, Building)> =
             self.buildings.iter().map(|(id, b)| (id, *b)).collect();
         let mut removed = Vec::new();
@@ -709,6 +884,9 @@ impl World {
         let (gone, kept): (Vec<Facility>, Vec<Facility>) =
             self.facilities.iter().partition(|f| overlaps(f.area, area));
         self.facilities = kept;
+        for f in gone.iter().filter(|f| f.kind.is_parking()) {
+            self.forget_shared_lot(f.area.min);
+        }
         let freed: Vec<_> = gone
             .iter()
             .flat_map(|f| crate::zone::tiles_of(f.area))
@@ -745,11 +923,12 @@ fn overlaps(a: TileRect, b: TileRect) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::{Command, RoadKind};
+    use crate::building::MAX_LEVEL;
+    use crate::command::{Command, LOW_DENSITY_MAX_LEVEL, RoadKind};
     use crate::movement::SidewalkPos;
     use crate::service::{UNSUPPLIED_ALLOWANCE, building_demand};
     use crate::units::{Mm, Money, Tick, WorldPos};
-    use crate::world::ApplyOutcome;
+    use crate::world::{ApplyOutcome, SiteBlock};
 
     fn rect(a: (i64, i64), b: (i64, i64)) -> TileRect {
         TileRect::from_corners(TilePos::new(a.0, a.1), TilePos::new(b.0, b.1))
@@ -757,7 +936,16 @@ mod tests {
 
     /// 横の道路を引き、北に住宅、南に工業を塗った街。
     fn zoned_street() -> World {
-        let mut w = World::new(7);
+        zoned_street_with(7)
+    }
+
+    fn zoned_street_with(seed: u64) -> World {
+        zoned_street_of(seed, Zone::Residential)
+    }
+
+    /// 北を住宅の `home` で塗った通り。
+    fn zoned_street_of(seed: u64, home: Zone) -> World {
+        let mut w = World::new(seed);
         let road = Command::BuildRoad {
             from: TilePos::new(0, 10),
             to: TilePos::new(40, 10),
@@ -765,8 +953,8 @@ mod tests {
         };
         assert_eq!(w.apply(&road), ApplyOutcome::Applied);
         for (area, zone) in [
-            (rect((0, 4), (40, 9)), ZoneKind::Residential),
-            (rect((0, 11), (40, 16)), ZoneKind::Industrial),
+            (rect((0, 4), (40, 9)), home),
+            (rect((0, 11), (40, 16)), Zone::Industrial),
         ] {
             let paint = Command::PaintZone {
                 area,
@@ -798,7 +986,15 @@ mod tests {
 
     /// 通りに発電所と浄水場を置いた街。
     fn served_street() -> World {
-        let mut w = zoned_street();
+        served_street_with(7)
+    }
+
+    fn served_street_with(seed: u64) -> World {
+        served_street_of(seed, Zone::Residential)
+    }
+
+    fn served_street_of(seed: u64, home: Zone) -> World {
+        let mut w = zoned_street_of(seed, home);
         assert_eq!(
             place(&mut w, ServiceKind::PowerPlant, (3, 9), 2),
             ApplyOutcome::Applied
@@ -892,7 +1088,7 @@ mod tests {
                 let t = World::tile_of(c.coord(), i);
                 if let Some(d) = w.front_dir(t) {
                     rebuilt.fronts.insert(t, (zone, d));
-                    rebuilt.by_zone[zone.index()].insert(t);
+                    rebuilt.by_zone[zone.kind().index()].insert(t);
                 }
             }
         }
@@ -918,6 +1114,374 @@ mod tests {
         assert_eq!(again, w);
     }
 
+    /// 私道の敷地は低密度にだけ建つ。低密度では、間口 2 マスで奥行き 3 マス以上の住宅がすべて私道の敷地になり、
+    /// 高密度には建たない。
+    #[test]
+    fn lane_lots_are_built_only_in_low_density() {
+        let (mut lanes, mut high) = (0, 0);
+        // 種 3 は、高速道路が通りの区画にかかって道路を引けない
+        for seed in [0, 1, 2, 4, 5, 6] {
+            for home in [Zone::ResidentialLow, Zone::Residential] {
+                let mut w = served_street_of(seed, home);
+                run(&mut w, 30 * 60);
+                for (_, b) in w.buildings().iter() {
+                    let x = b.area.max.x.abs_diff(b.area.min.x) + 1;
+                    let y = b.area.max.y.abs_diff(b.area.min.y) + 1;
+                    let (frontage, depth) = if b.toward_road.0 == 0 { (x, y) } else { (y, x) };
+                    let fits = !is_diagonal(b.toward_road)
+                        && frontage == LANE_FRONTAGE
+                        && depth >= LANE_MIN_DEPTH;
+                    if b.zone == Zone::ResidentialLow {
+                        assert_eq!(b.form == LotForm::Lane, fits, "{b:?}");
+                        lanes += u32::from(fits);
+                    } else if b.zone == Zone::Residential {
+                        assert_eq!(b.form, LotForm::Street, "{b:?}");
+                        high += 1;
+                    }
+                }
+            }
+        }
+        assert!(lanes > 0, "私道の敷地が建たない");
+        assert!(high > 0, "高密度の住宅が建たない");
+    }
+
+    /// 私道の敷地の出入口と駐車場の出入りの位置は、どちらも私道の幅の中に取れる。行き止まりの端に
+    /// 接する敷地も含める（種 10 の `(39,4)〜(40,9)` は、入口が道路の上に取れず私道の外に落ちていた）。
+    #[test]
+    fn lane_lot_spots_sit_within_the_lane_width() {
+        let t = TILE_MM;
+        let mut lanes = 0;
+        for seed in [0, 1, 2, 4, 5, 6, 10] {
+            let mut w = served_street_of(seed, Zone::ResidentialLow);
+            run(&mut w, 30 * 60);
+            let net = w.network();
+            for (_, b) in w.buildings().iter() {
+                if b.lane_plan().is_none() {
+                    continue;
+                }
+                lanes += 1;
+                let (tx, ty) = b.toward_road;
+                let (ax, ay) = (-ty, tx);
+                let span = i64::try_from(if tx == 0 {
+                    b.area.max.x.abs_diff(b.area.min.x)
+                } else {
+                    b.area.max.y.abs_diff(b.area.min.y)
+                })
+                .unwrap();
+                // 私道のある端のマスの真ん中と、そこから外へ向かう向き（間口に沿う向きの符号）
+                let (k, out) =
+                    if crate::movement::lot_end(net, b, w.seed()) == crate::movement::LotEnd::Far {
+                        (span, 1)
+                    } else {
+                        (0, -1)
+                    };
+                let along = |x: i64, y: i64| x * ax + y * ay;
+                let tile_mid = along(
+                    (b.front.x + ax * k) * t + t / 2,
+                    (b.front.y + ay * k) * t + t / 2,
+                );
+                let outer = tile_mid + out * t / 2;
+                let (lo, hi) = if out > 0 {
+                    (outer - 3_000, outer)
+                } else {
+                    (outer, outer + 3_000)
+                };
+                for (name, spot) in [
+                    ("lot_spot", crate::movement::lot_spot(net, b, w.seed())),
+                    ("building_spot", crate::movement::building_spot(net, b)),
+                ] {
+                    let p = spot.unwrap().world();
+                    let s = along(p.x.0, p.y.0);
+                    assert!(
+                        (lo..=hi).contains(&s),
+                        "{seed} {name} {s} が私道の幅 {lo}〜{hi} の外：{b:?}"
+                    );
+                }
+            }
+        }
+        assert!(lanes > 0, "私道の敷地が建たない");
+    }
+
+    /// 高密度の住宅は、私道の敷地にならず、これまでどおり段階 3 以上に上がる。
+    #[test]
+    fn high_density_homes_grow_past_level_two() {
+        let mut top = 0;
+        for seed in [0, 1, 2] {
+            let mut w = served_street_with(seed);
+            run(&mut w, 10 * TICKS_PER_DAY);
+            for (_, b) in w.buildings().iter() {
+                if b.zone == Zone::Residential {
+                    assert_eq!(b.form, LotForm::Street, "{seed} {b:?}");
+                    top = top.max(b.level);
+                }
+            }
+        }
+        assert!(
+            top > LOW_DENSITY_MAX_LEVEL,
+            "高密度の住宅が段階 3 に上がらない"
+        );
+    }
+
+    /// 低密度の住宅は、一軒家の並ぶ形だけが建つ。縦横の道路沿いでは、間口 2、奥行き 3 以上はいつも私道の敷地で、
+    /// それ以外は奥行き 2 までの通りに面した家である。どの建物も段階 2 で止まる。
+    #[test]
+    fn low_density_homes_are_houses_that_stop_at_level_two() {
+        let (mut lanes, mut street, mut top) = (0, 0, 0);
+        for seed in [0, 1, 2] {
+            let mut w = served_street_of(seed, Zone::ResidentialLow);
+            run(&mut w, 10 * TICKS_PER_DAY);
+            check_buildings(&w);
+            for (_, b) in w.buildings().iter() {
+                if b.zone.kind() != ZoneKind::Residential {
+                    continue;
+                }
+                assert_eq!(b.zone, Zone::ResidentialLow, "{seed} {b:?}");
+                assert!(b.level <= LOW_DENSITY_MAX_LEVEL, "{seed} {b:?}");
+                top = top.max(b.level);
+                if is_diagonal(b.toward_road) {
+                    continue;
+                }
+                let x = b.area.max.x.abs_diff(b.area.min.x) + 1;
+                let y = b.area.max.y.abs_diff(b.area.min.y) + 1;
+                let (frontage, depth) = if b.toward_road.0 == 0 { (x, y) } else { (y, x) };
+                assert!(frontage <= LANE_FRONTAGE, "{seed} {b:?}");
+                if frontage == LANE_FRONTAGE && depth >= LANE_MIN_DEPTH {
+                    assert_eq!(b.form, LotForm::Lane, "{seed} {b:?}");
+                    assert!(b.lane_plan().is_some(), "{seed} {b:?}");
+                    lanes += 1;
+                } else {
+                    assert_eq!(b.form, LotForm::Street, "{seed} {b:?}");
+                    assert!(depth <= 2, "間口 1 の深い敷地がある：{seed} {b:?}");
+                    street += 1;
+                }
+            }
+        }
+        assert!(lanes > 0, "低密度に私道の敷地が建たない");
+        assert!(street + lanes > 0);
+        assert_eq!(
+            top, LOW_DENSITY_MAX_LEVEL,
+            "低密度の住宅が段階 2 まで育たない"
+        );
+    }
+
+    /// 低密度を塗った並び 1 本。範囲、建物が道路へ向く向き（角の並びは複数）、並びの長さ。
+    struct Strip {
+        area: TileRect,
+        toward: &'static [(i64, i64)],
+        /// 端数の列に建ちうる、間口 1 の家の数の上限。
+        narrow: u64,
+    }
+
+    /// 横の道路の北と南、縦の道路の西と東、縦の道路の角の 5 本の並びを、低密度で塗った街。
+    /// 北と西の並びの長さは奇数、南と東は偶数で、角の並びは横の道路にも縦の道路にも面する。
+    fn low_density_strips() -> (World, Vec<Strip>) {
+        let mut w = World::new(0);
+        let build = |w: &mut World, from: (i64, i64), to: (i64, i64)| {
+            let road = Command::BuildRoad {
+                from: TilePos::new(from.0, from.1),
+                to: TilePos::new(to.0, to.1),
+                kind: RoadKind::Small,
+            };
+            assert_eq!(w.apply(&road), ApplyOutcome::Applied, "{from:?} → {to:?}");
+        };
+        build(&mut w, (0, 10), (40, 10));
+        connect_to_outside(&mut w);
+        build(&mut w, (41, 10), (80, 10));
+        build(&mut w, (50, 10), (50, 50));
+        build(&mut w, (70, 10), (70, 50));
+        let strips = vec![
+            Strip {
+                area: rect((12, 4), (40, 9)),
+                toward: &[(0, 1)],
+                narrow: 1,
+            },
+            Strip {
+                area: rect((12, 11), (39, 16)),
+                toward: &[(0, -1)],
+                narrow: 0,
+            },
+            Strip {
+                area: rect((44, 12), (49, 48)),
+                toward: &[(1, 0)],
+                narrow: 1,
+            },
+            Strip {
+                area: rect((51, 12), (56, 47)),
+                toward: &[(-1, 0)],
+                narrow: 0,
+            },
+            Strip {
+                area: rect((64, 11), (69, 48)),
+                toward: &[(0, -1), (1, 0)],
+                narrow: 2,
+            },
+        ];
+        let mut areas: Vec<(TileRect, Zone)> = strips
+            .iter()
+            .map(|s| (s.area, Zone::ResidentialLow))
+            .collect();
+        areas.push((rect((42, 4), (80, 9)), Zone::Industrial));
+        for (area, zone) in areas {
+            let paint = Command::PaintZone {
+                area,
+                zone: Some(zone),
+            };
+            assert_eq!(w.apply(&paint), ApplyOutcome::Applied, "{area:?}");
+        }
+        for (kind, at) in [
+            (ServiceKind::PowerPlant, (3, 9)),
+            (ServiceKind::WaterPump, (7, 9)),
+            (ServiceKind::WaterPump, (9, 9)),
+        ] {
+            assert_eq!(place(&mut w, kind, at, 2), ApplyOutcome::Applied);
+        }
+        (w, strips)
+    }
+
+    /// 低密度を塗った並びは、道路が北、南、東、西のどちらにあっても、角で切れていても、端から 2 マスずつ詰まる。
+    /// 間口 1 の家は並びの端数の列にしか建たず、奥のマスが空く列も端数の 1 列までになる。
+    #[test]
+    fn low_density_lots_pack_from_the_row_end_on_every_side() {
+        let (mut w, strips) = low_density_strips();
+        run(&mut w, 60 * TICKS_PER_DAY);
+        check_buildings(&w);
+        for (i, strip) in strips.iter().enumerate() {
+            let inside = |t: TilePos| {
+                (strip.area.min.x..=strip.area.max.x).contains(&t.x)
+                    && (strip.area.min.y..=strip.area.max.y).contains(&t.y)
+            };
+            let mut narrow = 0;
+            let mut built = 0;
+            for (_, b) in w.buildings().iter() {
+                if b.zone != Zone::ResidentialLow || !inside(b.front) {
+                    continue;
+                }
+                built += 1;
+                assert!(
+                    strip.toward.contains(&b.toward_road),
+                    "並び {i}: 道路の向きが違う {b:?}"
+                );
+                let x = b.area.max.x.abs_diff(b.area.min.x) + 1;
+                let y = b.area.max.y.abs_diff(b.area.min.y) + 1;
+                let frontage = if b.toward_road.0 == 0 { x } else { y };
+                narrow += u64::from(frontage < LANE_FRONTAGE);
+            }
+            let empty: u64 = crate::zone::tiles_of(strip.area)
+                .filter(|&t| {
+                    matches!(
+                        w.tile_state(t),
+                        Some((Some(Zone::ResidentialLow), TileUse::Empty))
+                    )
+                })
+                .count() as u64;
+            assert!(built > 0, "並び {i}: 建物が建たない");
+            assert!(
+                narrow <= strip.narrow,
+                "並び {i}: 端数の列のほかに間口 1 の家がある：{narrow}"
+            );
+            let runs = strip.toward.len() as u64;
+            assert!(
+                empty <= ZONE_DEPTH as u64 * runs,
+                "並び {i}: 端数の列より多く空いている：{empty}"
+            );
+        }
+    }
+
+    /// 低密度の街も、同じ種と操作から同じ状態になり、書き出して読み戻しても状態ハッシュとバイト列が変わらない。
+    #[test]
+    fn low_density_towns_are_deterministic_and_round_trip() {
+        let grow = || {
+            let mut w = served_street_of(0, Zone::ResidentialLow);
+            run(&mut w, 4 * TICKS_PER_DAY);
+            w
+        };
+        let (a, b) = (grow(), grow());
+        assert!(
+            a.buildings()
+                .iter()
+                .any(|(_, x)| x.zone == Zone::ResidentialLow && x.lane_plan().is_some()),
+            "低密度の私道の敷地が建たない"
+        );
+        assert_eq!(a.state_hash(), b.state_hash());
+        let bytes = a.to_snapshot();
+        let back = World::from_snapshot(&bytes).unwrap();
+        assert_eq!(back.state_hash(), a.state_hash());
+        assert_eq!(back.to_snapshot(), bytes);
+    }
+
+    /// 低密度と高密度の住宅は別の区画で、1 つの建物が両方にまたがらない。
+    #[test]
+    fn low_and_high_density_do_not_share_a_lot() {
+        let mut w = served_street_with(0);
+        let low = Command::PaintZone {
+            area: rect((20, 4), (40, 9)),
+            zone: Some(Zone::ResidentialLow),
+        };
+        assert_eq!(w.apply(&low), ApplyOutcome::Applied);
+        run(&mut w, 6 * TICKS_PER_DAY);
+        check_buildings(&w);
+        let mut seen = [false; 2];
+        for (_, b) in w.buildings().iter() {
+            if b.zone.kind() != ZoneKind::Residential {
+                continue;
+            }
+            seen[usize::from(b.zone == Zone::ResidentialLow)] = true;
+            for t in crate::zone::tiles_of(b.area) {
+                assert_eq!(w.zone_at(t), Some(b.zone), "{b:?}");
+            }
+            if b.zone == Zone::Residential {
+                assert!(b.area.max.x < 20, "{b:?}");
+            } else {
+                assert!(b.area.min.x >= 20, "{b:?}");
+            }
+        }
+        assert_eq!(seen, [true, true], "どちらかの密度の住宅が建たない");
+    }
+
+    /// 古い保存データにある高密度の私道の敷地は、私道の形を持たず、段階 2 からでも、ふつうの住宅と同じく上がれる。
+    /// 私道の敷地にできる大きさ（縦横の道路に面し、間口 2、奥行き 4 以上）の段階 2 の建物を `Lane` にして、
+    /// その建物自身が段階 3 以上に上がることを確かめる。
+    #[test]
+    fn legacy_high_density_lane_lots_act_as_street_homes_and_keep_growing() {
+        let lane_sized = |b: &Building| {
+            let x = b.area.max.x.abs_diff(b.area.min.x) + 1;
+            let y = b.area.max.y.abs_diff(b.area.min.y) + 1;
+            let (frontage, depth) = if b.toward_road.0 == 0 { (x, y) } else { (y, x) };
+            b.zone == Zone::Residential
+                && b.level == LOW_DENSITY_MAX_LEVEL
+                && !is_diagonal(b.toward_road)
+                && frontage == LANE_FRONTAGE
+                && depth > LANE_MIN_DEPTH
+        };
+        let mut w = served_street_with(0);
+        let mut legacy: Vec<BuildingId> = Vec::new();
+        while legacy.is_empty() && w.tick.0 < 10 * TICKS_PER_DAY {
+            run(&mut w, GROWTH_INTERVAL);
+            legacy = w
+                .buildings()
+                .iter()
+                .filter(|(_, b)| lane_sized(b))
+                .map(|(id, _)| id)
+                .collect();
+        }
+        assert!(
+            !legacy.is_empty(),
+            "段階 2 で私道の敷地にできる大きさの高密度の住宅がない"
+        );
+        for id in &legacy {
+            w.buildings.get_mut(*id).unwrap().form = LotForm::Lane;
+            assert!(w.buildings().get(*id).unwrap().lane_plan().is_none());
+        }
+        run(&mut w, 4 * TICKS_PER_DAY);
+        assert!(
+            legacy.iter().any(|id| w
+                .buildings()
+                .get(*id)
+                .is_some_and(|b| b.level > LOW_DENSITY_MAX_LEVEL)),
+            "段階 2 の古い高密度の私道の敷地が上がらない"
+        );
+    }
+
     #[test]
     fn full_supplied_buildings_level_up_after_a_day() {
         let mut w = served_street();
@@ -927,7 +1491,7 @@ mod tests {
         assert!(!leveled.is_empty(), "段階の上がった建物がない");
         // 段階が上がるのは、住む世帯で埋まった住宅か、働く住民で埋まった職場だけである。
         for (id, b) in &leveled {
-            assert!(occupants.get(id).copied().unwrap_or(0) > 0, "{b:?}");
+            assert!(occupants.get(*id) > 0, "{b:?}");
         }
     }
 
@@ -988,7 +1552,7 @@ mod tests {
         ] {
             let paint = Command::PaintZone {
                 area,
-                zone: Some(zone),
+                zone: Some(Zone::from(zone)),
             };
             assert_eq!(w.apply(&paint), ApplyOutcome::Applied);
         }
@@ -1159,6 +1723,199 @@ mod tests {
         );
     }
 
+    /// 敷地の見積もりの消える建物と家をなくす世帯は、実際に置いた前後の差と同じになる。見積もりで街は変わらない。
+    #[test]
+    fn site_preview_matches_what_placing_removes() {
+        let mut w = served_street();
+        run(&mut w, 30 * 60);
+        let pump = ServiceKind::WaterPump;
+        let (mut placed, mut displaced) = (0, 0);
+        for x in 11..=39 {
+            for (y, rotation) in [(9, 2), (11, 0)] {
+                let at = TilePos::new(x, y);
+                let before = w.clone();
+                let preview = w.site_preview(pump, at, rotation);
+                assert_eq!(w, before);
+                let mut after = w.clone();
+                let outcome = place(&mut after, pump, (x, y), rotation);
+                if outcome != ApplyOutcome::Applied {
+                    continue;
+                }
+                assert!(preview.blocked.is_empty(), "{preview:?}");
+                let gone: Vec<(BuildingId, TileRect)> = w
+                    .buildings()
+                    .iter()
+                    .filter(|(id, _)| after.buildings().get(*id).is_none())
+                    .map(|(id, b)| (id, b.area))
+                    .collect();
+                assert_eq!(
+                    preview.buildings,
+                    gone.iter().map(|g| g.1).collect::<Vec<_>>()
+                );
+                let p = w.population();
+                let homeless = p
+                    .household_ids()
+                    .filter_map(|h| p.home(h).flatten())
+                    .filter(|home| gone.iter().any(|g| g.0 == *home))
+                    .count() as u64;
+                assert_eq!(preview.displaced_households, homeless);
+                placed += usize::from(!gone.is_empty());
+                displaced += homeless;
+            }
+        }
+        assert!(placed > 0 && displaced > 0, "{placed} {displaced}");
+    }
+
+    /// 置けないマスは、使っているものの種類ごとに分かる。
+    #[test]
+    fn site_preview_tells_what_is_in_the_way() {
+        let w = served_street();
+        let blocks = |at: (i64, i64), rotation| {
+            let mut v: Vec<SiteBlock> = w
+                .site_preview(ServiceKind::WaterPump, TilePos::new(at.0, at.1), rotation)
+                .blocked
+                .into_iter()
+                .map(|b| b.1)
+                .collect();
+            v.dedup();
+            v
+        };
+        assert_eq!(blocks((5, 10), 2), [SiteBlock::Road]);
+        assert_eq!(blocks((7, 9), 2), [SiteBlock::Facility]);
+        assert_eq!(blocks((200, 9), 2), [SiteBlock::NotOwned]);
+        assert!(blocks((12, 9), 2).is_empty());
+    }
+
+    /// 取り壊しの見積もりは、実際に取り壊した前後の差と同じになり、見積もりで街は変わらない。
+    #[test]
+    fn bulldoze_preview_matches_what_the_bulldoze_removes() {
+        let mut w = served_street();
+        run(&mut w, 30 * 60);
+        let p = w.population();
+        let home = p
+            .household_ids()
+            .find_map(|h| p.home(h).flatten())
+            .expect("住む世帯がない");
+        let b = w.buildings().get(home).unwrap().area;
+        // y = -10 の道路に駅（敷地は x 3〜12、y -13〜-11、駅の線路は y = -12）を置き、
+        // 駅の端から東へ線路を引いて、途中の x = 20 から 45 度で分岐させる。
+        let road = Command::BuildRoad {
+            from: TilePos::new(0, -10),
+            to: TilePos::new(30, -10),
+            kind: RoadKind::Small,
+        };
+        let station = Command::PlaceBuilding {
+            kind: ServiceKind::Station,
+            at: TilePos::new(12, -11),
+            rotation: 2,
+        };
+        let main_line = Command::BuildRail {
+            from: TilePos::new(12, -12),
+            to: TilePos::new(30, -12),
+        };
+        let branch = Command::BuildRail {
+            from: TilePos::new(20, -12),
+            to: TilePos::new(25, -17),
+        };
+        for c in [road, station, main_line, branch] {
+            assert_eq!(w.apply(&c), ApplyOutcome::Applied, "{c:?}");
+        }
+        let areas = [
+            // 道路の 1 マスだけでも、区間全体が消えて沿道の建物も消える。
+            rect((20, 10), (20, 10)),
+            // 建物の 1 マス。
+            rect((b.max.x, b.max.y), (b.max.x, b.max.y)),
+            // 施設の 1 マス。
+            rect((6, 8), (6, 8)),
+            rect((0, 0), (40, 40)),
+            rect((100, 100), (101, 101)),
+            // 線路だけ。分岐の先の区間。
+            rect((28, -12), (28, -12)),
+            // 線路だけ。駅の端と分岐のノードは、ほかの線路が残るので消えない。
+            rect((15, -12), (15, -12)),
+            // 駅だけ。駅の線路も一緒に消える。
+            rect((5, -13), (5, -13)),
+            // 線路と道路の両方にかかる。
+            rect((25, -12), (25, -10)),
+            rect((-10, -20), (40, 40)),
+        ];
+        for area in areas {
+            let before = w.clone();
+            let preview = w.bulldoze_preview(area);
+            assert_eq!(w, before, "{area:?}");
+            let mut after = w.clone();
+            let outcome = after.apply(&Command::Bulldoze { area });
+            if preview.is_empty() {
+                assert_eq!(outcome, ApplyOutcome::Denied(DenyReason::NothingToBulldoze));
+                continue;
+            }
+            assert_eq!(outcome, ApplyOutcome::Applied, "{area:?}");
+            let gone = |id: &BuildingId| after.buildings().get(*id).is_none();
+            let ids: Vec<BuildingId> = w.buildings().iter().map(|(id, _)| id).collect();
+            assert_eq!(
+                preview.buildings.len(),
+                ids.iter().filter(|id| gone(id)).count(),
+                "{area:?}"
+            );
+            assert_eq!(
+                preview.facilities.len(),
+                w.facilities().len() - after.facilities().len(),
+                "{area:?}"
+            );
+            assert_eq!(
+                preview.road_tiles as usize,
+                w.network().road_tile_count() - after.network().road_tile_count(),
+                "{area:?}"
+            );
+            let p = w.population();
+            let displaced = p
+                .household_ids()
+                .filter_map(|h| p.home(h).flatten())
+                .filter(|id| gone(id))
+                .count();
+            assert_eq!(preview.displaced_households as usize, displaced, "{area:?}");
+            assert_eq!(
+                preview.rail_tiles as usize,
+                w.rail().rail_tile_count() - after.rail().rail_tile_count(),
+                "{area:?}"
+            );
+            // 塗るマスの一覧は、数と同じ長さで、消えたあとにはどの区間や線路も通らない
+            assert_eq!(preview.removed_road_tiles.len() as u64, preview.road_tiles);
+            assert_eq!(preview.removed_rail_tiles.len() as u64, preview.rail_tiles);
+            for t in &preview.removed_road_tiles {
+                assert!(
+                    after.network().segments_through(*t).is_empty(),
+                    "{area:?} {t:?}"
+                );
+            }
+            for t in &preview.removed_rail_tiles {
+                assert!(after.rail().tracks_through(*t).is_empty(), "{area:?} {t:?}");
+            }
+            assert_eq!(
+                preview.stations.len(),
+                w.rail().stations().count() - after.rail().stations().count(),
+                "{area:?}"
+            );
+            assert_eq!(
+                preview.tracks.len(),
+                w.rail().tracks().count() - after.rail().tracks().count(),
+                "{area:?}"
+            );
+        }
+        // 道路の 1 マスの見積もりは、区間の全体と、沿道の建物を含む。
+        let one = w.bulldoze_preview(rect((20, 10), (20, 10)));
+        assert!(one.road_tiles > 1);
+        assert!(!one.buildings.is_empty());
+        // 分岐の手前の区間を消しても、両端のノードのマスは残る。
+        let middle = w.bulldoze_preview(rect((15, -12), (15, -12)));
+        assert_eq!((middle.tracks.len(), middle.rail_tiles), (1, 7));
+        assert!(middle.stations.is_empty() && middle.segments.is_empty());
+        let station = w.bulldoze_preview(rect((5, -13), (5, -13)));
+        assert_eq!((station.stations.len(), station.rail_tiles), (1, 9));
+        let both = w.bulldoze_preview(rect((25, -12), (25, -10)));
+        assert!(both.rail_tiles > 0 && both.road_tiles > 0);
+    }
+
     /// 建物の 1 マスにかかる長方形でも、建物ごと取り壊す。区画と道路は残り、住む世帯は家なしに、
     /// 働く住民は職場を失う。空いた区画には、需要があればまた建つ。
     #[test]
@@ -1213,7 +1970,7 @@ mod tests {
             let (entrance, entrance_at) = w.frontage(front, toward_road).unwrap();
             let far = (x + 7, y - 7 * toward_road.1);
             w.buildings.insert(Building {
-                zone: ZoneKind::Residential,
+                zone: Zone::Residential,
                 area: rect((x, y), far),
                 front,
                 toward_road,
@@ -1222,6 +1979,7 @@ mod tests {
                 level: MAX_LEVEL,
                 leveled_at: Tick::ZERO,
                 supply: Supply::default(),
+                form: crate::building::LotForm::Street,
             });
         }
     }
@@ -1308,7 +2066,7 @@ mod tests {
         let front = TilePos::new(x, y);
         let (entrance, entrance_at) = w.frontage(front, toward_road).unwrap();
         w.buildings.insert(Building {
-            zone: ZoneKind::Residential,
+            zone: Zone::Residential,
             area: rect((x, y), (x + side - 1, y - (side - 1) * toward_road.1)),
             front,
             toward_road,
@@ -1317,6 +2075,7 @@ mod tests {
             level,
             leveled_at: Tick::ZERO,
             supply: Supply::default(),
+            form: crate::building::LotForm::Street,
         })
     }
 
@@ -1669,6 +2428,53 @@ mod tests {
         }
     }
 
+    /// 施設を改良すると、次の見直しを待たずに、足りなかった電気が届き、発電所のそばの汚染が減る。
+    #[test]
+    fn upgrading_takes_effect_at_once() {
+        let mut w = served_street();
+        run(&mut w, 40 * GROWTH_INTERVAL);
+        w.money = crate::units::Money(1_000_000);
+        w.milestone = 5;
+        let plants = |w: &World| -> Vec<TilePos> {
+            w.facilities()
+                .iter()
+                .filter(|f| f.kind == ServiceKind::PowerPlant)
+                .map(|f| f.area.min)
+                .collect()
+        };
+        let [plant] = plants(&w)[..] else {
+            panic!("発電所が 1 つでない")
+        };
+        // 段 1 では足りず、段 2 なら足りる量まで、1 棟の需要を増やす。
+        let total: u64 = w.buildings().iter().map(|(_, b)| building_demand(b)).sum();
+        let (id, tiles) = w
+            .buildings()
+            .iter()
+            .map(|(id, b)| (id, b.tile_count()))
+            .max_by_key(|(_, t)| *t)
+            .unwrap();
+        let level = 1 + (4_500_u64.checked_sub(total).unwrap()) / tiles;
+        w.buildings.get_mut(id).unwrap().level = u8::try_from(level).unwrap();
+        w.update_supply();
+        let unpowered = |w: &World| {
+            w.buildings()
+                .iter()
+                .filter(|(_, b)| !b.supply.power)
+                .count()
+        };
+        assert!(unpowered(&w) > 0);
+        let up = |w: &mut World, level| {
+            let c = Command::UpgradeFacility { at: plant, level };
+            assert_eq!(w.apply(&c), ApplyOutcome::Applied);
+        };
+        up(&mut w, 2);
+        assert_eq!(unpowered(&w), 0);
+        let pollution = |w: &World| w.environment().at(plant).pollution;
+        let before = pollution(&w);
+        up(&mut w, 3);
+        assert!(pollution(&w) < before, "{before} → {}", pollution(&w));
+    }
+
     /// 需要のない区画は、余裕がなくても施設を置いて直る話ではないので、止まっている間口に数えない。
     #[test]
     fn growth_blocks_ignore_zones_without_demand() {
@@ -1754,6 +2560,42 @@ mod tests {
         assert_eq!(after.blocked, after.fronts, "{after:?}");
     }
 
+    /// 余りが 1 割を切った網では、成長が残りに応じて遅くなり、供給量を超えずに尽きる。
+    #[test]
+    fn growth_slows_down_before_the_supply_runs_out() {
+        let mut w = served_street();
+        run(&mut w, 40 * GROWTH_INTERVAL);
+        let id = w.buildings().iter().next().expect("建物がない").0;
+        let link = w.buildings().get(id).unwrap().entrance;
+        let mut room = Headroom::of(&w.network, &w.facilities, &w.buildings);
+        // 余りが十分なあいだは、どの回もどちらの番も通す。
+        assert!(
+            (0..10).all(|k| room.open(&w.network, link, k, GrowthTurn::LevelUp)
+                && room.open(&w.network, link, k, GrowthTurn::Build))
+        );
+        let total = room.room(&w.network, link).expect("余りがない");
+        let capacity = ServiceKind::WaterPump.capacity();
+        assert!(room.take(&w.network, link, total - (capacity / 10 - 1)));
+        // 1 日ぶん（240 回）ずつ、6 マスの建物を建てられるだけ建てる。
+        let mut left = Vec::new();
+        for day in 0..12_u64 {
+            for step in day * 240..(day + 1) * 240 {
+                for turn in [GrowthTurn::LevelUp, GrowthTurn::Build] {
+                    room.grown.fill(0);
+                    if room.open(&w.network, link, step, turn) && room.take(&w.network, link, 6) {
+                        // 1 回に通るのは 1 つだけである。
+                        assert!(!room.open(&w.network, link, step, turn));
+                    }
+                }
+            }
+            left.push(room.room(&w.network, link).unwrap_or(0));
+        }
+        let used: Vec<u64> = left.windows(2).map(|p| p[0] - p[1]).collect();
+        assert!(left[0] > 100, "1 日で使いすぎる {left:?}");
+        assert!(used[0] > *used.last().unwrap(), "遅くなっていない {used:?}");
+        assert!(used.windows(2).all(|p| p[0] + 6 >= p[1]), "{used:?}");
+    }
+
     /// 施設のない網に建てられる需要の合計は、ちょうど [`UNSUPPLIED_ALLOWANCE`] までである。
     #[test]
     fn unsupplied_allowance_is_the_exact_limit() {
@@ -1773,7 +2615,7 @@ mod tests {
     fn paint(w: &mut World, a: (i64, i64), b: (i64, i64), zone: ZoneKind) {
         let c = Command::PaintZone {
             area: rect(a, b),
-            zone: Some(zone),
+            zone: Some(Zone::from(zone)),
         };
         let outcome = w.apply(&c);
         assert!(
@@ -1893,7 +2735,7 @@ mod tests {
                             [(sx + 1) as usize];
                         w.apply(&Command::PaintZone {
                             area: rect((x - len, y - len), (x + len, y + len)),
-                            zone,
+                            zone: zone.map(Zone::from),
                         });
                     }
                     2 => run(&mut w, GROWTH_INTERVAL),
@@ -1916,7 +2758,7 @@ mod tests {
     fn paint_outcome(w: &mut World, a: (i64, i64), b: (i64, i64)) -> ApplyOutcome {
         w.apply(&Command::PaintZone {
             area: rect(a, b),
-            zone: Some(ZoneKind::Residential),
+            zone: Some(Zone::Residential),
         })
     }
 
@@ -1991,7 +2833,7 @@ mod tests {
         assert_eq!(
             w.apply(&Command::PaintZone {
                 area: rect((18, 5), (24, 9)),
-                zone: Some(ZoneKind::Commercial),
+                zone: Some(Zone::Commercial),
             }),
             ApplyOutcome::AppliedPartly(DenyReason::NoZonableTile)
         );
@@ -2015,7 +2857,7 @@ mod tests {
         let commercial = |w: &mut World, a, b| {
             w.apply(&Command::PaintZone {
                 area: rect(a, b),
-                zone: Some(ZoneKind::Commercial),
+                zone: Some(Zone::Commercial),
             })
         };
         w.write_occupancy((4..=8).map(|x| (TilePos::new(x, 9), TileUse::Building)));
@@ -2075,7 +2917,7 @@ mod tests {
         // 道路の脇が別の種類の区画だと、その奥に住宅の建物は続かない。
         let industrial = Command::PaintZone {
             area: rect((4, 9), (10, 9)),
-            zone: Some(ZoneKind::Industrial),
+            zone: Some(Zone::Industrial),
         };
         assert_eq!(w.apply(&industrial), ApplyOutcome::Applied);
         assert_eq!(
@@ -2085,7 +2927,7 @@ mod tests {
     }
 
     /// 敷地の一部として建ちうるマスか。間口の候補と大きさを、建てるときと同じ決まりで総当たりする。
-    fn in_some_lot(w: &World, zone: ZoneKind, t: TilePos) -> bool {
+    fn in_some_lot(w: &World, zone: Zone, t: TilePos) -> bool {
         w.lots.fronts.iter().any(|(front, (z, d))| {
             if *z != zone {
                 return false;
@@ -2130,16 +2972,16 @@ mod tests {
                 .collect::<Vec<_>>();
             assert!(!painted.is_empty());
             for t in painted {
-                assert!(in_some_lot(&w, ZoneKind::Residential, t), "{t:?}");
+                assert!(in_some_lot(&w, Zone::Residential, t), "{t:?}");
             }
         }
     }
 
     /// 区画を全面に塗ったと見て、建てる側の決まり（間口の候補と `lot_fits`）で敷地に入りうるマスを総当たりで求める。
     fn lot_tiles_if_all_zoned(w: &World, area: TileRect) -> Vec<bool> {
-        let zone = ZoneKind::Residential;
+        let zone = Zone::Residential;
         let mut all = w.clone();
-        let mut edits = BTreeMap::<ChunkCoord, Vec<(usize, Option<ZoneKind>)>>::new();
+        let mut edits = BTreeMap::<ChunkCoord, Vec<(usize, Option<Zone>)>>::new();
         for t in crate::zone::tiles_of(area) {
             let empty = matches!(all.tile_state(t), Some((_, TileUse::Empty)));
             if let (true, Some(c)) = (empty && all.check_buildable(t).is_ok(), t.chunk()) {
@@ -2206,7 +3048,7 @@ mod tests {
         for (name, w, area) in cases {
             let want = lot_tiles_if_all_zoned(&w, area);
             assert!(want.iter().any(|b| *b), "{name}: 敷地に入るマスがない");
-            let got = w.buildable_mask(area, Some(ZoneKind::Residential));
+            let got = w.buildable_mask(area, Some(Zone::Residential));
             for (i, t) in crate::zone::tiles_of(area).enumerate() {
                 assert_eq!(got[i], want[i], "{name} {t:?}");
             }

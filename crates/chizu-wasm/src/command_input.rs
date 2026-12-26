@@ -5,8 +5,10 @@
 
 use core::fmt;
 
+use chizu_core::policy::Policy;
+use chizu_core::rail::{LineId, StationId};
 use chizu_core::{
-    ChunkCoord, Command, Heading, NodeId, RoadKind, ServiceKind, SimSpeed, TilePos, TileRect,
+    ChunkCoord, Command, Heading, NodeId, RoadKind, ServiceKind, SimSpeed, TilePos, TileRect, Zone,
     ZoneKind,
 };
 
@@ -34,12 +36,15 @@ pub enum InputError {
     /// 税率をかける区画の種類でない（消す指定の Clear は取れない）。
     BadTaxZone,
     BadService,
+    BadPolicy,
     /// 真偽値で読めないフィールド。
     BadBool(&'static str),
     /// 信号や横断歩道を変えるマスにノードがない。
     NoNode,
     /// 腕の向き（dx、dy）が 8 方向の 1 歩でない。
     BadArm,
+    /// 路線に入れる駅を指したマスに駅がない。
+    NoStation,
 }
 
 impl fmt::Display for InputError {
@@ -56,10 +61,15 @@ impl fmt::Display for InputError {
             ),
             InputError::BadInteger(name) => write!(f, "{name} が範囲の中の整数でない"),
             InputError::BadRoadKind => write!(f, "road は Small、Medium、Large のどれかで指定する"),
-            InputError::BadService => write!(f, "service は PowerPlant か WaterPump で指定する"),
+            InputError::BadPolicy => write!(f, "知らない政策"),
+            InputError::BadService => write!(
+                f,
+                "service は PowerPlant、WaterPump、ParkingLot、ParkingGarage、Station、SmallPark、LargePark のどれかで指定する"
+            ),
             InputError::BadBool(name) => write!(f, "{name} が真偽値でない"),
             InputError::NoNode => write!(f, "そのマスに交差点がない"),
             InputError::BadArm => write!(f, "腕の向き dx、dy は -1、0、1 の 8 方向で指定する"),
+            InputError::NoStation => write!(f, "そのマスに駅がない"),
             InputError::BadTaxZone => write!(
                 f,
                 "zone は Residential、Commercial、Industrial、Office のどれかで指定する"
@@ -76,10 +86,12 @@ impl std::error::Error for InputError {}
 
 /// `is_object` は入力がオブジェクトか、`field` は名前を渡すとそのフィールドを読む関数である。
 /// `node_at` はマスにあるノードを引く関数で、マスで指す信号のコマンドをノードの ID に直すのに使う。
+/// `station_at` は敷地にマスを含む駅を引く関数で、マスで指す路線のコマンドを駅の ID に直すのに使う。
 pub fn parse(
     is_object: bool,
     field: impl Fn(&str) -> Field,
     node_at: impl Fn(TilePos) -> Option<NodeId>,
+    station_at: impl Fn(TilePos) -> Option<StationId>,
 ) -> Result<Command, InputError> {
     if !is_object {
         return Err(InputError::NotObject);
@@ -121,10 +133,11 @@ pub fn parse(
         "PaintZone" => {
             let zone = match field("zone") {
                 Field::Text(t) => match t.as_str() {
-                    "Residential" => Some(ZoneKind::Residential),
-                    "Commercial" => Some(ZoneKind::Commercial),
-                    "Industrial" => Some(ZoneKind::Industrial),
-                    "Office" => Some(ZoneKind::Office),
+                    "Residential" => Some(Zone::Residential),
+                    "ResidentialLow" => Some(Zone::ResidentialLow),
+                    "Commercial" => Some(Zone::Commercial),
+                    "Industrial" => Some(Zone::Industrial),
+                    "Office" => Some(Zone::Office),
                     "Clear" => None,
                     _ => return Err(InputError::BadZone),
                 },
@@ -154,16 +167,96 @@ pub fn parse(
                 .and_then(|v| u16::try_from(v).map_err(|_| InputError::BadInteger("permille")))?;
             Ok(Command::SetTaxRate { zone, permille })
         }
+        "SetParkingFee" => {
+            // 上限の検査は Command::validate に任せる
+            let fee = integer(&field, "fee")
+                .and_then(|v| u16::try_from(v).map_err(|_| InputError::BadInteger("fee")))?;
+            Ok(Command::SetParkingFee { fee })
+        }
+        "SetFare" => {
+            // 上限の検査は Command::validate に任せる
+            let fare = integer(&field, "fare")
+                .and_then(|v| u16::try_from(v).map_err(|_| InputError::BadInteger("fare")))?;
+            Ok(Command::SetFare { fare })
+        }
+        "UpgradeFacility" => {
+            // 段の範囲の検査は Command::validate に任せる
+            let level = integer(&field, "level")
+                .and_then(|v| u8::try_from(v).map_err(|_| InputError::BadInteger("level")))?;
+            Ok(Command::UpgradeFacility {
+                at: tile(&field, "x", "y")?,
+                level,
+            })
+        }
+        "SetPolicy" => {
+            let policy = match field("policy") {
+                Field::Text(t) => match t.as_str() {
+                    "ParkCare" => Policy::ParkCare,
+                    "QuietRoads" => Policy::QuietRoads,
+                    "CleanIndustry" => Policy::CleanIndustry,
+                    _ => return Err(InputError::BadPolicy),
+                },
+                _ => return Err(InputError::BadPolicy),
+            };
+            let on = match field("on") {
+                Field::Bool(b) => b,
+                _ => return Err(InputError::BadBool("on")),
+            };
+            Ok(Command::SetPolicy { policy, on })
+        }
         "Bulldoze" => Ok(Command::Bulldoze {
             area: TileRect {
                 min: tile(&field, "minX", "minY")?,
                 max: tile(&field, "maxX", "maxY")?,
             },
         }),
+        "BuildRail" => Ok(Command::BuildRail {
+            from: tile(&field, "fromX", "fromY")?,
+            to: tile(&field, "toX", "toY")?,
+        }),
+        "CreateLine" => {
+            let station = |x, y| -> Result<StationId, InputError> {
+                station_at(tile(&field, x, y)?).ok_or(InputError::NoStation)
+            };
+            Ok(Command::CreateLine {
+                from: station("fromX", "fromY")?,
+                to: station("toX", "toY")?,
+            })
+        }
+        "ExtendLine" => Ok(Command::ExtendLine {
+            line: line_id(&field)?,
+            station: station_at(tile(&field, "atX", "atY")?).ok_or(InputError::NoStation)?,
+        }),
+        "InsertLineStation" => {
+            let after_index = integer(&field, "afterIndex")
+                .and_then(|v| u8::try_from(v).map_err(|_| InputError::BadInteger("afterIndex")))?;
+            Ok(Command::InsertLineStation {
+                line: line_id(&field)?,
+                after_index,
+                station: station_at(tile(&field, "atX", "atY")?).ok_or(InputError::NoStation)?,
+            })
+        }
+        "RemoveLine" => Ok(Command::RemoveLine {
+            line: line_id(&field)?,
+        }),
+        "SetLineTrains" => {
+            // 上限の検査は Command::validate に任せる
+            let trains = integer(&field, "trains")
+                .and_then(|v| u8::try_from(v).map_err(|_| InputError::BadInteger("trains")))?;
+            Ok(Command::SetLineTrains {
+                line: line_id(&field)?,
+                trains,
+            })
+        }
         "PlaceBuilding" => {
             let kind = match field("service") {
                 Field::Text(t) if t == "PowerPlant" => ServiceKind::PowerPlant,
                 Field::Text(t) if t == "WaterPump" => ServiceKind::WaterPump,
+                Field::Text(t) if t == "ParkingLot" => ServiceKind::ParkingLot,
+                Field::Text(t) if t == "ParkingGarage" => ServiceKind::ParkingGarage,
+                Field::Text(t) if t == "Station" => ServiceKind::Station,
+                Field::Text(t) if t == "SmallPark" => ServiceKind::SmallPark,
+                Field::Text(t) if t == "LargePark" => ServiceKind::LargePark,
                 _ => return Err(InputError::BadService),
             };
             let rotation = integer(&field, "rotation")
@@ -215,6 +308,15 @@ fn integer(field: &impl Fn(&str) -> Field, name: &'static str) -> Result<i64, In
     }
 }
 
+/// 路線の ID。画面は一覧に添えた添え字と世代をそのまま返す。
+fn line_id(field: &impl Fn(&str) -> Field) -> Result<LineId, InputError> {
+    let index = integer(field, "lineIndex")
+        .and_then(|v| u32::try_from(v).map_err(|_| InputError::BadInteger("lineIndex")))?;
+    let generation = integer(field, "lineGeneration")
+        .and_then(|v| u16::try_from(v).map_err(|_| InputError::BadInteger("lineGeneration")))?;
+    Ok(LineId { index, generation })
+}
+
 fn tile(
     field: &impl Fn(&str) -> Field,
     x: &'static str,
@@ -231,6 +333,19 @@ fn integer_u16(v: f64) -> Option<u16> {
 mod tests {
     use super::*;
 
+    /// 敷地のマス (1, 1) と (30, 30) にだけ駅がある。
+    fn station_at(t: TilePos) -> Option<StationId> {
+        let index = match (t.x, t.y) {
+            (1, 1) => 0,
+            (30, 30) => 1,
+            _ => return None,
+        };
+        Some(StationId {
+            index,
+            generation: 0,
+        })
+    }
+
     fn object(fields: &[(&str, Field)]) -> Result<Command, InputError> {
         parse(
             true,
@@ -246,6 +361,7 @@ mod tests {
                     generation: 2,
                 })
             },
+            station_at,
         )
     }
 
@@ -304,6 +420,97 @@ mod tests {
         assert_eq!(crosswalk(3.0, 2.0, 0.0), Err(InputError::BadArm));
     }
 
+    #[test]
+    fn line_commands_find_the_stations_by_tile() {
+        let num = |v: f64| Field::Number(v);
+        let create = |to_x: f64| {
+            object(&[
+                ("kind", Field::Text("CreateLine".into())),
+                ("fromX", num(1.0)),
+                ("fromY", num(1.0)),
+                ("toX", num(to_x)),
+                ("toY", num(30.0)),
+            ])
+        };
+        assert_eq!(
+            create(30.0),
+            Ok(Command::CreateLine {
+                from: station_at(TilePos::new(1, 1)).unwrap(),
+                to: station_at(TilePos::new(30, 30)).unwrap(),
+            })
+        );
+        assert_eq!(create(5.0), Err(InputError::NoStation));
+        let line = |kind: &str, extra: &[(&str, Field)]| {
+            let mut fields = vec![
+                ("kind", Field::Text(kind.into())),
+                ("lineIndex", num(4.0)),
+                ("lineGeneration", num(1.0)),
+            ];
+            fields.extend(extra.iter().cloned());
+            object(&fields)
+        };
+        let id = LineId {
+            index: 4,
+            generation: 1,
+        };
+        assert_eq!(
+            line("RemoveLine", &[]),
+            Ok(Command::RemoveLine { line: id })
+        );
+        assert_eq!(
+            line("SetLineTrains", &[("trains", num(3.0))]),
+            Ok(Command::SetLineTrains {
+                line: id,
+                trains: 3
+            })
+        );
+        assert_eq!(
+            line("SetLineTrains", &[("trains", num(300.0))]),
+            Err(InputError::BadInteger("trains"))
+        );
+        assert_eq!(
+            line("ExtendLine", &[("atX", num(30.0)), ("atY", num(30.0))]),
+            Ok(Command::ExtendLine {
+                line: id,
+                station: station_at(TilePos::new(30, 30)).unwrap(),
+            })
+        );
+        assert_eq!(
+            line(
+                "InsertLineStation",
+                &[
+                    ("afterIndex", num(1.0)),
+                    ("atX", num(30.0)),
+                    ("atY", num(30.0))
+                ]
+            ),
+            Ok(Command::InsertLineStation {
+                line: id,
+                after_index: 1,
+                station: station_at(TilePos::new(30, 30)).unwrap(),
+            })
+        );
+        assert_eq!(
+            line(
+                "InsertLineStation",
+                &[
+                    ("afterIndex", num(300.0)),
+                    ("atX", num(30.0)),
+                    ("atY", num(30.0))
+                ]
+            ),
+            Err(InputError::BadInteger("afterIndex"))
+        );
+        assert_eq!(
+            line("ExtendLine", &[("atX", num(2.0)), ("atY", num(30.0))]),
+            Err(InputError::NoStation)
+        );
+        assert_eq!(
+            object(&[("kind", Field::Text("RemoveLine".into()))]),
+            Err(InputError::BadInteger("lineIndex"))
+        );
+    }
+
     fn speed(value: Field) -> Result<Command, InputError> {
         object(&[
             ("kind", Field::Text("SetSimSpeed".into())),
@@ -330,7 +537,12 @@ mod tests {
     #[test]
     fn rejects_non_objects() {
         assert_eq!(
-            parse(false, |_| Field::Text("SetSimSpeed".into()), |_| None),
+            parse(
+                false,
+                |_| Field::Text("SetSimSpeed".into()),
+                |_| None,
+                |_| None
+            ),
             Err(InputError::NotObject)
         );
     }
@@ -442,7 +654,21 @@ mod tests {
             paint(Field::Text("Office".into())),
             Ok(Command::PaintZone {
                 area,
-                zone: Some(ZoneKind::Office)
+                zone: Some(Zone::Office)
+            })
+        );
+        assert_eq!(
+            paint(Field::Text("ResidentialLow".into())),
+            Ok(Command::PaintZone {
+                area,
+                zone: Some(Zone::ResidentialLow)
+            })
+        );
+        assert_eq!(
+            paint(Field::Text("Residential".into())),
+            Ok(Command::PaintZone {
+                area,
+                zone: Some(Zone::Residential)
             })
         );
         assert_eq!(
@@ -451,6 +677,28 @@ mod tests {
         );
         assert_eq!(paint(Field::Text("Park".into())), Err(InputError::BadZone));
         assert_eq!(paint(Field::Missing), Err(InputError::BadZone));
+    }
+
+    #[test]
+    fn accepts_build_rail() {
+        let rail = object(&[
+            ("kind", Field::Text("BuildRail".into())),
+            ("fromX", Field::Number(1.0)),
+            ("fromY", Field::Number(2.0)),
+            ("toX", Field::Number(9.0)),
+            ("toY", Field::Number(2.0)),
+        ]);
+        assert_eq!(
+            rail,
+            Ok(Command::BuildRail {
+                from: TilePos::new(1, 2),
+                to: TilePos::new(9, 2),
+            })
+        );
+        assert_eq!(
+            object(&[("kind", Field::Text("BuildRail".into()))]),
+            Err(InputError::BadInteger("fromX"))
+        );
     }
 
     #[test]
@@ -470,6 +718,14 @@ mod tests {
                 kind: ServiceKind::WaterPump,
                 at: TilePos::new(-3, 7),
                 rotation: 2,
+            })
+        );
+        assert_eq!(
+            place("Station", 1.0),
+            Ok(Command::PlaceBuilding {
+                kind: ServiceKind::Station,
+                at: TilePos::new(-3, 7),
+                rotation: 1,
             })
         );
         assert_eq!(place("Park", 0.0), Err(InputError::BadService));
@@ -513,6 +769,77 @@ mod tests {
                 tax(Field::Text("Office".into()), bad),
                 Err(InputError::BadInteger("permille"))
             );
+        }
+    }
+
+    #[test]
+    fn accepts_set_parking_fee() {
+        let fee =
+            |fee: Field| object(&[("kind", Field::Text("SetParkingFee".into())), ("fee", fee)]);
+        assert_eq!(
+            fee(Field::Number(30.0)),
+            Ok(Command::SetParkingFee { fee: 30 })
+        );
+        for bad in [
+            Field::Number(-1.0),
+            Field::Number(70_000.0),
+            Field::Number(0.5),
+            Field::Missing,
+        ] {
+            assert_eq!(fee(bad), Err(InputError::BadInteger("fee")));
+        }
+    }
+
+    #[test]
+    fn accepts_upgrade_facility() {
+        let up = |level: Field| {
+            object(&[
+                ("kind", Field::Text("UpgradeFacility".into())),
+                ("x", Field::Number(-3.0)),
+                ("y", Field::Number(8.0)),
+                ("level", level),
+            ])
+        };
+        assert_eq!(
+            up(Field::Number(2.0)),
+            Ok(Command::UpgradeFacility {
+                at: TilePos::new(-3, 8),
+                level: 2
+            })
+        );
+        for bad in [Field::Missing, Field::Number(-1.0), Field::Number(256.0)] {
+            assert_eq!(up(bad), Err(InputError::BadInteger("level")));
+        }
+    }
+
+    #[test]
+    fn accepts_set_policy() {
+        let set = |policy: Field, on: Field| {
+            object(&[
+                ("kind", Field::Text("SetPolicy".into())),
+                ("policy", policy),
+                ("on", on),
+            ])
+        };
+        // 画面が使う名前は、中核の種類の名前と同じである。
+        for policy in Policy::ALL {
+            assert_eq!(
+                set(Field::Text(format!("{policy:?}")), Field::Bool(true)),
+                Ok(Command::SetPolicy { policy, on: true })
+            );
+        }
+        let name = Field::Text("ParkCare".into());
+        assert_eq!(set(name, Field::Missing), Err(InputError::BadBool("on")));
+        let other = Field::Text("Fly".into());
+        assert_eq!(set(other, Field::Bool(true)), Err(InputError::BadPolicy));
+    }
+
+    #[test]
+    fn accepts_set_fare() {
+        let fare = |fare: Field| object(&[("kind", Field::Text("SetFare".into())), ("fare", fare)]);
+        assert_eq!(fare(Field::Number(12.0)), Ok(Command::SetFare { fare: 12 }));
+        for bad in [Field::Number(-1.0), Field::Number(0.5), Field::Missing] {
+            assert_eq!(fare(bad), Err(InputError::BadInteger("fare")));
         }
     }
 

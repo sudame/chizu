@@ -6,8 +6,8 @@
 use super::World;
 use crate::citizens::Activity;
 use crate::clock::TICKS_PER_DAY;
-use crate::movement::{Congestion, Finished};
-use crate::network::SegmentId;
+use crate::movement::{Congestion, CurbWait, Finished, Via};
+use crate::network::{Network, SegmentId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -28,6 +28,12 @@ pub struct DayTraffic {
     pub no_route: u64,
     /// 着いた移動にかかった時間の合計（tick）。
     pub travel_ticks: u64,
+    /// 着いた移動のうち、歩いて向かったものの数。車を使おうとして歩きに切り替えた移動は車に数える。
+    pub walked: u64,
+    /// 着いた移動のうち、車で走り始めたものの数。
+    pub drove: u64,
+    /// 着いた移動のうち、鉄道に乗ったものの数。
+    pub rode: u64,
 }
 
 /// 通勤の移動の結果の集計。今日と前の日だけを持つ。状態ハッシュには入れない。
@@ -69,7 +75,7 @@ const SAME_SPOT_MM: i64 = 5;
 pub struct CarSample(BTreeMap<TripId, (WorldPos, bool, bool, bool)>);
 
 impl CarSample {
-    pub(crate) fn of(trips: &Trips) -> CarSample {
+    pub(crate) fn of(trips: &Trips, net: &Network) -> CarSample {
         CarSample(
             trips
                 .iter()
@@ -78,7 +84,7 @@ impl CarSample {
                     (
                         id,
                         (
-                            t.position().world(),
+                            trips.position_of(net, t).world(),
                             t.waiting_to_depart(),
                             t.waiting(),
                             t.speed().0 == 0,
@@ -175,12 +181,14 @@ pub struct CitizenPlaces {
     pub at_home: u64,
     /// 職場または学校にいる。
     pub at_work: u64,
-    /// 帰りに寄った店にいる。
+    /// 店にいる。
     pub at_shop: u64,
     /// 歩いて移動している。車を降りて歩く区切りも含む。
     pub walking: u64,
     /// 車に乗って移動している。
     pub driving: u64,
+    /// 駅で待っているか、列車に乗っている。駅まで歩く人と駅から歩く人は `walking` に数える。
+    pub riding: u64,
     /// 家がない世帯の住民。
     pub homeless: u64,
 }
@@ -213,6 +221,11 @@ impl World {
         if f.reached {
             day.arrived += 1;
             day.travel_ticks += now.0.saturating_sub(f.departed.0);
+            match f.via {
+                Via::Walk => day.walked += 1,
+                Via::Car => day.drove += 1,
+                Via::Rail => day.rode += 1,
+            }
         } else {
             day.abandoned += 1;
         }
@@ -226,7 +239,17 @@ impl World {
 
     /// いま走っている車の位置。状態は変えない。
     pub fn car_sample(&self) -> CarSample {
-        CarSample::of(&self.trips)
+        CarSample::of(&self.trips, &self.network)
+    }
+
+    /// 車線に出る順番を待っている車を、出発の建物ごとに数える。待っている車のいない建物は載せない。
+    /// 建物の番号の順に返す。`long_ticks` 以上待っている車は `long` にも数える。
+    /// 車の位置を建物の駐車場の出入りの位置と照らして建物を決める（見つからなければ出入口と照らす）。
+    /// どちらにも合わない車は載せないので、台数の合計は [`CarSample::waiting_at_curb`] 以下になる。
+    /// 状態は変えず、状態ハッシュにも入れない。
+    pub fn curb_waits(&self, long_ticks: u32) -> Vec<CurbWait> {
+        self.trips
+            .curb_waits(&self.network, &self.buildings, long_ticks)
     }
 
     /// 車のいる区間の混み具合。空いている区間は載せない。状態は変えず、状態ハッシュにも入れない。
@@ -309,15 +332,21 @@ impl World {
                 }
                 continue;
             }
+            if row.trip.is_some_and(|t| self.rail.rider_of(t).is_some()) {
+                out.riding += 1;
+                continue;
+            }
             if p.home(row.household).flatten().is_none() {
                 out.homeless += 1;
                 continue;
             }
             let at_shop = self.errands.at_shop(id).is_some();
             let at_work = row.workplace.is_some();
+            let going_out = self.errands.leaves_home(id);
             match row.schedule.next {
                 Activity::Work => out.at_home += 1,
                 Activity::Home if at_shop => out.at_shop += 1,
+                Activity::Shop if going_out => out.at_home += 1,
                 Activity::Home | Activity::Shop if at_work => out.at_work += 1,
                 Activity::Home | Activity::Shop => out.at_home += 1,
             }
@@ -346,7 +375,7 @@ mod tests {
             w.step();
         }
         let p = w.citizen_places();
-        let sum = p.at_home + p.at_work + p.at_shop + p.walking + p.driving + p.homeless;
+        let sum = p.at_home + p.at_work + p.at_shop + p.walking + p.driving + p.riding + p.homeless;
         assert_eq!(sum, w.population().citizen_count() as u64);
         assert!(p.walking + p.driving > 0, "朝の通勤で誰も移動していない");
         assert!(p.at_home > 0 && p.at_work > 0);

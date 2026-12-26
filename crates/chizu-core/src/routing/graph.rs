@@ -4,7 +4,10 @@ use core::fmt;
 
 use crate::command::{NodeId, RoadKind};
 use crate::movement::crossing::{self, JAYWALK_DETOUR_MM};
-use crate::network::{Dir, LaneId, LaneMode, Line, LinkId, Network, SegmentId, SegmentKind};
+use crate::movement::signal;
+use crate::network::{
+    Dir, LaneId, LaneMode, Line, LinkId, Network, NodeControl, SegmentId, SegmentKind,
+};
 use crate::rng::{GOLDEN_GAMMA, RngPurpose, mix_words, mix64};
 use crate::tile::TilePos;
 use crate::units::MmPerTick;
@@ -25,10 +28,18 @@ pub fn speed_limit(kind: SegmentKind) -> MmPerTick {
     }
 }
 
+/// 遅れを足したリンクの費用の上限が、自由に走れたときの所要時間の何倍か。
+pub const DELAY_CAP_TIMES: u64 = 10;
+
 /// 長さ `mm` を速さ `speed` で進む時間（ms）。端数は切り上げる。あふれたら `None` を返す。
 fn travel_ms(mm: u64, speed: MmPerTick) -> Option<u64> {
     let speed = u64::try_from(speed.0).ok().filter(|s| *s > 0)?;
     Some(mm.checked_mul(1_000)?.div_ceil(speed))
+}
+
+/// `mm` を歩く時間（ms）。歩道のグラフのリンクの費用と同じ求め方である。
+pub fn walk_ms(mm: u64) -> u64 {
+    travel_ms(mm, WALK_SPEED).expect("歩く時間があふれた")
 }
 
 /// 網の中身が食い違っていて、グラフを作れない理由。
@@ -70,7 +81,7 @@ impl fmt::Display for GraphError {
 ///
 /// [`Network::links`] や [`Network::segment_line`] は網の整合を前提にしているので、
 /// 先に区間の端のノード、区間の車線、ノードの区間を見ておく。
-fn check(net: &Network) -> Result<(), GraphError> {
+pub(crate) fn check(net: &Network) -> Result<(), GraphError> {
     for (id, seg) in net.segments() {
         segment_line(net, id)?;
         for l in &seg.lanes {
@@ -128,14 +139,30 @@ pub(crate) struct Edge {
 pub struct Graph {
     mode: LaneMode,
     links: Vec<LinkId>,
-    /// リンクを端から端まで通る費用（ms）。自由に走れたときの所要時間に、混み具合の遅れを足したもの。
+    /// 区間の添え字と向き（[`link_slot`]）で引く頂点の番号。リンクのない所は `u32::MAX` である。
+    by_segment: Vec<u32>,
+    /// リンクの長さ（mm）。
+    length: Vec<u64>,
+    /// リンクを端から端まで通る費用（ms）。自由に走れたときの所要時間に、混み具合の遅れと信号の待ちの見込みを
+    /// 足したもの（[`Graph::set_delays`]）。
     cost: Vec<u64>,
     /// 自由に走れたときの、リンクを端から端まで通る所要時間（ms）。
     free: Vec<u64>,
+    /// 費用のうち、リンクの終わりの交差点の信号で待つ時間の見込み（ms）。信号がなければ 0 である。歩道では 0 にする。
+    /// 測った遅れのあるリンクでは、見込みが遅れを超えた分だけにする。遅れと一緒に求め直す（[`Graph::set_delays`]）。
+    signal_wait: Vec<u64>,
+    /// 頂点ごとの、終わりの交差点（`junctions` の番号）と、その交差点に入る腕の軸。車のリンクで、終わりのノードが
+    /// 交差点のときだけ持つ。
+    arm: Vec<Option<(u32, u8)>>,
+    /// 交差点ごとの、腕のある軸と、信号があるか。信号は網の版を上げずに置いたり外したりするので、グラフを
+    /// 作り直さずに書き換える（[`Graph::set_signals`]）。
+    junctions: Vec<Junction>,
     /// 頂点ごとの、強く連結な成分の番号。
     component: Vec<u32>,
     /// 成分ごとの頂点の数。
     component_len: Vec<u32>,
+    /// 頂点ごとの、辺の向きを見ずにつながる成分の番号。離れた道路どうしは違う番号になる。
+    island: Vec<u32>,
     /// リンクの終わりのノードのマス。ヒューリスティックに使う。
     end_tile: Vec<TilePos>,
     /// リンクの通る直線の向きと位置を混ぜた値。同じ直線の上のリンクは、区間や進む向きが違っても同じ値になる。
@@ -144,11 +171,26 @@ pub struct Graph {
     /// 頂点 `v` から出る辺は `edges[edge_start[v]..edge_start[v + 1]]` で、行き先の番号の順に並ぶ。
     edge_start: Vec<u32>,
     edges: Vec<Edge>,
+    /// 曲がるのに費用のかかる辺があるか。
+    turn_costs: bool,
     /// 頂点 `v` に入る辺。`to` は元の頂点で、元の頂点の番号の順に並ぶ。
     rev_start: Vec<u32>,
     rev_edges: Vec<Edge>,
     /// グラフの中でいちばん速いリンクの速さ。
     max_speed: MmPerTick,
+}
+
+/// 信号の待ちの見込みを求めるための、交差点の様子。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Junction {
+    node: NodeId,
+    axes: [bool; 4],
+    signal: bool,
+}
+
+/// [`Graph::by_segment`] の中の、リンクの場所。
+fn link_slot(link: LinkId) -> usize {
+    link.segment.index as usize * 2 + link.dir as usize
 }
 
 /// リンクの始まりと終わりのノード。
@@ -225,6 +267,7 @@ impl Graph {
         check(net)?;
         let links: Vec<LinkId> = net.links().filter(|l| l.mode == mode).collect();
         let mut cost = Vec::with_capacity(links.len());
+        let mut lengths = Vec::with_capacity(links.len());
         let mut end_tile = Vec::with_capacity(links.len());
         let mut street = Vec::with_capacity(links.len());
         let mut max_speed = MmPerTick(1);
@@ -243,6 +286,7 @@ impl Graph {
                 .checked_length()
                 .and_then(|m| u64::try_from(m.0).ok())
                 .ok_or(GraphError::Overflow)?;
+            lengths.push(length);
             cost.push(travel_ms(length, speed).ok_or(GraphError::Overflow)?);
             let end = link_ends(net, *l)?.1;
             end_tile.push(net.node(end).ok_or(GraphError::MissingNode(end))?.tile());
@@ -269,21 +313,41 @@ impl Graph {
         }
         let (rev_start, rev_edges) = reverse(&edge_start, &edges);
         let (component, component_len) = components(&edge_start, &edges);
-        Ok(Graph {
+        let island = islands(&edge_start, &edges);
+        let (arm, junctions) = junction_arms(net, mode, &links)?;
+        let signal_wait = vec![0; links.len()];
+        let mut by_segment = Vec::new();
+        for (v, l) in links.iter().enumerate() {
+            let slot = link_slot(*l);
+            if by_segment.len() <= slot {
+                by_segment.resize(slot + 1, u32::MAX);
+            }
+            by_segment[slot] = to_u32(v)?;
+        }
+        let mut g = Graph {
+            by_segment,
+            length: lengths,
             component,
             component_len,
+            island,
             mode,
             links,
             free: cost.clone(),
             cost,
+            signal_wait,
+            arm,
+            junctions,
             end_tile,
             street,
             edge_start,
+            turn_costs: edges.iter().any(|e| e.cost > 0),
             edges,
             rev_start,
             rev_edges,
             max_speed,
-        })
+        };
+        g.set_delays(&Delays::default());
+        Ok(g)
     }
 
     pub fn mode(&self) -> LaneMode {
@@ -295,8 +359,8 @@ impl Graph {
     }
 
     pub(crate) fn vertex(&self, link: LinkId) -> Option<u32> {
-        let v = self.links.binary_search(&link).ok()?;
-        Some(u32::try_from(v).expect("頂点が u32 に収まらない"))
+        let v = *self.by_segment.get(link_slot(link))?;
+        (*self.links.get(v as usize)? == link).then_some(v)
     }
 
     pub(crate) fn link(&self, v: u32) -> LinkId {
@@ -311,16 +375,78 @@ impl Graph {
         mix64(self.street[v as usize] ^ salt)
     }
 
-    /// リンクの費用を、自由に走れたときの所要時間に `delays` の遅れを足したものにする。
-    /// グラフにないリンクの遅れは捨てる。費用は下がらないので、ヒューリスティックは下限のままである。
-    pub(crate) fn set_delays(&mut self, delays: &Delays) {
-        self.cost.clone_from(&self.free);
-        for (link, ms) in delays.iter() {
+    /// リンクの費用を、自由に走れたときの所要時間に、`delays` の遅れと信号の待ちの見込みを足したものにする（設計 5.3）。
+    /// 自由に走れたときの所要時間と遅れの和は、自由に走れたときの [`DELAY_CAP_TIMES`] 倍までに収める（設計 3.4）。信号の待ちの見込みは、
+    /// ほかの軸の腕の忙しさ（[`Delays::busy`]）から求め（[`signal::expected_wait_ms`]）、この上限の外で足す。
+    /// ただし、抜けた台数から測った遅れ（[`Delay::measured`](super::Delay::measured)）は信号で待った時間を含むので、
+    /// 見込みと長いほうだけにする。グラフにないリンクの遅れは捨てる。費用は下がらないので、ヒューリスティックは
+    /// 下限のままである。
+    /// 費用が変わったら `true` を返す。
+    pub(crate) fn set_delays(&mut self, delays: &Delays) -> bool {
+        let before = self.cost.clone();
+        self.set_signal_waits(delays);
+        for v in 0..self.cost.len() {
+            self.cost[v] = self.free[v].saturating_add(self.signal_wait[v]);
+        }
+        for (link, d) in delays.iter() {
             if let Some(v) = self.vertex(link) {
                 let v = v as usize;
-                self.cost[v] = self.free[v].saturating_add(ms);
+                let cap = self.free[v].saturating_mul(DELAY_CAP_TIMES - 1);
+                let queue = d.ms.min(cap);
+                if d.measured {
+                    self.signal_wait[v] = self.signal_wait[v].saturating_sub(queue);
+                }
+                self.cost[v] = self.free[v]
+                    .saturating_add(queue)
+                    .saturating_add(self.signal_wait[v]);
             }
         }
+        self.cost != before
+    }
+
+    /// 信号のある交差点へ向かうリンクの、信号の待ちの見込みを `delays` の忙しさから求め直す。
+    /// 向き合う 2 つの腕は同じ青で進み、感応式の信号は、どちらかの腕に車が来ているあいだ青を続ける。そこで、
+    /// 軸の忙しさは、腕に車の来る時間が互いに関わりないとして、どちらかの腕に車が来ている割合
+    /// `1 − (1 − a)(1 − b)` にする。
+    fn set_signal_waits(&mut self, delays: &Delays) {
+        let mut need = vec![[0_u64; 4]; self.junctions.len()];
+        for (link, busy) in delays.busy() {
+            let Some((j, axis)) = self.vertex(link).and_then(|v| self.arm[v as usize]) else {
+                continue;
+            };
+            // 読み戻した保存データの値が 1000 を超えていても、引き算が下にあふれないよう千分率に収める。
+            let busy = busy.min(1_000);
+            let n = &mut need[j as usize][usize::from(axis)];
+            *n = *n + busy - *n * busy / 1_000;
+        }
+        for (v, arm) in self.arm.iter().enumerate() {
+            self.signal_wait[v] = match arm {
+                Some((j, axis)) if self.junctions[*j as usize].signal => {
+                    let j = *j as usize;
+                    signal::expected_wait_ms(self.junctions[j].axes, *axis, need[j])
+                }
+                _ => 0,
+            };
+        }
+    }
+
+    /// 網 `net` のいまの信号を読み直す。変わったら `true` を返す。費用は変えないので、続けて
+    /// [`Graph::set_delays`] を呼ぶ。グラフを作ったときと同じ版の網に使う。
+    pub(crate) fn set_signals(&mut self, net: &Network) -> bool {
+        let mut changed = false;
+        for j in &mut self.junctions {
+            let signal = net
+                .node(j.node)
+                .is_some_and(|n| n.control == NodeControl::Signal);
+            changed |= signal != j.signal;
+            j.signal = signal;
+        }
+        changed
+    }
+
+    /// リンク `link` の費用（[`Graph::link_cost`]）のうち、終わりの交差点の信号で待つ時間の見込み（ms）。
+    pub fn signal_wait(&self, link: LinkId) -> Option<u64> {
+        self.vertex(link).map(|v| self.signal_wait[v as usize])
     }
 
     /// リンク `from` の終わりからリンク `to` へ、必ず経路があると言えるか。同じ強く連結な成分にあれば
@@ -334,9 +460,33 @@ impl Graph {
         c == self.component[b as usize] && (a != b || self.component_len[c as usize] > 1)
     }
 
+    /// リンク `from` からリンク `to` へ、必ず経路がないと言えるか。`false` は「ある」ではなく
+    /// 「ここでは分からない」で、探して確かめる。
+    ///
+    /// 経路のない組を探すと、出発からたどれる頂点をすべて広げてから諦めるので、ある組を探すよりずっと重い。
+    /// 離れた道路どうしなら経路はない。強く連結な成分の番号は、たどった先の成分ほど小さく付くので
+    /// （[`components`]）、番号が大きい成分へもたどり着けない。
+    pub(crate) fn surely_disconnected(&self, from: LinkId, to: LinkId) -> bool {
+        let (Some(a), Some(b)) = (self.vertex(from), self.vertex(to)) else {
+            return false;
+        };
+        let (a, b) = (a as usize, b as usize);
+        self.island[a] != self.island[b] || self.component[b] > self.component[a]
+    }
+
+    /// リンクの長さ（mm）。
+    pub(crate) fn link_length(&self, link: LinkId) -> Option<u64> {
+        self.vertex(link).map(|v| self.length[v as usize])
+    }
+
     /// リンクを端から端まで通る費用（ms）。
     pub fn link_cost(&self, link: LinkId) -> Option<u64> {
         self.vertex(link).map(|v| self.cost[v as usize])
+    }
+
+    /// 曲がるのに費用のかかる辺があるか。なければ、経路の費用はリンクの費用の和である。
+    pub(crate) fn has_turn_costs(&self) -> bool {
+        self.turn_costs
     }
 
     pub(crate) fn cost(&self, v: u32) -> u64 {
@@ -352,6 +502,17 @@ impl Graph {
     pub(crate) fn rev_edges(&self, v: u32) -> &[Edge] {
         let v = v as usize;
         &self.rev_edges[self.rev_start[v] as usize..self.rev_start[v + 1] as usize]
+    }
+
+    /// いちばん大きい、強く連結な成分の頂点を、番号の順に返す。
+    pub(crate) fn main_component(&self) -> Vec<u32> {
+        let sizes = (0_u32..).zip(&self.component_len);
+        let main = sizes.max_by_key(|(_, n)| **n).map(|(c, _)| c);
+        (0..)
+            .zip(&self.component)
+            .filter(|(_, c)| Some(**c) == main)
+            .map(|(v, _)| v)
+            .collect()
     }
 
     /// 頂点 `v` を出てから頂点 `target` を通り終えるまでの費用の下限。
@@ -374,6 +535,41 @@ impl Graph {
         let speed = u64::try_from(self.max_speed.0).expect("速さが負");
         mm.checked_mul(1_000).expect("所要時間があふれた") / speed
     }
+}
+
+/// リンク `links` ごとの、終わりの交差点と、その交差点に入る腕の軸。交差点はノードの順に並べる。
+/// 歩道は信号の待ちを費用に入れないので、どのリンクも持たない。
+#[allow(clippy::type_complexity)]
+fn junction_arms(
+    net: &Network,
+    mode: LaneMode,
+    links: &[LinkId],
+) -> Result<(Vec<Option<(u32, u8)>>, Vec<Junction>), GraphError> {
+    let mut arm = vec![None; links.len()];
+    let mut junctions: Vec<Junction> = Vec::new();
+    if mode != LaneMode::Car {
+        return Ok((arm, junctions));
+    }
+    for (id, node) in net.nodes() {
+        if let Some(axes) = signal::junction_axes(net, id) {
+            junctions.push(Junction {
+                node: id,
+                axes,
+                signal: node.control == NodeControl::Signal,
+            });
+        }
+    }
+    junctions.sort_unstable_by_key(|j| j.node);
+    for (v, l) in links.iter().enumerate() {
+        let end = link_ends(net, *l)?.1;
+        let Ok(j) = junctions.binary_search_by_key(&end, |j| j.node) else {
+            continue;
+        };
+        let axis =
+            signal::arm_axis(net, end, l.segment).ok_or(GraphError::NotStraight(l.segment))?;
+        arm[v] = Some((to_u32(j)?, axis));
+    }
+    Ok((arm, junctions))
 }
 
 /// 直線 `line` の向きと位置を混ぜた値。逆向きに引いた直線と、同じ直線の上にある別の区間も同じ値になる。
@@ -460,6 +656,28 @@ pub fn try_connectors(net: &Network) -> Result<Vec<Connector>, GraphError> {
     }
     out.sort();
     Ok(out)
+}
+
+/// 辺の向きを見ずにつながる成分の番号を、頂点ごとに求める。
+fn islands(edge_start: &[u32], edges: &[Edge]) -> Vec<u32> {
+    let mut parent: Vec<u32> = (0..edge_start.len() as u32 - 1).collect();
+    fn root(parent: &mut [u32], mut v: u32) -> u32 {
+        while parent[v as usize] != v {
+            parent[v as usize] = parent[parent[v as usize] as usize];
+            v = parent[v as usize];
+        }
+        v
+    }
+    for v in 0..parent.len() {
+        for e in &edges[edge_start[v] as usize..edge_start[v + 1] as usize] {
+            let (a, b) = (root(&mut parent, v as u32), root(&mut parent, e.to));
+            // 番号の大きいほうを小さいほうへつなぐ。
+            parent[a.max(b) as usize] = a.min(b);
+        }
+    }
+    (0..parent.len() as u32)
+        .map(|v| root(&mut parent, v))
+        .collect()
 }
 
 /// 強く連結な成分を、Tarjan の方法で求める。再帰を使わず、頂点の番号の順に始める。

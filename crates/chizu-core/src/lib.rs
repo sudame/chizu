@@ -1,15 +1,19 @@
 //! chizu のシミュレーションの中核。
 
 pub mod building;
+pub mod car_place;
 pub mod chunk;
 pub mod citizens;
 pub mod clock;
 pub mod command;
+pub mod environment;
 pub mod happiness;
 pub mod id;
 pub mod jobs;
 pub mod movement;
 pub mod network;
+pub mod policy;
+pub mod rail;
 pub mod record;
 pub mod rng;
 pub mod round;
@@ -24,20 +28,31 @@ pub mod units;
 pub mod world;
 pub mod zone;
 
+pub use car_place::{CarPlace, CarPlaces};
 pub use chunk::{Chunk, Layer, LayerTiles, TileUse};
 pub use citizens::{
     Activity, CitizenChange, CitizenRow, HappinessParts, Population, ScheduleState,
 };
 pub use clock::{GameTime, TICKS_PER_DAY};
-pub use command::{Command, Heading, NodeId, RoadKind, ServiceKind, SimSpeed, ZoneKind};
+pub use command::{
+    Command, Density, Heading, LOW_DENSITY_MAX_LEVEL, MAX_PARKING_FEE, MAX_TAX_PERMILLE, NodeId,
+    RoadKind, ServiceKind, SimSpeed, Zone, ZoneKind,
+};
+pub use environment::{Environment, Park, Reading};
 pub use id::{BuildingId, CitizenId, HouseholdId, TripId};
 pub use movement::{
-    CarPath, Congestion, DailyLotMisses, HouseholdCar, LotMisses, Mover, Noted, ParkingTally,
-    Rescues, SHORTAGE_LOTS_FULL, SidewalkPos, Trip, Trips, WalkAhead, WalkPath,
+    CarPath, Congestion, CurbWait, DailyLotMisses, HouseholdCar, LotId, LotMisses, Mover,
+    ParkingTally, Rescues, SHORTAGE_LOTS_FULL, SharedLot, SidewalkPos, Trip, Trips, WalkAhead,
+    WalkPath,
 };
 pub use network::{
     Dir, KindChange, Lane, LaneId, LaneMode, Line, LinkId, Network, Node, NodeControl, Segment,
-    SegmentId, SegmentKind, road_change_cost,
+    SegmentId, SegmentKind, TILE_MM, road_change_cost,
+};
+pub use rail::{
+    Block, CapLimit, LineCapacity, LineId, RAIL_BLOCK_MAX_TILES, Rail, RailLine, RailNode,
+    RailNodeId, RailTally, ShortSpan, Station, StationId, Step, StepKind, TRAIN_BLOCK_LEN_MM,
+    Track, TrackId, Train, TrainId, TrainState, ZoneShare, rail_cost,
 };
 pub use record::{CommandLog, DecodeError, RecordedCommand, ReplayStats, SeqGap, replay};
 pub use rng::{Pcg32, RngPurpose, mix_words, rng};
@@ -47,8 +62,11 @@ pub use state_hash::{StateHash, StateHasher, state_hash_of};
 pub use terrain::{TerrainTiles, is_water, terrain};
 pub use tile::{CHUNK_AREA, CHUNK_SIDE, ChunkCoord, TilePos, TileRect};
 pub use units::{LaneOffset, Mm, MmPerTick, Money, Tick, WorldPos};
-pub use world::people::MigrationOutlook;
+pub use world::CrossingDenial;
+pub use world::carless::{CARLESS_AREA_SIDE, Carless, CarlessArea, CarlessReason, carless_areas};
+pub use world::freight::{Depot, Haul, TruckCounts};
+pub use world::people::{MigrationOutlook, MigrationTotals};
 pub use world::{
     ApplyOutcome, CarSample, CitizenPlaces, CommuteDistances, CommuteTimes, DayTraffic, DenyReason,
-    Traffic, World,
+    SiteBlock, SitePreview, Traffic, World,
 };

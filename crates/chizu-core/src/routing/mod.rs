@@ -11,21 +11,27 @@
 mod astar;
 mod delay;
 mod graph;
+mod landmarks;
 #[cfg(test)]
 mod tests;
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+
+use smallvec::SmallVec;
 
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
-use astar::{Marks, extract, search_many};
-pub use astar::{Route, Scratch, Toward, astar, astar_variants, one_to_many};
-pub use delay::Delays;
+use astar::{Marks, astar_near, extract, search_many};
+pub use astar::{Route, Scratch, Toward, astar, astar_variants, one_to_many, reach_within};
+pub use delay::{Delay, Delays};
+pub(crate) use graph::check;
 pub use graph::{
-    Connector, Graph, GraphError, WALK_SPEED, connectors, speed_limit, try_connectors,
+    Connector, Graph, GraphError, WALK_SPEED, connectors, speed_limit, try_connectors, walk_ms,
 };
+use landmarks::Landmarks;
 
 use crate::network::{LaneMode, LinkId, Network};
 use crate::units::LaneOffset;
@@ -43,10 +49,19 @@ pub const DEFAULT_BUNDLE_MIN: usize = 4;
 #[cfg(feature = "parallel")]
 const PARALLEL_EXTRACT_MIN: usize = 256;
 
+/// 探索をスレッドに分け始める仕事の数。1 件の探索は数十マイクロ秒なので、これより少ないと、待っている
+/// スレッドを起こす手間のほうが大きい。
+#[cfg(feature = "parallel")]
+const PARALLEL_JOBS_MIN: usize = 4;
+
 /// 覚えておく結果の大きさの既定の上限。経路のリンクの数の和で数え、鍵ごとに 1 を足す。共有した経路は 1 回だけ数える。
 /// 超えそうになったら、新しい結果を入れる前に全部捨てる。鍵の数で数えないのは、車の鍵が最大で
 /// [`ROUTE_VARIANTS`] 本の経路を持ち、鍵あたりの大きさが鍵によって大きく違うためである。
 pub const DEFAULT_CACHE_LIMIT: usize = 1 << 22;
+
+/// 費用が変わってから、目印の表（[`Landmarks`]）を作るまでに探す依頼の数。表を作るにはグラフ全体を何度も広げるので、
+/// 道路を続けて引いているあいだのように、少し探しただけで費用が変わるときは作らない。
+const LANDMARKS_AFTER: usize = 256;
 
 /// 経路があるかを覚える数の上限。超えそうになったら、先に全部捨てる。
 const REACH_LIMIT: usize = 1 << 18;
@@ -144,6 +159,46 @@ impl Scratches {
     }
 }
 
+/// 手段 1 つの目印の表。費用が変わってから探した数が [`LANDMARKS_AFTER`] に届いたら作る。
+#[derive(Clone, Debug, Default)]
+struct Guide {
+    /// 費用が変わってから探した依頼の数。
+    searched: usize,
+    /// 作った表。作ってみて使えなかったときは `Some(None)`。
+    marks: Option<Option<Landmarks>>,
+}
+
+/// 手段ごとの目印の表。表は探索の広がる範囲だけを変えるので、いつ作っても経路は変わらない。
+#[derive(Clone, Debug, Default)]
+struct Guides {
+    car: Guide,
+    walk: Guide,
+}
+
+impl Guides {
+    fn get(&self, mode: LaneMode) -> Option<&Landmarks> {
+        let guide = match mode {
+            LaneMode::Car => &self.car,
+            LaneMode::Sidewalk => &self.walk,
+        };
+        guide.marks.as_ref()?.as_ref()
+    }
+}
+
+thread_local! {
+    /// スレッドごとの作業領域。1 回の一括で探すのが数件でも、グラフの大きさの配列を作り直さずに済むようにする。
+    static SCRATCHES: Cell<Scratches> = Cell::default();
+}
+
+/// このスレッドの作業領域を借りて `f` を呼ぶ。`f` の中でスレッドがほかの仕事を拾って重ねて借りたときは、
+/// 空の作業領域を渡す。
+fn with_scratches<R>(f: impl FnOnce(&mut Scratches) -> R) -> R {
+    let mut s = SCRATCHES.take();
+    let out = f(&mut s);
+    SCRATCHES.set(s);
+    out
+}
+
 /// A* か 1 対多の探索で解き、`(出発のリンク, 着くリンク, 手段)` ごとに結果を覚える方式。
 /// 時間帯は覚える範囲を区切る。
 #[derive(Clone, Debug)]
@@ -163,6 +218,8 @@ pub struct AstarRouter {
     delays: Delays,
     /// 2 点のあいだに経路があるか。費用によらないので、遅れが変わっても捨てず、網を作り直すまで覚える。
     reach: BTreeMap<ReachKey, bool>,
+    /// A* の下限に使う目印の表。いまのグラフの費用から求めたものだけを持つ。
+    landmarks: Guides,
 }
 
 /// 経路があるかを覚える鍵。手段と、出発と行き先のリンクの上の位置。
@@ -170,7 +227,12 @@ pub type ReachKey = (LaneMode, (LinkId, LaneOffset), (LinkId, LaneOffset));
 
 /// 一括の探索で、1 本のスレッドが解く単位。
 enum Job {
-    Single(Key),
+    /// 出発が同じで、行き先が同じ区間のどちらかの向きの依頼。1 件か 2 件である。
+    Near {
+        mode: LaneMode,
+        from: LinkId,
+        goals: SmallVec<[LinkId; 2]>,
+    },
     Bundle {
         mode: LaneMode,
         root: LinkId,
@@ -201,6 +263,7 @@ impl AstarRouter {
             cache_size: 0,
             delays: Delays::default(),
             reach: BTreeMap::new(),
+            landmarks: Guides::default(),
         })
     }
 
@@ -252,21 +315,81 @@ impl AstarRouter {
         self.band
     }
 
-    /// 車のリンクの費用に足す遅れを `delays` にする。変わったら、覚えた車の結果を捨てる。
+    /// 車のリンクの費用に足す遅れを `delays` にする。費用が変わったら、覚えた車の結果を捨てる。
+    /// 信号のない街では、リンクの忙しさ（[`Delays::busy`]）が変わっても費用は変わらないので、捨てない。
     pub fn set_delays(&mut self, delays: &Delays) {
         if *delays == self.delays {
             return;
         }
         self.delays.clone_from(delays);
-        self.car.set_delays(delays);
+        if self.car.set_delays(delays) {
+            self.forget_cars();
+        }
+    }
+
+    /// 網 `net` のいまの信号を、車のリンクの費用に入れ直す。信号は網の版を上げずに置いたり外したりするので、
+    /// グラフは作り直さない。待ちの見込みが変わったら、遅れが変わったときと同じく覚えた車の結果を捨てる。
+    /// 走っている車の経路はここでは探し直さず、次の見直しの番（`Trips::divert`）から新しい費用が効く。グラフが網より古ければ何もしない。次に作り直すときに網の信号を読む。
+    pub fn set_signals(&mut self, net: &Network) {
+        if self.version != net.version()
+            || !self.car.set_signals(net)
+            || !self.car.set_delays(&self.delays)
+        {
+            return;
+        }
+        self.forget_cars();
+    }
+
+    /// 車の費用が変わったので、古い費用で求めた車の結果と目印の表を捨てる。
+    fn forget_cars(&mut self) {
         self.cache.retain(|r, _| r.mode != LaneMode::Car);
         self.cache_size = self.cache.values().map(size_of_entry).sum();
+        self.landmarks.car = Guide::default();
+    }
+
+    /// これから `misses` を探す。費用が変わってから十分に探していたら、目印の表を作る。
+    fn guide(&mut self, misses: &[Key]) {
+        let cars = misses.iter().filter(|k| k.mode == LaneMode::Car).count();
+        let walks = misses.len() - cars;
+        for (guide, graph, n) in [
+            (&mut self.landmarks.car, &self.car, cars),
+            (&mut self.landmarks.walk, &self.walk, walks),
+        ] {
+            guide.searched = guide.searched.saturating_add(n);
+            if n > 0 && guide.marks.is_none() && guide.searched >= LANDMARKS_AFTER {
+                guide.marks = Some(Landmarks::of(graph, &mut Scratch::default()));
+            }
+        }
+    }
+
+    /// 探した数によらず、いまの費用で目印の表を作る。テストで表のあるときとないときを比べるのに使う。
+    #[cfg(test)]
+    pub(crate) fn build_landmarks(&mut self) {
+        for (guide, graph) in [
+            (&mut self.landmarks.car, &self.car),
+            (&mut self.landmarks.walk, &self.walk),
+        ] {
+            guide.marks = Some(Landmarks::of(graph, &mut Scratch::default()));
+        }
+    }
+
+    /// 手段 `mode` で、リンク `from` を出てからリンク `to` に入るまでの費用の下限。探さずに、目印の表から求める。
+    /// 表がまだなければ `None` を返す。`from` と `to` が同じリンクのときは 0 である。
+    pub fn cost_bound(&self, mode: LaneMode, from: LinkId, to: LinkId) -> Option<u64> {
+        let (g, marks) = (self.graph(mode), self.landmarks.get(mode)?);
+        let (a, b) = (g.vertex(from)?, g.vertex(to)?);
+        Some(marks.bound(a, b).saturating_sub(g.cost(b)))
     }
 
     /// 手段 `mode` で、リンク `from` の終わりからリンク `to` へ必ず経路があると言えるか。
     /// 費用によらず網の形だけで決まるので、探さずに答えられる。`false` なら探して確かめる。
     pub fn surely_connected(&self, mode: LaneMode, from: LinkId, to: LinkId) -> bool {
         self.graph(mode).surely_connected(from, to)
+    }
+
+    /// 手段 `mode` で、リンク `from` からリンク `to` へ必ず経路がないと言えるか。`false` なら探して確かめる。
+    pub fn surely_disconnected(&self, mode: LaneMode, from: LinkId, to: LinkId) -> bool {
+        self.graph(mode).surely_disconnected(from, to)
     }
 
     /// 覚えている、`key` の 2 点のあいだに経路があるか。
@@ -301,6 +424,7 @@ impl AstarRouter {
     /// 下限に満たない組は 1 件ずつ A* で解く。
     fn plan(&self, misses: &[Key]) -> Vec<Job> {
         let mut jobs = Vec::new();
+        let mut alone = Vec::new();
         for mode in [LaneMode::Car, LaneMode::Sidewalk] {
             let mut by_to = BTreeMap::<LinkId, Vec<LinkId>>::new();
             let mut by_from = BTreeMap::<LinkId, Vec<LinkId>>::new();
@@ -331,31 +455,48 @@ impl AstarRouter {
                     });
                     continue;
                 }
-                jobs.extend(others.into_iter().map(|o| {
+                alone.extend(others.into_iter().map(|o| {
                     let (from, to) = match toward {
                         Toward::Backward => (o, root),
                         Toward::Forward => (root, o),
                     };
-                    Job::Single(Key { from, to, mode })
+                    Key { from, to, mode }
                 }));
             }
         }
+        // 束ねなかった依頼は、行き先が同じ区間のものだけをまとめる。鍵の順では隣り合う。
+        alone.sort_unstable();
+        jobs.extend(
+            alone
+                .chunk_by(|a, b| (a.mode, a.from, a.to.segment) == (b.mode, b.from, b.to.segment))
+                .map(|near| Job::Near {
+                    mode: near[0].mode,
+                    from: near[0].from,
+                    goals: near.iter().map(|k| k.to).collect(),
+                }),
+        );
         jobs
     }
 
     fn solve(&self, job: &Job, s: &mut Scratches) -> Solved {
         match job {
-            Job::Single(r) => vec![(
-                *r,
-                astar_variants(
-                    self.graph(r.mode),
-                    r.from,
-                    r.to,
-                    s.get(r.mode),
-                    variants_of(r.mode),
-                )
-                .map(share),
-            )],
+            Job::Near { mode, from, goals } => {
+                let marks = self.landmarks.get(*mode);
+                let (g, sc) = (self.graph(*mode), s.get(*mode));
+                let found = astar_near(g, marks, *from, goals, sc, variants_of(*mode));
+                goals
+                    .iter()
+                    .zip(found)
+                    .map(|(to, routes)| {
+                        let key = Key {
+                            from: *from,
+                            to: *to,
+                            mode: *mode,
+                        };
+                        (key, routes.map(share))
+                    })
+                    .collect()
+            }
             Job::Bundle {
                 mode,
                 root,
@@ -438,32 +579,34 @@ impl Router for AstarRouter {
     }
 
     fn route_batch(&mut self, requests: &[RouteRequest]) -> Vec<Option<Arc<Route>>> {
-        // 覚えていない依頼を、重複を除いて依頼の鍵の順に並べてから解く。
+        // 覚えていない依頼を、重複を除いて依頼の鍵の順に並べてから解く。網の形から経路がないと言える依頼は、
+        // 探さずに `None` を返し、覚えもしない。
         let misses: Vec<Key> = requests
             .iter()
             .map(RouteRequest::key)
             .filter(|k| !self.cache.contains_key(k))
+            .filter(|k| !self.graph(k.mode).surely_disconnected(k.from, k.to))
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
+        self.guide(&misses);
         let jobs = self.plan(&misses);
         let this = &*self;
+        let one = |j: &Job| with_scratches(|s| this.solve(j, s));
         #[cfg(feature = "parallel")]
-        let solved: Vec<Solved> = jobs
-            .par_iter()
-            .map_init(Scratches::default, |s, j| this.solve(j, s))
-            .collect();
-        #[cfg(not(feature = "parallel"))]
-        let solved: Vec<Solved> = {
-            let mut s = Scratches::default();
-            jobs.iter().map(|j| this.solve(j, &mut s)).collect()
+        let solved: Vec<Solved> = if jobs.len() >= PARALLEL_JOBS_MIN {
+            jobs.par_iter().map(one).collect()
+        } else {
+            jobs.iter().map(one).collect()
         };
+        #[cfg(not(feature = "parallel"))]
+        let solved: Vec<Solved> = jobs.iter().map(one).collect();
         let fresh: BTreeMap<_, _> = solved.into_iter().flatten().collect();
         let out = requests
             .iter()
             .map(|r| {
                 let k = r.key();
-                let v = self.cache.get(&k).unwrap_or_else(|| &fresh[&k]).as_ref()?;
+                let v = self.cache.get(&k).or_else(|| fresh.get(&k))?.as_ref()?;
                 Some(v[usize::from(r.variant) % v.len()].clone())
             })
             .collect();

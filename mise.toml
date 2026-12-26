@@ -14,18 +14,18 @@ CHIZU_WASM_TEST_PROFILE = "{% if get_env(name='CI', default='') == '' %}{{ get_e
 [tools]
 # test:rust でテストを回す
 "aqua:nextest-rs/nextest/cargo-nextest" = "0.9.149"
+arbitre = "3.1.0"
 biome = "2.6.4"
-jactionlint = "2.4.0"
-node = "26.13.0"
-pnpm = "12.16.1"
-ripgrep = "15.2.0"
-rumdl = "0.3.2"
-sccache = "0.19.0"
-shellcheck = "0.11.0"
+node = "26.15.1"
+pnpm = "12.31.0"
+ripgrep = "16.0.0"
+rumdl = "0.4.4"
+sccache = "0.23.0"
+shellcheck = "0.12.0"
 # deploy と test:deploy で、Cloudflare Workers の静的アセットに出す。設定はルートの wrangler.jsonc にある
 "npm:wrangler" = "4.177.0"
 # crates/chizu-wasm の wasm-bindgen と同じ版にする
-"github:wasm-bindgen/wasm-bindgen" = "0.2.130"
+"github:wasm-bindgen/wasm-bindgen" = "0.2.131"
 
 # test:wasm で使うヘッドレスの Chrome。Chrome for Testing の配布物を版を固定して入れる
 [tools."http:chrome-headless-shell"]
@@ -40,7 +40,7 @@ linux-x64 = { url = "https://storage.googleapis.com/chrome-for-testing-public/{{
 run = "rumdl check ."
 
 [tasks."lint:actions"]
-run = "jactionlint"
+run = "arbitre"
 
 [tasks."lint:rust"]
 # clippy は読んだ clippy.toml を依存のファイルとして記録するので、clippy.toml を書き換えれば検査し直す。
@@ -87,22 +87,26 @@ run = "cargo"
 env = { RAYON_NUM_THREADS = "2" }
 run = "cargo nextest run --workspace"
 
+[tasks."golden:update"]
+description = "ゴールデンと書き出しをまとめて書き直す。意図して変えたときと、main との衝突を解いたあとにだけ回す。CI では回さない"
+# chizu-core のゴールデン（tests/golden/ の *.hash と *.rec、snapshot.hash）を先に書き直し、
+# そのあと chizu-wasm の書き出し（snapshot-layout.json、snapshot-fixture.bin、city-stats-layout.json、unlocks.json）を書き直す
+env = { RAYON_NUM_THREADS = "2" }
+run = [
+  "CHIZU_UPDATE_GOLDEN=1 cargo nextest run -p chizu-core --test golden",
+  "CHIZU_UPDATE_LAYOUT=1 cargo nextest run -p chizu-wasm",
+]
+
 [tasks."test:web"]
 depends = ["install:web"]
 dir = "web"
 run = "pnpm exec vitest run"
 
 [tasks."test:wasm"]
-description = "ビルドしたページをヘッドレスの Chrome で開き、スレッドつきの WASM が動くかと、保存と読み込み、朝の通勤と昼の買い物の描画、何日も回した街がネイティブと一致するかを確かめる"
-depends = ["build:web-test"]
+description = "ビルドしたページをヘッドレスの Chrome で開き、web/e2e の Playwright Test を回す。ファイルの名前や -g を後ろに付けると、そのテストだけを回す"
+depends = ["build:web-test", "build:cli-test"]
 dir = "web"
-run = [
-  "node scripts/test-wasm.ts",
-  "node scripts/test-save.ts",
-  "node scripts/test-commute.ts",
-  "node scripts/test-commute.ts errand",
-  "node scripts/test-long-run.ts",
-]
+run = "pnpm exec playwright test"
 
 [tasks."test:play"]
 description = "scripts/play.sh の小さな関数を確かめる"
@@ -110,13 +114,15 @@ run = "bash scripts/play-test.sh"
 
 [tasks."test:deploy"]
 description = "ビルドした web/dist の _headers に COOP と COEP があるかを見て、wrangler deploy --dry-run で配信の設定を確かめる"
-# test:wasm と同じビルドを使う。build:web に頼ると、test:wasm のビルドと同時に web/dist を書き合う
+# 見るのは _headers と設定だけなので、test:wasm と同じ e2e のモードのビルドで足りる
 depends = ["build:web-test"]
 env = { WRANGLER_SEND_METRICS = "false" }
 run = "scripts/check-deploy.sh"
 
 [tasks.test]
-depends = ["test:rust", "test:web", "test:wasm", "test:play", "test:deploy"]
+# test:wasm は、ほかのテストが終わってから回す。並べると、Rust のビルドとテストが CPU を使い切るあいだにページの読み込みが
+# 時間切れになり、mise が残りのタスクを止めるので、回っていた Rust のテストまで SIGTERM で落ちたように見える
+run = [{ tasks = ["test:rust", "test:web", "test:play"] }, { task = "test:wasm" }, { task = "test:deploy" }]
 
 [tasks.bench]
 description = "ネイティブのベンチマークを criterion で回す。CI では回さない"
@@ -139,6 +145,12 @@ depends = ["install:web", "build:bench-wasm"]
 dir = "web"
 run = "node scripts/bench-wasm.ts"
 
+[tasks."bench:draw"]
+description = "ビルドしたページをヘッドレスの Chrome で開き、段ごとに 1 フレームの描画の時間を測る。比べる dist を 名前=パス で並べると交互に測る。CI では回さない"
+depends = ["build:web"]
+dir = "web"
+run = "node scripts/bench-draw.ts"
+
 [tasks."build:wasm"]
 # スレッドを使うには std を atomics つきでビルドし直す必要がある。wasm32 用の rustflags は .cargo/config.toml にある
 run = [
@@ -158,11 +170,15 @@ run = [
   "wasm-bindgen --target web --out-dir web/wasm target/wasm32-unknown-unknown/$CHIZU_WASM_TEST_PROFILE/chizu_wasm.wasm",
 ]
 
+[tasks."build:cli-test"]
+description = "test:wasm が記録の再生に使う chizu-cli をビルドする。確かめる途中で cargo run がビルドを待たないようにする"
+run = "cargo build --package chizu-cli"
+
 [tasks."build:web-test"]
-description = "test:wasm のために、build:wasm-test の WASM で build:web と同じビルドをする"
+description = "test:wasm のために、build:wasm-test の WASM で、開発用の UI を残した e2e のモードのビルドをする"
 depends = ["install:web", "build:wasm-test"]
 dir = "web"
-run = "pnpm exec vite build"
+run = "pnpm exec vite build --mode e2e"
 
 [tasks.build]
 depends = ["build:wasm", "build:web"]
@@ -175,7 +191,11 @@ run = [{ task = "deploy:upload" }]
 [tasks."deploy:upload"]
 description = "ビルドずみの web/dist を wrangler deploy で出す。CI はトークンを依存のビルドに渡さないよう、build:web と分けて呼ぶ"
 env = { WRANGLER_SEND_METRICS = "false" }
-run = "wrangler deploy"
+run = [
+  # 開発用の UI を残した e2e のモードのビルドを、本番に出さない
+  "grep -q 'id=\"dev-notice\"' web/dist/index.html || { echo 'web/dist が本番のビルドではない。mise run build:web で作り直す' >&2; exit 1; }",
+  "wrangler deploy",
+]
 
 [tasks.dev]
 depends = ["install:web", "build:wasm"]

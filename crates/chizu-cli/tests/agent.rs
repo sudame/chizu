@@ -481,6 +481,631 @@ fn map_shows_facilities() {
     );
 }
 
+/// 共同の駐車場も act で置け、map では L（平面）と G（駐車場ビル）で出る。observe には台数と維持費が出る。
+#[test]
+fn act_places_shared_parking_and_observe_and_map_show_it() {
+    let dir = small_town("agent-shared-parking");
+    let d = dir.to_str().unwrap();
+    let cmds = write(
+        &dir.join("p.json"),
+        r#"[{"type":"PlaceBuilding","kind":"ParkingLot","at":[17,1],"rotation":0},
+            {"type":"PlaceBuilding","kind":"ParkingGarage","at":[12,-1],"rotation":2}]"#,
+    );
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    assert_eq!(acted["results"][0]["outcome"], "Applied", "{acted}");
+    assert_eq!(acted["results"][1]["outcome"], "Applied", "{acted}");
+    let map = cli(&["agent", "map", d, "9", "-2", "18", "2"]);
+    assert_eq!(
+        grid_rows(&map, 5, 10),
+        [
+            "GGGG......",
+            "GGGG......",
+            "2222222222",
+            "rrrrrrrrLL",
+            "rrrrrrrrLL"
+        ],
+        "{map}"
+    );
+    let o = json(&cli(&["agent", "observe", d]));
+    let lots = o["parking"]["sharedLots"]
+        .as_array()
+        .expect("sharedLots がない");
+    assert_eq!(lots.len(), 2, "{lots:?}");
+    assert_eq!(lots[0]["kind"], "ParkingLot");
+    assert_eq!(lots[0]["at"], serde_json::json!([17, 1]));
+    assert_eq!(lots[0]["spaces"], 12);
+    assert_eq!(lots[1]["kind"], "ParkingGarage");
+    assert_eq!(lots[1]["at"], serde_json::json!([9, -4]));
+    assert_eq!(lots[1]["spaces"], 240);
+    for lot in lots {
+        for k in [
+            "rented",
+            "parked",
+            "rentedParked",
+            "visitorParked",
+            "visitorReserved",
+        ] {
+            assert_eq!(lot[k], 0, "{k}");
+        }
+    }
+    assert_eq!(o["parking"]["households"]["shared"], 0);
+    // 世帯がいないので、車を持てない世帯も、世帯の多い所もない。理由の欄はそろっている
+    assert_eq!(o["parking"]["households"]["none"], 0);
+    let reasons = &o["parking"]["households"]["noneReasons"];
+    for k in [
+        "noLotInRange",
+        "full",
+        "feeTooHigh",
+        "waiting",
+        "lotNotOnRoad",
+    ] {
+        assert_eq!(reasons[k], 0, "{k}");
+    }
+    assert_eq!(o["parking"]["carlessAreas"], serde_json::json!([]));
+    // 駐車場の層では、埋まり具合の文字（借りられた枠がなければ半分に満たない -）で出る
+    let layer = cli(&[
+        "agent", "map", d, "9", "-2", "18", "2", "--layer", "parking",
+    ]);
+    assert_eq!(
+        grid_rows(&layer, 5, 10),
+        [
+            "----......",
+            "----......",
+            "2222222222",
+            "rrrrrrrr--",
+            "rrrrrrrr--"
+        ],
+        "{layer}"
+    );
+    assert!(
+        layer.contains("- + # X  共同の駐車場の埋まり具合"),
+        "{layer}"
+    );
+    assert!(!layer.contains("L 平面の共同の駐車場"), "{layer}");
+    let err = cli_fails(&["agent", "map", d, "9", "-2", "18", "2", "--layer", "power"]);
+    assert!(err.contains("traffic、parking、rail"), "{err}");
+    assert_eq!(o["facilities"]["ParkingLot"], 1);
+    assert_eq!(o["facilities"]["ParkingGarage"], 1);
+    let upkeep = &o["financesPerDay"]["facilityUpkeep"];
+    assert_eq!(upkeep["ParkingLot"], 96);
+    assert_eq!(upkeep["ParkingGarage"], 2400);
+    // 道路に面している間は、前の道路がない駐車場はない。
+    assert_eq!(o["parking"]["lotsNotOnRoad"]["count"], 0);
+    assert_eq!(o["parking"]["lotsNotOnRoad"]["lots"], serde_json::json!([]));
+    // 前の道路を消すと、その駐車場の数と場所が出て、sharedLots には残る。
+    let bulldoze = write(
+        &dir.join("b.json"),
+        r#"[{"type":"Bulldoze","area":[[9,0],[18,0]]}]"#,
+    );
+    let acted = json(&cli(&["agent", "act", d, &bulldoze]));
+    assert_eq!(acted["results"][0]["outcome"], "Applied", "{acted}");
+    let o = json(&cli(&["agent", "observe", d]));
+    let off = &o["parking"]["lotsNotOnRoad"];
+    assert_eq!(off["count"], 2, "{off}");
+    let lots = off["lots"].as_array().unwrap();
+    assert_eq!(lots[0]["kind"], "ParkingLot");
+    assert_eq!(lots[0]["at"], serde_json::json!([17, 1]));
+    assert_eq!(lots[1]["kind"], "ParkingGarage");
+    assert_eq!(lots[1]["at"], serde_json::json!([9, -4]));
+    assert_eq!(o["parking"]["sharedLots"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        o["sinceLastObserve"]["changes"]["parking.lotsNotOnRoad.count"]["delta"],
+        2
+    );
+}
+
+/// 駅を置いて線路を引くと、observe の rail と map に出る。取り壊すと bulldozed に駅と線路のマスが出る。
+#[test]
+fn act_builds_rail_and_a_station_and_observe_and_map_show_them() {
+    let dir = session("agent-rail");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "0"]);
+    let cmds = write(
+        &dir.join("r.json"),
+        r#"[{"type":"BuildRoad","from":[0,10],"to":[40,10],"kind":"Small"},
+            {"type":"PlaceBuilding","kind":"Station","at":[12,9],"rotation":2},
+            {"type":"BuildRail","from":[12,8],"to":[16,8]},
+            {"type":"BuildRail","from":[16,8],"to":[16,0]},
+            {"type":"BuildRail","from":[20,10],"to":[30,10]}]"#,
+    );
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    let outcomes: Vec<(&str, Option<&str>)> = acted["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["outcome"].as_str().unwrap(), r["reason"].as_str()))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            ("Applied", None),
+            ("Applied", None),
+            ("Applied", None),
+            ("Denied", Some("RailTooSharp")),
+            ("Denied", Some("Occupied")),
+        ],
+        "{acted}"
+    );
+    let o = json(&cli(&["agent", "observe", d]));
+    let rail = &o["rail"];
+    assert_eq!(rail["tiles"], 4, "{rail}");
+    assert_eq!(rail["tracks"], 1, "{rail}");
+    assert_eq!(
+        rail["deadEnds"],
+        serde_json::json!([[3, 8], [16, 8]]),
+        "{rail}"
+    );
+    let stations = rail["stations"].as_array().unwrap();
+    assert_eq!(stations.len(), 1, "{rail}");
+    assert_eq!(stations[0]["ends"], serde_json::json!([[3, 8], [12, 8]]));
+    assert_eq!(stations[0]["area"], serde_json::json!([[3, 7], [12, 9]]));
+    assert_eq!(stations[0]["facesRoad"], true);
+    // 駅の出入口は道路の上にある。家はないので、徒歩圏の世帯は 0
+    assert_eq!(stations[0]["door"][1], 10, "{rail}");
+    assert_eq!(stations[0]["households"], 0, "{rail}");
+    assert_eq!(stations[0]["carless"], 0, "{rail}");
+    // 歩いて着いた人がまだいないので、歩いた時間と見積もりとのずれは null
+    assert_eq!(stations[0]["walkedIn"], 0, "{rail}");
+    assert!(stations[0]["avgWalkTicks"].is_null(), "{rail}");
+    assert!(stations[0]["walkGapTicks"].is_null(), "{rail}");
+    // 駅 400 と、4 マスの線路 2000 の 1%。
+    assert_eq!(o["financesPerDay"]["railUpkeep"], 420);
+    let map = cli(&["agent", "map", d, "2", "8", "17", "8"]);
+    assert_eq!(grid_rows(&map, 1, 16), [".EEEEEEEEEETTTT."], "{map}");
+    // 鉄道の層では、駅まで歩く範囲の空きマスが : になる。線路はどの路線も通らないので T のまま
+    let map = cli(&["agent", "map", d, "2", "8", "17", "9", "--layer", "rail"]);
+    assert_eq!(
+        grid_rows(&map, 2, 16),
+        [":EEEEEEEEEETTTT:", ":EEEEEEEEEE:::::"],
+        "{map}"
+    );
+    let gone = write(
+        &dir.join("b.json"),
+        r#"{"type":"Bulldoze","area":[[5,7],[5,7]]}"#,
+    );
+    let acted = json(&cli(&["agent", "act", d, &gone]));
+    let removed = &acted["results"][0]["bulldozed"];
+    assert_eq!(removed["stations"], 1, "{acted}");
+    assert_eq!(removed["railTiles"], 9, "{acted}");
+    let o = json(&cli(&["agent", "observe", d]));
+    assert_eq!(o["rail"]["stations"], serde_json::json!([]));
+    assert_eq!(
+        o["sinceLastObserve"]["changes"]["rail.stations"]["delta"],
+        -1
+    );
+}
+
+/// 道路の区間の途中を横切る線路は踏切になり、act の結果、observe の rail.crossings、map の F に出る。
+/// 踏切にできない置き方は、理由をつけて断る。
+#[test]
+fn act_makes_a_crossing_and_observe_and_map_show_it() {
+    let dir = session("agent-rail-crossing");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "0"]);
+    let cmds = write(
+        &dir.join("r.json"),
+        r#"[{"type":"BuildRoad","from":[0,10],"to":[40,10],"kind":"Small"},
+            {"type":"BuildRoad","from":[40,10],"to":[40,20],"kind":"Small"},
+            {"type":"BuildRail","from":[20,0],"to":[20,20]},
+            {"type":"BuildRail","from":[21,0],"to":[21,20]},
+            {"type":"BuildRail","from":[39,0],"to":[39,20]},
+            {"type":"BuildRail","from":[10,10],"to":[10,20]}]"#,
+    );
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    let outcomes: Vec<(&str, Option<&str>)> = acted["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["outcome"].as_str().unwrap(), r["reason"].as_str()))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            ("Applied", None),
+            ("Applied", None),
+            ("Applied", None),
+            ("Denied", Some("CrossingTooClose")),
+            ("Denied", Some("CrossingNearJunction")),
+            ("Denied", Some("NodeOnCrossing")),
+        ],
+        "{acted}"
+    );
+    assert_eq!(
+        acted["results"][2]["crossings"],
+        serde_json::json!([[20, 10]])
+    );
+    // 断った理由には、近い踏切と近い交差点（曲がり角）のマスが付く。
+    assert_eq!(
+        acted["results"][3]["crossingNear"],
+        serde_json::json!({"crossing": [21, 10], "near": [20, 10], "nearKind": "crossing"}),
+        "{acted}"
+    );
+    assert_eq!(
+        acted["results"][4]["crossingNear"],
+        serde_json::json!({"crossing": [39, 10], "near": [40, 10], "nearKind": "junction"}),
+        "{acted}"
+    );
+    assert!(acted["results"][5].get("crossingNear").is_none(), "{acted}");
+    let o = json(&cli(&["agent", "observe", d]));
+    let c = &o["rail"]["crossings"];
+    assert_eq!(c["count"], 1, "{c}");
+    assert_eq!(c["list"][0]["at"], serde_json::json!([20, 10]), "{c}");
+    assert_eq!(c["list"][0]["closed"], false, "{c}");
+    assert_eq!(c["overrun"], 0, "{c}");
+    let map = cli(&["agent", "map", d, "18", "10", "22", "10"]);
+    assert_eq!(grid_rows(&map, 1, 5), ["11F11"], "{map}");
+    // 踏切のマスは、道路と線路のマスと同じく、塗れなかったマスに数えない。道路から 7 マス目の 2 マスだけが残る。
+    let paint = write(
+        &dir.join("paint.json"),
+        r#"[{"type":"PaintZone","area":[[19,9],[21,17]],"zone":"Residential"}]"#,
+    );
+    let acted = json(&cli(&["agent", "act", d, &paint]));
+    let r = &acted["results"][0];
+    assert_eq!(r["outcome"], "AppliedPartly", "{acted}");
+    assert_eq!(r["paint"]["unpainted"]["beyondDepth"], 2, "{acted}");
+    assert_eq!(r["paint"]["unpainted"]["notFronted"], 0, "{acted}");
+    assert_eq!(r["paint"]["unpainted"]["total"], 2, "{acted}");
+}
+
+/// 駅 2 つを結ぶ路線を作って列車を走らせると、observe の rail に路線と列車が出て、鉄道の維持費に列車の分が入る。
+#[test]
+fn act_creates_a_line_and_observe_shows_the_trains() {
+    let dir = session("agent-rail-line");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "0"]);
+    let cmds = write(
+        &dir.join("r.json"),
+        r#"[{"type":"BuildRoad","from":[0,10],"to":[70,10],"kind":"Small"},
+            {"type":"PlaceBuilding","kind":"Station","at":[12,9],"rotation":2},
+            {"type":"PlaceBuilding","kind":"Station","at":[62,9],"rotation":2},
+            {"type":"BuildRail","from":[12,8],"to":[53,8]},
+            {"type":"CreateLine","from":{"index":0,"generation":0},"to":{"index":1,"generation":0}},
+            {"type":"SetLineTrains","line":{"index":0,"generation":0},"trains":4},
+            {"type":"CreateLine","from":{"index":0,"generation":0},"to":{"index":0,"generation":0}},
+            {"type":"RemoveLine","line":{"index":3,"generation":0}}]"#,
+    );
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    let outcomes: Vec<(&str, Option<&str>)> = acted["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["outcome"].as_str().unwrap(), r["reason"].as_str()))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            ("Applied", None),
+            ("Applied", None),
+            ("Applied", None),
+            ("Applied", None),
+            ("Applied", None),
+            ("Applied", None),
+            ("Denied", Some("StationInLine")),
+            ("Denied", Some("NoSuchLine")),
+        ],
+        "{acted}"
+    );
+    let before = json(&cli(&["agent", "observe", d]));
+    cli(&["agent", "advance", d, "1000"]);
+    let o = json(&cli(&["agent", "observe", d]));
+    let rail = &o["rail"];
+    let lines = rail["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 1, "{rail}");
+    assert_eq!(lines[0]["trains"], 4, "{rail}");
+    // 両端の駅はホーム 2 つに列車が入れるので、上限も終点で折り返せる本数も 5 本で、決めた 4 本が走る。
+    assert_eq!(lines[0]["cap"], 5, "{rail}");
+    assert_eq!(lines[0]["turnCap"], 5, "{rail}");
+    assert_eq!(lines[0]["running"], 4, "{rail}");
+    assert_eq!(lines[0]["stopped"], false, "{rail}");
+    assert_eq!(
+        lines[0]["stations"],
+        serde_json::json!([{"index":0,"generation":0},{"index":1,"generation":0}])
+    );
+    let trains = rail["trains"].as_array().unwrap();
+    assert_eq!(trains.len(), 4, "{rail}");
+    for t in trains {
+        let y = t["at"][1].as_i64().unwrap();
+        assert_eq!(y, 8, "{t}");
+        assert!(["E", "W"].contains(&t["heading"].as_str().unwrap()), "{t}");
+        assert!(t["nextStation"].is_object(), "{t}");
+    }
+    assert_eq!(rail["trainCount"], 4);
+    assert_eq!(rail["deadlock"], 0);
+    // 列車 4 本の 1 日の維持費 1,200 が足される。
+    assert_eq!(
+        o["financesPerDay"]["railUpkeep"].as_i64().unwrap()
+            - before["financesPerDay"]["railUpkeep"].as_i64().unwrap(),
+        1_200
+    );
+    assert_eq!(
+        o["sinceLastObserve"]["changes"]["rail.trainCount"]["delta"],
+        4
+    );
+}
+
+/// ほかの路線を走れなくする路線は断る。上限が 0 の路線は observe の capReason に理由が出て、
+/// 線路を取り壊して走れなくなった路線は act の haltedLines に出る。
+#[test]
+fn act_reports_lines_that_cannot_run() {
+    let st = |i: u32| format!(r#"{{"index":{i},"generation":0}}"#);
+    let town = |a: &str, b: &str, c: &str| {
+        format!(
+            r#"{{"type":"BuildRoad","from":[0,10],"to":[100,10],"kind":"Small"}},
+            {{"type":"PlaceBuilding","kind":"Station","at":[12,9],"rotation":2}},
+            {{"type":"PlaceBuilding","kind":"Station","at":[62,9],"rotation":2}},
+            {{"type":"PlaceBuilding","kind":"Station","at":[92,9],"rotation":2}},
+            {{"type":"BuildRail","from":[12,8],"to":[53,8]}},
+            {{"type":"BuildRail","from":[62,8],"to":[83,8]}},
+            {{"type":"CreateLine","from":{a},"to":{b}}},
+            {{"type":"CreateLine","from":{a},"to":{b}}},
+            {{"type":"CreateLine","from":{a},"to":{c}}}"#
+        )
+    };
+    // a–b の区間運転を 4 本作り、前の 3 本を走らせると、a–b の進路の輪がつくる共有の区画の枠 3 を前の 3 本が使い、
+    // 4 本目は上限が 0 になる。
+    let dir = session("agent-rail-cap-zero-reason");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "0"]);
+    let cmds = write(
+        &dir.join("r.json"),
+        &format!(
+            r#"[{},
+            {{"type":"CreateLine","from":{a},"to":{b}}},
+            {{"type":"SetLineTrains","line":{l0},"trains":2}},
+            {{"type":"SetLineTrains","line":{l1},"trains":1}},
+            {{"type":"SetLineTrains","line":{l2},"trains":1}}]"#,
+            town(&st(0), &st(1), &st(1)),
+            a = st(0),
+            b = st(1),
+            l0 = st(0),
+            l1 = st(1),
+            l2 = st(2),
+        ),
+    );
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    for r in acted["results"].as_array().unwrap() {
+        assert_eq!(r["outcome"], "Applied", "{acted}");
+    }
+    cli(&["agent", "advance", d, "300"]);
+    let o = json(&cli(&["agent", "observe", d]));
+    let lines = o["rail"]["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 4, "{o}");
+    assert!(lines[0]["cap"].as_u64().unwrap() > 0, "{o}");
+    // 上限が 0 でない路線も、上限を決めているものが capReason に出る。区画の枠 3 を、本数 1 以上の 3 本で分ける。
+    assert_eq!(lines[0]["capReason"]["limit"]["kind"], "zone", "{o}");
+    assert_eq!(lines[0]["capReason"]["limit"]["room"], 3, "{o}");
+    assert_eq!(lines[0]["capReason"]["limit"]["share"], 1, "{o}");
+    assert_eq!(
+        lines[0]["capReason"]["limit"]["sharedWith"],
+        serde_json::json!([{"index":1,"generation":0},{"index":2,"generation":0}]),
+        "{o}"
+    );
+    // 本数 2 を決めた路線 0 は、上限 1 に抑えられ、そのことが act の結果の cappedLines に出ている。
+    let capped = acted["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|r| r.get("cappedLines"))
+        .unwrap_or_else(|| panic!("cappedLines がない {acted}"));
+    assert_eq!(
+        capped[0]["line"],
+        serde_json::json!({"index":0,"generation":0}),
+        "{acted}"
+    );
+    assert_eq!(capped[0]["trains"], 2, "{acted}");
+    assert_eq!(capped[0]["cap"], 1, "{acted}");
+    assert_eq!(capped[0]["allowed"], 1, "{acted}");
+    assert_eq!(capped[0]["capReason"]["limit"]["kind"], "zone", "{acted}");
+    assert_eq!(lines[3]["cap"], 0, "{o}");
+    assert_eq!(
+        lines[3]["capReason"]["sharedWith"],
+        serde_json::json!(
+            [st(0), st(1), st(2)]
+                .iter()
+                .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
+                .collect::<Vec<_>>()
+        ),
+        "{o}"
+    );
+    assert_eq!(lines[3]["capReason"]["waitPlaces"], 4, "{o}");
+    // 短く割れた線路の欄は、割れていなければ空である。
+    assert_eq!(
+        lines[3]["capReason"]["minWaitLengthMm"],
+        chizu_core::TRAIN_BLOCK_LEN_MM,
+        "{o}"
+    );
+    assert!(lines[3]["capReason"]["shortSpans"].is_array(), "{o}");
+    assert!(o["rail"]["trainCount"].as_u64().unwrap() > 0, "{o}");
+    // a–c と 2 本の a–b を走らせたところへ 3 本目の a–b を足す。本数 0 の路線は区画の枠を使わないので、作るのは
+    // 受け付ける。走らせようとすると、区画の枠を 4 本で分けることになり、前からある a–c の上限が 0 になるので断る。
+    let dir = session("agent-rail-cap-zero");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "0"]);
+    let cmds = write(
+        &dir.join("r.json"),
+        &format!(
+            r#"[{},
+            {{"type":"SetLineTrains","line":{l2},"trains":2}},
+            {{"type":"SetLineTrains","line":{l0},"trains":1}},
+            {{"type":"SetLineTrains","line":{l1},"trains":1}},
+            {{"type":"CreateLine","from":{a},"to":{b}}},
+            {{"type":"SetLineTrains","line":{l3},"trains":1}}]"#,
+            town(&st(0), &st(1), &st(2)),
+            a = st(0),
+            b = st(1),
+            l0 = st(0),
+            l1 = st(1),
+            l2 = st(2),
+            l3 = st(3),
+        ),
+    );
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    for i in 9..=12 {
+        assert_eq!(acted["results"][i]["outcome"], "Applied", "{acted}");
+    }
+    assert_eq!(acted["results"][13]["outcome"], "Denied", "{acted}");
+    assert_eq!(
+        acted["results"][13]["reason"], "LineStarvesOther",
+        "{acted}"
+    );
+    // 上限が 0 になる路線の id が付く。
+    assert_eq!(
+        acted["results"][13]["starvedLine"],
+        serde_json::json!({"index":2,"generation":0}),
+        "{acted}"
+    );
+    cli(&["agent", "advance", d, "300"]);
+    let o = json(&cli(&["agent", "observe", d]));
+    assert!(o["rail"]["trainCount"].as_u64().unwrap() > 0, "{o}");
+    // b と c のあいだの線路を取り壊すと、a–c の路線は止まり、列車が消える。
+    let gone = write(
+        &dir.join("g.json"),
+        r#"{"type":"Bulldoze","area":[[70,8],[70,8]]}"#,
+    );
+    let acted = json(&cli(&["agent", "act", d, &gone]));
+    let r = &acted["results"][0];
+    assert_eq!(r["outcome"], "Applied", "{acted}");
+    assert_eq!(
+        r["haltedLines"][0]["id"],
+        serde_json::json!({"index":2,"generation":0}),
+        "{acted}"
+    );
+    assert_eq!(r["haltedLines"][0]["stopped"], true, "{acted}");
+    assert!(r["removedTrains"].as_u64().unwrap() > 0, "{acted}");
+}
+
+/// 走れない路線でほかの路線の cap を下げるなら、LineStarvesSelf で断り、下がるはずだった路線を loweredLines に出す。
+/// 走らせる本数が上がって列車が足りない路線は、observe の toStart に足りない本数が出て、時間がたつと 0 に戻る
+/// （#356）。
+#[test]
+fn act_and_observe_show_lowered_caps_and_trains_to_start() {
+    let st = |i: u32| format!(r#"{{"index":{i},"generation":0}}"#);
+    // 駅 a、m、e、f を一列に並べ、a–m、m–e、e–f を本数 3 で走らせる。
+    let dir = session("agent-rail-starves-self");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "0"]);
+    let cmds = write(
+        &dir.join("r.json"),
+        &format!(
+            r#"[{{"type":"BuildRoad","from":[0,10],"to":[110,10],"kind":"Small"}},
+            {{"type":"PlaceBuilding","kind":"Station","at":[12,9],"rotation":2}},
+            {{"type":"PlaceBuilding","kind":"Station","at":[42,9],"rotation":2}},
+            {{"type":"PlaceBuilding","kind":"Station","at":[72,9],"rotation":2}},
+            {{"type":"PlaceBuilding","kind":"Station","at":[102,9],"rotation":2}},
+            {{"type":"BuildRail","from":[12,8],"to":[33,8]}},
+            {{"type":"BuildRail","from":[42,8],"to":[52,8]}},
+            {{"type":"BuildRail","from":[52,8],"to":[63,8]}},
+            {{"type":"BuildRail","from":[72,8],"to":[93,8]}},
+            {{"type":"CreateLine","from":{a},"to":{m}}},
+            {{"type":"CreateLine","from":{m},"to":{e}}},
+            {{"type":"CreateLine","from":{e},"to":{f}}},
+            {{"type":"SetLineTrains","line":{a},"trains":3}},
+            {{"type":"SetLineTrains","line":{m},"trains":3}},
+            {{"type":"SetLineTrains","line":{e},"trains":3}}]"#,
+            a = st(0),
+            m = st(1),
+            e = st(2),
+            f = st(3),
+        ),
+    );
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    let results = acted["results"].as_array().unwrap();
+    for r in results {
+        assert_eq!(r["outcome"], "Applied", "{acted}");
+    }
+    // 本数を 3 にした路線は、終点の駅で折り返せる 2 本に抑えられ、そのことと終点が turnCappedLines に出る。
+    // a–m を決めているのは、m の駅の線路を m–e も通るので着いたホーム 1 つで折り返す m である。
+    let set: Vec<&serde_json::Value> = results
+        .iter()
+        .filter(|r| r["type"] == "SetLineTrains")
+        .collect();
+    assert_eq!(set.len(), 3, "{acted}");
+    for (k, r) in set.iter().enumerate() {
+        let capped = r["turnCappedLines"].as_array().unwrap();
+        assert_eq!(capped.len(), 1, "{r}");
+        let c = &capped[0];
+        assert_eq!(
+            c["line"],
+            serde_json::json!({"index": k, "generation": 0}),
+            "{r}"
+        );
+        assert_eq!(c["trains"], 3, "{r}");
+        assert_eq!(c["allowed"], 2, "{r}");
+        assert_eq!(c["turnCap"], 2, "{r}");
+        assert_eq!(c["turnCapBefore"], 2, "{r}");
+        assert_eq!(c["turnLimit"]["platforms"], 1, "{r}");
+        assert_eq!(c["turnLimit"]["sharedWith"], serde_json::json!([]), "{r}");
+    }
+    assert_eq!(
+        set[0]["turnCappedLines"][0]["turnLimit"]["station"],
+        serde_json::json!({"index": 1, "generation": 0})
+    );
+    // 抑えが変わらないコマンドの結果には出ない。
+    assert!(results[0].get("turnCappedLines").is_none(), "{acted}");
+    cli(&["agent", "advance", d, "600"]);
+    // a–f は 4 本で区画の枠を分けて自分の分け前が 0 になり、ほかの 3 本の cap を 1 に下げるので断る。
+    let cmds = write(
+        &dir.join("af.json"),
+        &format!(
+            r#"[{{"type":"CreateLine","from":{a},"to":{f}}}]"#,
+            a = st(0),
+            f = st(3)
+        ),
+    );
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    let r = &acted["results"][0];
+    assert_eq!(r["outcome"], "Denied", "{acted}");
+    assert_eq!(r["reason"], "LineStarvesSelf", "{acted}");
+    let lowered = r["loweredLines"].as_array().unwrap();
+    assert_eq!(lowered.len(), 3, "{acted}");
+    let caps: Vec<_> = lowered.iter().map(|l| l["cap"].clone()).collect();
+    assert_eq!(caps, [4, 5, 4], "{acted}");
+    for l in lowered {
+        assert_eq!(l["capAfter"], 1, "{acted}");
+    }
+    // 短い往復の 3 本は、終点の駅で折り返せる本数（turnCap）で 2 本ずつになる。列車は着いたホームで折り返すので、
+    // m と e を終点にする隣どうしの路線は、別々のホームを使い、折り返せる本数を分け合わない。
+    let o = json(&cli(&["agent", "observe", d]));
+    let lines = o["rail"]["lines"].as_array().unwrap();
+    let caps: Vec<_> = lines.iter().map(|l| l["cap"].clone()).collect();
+    assert_eq!(caps, [4, 5, 4], "{o}");
+    for l in lines {
+        assert_eq!(l["turnCap"], 2, "{o}");
+        assert_eq!(l["running"], 2, "{o}");
+        assert_eq!(l["turnLimit"]["platforms"], 1, "{o}");
+    }
+    // m–e を本数 0 にしても、ほかの路線の turnCap は変わらない。m–e の列車が終点で消えたあとに本数を戻すと、
+    // 走らせる本数に足りない分が toStart に出て、最初の駅から 1 本ずつ出直す。
+    let set = |name: &str, trains: u8| {
+        let cmds = write(
+            &dir.join(name),
+            &format!(
+                r#"[{{"type":"SetLineTrains","line":{l1},"trains":{trains}}}]"#,
+                l1 = st(1)
+            ),
+        );
+        let acted = json(&cli(&["agent", "act", d, &cmds]));
+        assert_eq!(acted["results"][0]["outcome"], "Applied", "{acted}");
+    };
+    set("me0.json", 0);
+    cli(&["agent", "advance", d, "600"]);
+    let o = json(&cli(&["agent", "observe", d]));
+    let lines = o["rail"]["lines"].as_array().unwrap();
+    let turns: Vec<_> = lines.iter().map(|l| l["turnCap"].clone()).collect();
+    assert_eq!(turns, [2, 2, 2], "{o}");
+    assert_eq!(lines[1]["running"], 0, "{o}");
+    set("me3.json", 3);
+    let o = json(&cli(&["agent", "observe", d]));
+    let me = &o["rail"]["lines"][1];
+    assert_eq!(me["toStart"], 2, "{o}");
+    assert_eq!(me["running"], 0, "{o}");
+    cli(&["agent", "advance", d, "600"]);
+    let o = json(&cli(&["agent", "observe", d]));
+    let me = &o["rail"]["lines"][1];
+    assert_eq!(me["running"], 2, "{o}");
+    assert_eq!(me["toStart"], 0, "{o}");
+}
+
 /// 大きすぎる縮尺は、あふれずに断る。
 #[test]
 fn map_refuses_huge_scale() {
@@ -577,12 +1202,39 @@ fn observe_gives_people_and_traffic_counts() {
     assert_eq!(n(&cars["stoppedAfterTicks"]), 100);
     // 速さ 0 の車は、駐車場の中で待つ車を含まない。
     assert!(n(&cars["queued"]) + n(&cars["waitingAtCurb"]) <= n(&cars["total"]));
+    // 出発の建物ごとの上位は、上限の件数までで、台数の和が waitingAtCurb を超えず、待ちが長い車は待つ車の内数である。
+    let waits = cars["curbWaits"].as_array().unwrap();
+    assert!(waits.len() <= 10);
+    assert!(waits.iter().map(|w| n(&w["waiting"])).sum::<u64>() <= n(&cars["waitingAtCurb"]));
+    assert!(waits.iter().all(|w| n(&w["long"]) <= n(&w["waiting"])));
+    assert!(
+        waits
+            .windows(2)
+            .all(|w| n(&w[0]["waiting"]) >= n(&w[1]["waiting"]))
+    );
     let trips = &o["traffic"]["trips"];
     let yesterday = &trips["yesterday"];
     assert!(n(&yesterday["arrived"]) > 0, "前の日に誰も着いていない");
     assert!(yesterday["avgTravelTicks"].as_f64().unwrap() > 0.0);
     let m = &o["migration"];
     assert!(m["vacantHomes"].is_u64() && m["blockedHouseholds"].is_u64());
+    // 始まりからの転入と転出の積み上げは、いまの世帯の数と食い違わない。
+    assert!(n(&m["arrivedHouseholds"]) > 0, "誰も越してきていない");
+    assert_eq!(
+        n(&m["leftHouseholds"]),
+        n(&m["leftUnhappyHouseholds"]) + n(&m["leftHomelessHouseholds"])
+    );
+    assert_eq!(
+        n(&m["arrivedHouseholds"]) - n(&m["leftHouseholds"]),
+        n(&o["population"]["households"])
+    );
+    assert_eq!(
+        n(&m["arrivedCitizens"]) - n(&m["leftCitizens"]),
+        n(&o["population"]["citizens"])
+    );
+    // 前の observe からの増減にも出る。
+    let arrived = &o["sinceLastObserve"]["changes"]["migration.arrivedHouseholds"];
+    assert_eq!(arrived["to"], m["arrivedHouseholds"], "{arrived}");
     // 通勤した住民は、通勤の時間を測ってある。
     let time = &o["commute"]["time"];
     assert_eq!(n(&time["commuters"]), n(&o["commute"]["commuters"]));
@@ -590,6 +1242,16 @@ fn observe_gives_people_and_traffic_counts() {
     assert!(n(&time["measured"]) <= n(&time["commuters"]));
     assert!(n(&time["medianMinutes"]) <= n(&time["p90Minutes"]));
     assert!(n(&time["overHour"]) <= n(&time["commuters"]));
+    // 共同の駐車場のない街では、自宅の枠のない世帯は車を持てず、どの移動も歩く。
+    let households = &o["parking"]["households"];
+    assert!(n(&households["home"]) > 0, "自宅の枠を持つ世帯がいない");
+    assert!(n(&households["none"]) > 0, "自宅の枠のない世帯がいない");
+    assert_eq!(n(&households["shared"]), 0);
+    assert!(n(&households["home"]) + n(&households["none"]) <= n(&o["population"]["households"]));
+    assert!(
+        n(&o["parking"]["noPlace"]) > 0,
+        "枠がなくて歩いた移動がない"
+    );
     let parts = &o["population"]["happinessParts"];
     for k in ["commute", "services", "wealth"] {
         assert!(n(&parts[k]) <= 100, "{k}");
@@ -598,7 +1260,7 @@ fn observe_gives_people_and_traffic_counts() {
     let mut again = json(&cli(&["agent", "observe", d]));
     assert_eq!(again["sinceLastObserve"]["changes"], serde_json::json!({}));
     again["sinceLastObserve"] = o["sinceLastObserve"].clone();
-    // 余りの減り方（trend）も前の observe との差なので、同じく除く。
+    // 余りの減り方（trend）も observe の積み重ねで決まるので、同じく除く。
     for kind in ["power", "water"] {
         again["utilities"][kind]["main"]["trend"] = o["utilities"][kind]["main"]["trend"].clone();
     }
@@ -689,7 +1351,8 @@ fn observe_shows_a_shortage_when_supply_is_positive() {
         &serde_json::json!([
             {"type":"BuildRoad","from":[x,y],"to":[b,y],"kind":"Medium"},
             {"type":"PaintZone","area":[[a,y+1],[b,y+6]],"zone":"Residential"},
-            {"type":"PaintZone","area":[[x+22*inward,y-6],[b,y-1]],"zone":"Industrial"},
+            {"type":"PaintZone","area":[[x+26*inward,y-6],[b,y-1]],"zone":"Industrial"},
+            {"type":"PlaceBuilding","kind":"WaterPump","at":[x+22*inward,y-1],"rotation":2},
             {"type":"PlaceBuilding","kind":"PowerPlant","at":[x+10*inward,y-1],"rotation":2},
             {"type":"PlaceBuilding","kind":"PowerPlant","at":[x+13*inward,y-1],"rotation":2},
             {"type":"PlaceBuilding","kind":"PowerPlant","at":[x+16*inward,y-1],"rotation":2},
@@ -699,6 +1362,15 @@ fn observe_shows_a_shortage_when_supply_is_positive() {
     );
     cli(&["agent", "act", d, &cmds]);
     cli(&["agent", "advance", d, &(20 * 7200).to_string()]);
+    // 成長だけでは供給量を超えないので、2 つの浄水場の片方を取り壊して足りなくする。
+    let pump = write(
+        &dir.join("pump.json"),
+        &serde_json::json!([
+            {"type":"Bulldoze","area":[[x+22*inward,y-2],[x+23*inward,y-1]]},
+        ])
+        .to_string(),
+    );
+    cli(&["agent", "act", d, &pump]);
     let o = json(&cli(&["agent", "observe", d]));
     let water = &o["utilities"]["water"];
     let main = &water["main"];
@@ -708,8 +1380,6 @@ fn observe_shows_a_shortage_when_supply_is_positive() {
     assert_eq!(main["shortage"], true);
     assert_eq!(main["lowHeadroom"], false);
     assert_eq!(main["shortBy"].as_i64().unwrap(), -headroom);
-    // 1 棟分（48）だけ足りない。#141 と同じ止まり方である。
-    assert_eq!(main["shortBy"], 48);
     // 余りが負なので、足りない人数が負の値で出る。式は headroom × 人口 ÷ 需要の合計の切り捨て。
     let citizens = i128::from(o["population"]["housedCitizens"].as_u64().unwrap());
     let demand = i128::from(water["demand"].as_u64().unwrap());
@@ -739,7 +1409,7 @@ fn observe_shows_a_shortage_when_supply_is_positive() {
         i128::from(main["perFacilityCapacity"].as_i64().unwrap()),
     );
     assert!(main["perFacilityPeople"].as_i64().unwrap() > 0);
-    // 前の observe（施設を置く前の fresh）には余りの人数がなかったので、減り方は見積もれない。理由が付く。
+    // 1 日前をはさむ需要の控えがまだないので、減り方は見積もれない。理由が付く。
     let trend = &main["trend"];
     assert_eq!(trend["state"], "unknown", "{trend}");
     assert!(trend["basis"].is_null() && trend["reason"].as_str().unwrap().len() > 5);
@@ -748,8 +1418,8 @@ fn observe_shows_a_shortage_when_supply_is_positive() {
     let next = json(&cli(&["agent", "observe", d]));
     let trend = &next["utilities"]["water"]["main"]["trend"];
     assert_eq!(trend["state"], "short", "{trend}");
-    assert_eq!(trend["basis"], "sinceLastObserve");
-    assert_eq!(trend["elapsedTicks"], 7200);
+    assert_eq!(trend["basis"], "demandSameTimeYesterday");
+    assert_eq!(trend["targetTick"], 20 * 7200);
     assert!(trend["ticksUntilOut"].is_null() && trend["hoursUntilOut"].is_null());
 }
 
@@ -786,24 +1456,23 @@ fn observe_shows_power_plants_cut_off_from_the_main_network() {
     assert_eq!(others["demand"], 0, "{power}");
     assert!(others["headroom"].as_i64().unwrap() > 0, "{power}");
     let main = &power["main"];
-    // 主の網は足りない。合計では余って見えるが、孤立した発電所の分は主の網に届かない。
-    assert!(main["headroom"].as_i64().unwrap() < 0, "{power}");
+    // 主の網は余りがほとんどない。合計では余って見えるが、孤立した発電所の分は主の網に届かない。
+    assert_eq!(main["lowHeadroom"], true, "{power}");
     assert!(power["capacity"].as_i64().unwrap() > power["demand"].as_i64().unwrap());
     assert_eq!(
         main["headroom"].as_i64().unwrap(),
         main["capacity"].as_i64().unwrap() - main["demand"].as_i64().unwrap()
     );
     assert!(power.get("headroom").is_none(), "{power}");
-    assert_eq!(main["shortage"], true, "{power}");
     // 孤立した施設は、置いた道路ごとにもうひとつの網として others に数えられる。
     assert!(others["networks"].as_u64().unwrap() >= 1, "{power}");
-    // 人数は網ごとに出る。主の網は足りないので負、ほかの網は余りがあるので正になる。
+    // 人数は網ごとに出る。主の網の余りは、ほかの網の余りよりずっと少ない。
     let each = others["each"].as_array().unwrap();
     assert_eq!(each.len() as u64, others["networks"].as_u64().unwrap());
-    assert!(main["headroomPeople"].as_i64().unwrap() < 0, "{power}");
+    let main_people = main["headroomPeople"].as_i64().unwrap();
     assert!(
         each.iter()
-            .any(|n| n["headroomPeople"].as_i64().unwrap() > 0),
+            .any(|n| n["headroomPeople"].as_i64().unwrap() > 5 * main_people),
         "{power}"
     );
 }
@@ -950,6 +1619,43 @@ fn act_is_short_unless_verbose() {
     cli_fails(&["agent", "act", d, &cmds, "--loud"]);
 }
 
+/// 施設を Occupied で断ったときは当たったものとマスを、置いて建物が消えたときは棟の数を返す。
+#[test]
+fn placing_a_facility_names_what_is_in_the_way_and_what_it_demolished() {
+    let (dir, x, y) = supplied_town("agent-facility-site");
+    let d = dir.to_str().unwrap();
+    // 1 つ目は道路の上から北の浄水場にかかる。2 つ目は道路の南の、住宅の並ぶ所に置く。
+    let cmds = write(
+        &dir.join("site.json"),
+        &serde_json::json!([
+            {"type":"PlaceBuilding","kind":"WaterPump","at":[x+36,y],"rotation":2},
+            {"type":"PlaceBuilding","kind":"PowerPlant","at":[x+4,y+1],"rotation":0},
+        ])
+        .to_string(),
+    );
+    let before = json(&cli(&["agent", "observe", d]))["buildings"]["total"].clone();
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    let denied = &acted["results"][0];
+    assert_eq!(denied["reason"], "Occupied", "{acted}");
+    let kinds: Vec<_> = denied["blockedBy"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["road", "facility"], "{acted}");
+    assert_eq!(
+        denied["blockedBy"][0]["tiles"][0],
+        serde_json::json!([x + 36, y])
+    );
+    let placed = &acted["results"][1];
+    assert_eq!(placed["outcome"], "Applied", "{acted}");
+    let gone = placed["demolished"]["buildings"].as_u64().unwrap();
+    assert!(gone > 0, "{acted}");
+    let after = json(&cli(&["agent", "observe", d]))["buildings"]["total"].clone();
+    assert_eq!(before.as_u64().unwrap() - after.as_u64().unwrap(), gone);
+}
+
 /// NotOwned で断ったときは、買っていないマスとそのチャンクを返す。
 #[test]
 fn not_owned_names_the_tiles_and_chunks() {
@@ -1080,7 +1786,7 @@ fn map_marks_buildings_without_water_only() {
 
 /// 凡例を除いた、地図の本体の行。
 fn map_body(text: &str) -> String {
-    text.lines().skip(12).collect::<Vec<_>>().join("\n")
+    text.lines().skip(15).collect::<Vec<_>>().join("\n")
 }
 
 fn town_map(d: &str, x: i64, y: i64) -> String {
@@ -1101,7 +1807,8 @@ fn bulldoze(dir: &Path, [x0, y0, x1, y1]: [i64; 4]) {
     cli(&["agent", "act", dir.to_str().unwrap(), &file]);
 }
 
-/// 高速道路から道路を引き、住宅の区画、発電所、浄水場を置いて 2 日進めた街。(x, y) は道路の始点である。
+/// 高速道路から道路を引き、住宅と工業の区画、発電所、浄水場を置いて 2 日進めた街。(x, y) は道路の始点である。
+/// 職場がないと、職のない住民が増えて住宅の需要が止まり、町が育たない。
 fn supplied_town(name: &str) -> (PathBuf, i64, i64) {
     let dir = session(name);
     let d = dir.to_str().unwrap();
@@ -1113,6 +1820,7 @@ fn supplied_town(name: &str) -> (PathBuf, i64, i64) {
         &serde_json::json!([
             {"type":"BuildRoad","from":[x,y],"to":[x+40,y],"kind":"Medium"},
             {"type":"PaintZone","area":[[x+1,y+1],[x+40,y+6]],"zone":"Residential"},
+            {"type":"PaintZone","area":[[x+1,y-6],[x+20,y-1]],"zone":"Industrial"},
             {"type":"PlaceBuilding","kind":"PowerPlant","at":[x+30,y-1],"rotation":2},
             {"type":"PlaceBuilding","kind":"WaterPump","at":[x+36,y-1],"rotation":2},
         ])
@@ -1126,47 +1834,71 @@ fn supplied_town(name: &str) -> (PathBuf, i64, i64) {
     (dir, x, y)
 }
 
-/// 町が育って電気の余りが減っているとき、trend は前の observe からの減りと、尽きるまでの時間を出す。
-/// 数は、前の observe と今回の headroomPeople から式どおりに求めた値と一致する。
+/// 町が育って需要が伸びているとき、trend は 1 日前の同じ時刻からの需要の伸びと、尽きるまでの時間を出す。
+/// 数は、前の observe の需要と今回の余りから式どおりに求めた値と一致する。
 #[test]
-fn observe_gives_the_trend_of_a_shrinking_headroom() {
+fn observe_gives_the_trend_of_growing_demand() {
     let (dir, _, _) = supplied_town("agent-trend-shrinking");
     let d = dir.to_str().unwrap();
     let first = json(&cli(&["agent", "observe", d]));
-    let before = first["utilities"]["power"]["main"]["headroomPeople"]
+    let before = first["utilities"]["power"]["main"]["demand"]
         .as_i64()
         .unwrap();
-    cli(&["agent", "advance", d, &(7200 / 2).to_string()]);
+    cli(&["agent", "advance", d, "7200"]);
     let o = json(&cli(&["agent", "observe", d]));
-    let main = &o["utilities"]["power"]["main"];
-    let now = main["headroomPeople"].as_i64().unwrap();
+    let power = &o["utilities"]["power"];
+    let main = &power["main"];
+    let demand = main["demand"].as_i64().unwrap();
+    let headroom = i128::from(main["headroom"].as_i64().unwrap());
     assert!(
-        now < before,
-        "余りが減る街にならなかった: {before} -> {now}"
+        demand > before,
+        "需要が伸びる街にならなかった: {before} -> {demand}"
     );
-    assert!(now > 0, "足りなくなった: {now}");
+    assert!(headroom > 0, "足りなくなった: {headroom}");
     let trend = &main["trend"];
     assert_eq!(trend["state"], "shrinking", "{trend}");
-    assert_eq!(trend["basis"], "sinceLastObserve");
-    assert_eq!(trend["elapsedTicks"], 3600);
-    assert_eq!(trend["headroomPeopleBefore"], before);
-    let drop = i128::from(before - now);
+    assert_eq!(trend["basis"], "demandSameTimeYesterday");
+    assert_eq!(trend["targetTick"], 7200 * 2);
+    assert_eq!(trend["demandBefore"], before);
+    assert_eq!(trend["demandNow"], demand);
+    let growth = i128::from(demand - before);
+    assert_eq!(
+        i128::from(trend["demandGrowthPerDay"].as_i64().unwrap()),
+        growth
+    );
+    let need = i128::from(power["demand"].as_u64().unwrap());
+    let housed = i128::from(o["population"]["housedCitizens"].as_u64().unwrap());
     assert_eq!(
         i128::from(trend["changePerDay"].as_i64().unwrap()),
-        -(drop * 7200 / 3600)
+        (-growth * housed).div_euclid(need)
     );
-    let ticks = i128::from(now) * 3600 / drop;
+    let ticks = headroom * 7200 / growth;
     assert_eq!(i128::from(trend["ticksUntilOut"].as_i64().unwrap()), ticks);
     let hours = trend["hoursUntilOut"].as_f64().unwrap();
     assert!((hours - ticks as f64 / 300.0).abs() < 0.06, "{trend}");
 }
 
-/// 前の observe から発電所を足していると、余りの差に施設の増減が入るので、減り方は見積もらず理由を出す。
+/// 60 tick 以内にもう一度 observe しても、ちょうど 1 日前の控えは消えず、1 日後の trend が見積もれる。
 #[test]
-fn observe_trend_is_not_estimated_across_a_new_facility() {
-    let (dir, x, y) = supplied_town("agent-trend-facility");
+fn observe_trend_survives_a_second_observe_just_after() {
+    let (dir, _, _) = supplied_town("agent-trend-close");
     let d = dir.to_str().unwrap();
     cli(&["agent", "observe", d]);
+    cli(&["agent", "advance", d, "30"]);
+    cli(&["agent", "observe", d]);
+    cli(&["agent", "advance", d, "7170"]);
+    let o = json(&cli(&["agent", "observe", d]));
+    let trend = &o["utilities"]["power"]["main"]["trend"];
+    assert_eq!(trend["basis"], "demandSameTimeYesterday", "{trend}");
+    assert_eq!(trend["targetTick"], 7200 * 2);
+}
+
+/// 前の observe から発電所を足していても、供給量は需要の伸びに入らないので、減り方を見積もれる。
+#[test]
+fn observe_trend_is_estimated_across_a_new_facility() {
+    let (dir, x, y) = supplied_town("agent-trend-facility");
+    let d = dir.to_str().unwrap();
+    let first = json(&cli(&["agent", "observe", d]));
     let more = write(
         &dir.join("more.json"),
         &serde_json::json!([
@@ -1176,27 +1908,34 @@ fn observe_trend_is_not_estimated_across_a_new_facility() {
     );
     let acted = json(&cli(&["agent", "act", d, &more]));
     assert_eq!(acted["results"][0]["outcome"], "Applied", "{acted}");
-    cli(&["agent", "advance", d, "600"]);
+    cli(&["agent", "advance", d, "7200"]);
     let o = json(&cli(&["agent", "observe", d]));
-    let trend = &o["utilities"]["power"]["main"]["trend"];
-    assert_eq!(trend["state"], "unknown", "{trend}");
-    assert!(trend["basis"].is_null());
+    let main = &o["utilities"]["power"]["main"];
     assert!(
-        trend["reason"].as_str().unwrap().contains("施設"),
-        "{trend}"
+        main["capacity"].as_u64().unwrap()
+            > first["utilities"]["power"]["main"]["capacity"]
+                .as_u64()
+                .unwrap(),
+        "供給量が増えていない: {main}"
     );
-    // 施設の数が前と同じなら、次の observe は見積もれる
-    cli(&["agent", "advance", d, "600"]);
-    let next = json(&cli(&["agent", "observe", d]));
+    let trend = &main["trend"];
+    assert_eq!(trend["basis"], "demandSameTimeYesterday", "{trend}");
+    assert_eq!(trend["state"], "shrinking", "{trend}");
+    let growth = main["demand"].as_i64().unwrap()
+        - first["utilities"]["power"]["main"]["demand"]
+            .as_i64()
+            .unwrap();
+    assert_eq!(trend["demandGrowthPerDay"], growth);
+    // 余りは増えた供給量の分も含むが、伸びは需要だけで決まる。
     assert_eq!(
-        next["utilities"]["power"]["main"]["trend"]["basis"],
-        "sinceLastObserve"
+        i128::from(trend["ticksUntilOut"].as_i64().unwrap()),
+        i128::from(main["headroom"].as_i64().unwrap()) * 7200 / i128::from(growth)
     );
 }
 
-/// 前の observe から 1 日を超えてあいていると、見積もらず理由を出す。
+/// 1 日前の tick をはさむ控えがないと、前の observe との差には戻らず、見積もらずに理由を出す。
 #[test]
-fn observe_trend_is_not_estimated_after_more_than_a_day() {
+fn observe_trend_is_not_estimated_without_samples_around_yesterday() {
     let (dir, _, _) = supplied_town("agent-trend-long");
     let d = dir.to_str().unwrap();
     cli(&["agent", "observe", d]);
@@ -1204,8 +1943,12 @@ fn observe_trend_is_not_estimated_after_more_than_a_day() {
     let o = json(&cli(&["agent", "observe", d]));
     let trend = &o["utilities"]["power"]["main"]["trend"];
     assert_eq!(trend["state"], "unknown", "{trend}");
+    assert!(trend["basis"].is_null());
     assert!(
-        trend["reason"].as_str().unwrap().contains("1 日超"),
+        trend["reason"]
+            .as_str()
+            .unwrap()
+            .contains("はさむ需要の控え"),
         "{trend}"
     );
 }
@@ -1532,6 +2275,45 @@ fn act_warns_about_a_road_drawn_from_the_end_of_a_bulldozed_road() {
     assert!(results[1]["warning"].is_string(), "{acted}");
 }
 
+/// Bulldoze が Applied のとき、結果に消えた道路のマス、施設、建物の数と、家をなくした世帯の数が付く。
+/// 道路は範囲にかかった区間ごと消えるので、1 マスを打っても区間の全体が数に出る。
+#[test]
+fn act_reports_what_a_bulldoze_removed() {
+    let (dir, x, y) = supplied_town("agent-bulldoze-report");
+    let d = dir.to_str().unwrap();
+
+    // 発電所だけの範囲では、施設が 1 つ消え、道路と建物は消えない。
+    let cmds = write(
+        &dir.join("b1.json"),
+        &serde_json::json!([{"type":"Bulldoze","area":[[x+30,y-4],[x+30,y-1]]}]).to_string(),
+    );
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    let r = &acted["results"][0];
+    assert_eq!(r["outcome"], "Applied", "{acted}");
+    assert_eq!(r["bulldozed"]["facilities"], 1, "{acted}");
+    assert_eq!(r["bulldozed"]["roadTiles"], 0, "{acted}");
+    assert_eq!(r["bulldozed"]["buildings"], 0, "{acted}");
+
+    // 住宅はすべて、この道路に面している。取り壊す前に住んでいる世帯を数える。
+    let observed = json(&cli(&["agent", "observe", d]));
+    let by_density = &observed["buildings"]["residentialByDensity"];
+    let housed = by_density["high"]["housedHouseholds"].as_u64().unwrap()
+        + by_density["low"]["housedHouseholds"].as_u64().unwrap();
+    assert!(housed > 0, "{observed}");
+
+    // 道路の 1 マスだけを打っても、40 マスの区間が全部消え、沿道の建物も消える。
+    let cmds = write(
+        &dir.join("b2.json"),
+        &serde_json::json!([{"type":"Bulldoze","area":[[x+10,y],[x+10,y]]}]).to_string(),
+    );
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    let r = &acted["results"][0];
+    assert_eq!(r["outcome"], "Applied", "{acted}");
+    assert_eq!(r["bulldozed"]["roadTiles"], 40, "{acted}");
+    assert!(r["bulldozed"]["buildings"].as_u64().unwrap() > 0, "{acted}");
+    assert_eq!(r["bulldozed"]["displacedHouseholds"], housed, "{acted}");
+}
+
 /// join:false なら隣にあっても延ばさない。join の書き方が違うときや BuildRoad 以外では Invalid になる。
 #[test]
 fn act_does_not_join_when_join_is_false() {
@@ -1694,4 +2476,276 @@ fn paint_zone_counts_same_zone_tiles_alike_whether_empty_or_built() {
     assert_eq!(r["reason"], "ZoneUnchanged", "{r}");
     assert_eq!(r["paint"]["unpainted"]["total"], 0, "{r}");
     assert_eq!(r["paint"]["painted"], 4 * 6, "{r}");
+}
+
+/// 低密度の住宅を塗ると、observe が密度ごとに数え、map が D と d で出す。
+#[test]
+fn low_density_homes_show_in_observe_and_map() {
+    let dir = session("agent-low-density");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "42"]);
+    let highway = json(&cli(&["agent", "observe", d]))["highway"]["end"].clone();
+    let [x, y] = [highway[0].as_i64().unwrap(), highway[1].as_i64().unwrap()];
+    let cmds = write(
+        &dir.join("low.json"),
+        &serde_json::json!([
+            {"type":"BuildRoad","from":[x,y],"to":[x+40,y],"kind":"Medium"},
+            {"type":"PaintZone","area":[[x+1,y+1],[x+40,y+6]],"zone":"ResidentialLow"},
+            {"type":"PaintZone","area":[[x+1,y-6],[x+40,y-1]],"zone":"Commercial"},
+        ])
+        .to_string(),
+    );
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    for r in acted["results"].as_array().unwrap() {
+        assert_eq!(r["outcome"], "Applied", "{acted}");
+    }
+    cli(&["agent", "advance", d, "3000"]);
+    let seen = json(&cli(&["agent", "observe", d]));
+    let density = &seen["buildings"]["residentialByDensity"];
+    assert!(density["low"]["buildings"].as_u64().unwrap() > 0, "{seen}");
+    assert_eq!(density["high"]["buildings"], 0, "{seen}");
+    assert_eq!(
+        density["low"]["buildings"],
+        seen["buildings"]["byZone"]["Residential"]
+    );
+    assert!(density["low"]["households"].as_u64().unwrap() > 0, "{seen}");
+    let tiles = &seen["zoneTiles"];
+    assert_eq!(tiles["ResidentialLow"]["painted"], 40 * 6, "{seen}");
+    assert_eq!(tiles["Residential"]["painted"], 0, "{seen}");
+    assert!(
+        tiles["ResidentialLow"]["empty"].as_u64().unwrap() < 40 * 6,
+        "{seen}"
+    );
+    let (x0, x1) = ((x + 1).to_string(), (x + 40).to_string());
+    let (y0, y1) = ((y + 1).to_string(), (y + 6).to_string());
+    let map = cli(&["agent", "map", d, &x0, &y0, &x1, &y1]);
+    // 行頭に y の目盛りのある行だけを見る。凡例にも R と D の文字がある。
+    let body: String = map
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .filter(|(y, _)| y.parse::<i64>().is_ok())
+        .map(|(_, row)| row)
+        .collect();
+    assert!(body.contains('D') || body.contains('d'), "{map}");
+    assert!(!body.contains('R') && !body.contains('r'), "{map}");
+}
+
+/// act で駐車場の料金を決めると、observe の parking.fee に出て、範囲の外の料金は断られる。
+#[test]
+fn act_sets_the_parking_fee() {
+    let dir = session("agent-parking-fee");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "8"]);
+    let seen = json(&cli(&["agent", "observe", d]));
+    assert_eq!(seen["parking"]["fee"], 10);
+    assert_eq!(seen["financesPerDay"]["parkingFees"], 0);
+    let cmd = write(
+        &dir.join("fee.json"),
+        r#"[{"type":"SetParkingFee","fee":30},{"type":"SetParkingFee","fee":51},{"type":"SetParkingFee","fee":-1},{"type":"SetTaxRate","zone":"ResidentialLow","permille":100}]"#,
+    );
+    let acted = json(&cli(&["agent", "act", d, &cmd]));
+    let messages: Vec<&str> = acted["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .skip(1)
+        .map(|r| r["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(messages[0], "駐車場の料金 51 は 0 から 50 の外にある");
+    assert_eq!(messages[1], "駐車場の料金 -1 は 0 から 50 の外にある");
+    assert!(
+        messages[2].contains("ResidentialLow は選べない"),
+        "{messages:?}"
+    );
+    let outcomes: Vec<&str> = acted["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["outcome"].as_str().unwrap())
+        .collect();
+    assert_eq!(outcomes, ["Applied", "Invalid", "Invalid", "Invalid"]);
+    let seen = json(&cli(&["agent", "observe", d]));
+    assert_eq!(seen["parking"]["fee"], 30);
+    assert_eq!(
+        seen["sinceLastObserve"]["changes"]["parking.fee"]["delta"],
+        20
+    );
+}
+
+/// 3 つの駅と線路を置いた街で、路線 c–a（index 0）を作る。second なら a–b（index 1）も作る。
+fn lines_town(name: &str, second: bool) -> (std::path::PathBuf, String) {
+    let dir = session(name);
+    let d = dir.to_str().unwrap().to_string();
+    cli(&["agent", "new", &d, "0"]);
+    let st = |i: u32| format!(r#"{{"index":{i},"generation":0}}"#);
+    let cmds = write(
+        &dir.join("r.json"),
+        &format!(
+            r#"[{{"type":"BuildRoad","from":[0,10],"to":[100,10],"kind":"Small"}},
+            {{"type":"PlaceBuilding","kind":"Station","at":[12,9],"rotation":2}},
+            {{"type":"PlaceBuilding","kind":"Station","at":[62,9],"rotation":2}},
+            {{"type":"PlaceBuilding","kind":"Station","at":[92,9],"rotation":2}},
+            {{"type":"BuildRail","from":[12,8],"to":[53,8]}},
+            {{"type":"BuildRail","from":[62,8],"to":[83,8]}},
+            {{"type":"CreateLine","from":{c},"to":{a}}},
+            {{"type":"SetLineTrains","line":{l0},"trains":2}}{second}]"#,
+            a = st(0),
+            c = st(2),
+            l0 = st(0),
+            second = if second {
+                format!(
+                    r#",{{"type":"CreateLine","from":{a},"to":{b}}},
+                    {{"type":"SetLineTrains","line":{l1},"trains":2}}"#,
+                    a = st(0),
+                    b = st(1),
+                    l1 = st(1),
+                )
+            } else {
+                String::new()
+            },
+        ),
+    );
+    let acted = json(&cli(&["agent", "act", &d, &cmds]));
+    for r in acted["results"].as_array().unwrap() {
+        assert_eq!(r["outcome"], "Applied", "{acted}");
+    }
+    (dir, d)
+}
+
+/// 路線を作って上限が下がると、超えた分の列車がすぐに消え、act の結果の removedTrains に出る。終点の駅を
+/// 分け合う路線を走らせて、終点の駅で折り返せる本数（turnCap）が下がったときも同じである。
+#[test]
+fn act_reports_trains_removed_when_a_new_line_lowers_the_cap() {
+    let (dir, d) = lines_town("agent-rail-cap-lowered", false);
+    let set = write(
+        &dir.join("t.json"),
+        r#"{"type":"SetLineTrains","line":{"index":0,"generation":0},"trains":16}"#,
+    );
+    json(&cli(&["agent", "act", &d, &set]));
+    cli(&["agent", "advance", &d, "3000"]);
+    let cmd = write(
+        &dir.join("c.json"),
+        r#"[{"type":"CreateLine","from":{"index":0,"generation":0},"to":{"index":1,"generation":0}},
+        {"type":"SetLineTrains","line":{"index":1,"generation":0},"trains":2}]"#,
+    );
+    let acted = json(&cli(&["agent", "act", &d, &cmd]));
+    assert_eq!(acted["results"][0]["outcome"], "Applied", "{acted}");
+    let r = &acted["results"][1];
+    assert_eq!(r["outcome"], "Applied", "{acted}");
+    assert!(r["removedTrains"].as_u64().unwrap() > 0, "{acted}");
+    // 消えた列車は路線ごとに数える。
+    let by_line = r["removedTrainsByLine"].as_array().unwrap();
+    assert_eq!(by_line.len(), 1, "{acted}");
+    assert_eq!(
+        by_line[0]["line"],
+        serde_json::json!({"index":0,"generation":0}),
+        "{acted}"
+    );
+    assert_eq!(by_line[0]["removed"], r["removedTrains"], "{acted}");
+    assert!(r.get("haltedLines").is_none(), "{acted}");
+}
+
+/// 駅を取り壊して路線がなくなると、act の結果の removedLines に出る。
+#[test]
+fn act_reports_lines_removed_by_demolishing_a_station() {
+    let (dir, d) = lines_town("agent-rail-line-removed", true);
+    cli(&["agent", "advance", &d, "300"]);
+    let gone = write(
+        &dir.join("g.json"),
+        r#"{"type":"Bulldoze","area":[[62,9],[62,9]]}"#,
+    );
+    let acted = json(&cli(&["agent", "act", &d, &gone]));
+    let r = &acted["results"][0];
+    assert_eq!(r["outcome"], "Applied", "{acted}");
+    assert!(
+        r["removedLines"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!({"index":1,"generation":0})),
+        "{acted}"
+    );
+}
+
+/// act で運賃を決め、observe の rail に運賃と乗る人の数が出る。範囲の外の運賃は断る。
+#[test]
+fn act_sets_the_fare() {
+    let dir = session("agent-fare");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "8"]);
+    let seen = json(&cli(&["agent", "observe", d]));
+    assert_eq!(seen["rail"]["fare"], 5);
+    assert_eq!(seen["rail"]["riders"]["waiting"], 0);
+    assert_eq!(seen["rail"]["riders"]["boarded"], 0);
+    assert_eq!(seen["rail"]["riders"]["transfers"], 0);
+    assert_eq!(seen["rail"]["riders"]["transferWaiting"], 0);
+    assert_eq!(seen["citizenPlaces"]["riding"], 0);
+    assert_eq!(seen["financesPerDay"]["fares"], 0);
+    let cmd = write(
+        &dir.join("fare.json"),
+        r#"[{"type":"SetFare","fare":12},{"type":"SetFare","fare":21}]"#,
+    );
+    let acted = json(&cli(&["agent", "act", d, &cmd]));
+    assert_eq!(acted["results"][0]["outcome"], "Applied");
+    assert_eq!(
+        acted["results"][1]["message"],
+        "運賃 21 は 0 から 20 の外にある"
+    );
+    let seen = json(&cli(&["agent", "observe", d]));
+    assert_eq!(seen["rail"]["fare"], 12);
+    assert_eq!(seen["sinceLastObserve"]["changes"]["rail.fare"]["delta"], 7);
+}
+
+/// 道路を引いて踏切が増え、線路が割れて路線の cap が下がると、その道路の結果の loweredLines に前と後の cap が出る。
+/// 駅の observe には、直近 3 日に乗った人の数が出る（3 日たつまでは null）。
+#[test]
+fn act_reports_a_lowered_cap_and_observe_shows_recent_riders() {
+    let dir = session("agent-rail-lowered");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "0"]);
+    let mut cmds = vec![
+        r#"{"type":"BuildRoad","from":[0,10],"to":[70,10],"kind":"Small"}"#.to_string(),
+        r#"{"type":"PlaceBuilding","kind":"Station","at":[12,9],"rotation":2}"#.to_string(),
+        r#"{"type":"PlaceBuilding","kind":"Station","at":[62,9],"rotation":2}"#.to_string(),
+        r#"{"type":"BuildRail","from":[12,8],"to":[53,8]}"#.to_string(),
+        r#"{"type":"CreateLine","from":{"index":0,"generation":0},"to":{"index":1,"generation":0}}"#
+            .to_string(),
+        // loweredLines に出るのは、本数 1 以上の路線だけである。
+        r#"{"type":"SetLineTrains","line":{"index":0,"generation":0},"trains":1}"#.to_string(),
+    ];
+    // 踏切をいくつか作っても、cap はまだ下がらない。46 の道路で 5 から 3 に下がる。
+    for x in (16..=46).step_by(3) {
+        cmds.push(format!(
+            r#"{{"type":"BuildRoad","from":[{x},0],"to":[{x},20],"kind":"Small"}}"#
+        ));
+    }
+    let file = write(&dir.join("r.json"), &format!("[{}]", cmds.join(",")));
+    let acted = json(&cli(&["agent", "act", d, &file]));
+    let results = acted["results"].as_array().unwrap();
+    assert!(results.iter().all(|r| r["outcome"] == "Applied"), "{acted}");
+    let lowered: Vec<_> = results
+        .iter()
+        .filter(|r| r.get("loweredLines").is_some())
+        .collect();
+    assert_eq!(lowered.len(), 1, "{acted}");
+    assert_eq!(lowered[0]["crossings"], serde_json::json!([[46, 8]]));
+    let line = &lowered[0]["loweredLines"][0];
+    assert_eq!(line["cap"], 5, "{line}");
+    assert_eq!(line["capAfter"], 3, "{line}");
+    assert!(line["shortSpanCount"].as_u64().unwrap() > 0, "{line}");
+    assert!(lowered[0].get("haltedLines").is_none());
+
+    // 3 日たつまでは、直近の乗る人は分からない
+    let early = json(&cli(&["agent", "observe", d]));
+    for st in early["rail"]["stations"].as_array().unwrap() {
+        assert!(st["recentBoarded"].is_null(), "{st}");
+        assert_eq!(st["recentDays"], 3);
+    }
+    cli(&["agent", "advance", d, "28800"]);
+    let o = json(&cli(&["agent", "observe", d]));
+    for st in o["rail"]["stations"].as_array().unwrap() {
+        // 家のない街なので、乗る人はいない
+        assert_eq!(st["recentBoarded"], 0, "{st}");
+        assert!(st["overlapPermille"].is_null(), "{st}");
+        assert_eq!(st["sharedHouseholds"], 0, "{st}");
+    }
 }
