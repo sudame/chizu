@@ -462,9 +462,9 @@ export class MapRenderer {
   }
 
   /** チャンクの岸の形を、まだなければ作る。 */
-  #prepareShore(entry: Texture, cx: number, cy: number): void {
+  #prepareShore(entry: Texture, cx: number, cy: number, maxRebuilds: number): void {
     const gl = this.#gl;
-    if (entry.shore === null || (entry.stale && this.#shoreRebuilds < MAX_SHORE_REBUILDS)) {
+    if (entry.shore === null || (entry.stale && this.#shoreRebuilds < maxRebuilds)) {
       this.#shoreRebuilds++;
       entry.stale = false;
       const shore = shoreOf((dx, dy) => this.#textures.get(chunkKey(cx + dx, cy + dy))?.tiles);
@@ -525,10 +525,14 @@ export class MapRenderer {
     this.layers.remove(cx, cy);
   }
 
-  /** 範囲の中の、テクスチャのあるチャンクを描き、描いた数を返す。 */
-  draw(camera: Camera, viewport: Viewport, range: ChunkRange): number {
+  /**
+   * 範囲の中の、テクスチャのあるチャンクを描き、描いた数を返す。
+   * `imageDpr` を渡すと、画面ではなく画像のために、その細かさで道具の仮の表示を除いて描く。
+   */
+  draw(camera: Camera, viewport: Viewport, range: ChunkRange, imageDpr?: number): number {
     const gl = this.#gl;
-    const dpr = window.devicePixelRatio || 1;
+    const forImage = imageDpr !== undefined;
+    const dpr = imageDpr ?? (window.devicePixelRatio || 1);
     const width = Math.round(viewport.width * dpr);
     const height = Math.round(viewport.height * dpr);
     if (this.canvas.width !== width || this.canvas.height !== height) {
@@ -546,7 +550,13 @@ export class MapRenderer {
       for (let cx = range.minCx; cx <= range.maxCx; cx++) {
         const entry = this.#textures.get(chunkKey(cx, cy));
         if (entry !== undefined) {
-          this.#prepareShore(entry, cx, cy);
+          // 画像は 1 枚しか描かないので、古い岸を次の枠に回さない
+          this.#prepareShore(
+            entry,
+            cx,
+            cy,
+            forImage ? Number.POSITIVE_INFINITY : MAX_SHORE_REBUILDS,
+          );
           chunks.push([cx, cy, entry]);
           if (entry.shore === "mixed") {
             shored.push([cx, cy, entry]);
@@ -558,7 +568,7 @@ export class MapRenderer {
     // 岸を作ると、つないだ頂点の並びが替わる
     gl.bindVertexArray(this.#vao);
     this.#useGround(this.#ground, camera, viewport);
-    gl.uniform1i(this.#zonable, this.showZonable ? 1 : 0);
+    gl.uniform1i(this.#zonable, this.showZonable && !forImage ? 1 : 0);
     const weights = stageWeights(camera.zoom);
     gl.uniform1f(this.#block, weights.blocks);
     gl.uniform1f(this.#pattern, weights.detail);
@@ -593,7 +603,9 @@ export class MapRenderer {
       this.roads.draw(camera, viewport, "theme");
     }
     // 道具の仮の表示は、主題図に隠れないよう最後に描く
-    this.roads.draw(camera, viewport, "preview");
+    if (!forImage) {
+      this.roads.draw(camera, viewport, "preview");
+    }
     return drawn;
   }
 
