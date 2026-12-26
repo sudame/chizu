@@ -221,7 +221,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1/4, 2/4, 3/4, 4/4]
+        part: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     env:
@@ -232,7 +232,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
-          cache_save: ${{ github.ref == 'refs/heads/main' && matrix.part == '1/4' }}
+          cache_save: ${{ github.ref == 'refs/heads/main' && matrix.part == '1/6' }}
           install_args: node pnpm http:chrome-headless-shell
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
