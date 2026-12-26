@@ -8,7 +8,7 @@ export const LIFE_STAGES = ["child", "adult", "elder"] as const;
 export type LifeStage = (typeof LIFE_STAGES)[number];
 
 /** 線の意味。chizu-wasm の inspect_detail::Role の番号の順。 */
-const ROLES = ["commute", "shopping", "service", "parking", "travel"] as const;
+const ROLES = ["commute", "errand", "service", "parking", "travel"] as const;
 export type LinkRole = (typeof ROLES)[number];
 
 export type Person = { stage: LifeStage; happiness: number };
@@ -22,7 +22,7 @@ export type Rect = { minX: number; minY: number; maxX: number; maxY: number };
 export type Places = {
   home: number;
   work: number;
-  shop: number;
+  out: number;
   walking: number;
   driving: number;
   riding: number;
@@ -113,7 +113,7 @@ export function parseInspectDetail(data: ArrayLike<number>): InspectDetail | nul
     places: {
       home: at(9),
       work: at(10),
-      shop: at(11),
+      out: at(11),
       walking: at(12),
       driving: at(13),
       riding: at(14),

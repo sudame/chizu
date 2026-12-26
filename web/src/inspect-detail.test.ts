@@ -19,7 +19,7 @@ describe("parseInspectDetail", () => {
       people: 3,
       stages: { child: 1, adult: 2, elder: 0 },
       jobless: 1,
-      places: { home: 1, work: 1, shop: 0, walking: 0, driving: 1, riding: 0 },
+      places: { home: 1, work: 1, out: 0, walking: 0, driving: 1, riding: 0 },
       happiness: { total: 72, commute: 90, public: 80 },
       commuteSeconds: 1500,
       linkTotal: 5,
@@ -34,7 +34,7 @@ describe("parseInspectDetail", () => {
     ]);
     expect(d?.links).toEqual([
       { x: 30.5, y: 40, zone: 3, role: "commute", count: 1 },
-      { x: -5, y: 22, zone: 2, role: "shopping", count: 1 },
+      { x: -5, y: 22, zone: 2, role: "errand", count: 1 },
     ]);
   });
 

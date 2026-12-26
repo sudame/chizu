@@ -136,7 +136,7 @@ observe の growth（新築が電気か水道の余裕で止まっている間�
   画面の知らせを押したときに映る場所と同じ。止まっている網がなければ空の配列。at を map で見れば、どの網かが分かる。
 
 observe の人と車の欄（原因が交通にあるかを見分けるためのもの）:
-  citizenPlaces  住民のいまの居場所ごとの人数。atHome 家、atWork 職場か学校、atShop 仕事の帰りか家から出かけた店、
+  citizenPlaces  住民のいまの居場所ごとの人数。atHome 家、atWork 職場か学校、atErrand 店、用事先、仕事の相手の所、会う人の家など、通勤でない用の行き先、
                  walking 歩いて移動中（車を降りて歩く区切りと、駅まで歩く区切り、駅から歩く区切りを含む）、driving 車で移動中、
                  riding 駅で待っているか列車に乗っている、homeless 家のない世帯の住民。
   traffic.cars   車の台数。total は moving、stopped、waitingAtCurb の和で、この 3 つは重ならない。queued だけは別の物差しで、
@@ -179,13 +179,15 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  peakHour いちばん多い時間帯（0〜23）、peakCars その 1 時間の台数、peakPermille その時間帯の、混んでいるほうの
                  向きの、流せる台数に対する千分率（500 で混み、800 で詰まる目安）。
                  終わった時間帯だけを数える。引いたばかりか種類を変えたばかりの道路は、そのときからの数になる。
-  traffic.trips  通勤や買い物の移動。inProgress 移動中の住民の数（歩く人と鉄道の人も含む。
+  traffic.trips  通勤や用の外出の移動。inProgress 移動中の住民の数（歩く人と鉄道の人も含む。
                  子どもの通学は入らない）。today と yesterday は
                  ゲーム内の日ごとの結果で、arrived 着いた数、abandoned 道路が変わるなどして途中で着けなくなった数、
                  noRoute 出発のときに経路がなく始められなかった数、avgTravelTicks と avgTravelMinutes 着いた移動の平均の移動時間
                  （1 tick は 12 秒）。着いた移動がなければ null。yesterday は始まって 1 日たつまでは null。
                  byMode 着いた移動の手段ごとの数。walk 歩いて向かった、car 車で走り始めた（駐車場で待ちきれず歩きに
                  切り替えたものも含む）、rail 鉄道に乗った（駅まで歩き、駅から歩く区切りを含む）。
+                 byPurpose 着いた移動の目的ごとの数。toWork 家から職場へ、errand 通勤でない用（買い物、食事、用事、
+                 人に会う、外回り）の行き先へ、back 家か、外回りや昼食から職場へ戻る。
   parking        建物の駐車場。byZone 区画の種類ごとに、spaces 停められる台数の合計（surface 敷地を切り欠いた平面の駐車場、
                  indoor 建物の中の駐車場の内訳）、parked 停めてある台数、reserved 向かっている車のために押さえた台数、
                  occupiedPermille 停めてある台数と押さえた台数の和の、台数に対する千分率（台数 0 なら null）、
@@ -1678,6 +1680,8 @@ fn day_traffic(d: Option<DayTraffic>) -> Value {
         walked,
         drove,
         rode,
+        to_work,
+        to_errand,
     } = d;
     let avg = (arrived > 0).then_some(travel_ticks as f64 / arrived as f64);
     json!({
@@ -1686,6 +1690,11 @@ fn day_traffic(d: Option<DayTraffic>) -> Value {
         "abandoned": abandoned,
         "noRoute": no_route,
         "byMode": {"walk": walked, "car": drove, "rail": rode},
+        "byPurpose": {
+            "toWork": to_work,
+            "errand": to_errand,
+            "back": arrived.saturating_sub(to_work + to_errand),
+        },
         "avgTravelTicks": avg.map(|t| (t * 10.0).round() / 10.0),
         // 1 tick は 12 秒である。
         "avgTravelMinutes": avg.map(|t| (t * 12.0 / 60.0 * 10.0).round() / 10.0),
@@ -1787,7 +1796,7 @@ fn citizen_places(p: CitizenPlaces) -> Value {
     let CitizenPlaces {
         at_home,
         at_work,
-        at_shop,
+        at_errand,
         walking,
         driving,
         riding,
@@ -1796,7 +1805,7 @@ fn citizen_places(p: CitizenPlaces) -> Value {
     json!({
         "atHome": at_home,
         "atWork": at_work,
-        "atShop": at_shop,
+        "atErrand": at_errand,
         "walking": walking,
         "driving": driving,
         "riding": riding,

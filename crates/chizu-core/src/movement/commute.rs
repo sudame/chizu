@@ -10,7 +10,7 @@
 //! （[`HouseholdCar`]）を覚え、次に車で出るときはそこから車を出す。車を使えるのは、車が家に停めてあって
 //! 家から出るときか、自分で停めた車が出発の建物から [`super::PARK_RADIUS`] マスの中にあるとき（満車で近くの
 //! 別の建物に停めたときも含む）だけである。出発の建物の駐車場でない所から出るときは、そこまで歩いて乗る。
-//! 家に帰る住民は、自分が家でない所に停めた車が近くにあれば、近くても車で帰る。近くになければ歩いて帰り、
+//! 家に帰る住民と、用の行き先から次へ向かう住民は、自分が家でない所に停めた車が近くにあれば、近くても車で行く。近くになければ歩いて帰り、
 //! 翌朝は歩いて職場へ向かって、夕方に職場から車で帰る。
 //! 職場が変わるかなくなった住民が家でない所に停めた車は、どこにもないものに戻す（[`Trips::return_car`]）。
 //! 世帯の枠に停めた車は、家に帰る住民が家でない所から取りに行かない。
@@ -225,6 +225,8 @@ pub struct CommuteRequest {
     pub owns_car: bool,
     /// 住民の世帯の蓄え。運賃と駐車場の料金を、手段を選ぶ費用の秒に直す重さを決める。
     pub savings: Money,
+    /// 用の行き先から次の行き先へ向かうか。近くに自分で停めた車を、置き去りにせずに乗っていく。
+    pub leaves_errand: bool,
     /// 共同の駐車場の料金（借りた枠 1 つの 1 日の額）。枠を借りた世帯の車の費用に足す。
     pub parking_fee: u16,
 }
@@ -371,16 +373,18 @@ impl Trips {
                 };
                 let walk = || ride(&walk_seconds, 0).map_or(Pick::Walk, Pick::Ride);
                 // 家に帰る住民は、自分が家でない所に停めた車が近くにあれば、近くても車で帰る。歩いて帰ると、
-                // 車がその駐車場に残り、翌朝からも使えないためである。
-                let fetch = r.who.to == Activity::Home
-                    && matches!(
-                        self.commuters.cars.get(&r.who.household),
-                        Some(HouseholdCar::Parked { lot, by })
-                            if *by == r.who.citizen
-                                && Some(*lot) != r.own_lot()
-                                && lot_exists(*lot, buildings, facilities)
-                                && lot_near(*lot, r.from, buildings, facilities)
-                    );
+                // 車がその駐車場に残り、翌朝からも使えないためである。用の行き先を離れる住民も、次の行き先が
+                // 停めた車から遠ければ同じように乗っていく。職場に停めた車で近くの昼食へは出ない。
+                let fetch = matches!(
+                    self.commuters.cars.get(&r.who.household),
+                    Some(HouseholdCar::Parked { lot, by })
+                        if *by == r.who.citizen
+                            && Some(*lot) != r.own_lot()
+                            && lot_exists(*lot, buildings, facilities)
+                            && lot_near(*lot, r.from, buildings, facilities)
+                            && (r.who.to == Activity::Home
+                                || r.leaves_errand && !lot_near(*lot, r.to, buildings, facilities))
+                );
                 if !fetch && !far_enough(buildings, r.from, r.to, r.owns_car) {
                     return walk();
                 }
@@ -556,7 +560,7 @@ impl Trips {
             Some(_) => return None,
             None => LotId::Building(r.from),
         };
-        let fetch = r.who.to == Activity::Home && lot != own;
+        let fetch = (r.who.to == Activity::Home || r.leaves_errand) && lot != own;
         (fetch || far_enough(buildings, r.from, r.to, r.owns_car)).then_some(lot)
     }
 
@@ -659,7 +663,7 @@ impl Trips {
         }
     }
 
-    /// 住民 `citizen` が家に着いたとき、自分が家でない所に停めた世帯の車が、家からも職場からも
+    /// 住民 `citizen` が家か職場に着いたとき、自分が家でない所に停めた世帯の車が、家からも職場からも
     /// [`super::PARK_RADIUS`] マスより離れて置き去りになっていれば、車をどこにもないものにして `true` を返す。
     /// `own` は世帯の枠のある駐車場、`bases` は家と職場である。近くに残る車は、翌朝か夕方に使えるので外さない。
     pub fn return_stranded_car(
