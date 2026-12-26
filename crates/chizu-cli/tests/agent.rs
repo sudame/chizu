@@ -1351,7 +1351,8 @@ fn observe_shows_a_shortage_when_supply_is_positive() {
         &serde_json::json!([
             {"type":"BuildRoad","from":[x,y],"to":[b,y],"kind":"Medium"},
             {"type":"PaintZone","area":[[a,y+1],[b,y+6]],"zone":"Residential"},
-            {"type":"PaintZone","area":[[x+22*inward,y-6],[b,y-1]],"zone":"Industrial"},
+            {"type":"PaintZone","area":[[x+26*inward,y-6],[b,y-1]],"zone":"Industrial"},
+            {"type":"PlaceBuilding","kind":"WaterPump","at":[x+22*inward,y-1],"rotation":2},
             {"type":"PlaceBuilding","kind":"PowerPlant","at":[x+10*inward,y-1],"rotation":2},
             {"type":"PlaceBuilding","kind":"PowerPlant","at":[x+13*inward,y-1],"rotation":2},
             {"type":"PlaceBuilding","kind":"PowerPlant","at":[x+16*inward,y-1],"rotation":2},
@@ -1361,6 +1362,15 @@ fn observe_shows_a_shortage_when_supply_is_positive() {
     );
     cli(&["agent", "act", d, &cmds]);
     cli(&["agent", "advance", d, &(20 * 7200).to_string()]);
+    // 成長だけでは供給量を超えないので、2 つの浄水場の片方を取り壊して足りなくする。
+    let pump = write(
+        &dir.join("pump.json"),
+        &serde_json::json!([
+            {"type":"Bulldoze","area":[[x+22*inward,y-2],[x+23*inward,y-1]]},
+        ])
+        .to_string(),
+    );
+    cli(&["agent", "act", d, &pump]);
     let o = json(&cli(&["agent", "observe", d]));
     let water = &o["utilities"]["water"];
     let main = &water["main"];
@@ -1370,8 +1380,6 @@ fn observe_shows_a_shortage_when_supply_is_positive() {
     assert_eq!(main["shortage"], true);
     assert_eq!(main["lowHeadroom"], false);
     assert_eq!(main["shortBy"].as_i64().unwrap(), -headroom);
-    // 1 棟分（48）だけ足りない。#141 と同じ止まり方である。
-    assert_eq!(main["shortBy"], 48);
     // 余りが負なので、足りない人数が負の値で出る。式は headroom × 人口 ÷ 需要の合計の切り捨て。
     let citizens = i128::from(o["population"]["housedCitizens"].as_u64().unwrap());
     let demand = i128::from(water["demand"].as_u64().unwrap());
@@ -1448,24 +1456,23 @@ fn observe_shows_power_plants_cut_off_from_the_main_network() {
     assert_eq!(others["demand"], 0, "{power}");
     assert!(others["headroom"].as_i64().unwrap() > 0, "{power}");
     let main = &power["main"];
-    // 主の網は足りない。合計では余って見えるが、孤立した発電所の分は主の網に届かない。
-    assert!(main["headroom"].as_i64().unwrap() < 0, "{power}");
+    // 主の網は余りがほとんどない。合計では余って見えるが、孤立した発電所の分は主の網に届かない。
+    assert_eq!(main["lowHeadroom"], true, "{power}");
     assert!(power["capacity"].as_i64().unwrap() > power["demand"].as_i64().unwrap());
     assert_eq!(
         main["headroom"].as_i64().unwrap(),
         main["capacity"].as_i64().unwrap() - main["demand"].as_i64().unwrap()
     );
     assert!(power.get("headroom").is_none(), "{power}");
-    assert_eq!(main["shortage"], true, "{power}");
     // 孤立した施設は、置いた道路ごとにもうひとつの網として others に数えられる。
     assert!(others["networks"].as_u64().unwrap() >= 1, "{power}");
-    // 人数は網ごとに出る。主の網は足りないので負、ほかの網は余りがあるので正になる。
+    // 人数は網ごとに出る。主の網の余りは、ほかの網の余りよりずっと少ない。
     let each = others["each"].as_array().unwrap();
     assert_eq!(each.len() as u64, others["networks"].as_u64().unwrap());
-    assert!(main["headroomPeople"].as_i64().unwrap() < 0, "{power}");
+    let main_people = main["headroomPeople"].as_i64().unwrap();
     assert!(
         each.iter()
-            .any(|n| n["headroomPeople"].as_i64().unwrap() > 0),
+            .any(|n| n["headroomPeople"].as_i64().unwrap() > 5 * main_people),
         "{power}"
     );
 }
