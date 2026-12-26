@@ -31,7 +31,8 @@ use cache::Cache;
 pub use delay::{Delay, Delays};
 pub(crate) use graph::check;
 pub use graph::{
-    Connector, Graph, GraphError, WALK_SPEED, connectors, speed_limit, try_connectors, walk_ms,
+    Connector, Connectors, Graph, GraphError, WALK_SPEED, connectors, speed_limit, try_connectors,
+    walk_ms,
 };
 use landmarks::Landmarks;
 
@@ -204,7 +205,7 @@ pub struct AstarRouter {
     version: u64,
     car: Graph,
     walk: Graph,
-    connectors: Vec<Connector>,
+    connectors: Connectors,
     band: u8,
     bundle_min: usize,
     cache: Cache,
@@ -251,7 +252,7 @@ impl AstarRouter {
             version: net.version(),
             car: Graph::try_build(net, LaneMode::Car)?,
             walk: Graph::try_build(net, LaneMode::Sidewalk)?,
-            connectors: try_connectors(net)?,
+            connectors: Connectors::try_new(net)?,
             band: 0,
             bundle_min: DEFAULT_BUNDLE_MIN,
             cache: Cache::new(DEFAULT_CACHE_LIMIT),
@@ -302,7 +303,7 @@ impl AstarRouter {
     }
 
     /// ノードでの車線のつながり。ノード、元の車線、先の車線の順に並ぶ。
-    pub fn connectors(&self) -> &[Connector] {
+    pub fn connectors(&self) -> &Connectors {
         &self.connectors
     }
 

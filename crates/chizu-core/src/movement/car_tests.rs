@@ -1,6 +1,7 @@
 use super::*;
 use crate::command::{NodeId, RoadKind};
 use crate::network::{Dir, Line};
+use crate::routing::Connector;
 use crate::tile::TileRect;
 use crate::units::Mm;
 
@@ -42,6 +43,11 @@ impl Cars {
     fn step(&mut self) -> Vec<TripId> {
         let arrived = self.trips.step(&self.net, &mut self.router, Tick::ZERO);
         check_spacing(&self.trips);
+        for (_, t) in self.trips.iter() {
+            let leg = t.leg as usize;
+            assert_eq!(t.link(), t.route.links[leg]);
+            assert_eq!(t.next_link(), t.route.links.get(leg + 1).copied());
+        }
         arrived
     }
 }
@@ -193,6 +199,9 @@ fn lane_choice_prefers_lanes_that_reach_the_turn_after() {
     let mut conn: Vec<Connector> = mid_lanes.iter().map(|l| c(node(10, 0), from, *l)).collect();
     conn.push(c(node(20, 0), mid_lanes[2], north_lane));
     conn.sort();
+    // 曲がり先へつながる車線がないとき。
+    let dead_end = Connectors::of(conn[..3].to_vec()).unwrap();
+    let conn = Connectors::of(conn).unwrap();
     let got = car::choose_lane(
         &n,
         &conn,
@@ -206,7 +215,7 @@ fn lane_choice_prefers_lanes_that_reach_the_turn_after() {
     // 曲がり先へつながる車線がなければ、番号の小さい車線に入る。
     let got = car::choose_lane(
         &n,
-        &conn[..3],
+        &dead_end,
         &car::LaneState::default(),
         from,
         node(10, 0),
@@ -551,6 +560,47 @@ fn from_the_curb_onto_two_lanes(west: RoadKind, n: usize) -> (Cars, TripId, Vec<
         .map(|_| c.drive(at(14, 0, (1, 0), 0), at(39, 0, (1, 0), 0)))
         .collect();
     (c, approach, curb)
+}
+
+/// 1 本のリンクに置くために集めた車線の様子は、街じゅうの車のリンクを集めたときと、そのリンクの上で同じになる。
+#[test]
+fn the_curbside_of_one_link_matches_the_whole_town() {
+    let mut n = Network::new();
+    for k in 0..4 {
+        let kind = [RoadKind::Small, RoadKind::Medium, RoadKind::Large][k as usize % 3];
+        road(&mut n, (0, k * 8), (24, k * 8), kind);
+        road(&mut n, (k * 8, 0), (k * 8, 24), RoadKind::Medium);
+    }
+    let links: Vec<LinkId> = n.links().filter(|l| l.mode == LaneMode::Car).collect();
+    let mut c = Cars::new(n);
+    let mut guarded = 0;
+    for k in 0..60 {
+        for y in 0..4 {
+            c.drive(at(1, y * 8, (1, 0), 0), at(17, 24 - y * 8, (1, 0), 0));
+            c.drive(at(y * 8, 22, (0, -1), 0), at(24 - y * 8, 3, (0, -1), 0));
+        }
+        c.step();
+        if k % 5 != 0 {
+            continue;
+        }
+        let of = |links: &[LinkId]| {
+            car::Curbside::of(
+                &c.trips.rows,
+                &c.net,
+                c.router.connectors(),
+                links.iter().copied(),
+            )
+        };
+        let whole = of(&links);
+        for l in &links {
+            let one = of(&[*l]);
+            for lane in c.net.link_lanes(*l) {
+                assert!(one.same_on(&whole, lane), "{l:?} {lane:?}");
+                guarded += usize::from(whole.guards(lane));
+            }
+        }
+    }
+    assert!(guarded > 0);
 }
 
 /// 出した車の、出した位置と、車線ごとの位置。待っている車は入れない。

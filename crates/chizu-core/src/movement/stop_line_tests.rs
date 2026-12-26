@@ -357,3 +357,35 @@ fn one_tile_link_cars_never_share_the_box_ahead() {
     assert!(busy > 100, "四角を通る車が少ない {busy}");
     assert!(trips.iter().next().is_none(), "着かない車がいる");
 }
+
+/// 網を変えたあとの停止線と抜けきる所は、変える前に引いていても、新しい網から求めたものと同じになる。
+#[test]
+fn the_lines_follow_changes_of_the_network() {
+    // 写した網は、引いた値の控えを持たない。
+    let check = |n: &Network| {
+        let fresh = n.clone();
+        n.links()
+            .filter(|l| l.mode == LaneMode::Car)
+            .map(|l| {
+                let now = (clear_line(n, l), stop_line(n, l));
+                assert_eq!(now, (clear_line(&fresh, l), stop_line(&fresh, l)), "{l:?}");
+                assert_eq!(now, (clear_line(n, l), stop_line(n, l)), "{l:?}");
+                now
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut n = Network::new();
+    road(&mut n, (0, 10), (20, 10), RoadKind::Small);
+    let straight = check(&n);
+    road(&mut n, (10, 0), (10, 20), RoadKind::Small);
+    let crossed = check(&n);
+    assert_ne!(straight, crossed);
+    let node = n.node_at(TilePos::new(10, 10)).unwrap();
+    n.set_crosswalk(node, Heading::E, false).unwrap();
+    let removed = check(&n);
+    assert_ne!(crossed, removed);
+    let line = Line::between(TilePos::new(10, 0), TilePos::new(10, 20)).unwrap();
+    let change = n.plan_road_kind(&line, RoadKind::Large).unwrap();
+    n.change_road_kind(&change);
+    assert_ne!(removed, check(&n));
+}

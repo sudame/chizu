@@ -29,7 +29,7 @@ use super::signal;
 use super::stop_line::{box_reach, clear_line, has_interior, stop_line};
 use crate::command::NodeId;
 use crate::network::{Dir, LaneId, LaneMode, LinkId, Network};
-use crate::routing::{Connector, speed_limit};
+use crate::routing::{Connectors, speed_limit};
 use crate::units::{LaneOffset, MmPerTick, Tick};
 
 /// 車の長さ（mm）。
@@ -65,7 +65,7 @@ fn room_needed(net: &Network, node: NodeId, next: LinkId) -> u32 {
 /// 車 `t` が通り抜けの区間に入るときに決めた、次のリンクの車線。
 pub(super) fn bound_lane(net: &Network, t: &Trip) -> Option<LaneId> {
     let index = usize::from(t.bound?);
-    let next = *t.route.links.get(t.leg as usize + 1)?;
+    let next = t.next_link()?;
     let lanes: SmallVec<[LaneId; 4]> = net.link_lanes(next).collect();
     lanes.get(index.min(lanes.len().checked_sub(1)?)).copied()
 }
@@ -96,22 +96,15 @@ pub(super) fn end_node(net: &Network, link: LinkId) -> NodeId {
     }
 }
 
-/// ノード `node` で車線 `from` から出るつながり。
-fn from_lane(conn: &[Connector], node: NodeId, from: LaneId) -> &[Connector] {
-    let lo = conn.partition_point(|c| (c.node, c.from) < (node, from));
-    let hi = conn.partition_point(|c| (c.node, c.from) <= (node, from));
-    &conn[lo..hi]
-}
-
 /// 車線 `from` から、ノード `node` の先のリンク `next` へ、車線を移らずに進めるか。
 pub(super) fn leads_to(
     net: &Network,
-    conn: &[Connector],
+    conn: &Connectors,
     from: LaneId,
     node: NodeId,
     next: LinkId,
 ) -> bool {
-    from_lane(conn, node, from)
+    conn.from_lane(node, from)
         .iter()
         .any(|c| net.link_lanes(next).any(|l| l == c.to))
 }
@@ -141,13 +134,22 @@ impl LaneIndex {
         let mut ix = LaneIndex::default();
         for t in rows.iter().flatten() {
             for (lane, at) in spots(net, t) {
-                ix.0.entry(lane).or_default().push(at);
+                ix.push(lane, at);
             }
         }
-        for v in ix.0.values_mut() {
+        ix.sort();
+        ix
+    }
+
+    /// 並べずに足す。足し終えたら [`Self::sort`] を呼ぶ。
+    fn push(&mut self, lane: LaneId, at: LaneOffset) {
+        self.0.entry(lane).or_default().push(at);
+    }
+
+    fn sort(&mut self) {
+        for v in self.0.values_mut() {
             v.sort_unstable_by(|a, b| b.cmp(a));
         }
-        ix
     }
 
     fn count(&self, lane: LaneId) -> usize {
@@ -215,64 +217,138 @@ pub(super) fn given_up(t: &Trip) -> bool {
 /// 先頭の車は車線の車の数と空きで入る車線を選ぶので、駐車場から出る車を置くと選ぶ車線が変わりうる。そのため、
 /// 選びうる車線をすべて守る。
 #[derive(Default)]
-pub(super) struct Entering(BTreeSet<LaneId>);
+struct Entering(BTreeSet<LaneId>);
 
 impl Entering {
-    /// `rows` の車線の上の車から決める。
-    pub(super) fn of(rows: &[Option<Trip>], net: &Network, conn: &[Connector]) -> Entering {
+    fn guards(&self, lane: LaneId) -> bool {
+        self.0.contains(&lane)
+    }
+}
+
+/// 車を置くリンクの車線の様子（[`place`]）。
+#[derive(Default)]
+pub(super) struct Curbside {
+    ix: LaneIndex,
+    entering: Entering,
+}
+
+impl Curbside {
+    /// `rows` の車線の上の車から、リンク `links` に車を置くのに要る分だけを集める。車を置くのは 1 tick に何度もあり、
+    /// そのたびに街じゅうの車を調べると重い。`links` の外のリンクに車を置いてはならない。
+    pub(super) fn of(
+        rows: &[Option<Trip>],
+        net: &Network,
+        conn: &Connectors,
+        links: impl IntoIterator<Item = LinkId>,
+    ) -> Curbside {
+        let mut links: Vec<LinkId> = links.into_iter().collect();
+        links.sort_unstable();
+        links.dedup();
+        let mut out = Curbside::default();
+        if links.is_empty() {
+            return out;
+        }
+        let mut targets: Vec<LaneId> = links.iter().flat_map(|l| net.link_lanes(*l)).collect();
+        targets.sort_unstable();
+        // 交差点を通って `links` に入りうる車線。
+        let mut before = Vec::new();
+        for l in &links {
+            let s = net.segment(l.segment).expect("リンクの区間がない");
+            let start = match l.dir {
+                Dir::Forward => s.a,
+                Dir::Backward => s.b,
+            };
+            if !junction::is_junction(net, start) {
+                continue;
+            }
+            let node = net.node(start).expect("リンクの始まりのノードがない");
+            for s in &node.segments {
+                for dir in [Dir::Forward, Dir::Backward] {
+                    let from = LinkId {
+                        segment: *s,
+                        dir,
+                        mode: LaneMode::Car,
+                    };
+                    if end_node(net, from) == start {
+                        before.extend(net.link_lanes(from));
+                    }
+                }
+            }
+        }
+        before.sort_unstable();
+        before.dedup();
+        let has = |lanes: &[LaneId], l: LaneId| lanes.binary_search(&l).is_ok();
         // 車線ごとの、まだ通り抜けの区間に入っていない先頭の車の行。入った車は、決めた車線を守る。
         let mut heads = BTreeMap::<LaneId, (LaneOffset, usize)>::new();
-        let mut out = BTreeSet::new();
         for (i, t) in rows.iter().enumerate() {
-            if let Some(t) = t.as_ref().filter(|t| on_road(t)) {
-                if let Some(l) = bound_lane(net, t) {
+            let Some(t) = t.as_ref().filter(|t| on_road(t)) else {
+                continue;
+            };
+            if has(&targets, t.lane) {
+                out.ix.push(t.lane, t.offset);
+            }
+            if let Some(l) = bound_lane(net, t) {
+                if has(&targets, l) {
+                    out.ix.push(l, LaneOffset::START);
                     if junction::is_junction(net, end_node(net, t.link())) {
-                        out.insert(l);
+                        out.entering.0.insert(l);
                     }
-                    continue;
                 }
+            } else if has(&before, t.lane) {
                 let h = heads.entry(t.lane).or_insert((t.offset, i));
                 if t.offset > h.0 {
                     *h = (t.offset, i);
                 }
             }
         }
+        out.ix.sort();
         for (_, i) in heads.into_values() {
             let t = rows[i].as_ref().expect("車の主体がない");
             if t.last_leg() || !near_end(net, t) {
                 continue;
             }
-            let node = end_node(net, t.link());
-            if !junction::is_junction(net, node) {
+            let next = t.next_link().expect("次のリンクがない");
+            if links.binary_search(&next).is_err() {
                 continue;
             }
-            let next = t.route.links[t.leg as usize + 1];
+            let node = end_node(net, t.link());
             let after = t.route.links.get(t.leg as usize + 2).copied();
-            out.extend(lane_choices(net, conn, t.lane, node, next, after));
+            out.entering
+                .0
+                .extend(lane_choices(net, conn, t.lane, node, next, after));
         }
-        Entering(out)
+        out
+    }
+}
+
+#[cfg(test)]
+impl Curbside {
+    /// 車線 `lane` の車と、守る車線かどうかが `other` と同じか。
+    pub(super) fn same_on(&self, other: &Curbside, lane: LaneId) -> bool {
+        self.ix.0.get(&lane) == other.ix.0.get(&lane)
+            && self.entering.guards(lane) == other.entering.guards(lane)
     }
 
-    fn guards(&self, lane: LaneId) -> bool {
-        self.0.contains(&lane)
+    pub(super) fn guards(&self, lane: LaneId) -> bool {
+        self.entering.guards(lane)
     }
 }
 
 /// 行 `i` の車を、いまのリンクの車線に置く。車の少ない車線から順に、いまの位置から後ろへ下げて
-/// 空いた位置を探す。ただし、交差点から車の入ってくる車線（`entering`）では、いまの位置から
+/// 空いた位置を探す。ただし、交差点から車の入ってくる車線（[`Entering`]）では、いまの位置から
 /// 車 2 台ぶんより後ろへは下げない。どの車線にも空きがなければ、車線の外（駐車場の中）で待たせて `false` を返す。
-/// `ix` は行 `i` を除いた車線の上の車で、置いたら行 `i` を足す。
+/// `side` は行 `i` を除いた車線の上の車から、そのリンクを含めて集めたもので、置いたら行 `i` を足す。
 /// `jay` は車のリンクごとの、区間の途中の衝突区間の真ん中の位置で、車がその区間にかかる位置には置かない。
 /// 踏切 `rail` にも、開いていても閉じていても、体がかかる位置には置かない。
 pub(super) fn place(
     rows: &mut [Option<Trip>],
     net: &Network,
-    ix: &mut LaneIndex,
+    side: &mut Curbside,
     i: usize,
     jay: &BTreeMap<LinkId, Vec<u32>>,
     rail: &RailCrossings,
-    entering: &Entering,
 ) -> bool {
+    let Curbside { ix, entering } = side;
     let t = rows[i].as_mut().expect("置く車がない");
     let lanes: Vec<LaneId> = net.link_lanes(t.link()).collect();
     let zones = jay.get(&t.link()).map_or(&[][..], Vec::as_slice);
@@ -428,7 +504,7 @@ impl LaneState {
 /// `next` の車線から同じように選ぶ。
 pub(super) fn lane_choices(
     net: &Network,
-    conn: &[Connector],
+    conn: &Connectors,
     from: LaneId,
     node: NodeId,
     next: LinkId,
@@ -440,12 +516,13 @@ pub(super) fn lane_choices(
     };
     let reaches = |l: &LaneId| {
         after.is_none_or(|a| {
-            from_lane(conn, end_node(net, next), *l)
+            conn.from_lane(end_node(net, next), *l)
                 .iter()
                 .any(|c| on(c.to, a))
         })
     };
-    let mut pool: SmallVec<[LaneId; 4]> = from_lane(conn, node, from)
+    let mut pool: SmallVec<[LaneId; 4]> = conn
+        .from_lane(node, from)
         .iter()
         .map(|c| c.to)
         .filter(|l| on(*l, next))
@@ -460,7 +537,7 @@ pub(super) fn lane_choices(
 /// `next` のリンクで入る車線。[`lane_choices`] のうち車の少ない車線にする。同じなら番号の小さい車線にする。
 pub(super) fn choose_lane(
     net: &Network,
-    conn: &[Connector],
+    conn: &Connectors,
     st: &LaneState,
     from: LaneId,
     node: NodeId,
@@ -479,7 +556,7 @@ pub(super) fn choose_lane(
 #[allow(clippy::too_many_arguments)]
 fn junction_lane(
     net: &Network,
-    conn: &[Connector],
+    conn: &Connectors,
     st: &LaneState,
     t: &Trip,
     node: NodeId,
@@ -584,7 +661,7 @@ fn drive(
         v = v.min(safe_speed(t.offset, at, v_l)).min(room);
     }
     if !t.last_leg() && near_end(net, t) {
-        let next = t.route.links[t.leg as usize + 1];
+        let next = t.next_link().expect("次のリンクがない");
         let next_kind = net.segment(next.segment).expect("リンクの区間がない").kind;
         let left = i64::from(t.link_len.0) - i64::from(t.offset.0);
         v = v.min(entry_speed(left, i64::from(speed_limit(next_kind).0)));
@@ -599,7 +676,7 @@ fn drive(
     // とたんに止まりきれない車になり、譲るかを確かめずにその交差点の四角へ入るためである。次のリンクが長ければ
     // 停止線は遠いので、この上限は効かない。
     if t.leg as usize + 2 < t.route.links.len() {
-        let next = t.route.links[t.leg as usize + 1];
+        let next = t.next_link().expect("次のリンクがない");
         if junction::is_junction(net, end_node(net, next)) {
             let line = t.link_len.0.saturating_add(stop_line(net, next).0);
             let s = safe_speed(
@@ -781,9 +858,10 @@ fn room_clear_of(
 pub(super) fn gate(
     rows: &[Option<Trip>],
     net: &Network,
-    conn: &[Connector],
+    conn: &Connectors,
     now: Tick,
     signals: signal::Demand,
+    st: &LaneState,
 ) -> crossing::Gate {
     let mut g = crossing::Gate {
         now,
@@ -814,7 +892,6 @@ pub(super) fn gate(
     if !walkers {
         return g;
     }
-    let st = LaneState::of(rows, net);
     // 出発で置かれる車は、出発の位置に止まった、まだ車線に出ていない車として数える。
     for t in waiting {
         let link = t.link();
@@ -841,7 +918,7 @@ pub(super) fn gate(
         }
         // ノードを越えて横切る区間へ入ってくる車は、次のリンクの始まりより手前にいるものとして数える。
         if !t.last_leg() && near_end(net, t) {
-            let next = t.route.links[t.leg as usize + 1];
+            let next = t.next_link().expect("次のリンクがない");
             if jay_segments.contains(&next.segment) {
                 let behind = i64::from(t.offset.0) - i64::from(t.link_len.0);
                 g.cars.entry(next.segment).or_default().push(JayCar {
@@ -871,7 +948,7 @@ pub(super) fn gate(
         if !junction::is_junction(net, node) {
             continue;
         }
-        let next = t.route.links[t.leg as usize + 1];
+        let next = t.next_link().expect("次のリンクがない");
         // 停止線を越えた車は、交差点の中にいる。
         if t.bound.is_some() {
             busy(node, [link.segment, next.segment]);
@@ -898,7 +975,7 @@ pub(super) fn gate(
         let (to_lane, room) = exit_lane(
             net,
             conn,
-            &st,
+            st,
             t,
             node,
             next,
@@ -996,7 +1073,7 @@ fn keeps_pace(rest: i64, v: i64, run: i64) -> bool {
 fn clear_run(
     rows: &[Option<Trip>],
     net: &Network,
-    conn: &[Connector],
+    conn: &Connectors,
     st: &LaneState,
     order: &[(LaneId, core::cmp::Reverse<LaneOffset>, usize)],
     k: usize,
@@ -1018,7 +1095,7 @@ fn clear_run(
         }
     };
     if let Some(to_lane) = bound_lane(net, t) {
-        let next = t.route.links[t.leg as usize + 1];
+        let next = t.next_link().expect("次のリンクがない");
         let at = p - base;
         if let Some((a, w)) = st.tails.get(&to_lane).and_then(|tl| tl.ahead_of(at)) {
             run = run.min(base + a + braking_distance(w.max(0)) - spacing - p);
@@ -1046,7 +1123,7 @@ fn clear_run(
         if junction::is_junction(net, end_node(net, t.link())) {
             run = run.min(i64::from(line_of(net, t)) - p);
         } else {
-            let next = t.route.links[t.leg as usize + 1];
+            let next = t.next_link().expect("次のリンクがない");
             for l in net.link_lanes(next) {
                 if let Some((a, w)) = st.last(l) {
                     let stops = braking_distance(i64::from(w.0.max(0)));
@@ -1067,7 +1144,7 @@ fn clear_run(
 fn look(
     rows: &[Option<Trip>],
     net: &Network,
-    conn: &[Connector],
+    conn: &Connectors,
     st: &LaneState,
     order: &[(LaneId, core::cmp::Reverse<LaneOffset>, usize)],
     k: usize,
@@ -1112,7 +1189,7 @@ fn look(
         out.next_lane = Some(to_lane);
         let node = end_node(net, t.link());
         if junction::is_junction(net, node) {
-            let next = t.route.links[t.leg as usize + 1];
+            let next = t.next_link().expect("次のリンクがない");
             let rest = box_reach(net, node, next) - (at - i64::from(t.link_len.0));
             // ノードを越えると次のリンクの最高速度より速くは進まない。
             let next_kind = net.segment(next.segment).expect("リンクの区間がない").kind;
@@ -1138,7 +1215,7 @@ fn look(
         let Some(node) = end else {
             return;
         };
-        let next = t.route.links[t.leg as usize + 1];
+        let next = t.next_link().expect("次のリンクがない");
         let rest = box_reach(net, node, next) + i64::from(t.link_len.0) - at;
         let lanes: SmallVec<[LaneId; 3]> = match to_lane {
             Some(l) => smallvec::smallvec![l],
@@ -1166,7 +1243,7 @@ fn look(
         return out;
     }
     let node = end_node(net, t.link());
-    let next = t.route.links[t.leg as usize + 1];
+    let next = t.next_link().expect("次のリンクがない");
     let after = t.route.links.get(t.leg as usize + 2).copied();
     if !junction::is_junction(net, node) {
         out.next_lane = Some(choose_lane(net, conn, st, t.lane, node, next, after));
@@ -1206,7 +1283,7 @@ fn look(
 #[allow(clippy::too_many_arguments)]
 fn exit_lane(
     net: &Network,
-    conn: &[Connector],
+    conn: &Connectors,
     st: &LaneState,
     t: &Trip,
     node: NodeId,
@@ -1246,7 +1323,7 @@ fn exit_lane(
 fn follower_fits(
     rows: &[Option<Trip>],
     net: &Network,
-    conn: &[Connector],
+    conn: &Connectors,
     st: &LaneState,
     order: &[(LaneId, core::cmp::Reverse<LaneOffset>, usize)],
     k: usize,
@@ -1258,7 +1335,7 @@ fn follower_fits(
     if t.last_leg() || !near_end(net, t) || !junction::is_junction(net, node) {
         return true;
     }
-    let next = t.route.links[t.leg as usize + 1];
+    let next = t.next_link().expect("次のリンクがない");
     let after = t.route.links.get(t.leg as usize + 2).copied();
     let &[to_lane] = &lane_choices(net, conn, lane, node, next, after)[..] else {
         return true;
@@ -1272,7 +1349,7 @@ fn follower_fits(
         .take_while(|a| a.bound.is_none())
         .filter(|a| {
             let leg = a.leg as usize;
-            a.route.links.get(leg + 1) == Some(&next)
+            a.next_link() == Some(next)
                 && lane_choices(
                     net,
                     conn,
@@ -1470,13 +1547,10 @@ pub(super) fn signal_demand(rows: &[Option<Trip>], net: &Network) -> signal::Dem
         return d;
     }
     for t in rows.iter().flatten() {
-        if t.last_leg() {
-            continue;
-        }
         if t.mode == LaneMode::Sidewalk {
             // 渡り始めるのを待つ人は、渡る所の始まりにいる（`gate` の長く待った人と同じ）。渡っている人は、
             // 渡る所の途中にいる。
-            if t.walk.jay.is_some() || t.offset < t.link_len {
+            if t.walk.jay.is_some() || t.offset < t.link_len || t.last_leg() {
                 continue;
             }
             let node = end_node(net, t.link());
@@ -1501,7 +1575,7 @@ pub(super) fn signal_demand(rows: &[Option<Trip>], net: &Network) -> signal::Dem
                 }
                 at = end;
             }
-        } else if on_road(t) && t.bound.is_none() && near_end(net, t) {
+        } else if on_road(t) && t.bound.is_none() && !t.last_leg() && near_end(net, t) {
             // 停止線を越えた車は、もう交差点の中にいて灯火に従わないので数えない。交わる向きの車は、
             // 信号が変わっても交差点の譲り合いでその車を待つ（`junction`）。
             let node = end_node(net, t.link());
@@ -1537,11 +1611,13 @@ fn check_lane(rows: &[Option<Trip>], lane: LaneId) {
 
 /// 車を tick `now` から 1 tick 進め、着いた主体の行の番号を返す。`rail` の踏切の先に抜けきる空きがなければ、手前で止まる。
 /// リンクの終わりを抜けて次のリンクへ移った車を、それまでいたリンクごとに `exits` に数える。
+/// `st` は進める前の `rows` から求めたものである。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn step(
     rows: &mut [Option<Trip>],
     net: &Network,
-    conn: &[Connector],
+    conn: &Connectors,
+    mut st: LaneState,
     rescues: &mut junction::Rescues,
     now: Tick,
     occupied: &crossing::Occupied,
@@ -1554,17 +1630,23 @@ pub(super) fn step(
     let waiting: Vec<usize> = (0..rows.len())
         .filter(|i| rows[*i].as_ref().is_some_and(|t| t.waiting))
         .collect();
+    let started = waiting.len();
     let mut still_waiting = Vec::new();
     if !waiting.is_empty() {
-        let mut ix = LaneIndex::of(rows, net);
-        let entering = Entering::of(rows, net, conn);
+        let links = waiting
+            .iter()
+            .filter_map(|i| rows[*i].as_ref())
+            .map(Trip::link);
+        let mut side = Curbside::of(rows, net, conn, links);
         for i in waiting {
-            if !place(rows, net, &mut ix, i, &occupied.zones, rail, &entering) {
+            if !place(rows, net, &mut side, i, &occupied.zones, rail) {
                 still_waiting.push(i);
             }
         }
     }
-    let st = LaneState::of(rows, net);
+    if still_waiting.len() < started {
+        st = LaneState::of(rows, net);
+    }
     // 車線ごとに、前の車から順に並べる。
     let mut order: Vec<(LaneId, core::cmp::Reverse<LaneOffset>, usize)> = rows
         .iter()
@@ -1634,7 +1716,7 @@ pub(super) fn step(
         // いまのリンクと、ノードの先の次のリンクの衝突区間。次のリンクの位置は、いまのリンクの始まりから数え直す。
         let here = occupied.zones.get(&t.link()).map_or(&[][..], Vec::as_slice);
         let ahead = next_lane
-            .and_then(|_| occupied.zones.get(&t.route.links[t.leg as usize + 1]))
+            .and_then(|_| occupied.zones.get(&t.next_link()?))
             .filter(|zs| !zs.is_empty());
         let both: Vec<u32>;
         let jay = match ahead {
@@ -1732,7 +1814,7 @@ pub(super) fn step(
     entering.sort_unstable();
     for (node, i, lane, before, line) in entering {
         let t = rows[i].as_mut().expect("車の主体がない");
-        let next = t.route.links[t.leg as usize + 1];
+        let next = t.next_link().expect("次のリンクがない");
         if before.0 <= CAR_DECEL {
             let need = i64::from(room_needed(net, node, next));
             let left = i64::from(t.link_len.0) - i64::from(t.offset.0)
@@ -1778,7 +1860,7 @@ pub(super) fn step(
         let t = rows[i].as_mut().expect("車の主体がない");
         // 交差点を抜けきるだけの空きは、停止線を越えるときに確かめてある。ここでは車間だけを保つ。
         let need = SPACING;
-        let next = t.route.links[t.leg as usize + 1];
+        let next = t.next_link().expect("次のリンクがない");
         let over = t.link_len.distance_to(t.offset);
         let next_len = super::pos::link_geometry(net, next)
             .expect("経路のリンクがない")
