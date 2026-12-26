@@ -7,9 +7,18 @@ import { CHUNK_SIDE, TILE_WATER } from "../protocol/messages.ts";
 export const SHORE_SIDE = CHUNK_SIDE + 2;
 /** 濃さの半分。これより濃い所が水になる。 */
 export const SHORE_LEVEL = 128;
-// マスの真ん中では水と陸を入れ替えない。建てられるマスかどうかの見た目を、中核とそろえるためである
-const WATER_MIN = SHORE_LEVEL + 5;
-const LAND_MAX = SHORE_LEVEL - 5;
+/**
+ * ぼかした濃さを、マスの真ん中で水と陸が入れ替わらないように直す。建てられるマスかどうかの見た目を、中核とそろえるためである。
+ * 幅 1 マスの川や陸は、ぼかすと反対の側へ大きく寄る。寄ったぶんより少し多く戻すと、およそ 1 マスの幅になり、斜めでも途切れない。
+ */
+function keepSide(level: number, water: boolean): number {
+  const over = water ? SHORE_LEVEL - level : level - SHORE_LEVEL;
+  if (over < -5) {
+    return level;
+  }
+  const back = 5 + Math.max(0, over) * 1.25;
+  return Math.min(255, Math.max(0, Math.round(SHORE_LEVEL + (water ? back : -back))));
+}
 /** ぼかす重み。横と縦に 1 回ずつかける。和は 64 である。 */
 const KERNEL = [1, 6, 15, 20, 15, 6, 1];
 const KERNEL_SUM = 64;
@@ -76,8 +85,7 @@ export function shoreOf(tilesAt: (dx: number, dy: number) => Uint8Array | undefi
         sum += (KERNEL[k] ?? 0) * (across[at + (k - RADIUS) * side] ?? 0);
       }
       const level = Math.round((sum * 255) / (KERNEL_SUM * KERNEL_SUM));
-      field[y * SHORE_SIDE + x] =
-        water[at] === 1 ? Math.max(level, WATER_MIN) : Math.min(level, LAND_MAX);
+      field[y * SHORE_SIDE + x] = keepSide(level, water[at] === 1);
     }
   }
   return { kind: "mixed", field };

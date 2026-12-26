@@ -127,7 +127,7 @@ void main() {
     highp vec2 slope = vec2(dFdx(level), dFdy(level));
     depth = level / max(length(slope), 1e-6);
   }
-  if (depth > 0.5) {
+  if (depth > 0.0) {
     c = u_owned ? ${vec3(WATER_COLOR)} : ${vec3(UNOWNED_WATER_COLOR)};
     // 買っていない水は、買っていない土地と同じく少し暗くして斜線を引く
     highp float sw = u_hatch + (v_uv.x + v_uv.y) * u_size;
@@ -246,12 +246,17 @@ function uniform(gl: WebGL2RenderingContext, program: WebGLProgram, name: string
   return location;
 }
 
+/** 1 枠で岸を作り直すチャンクの数の上限。引いて一度に多く届いたときに、枠が落ちないようにする。 */
+const MAX_SHORE_REBUILDS = 6;
+
 type Texture = {
   texture: WebGLTexture;
   owned: boolean;
   tiles: Uint8Array;
-  /** 岸の形。null なら、描くときに作る。隣のチャンクが届いたら作り直す。 */
+  /** 岸の形。null なら、描くときに作る。 */
   shore: Shore["kind"] | null;
+  /** 隣のチャンクが届いたので、岸を作り直すか。 */
+  stale: boolean;
   field: WebGLTexture | null;
 };
 
@@ -382,7 +387,14 @@ export class MapRenderer {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      entry = { texture, owned: chunk.owned, tiles: chunk.tiles, shore: null, field: null };
+      entry = {
+        texture,
+        owned: chunk.owned,
+        tiles: chunk.tiles,
+        shore: null,
+        stale: false,
+        field: null,
+      };
       this.#textures.set(key, entry);
       this.#forgetShores(chunk.cx, chunk.cy);
     }
@@ -402,13 +414,16 @@ export class MapRenderer {
     );
   }
 
+  /** この枠で岸を作り直した数。 */
+  #shoreRebuilds = 0;
+
   /** 地形は変わらないので、チャンクが新しく届いたときだけ、まわりの岸を作り直す。 */
   #forgetShores(cx: number, cy: number): void {
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
         const near = this.#textures.get(chunkKey(cx + dx, cy + dy));
         if (near !== undefined) {
-          near.shore = null;
+          near.stale = true;
         }
       }
     }
@@ -417,7 +432,9 @@ export class MapRenderer {
   /** チャンクの岸の形を、まだなければ作り、濃さのテクスチャを 1 番につなぐ。 */
   #prepareShore(entry: Texture, cx: number, cy: number): number {
     const gl = this.#gl;
-    if (entry.shore === null) {
+    if (entry.shore === null || (entry.stale && this.#shoreRebuilds < MAX_SHORE_REBUILDS)) {
+      this.#shoreRebuilds++;
+      entry.stale = false;
       const shore = shoreOf((dx, dy) => this.#textures.get(chunkKey(cx + dx, cy + dy))?.tiles);
       entry.shore = shore.kind;
       if (shore.kind === "mixed") {
@@ -488,6 +505,7 @@ export class MapRenderer {
     gl.uniform1f(this.#u.block, weights.blocks);
     gl.uniform1f(this.#u.pattern, weights.detail);
     let drawn = 0;
+    this.#shoreRebuilds = 0;
     for (let cy = range.minCy; cy <= range.maxCy; cy++) {
       for (let cx = range.minCx; cx <= range.maxCx; cx++) {
         const entry = this.#textures.get(chunkKey(cx, cy));

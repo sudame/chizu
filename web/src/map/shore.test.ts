@@ -35,14 +35,32 @@ describe("shoreOf", () => {
     }
   });
 
+  test("幅 1 マスの川は、およそ 1 マスの幅で、斜めでも途切れない", () => {
+    const straight = field(shoreAt(0, 0, (_, y) => y === 20));
+    // 川の真ん中から岸までの長さ（マス）
+    const half = (straight(9, 20) - SHORE_LEVEL) / (straight(9, 20) - straight(9, 21));
+    expect(half).toBeGreaterThan(0.4);
+    expect(half).toBeLessThan(0.7);
+    const slant = field(shoreAt(0, 0, (x, y) => x === y));
+    const between = (slant(20, 20) + slant(21, 21) + slant(20, 21) + slant(21, 20)) / 4;
+    expect(between).toBeGreaterThan(SHORE_LEVEL);
+  });
+
   test("隣り合うチャンクの境目で、濃さが食い違わない", () => {
-    const water = (x: number, y: number) => (x - 64) ** 2 + (y - 30) ** 2 < 200;
+    const water = (x: number, y: number) => (x - 64) ** 2 + (y - 60) ** 2 < 200;
     const left = field(shoreAt(0, 0, water));
     const right = field(shoreAt(1, 0, water));
     for (let y = -1; y <= CHUNK_SIDE; y++) {
       expect(left(CHUNK_SIDE, y)).toBe(right(0, y));
       expect(left(CHUNK_SIDE - 1, y)).toBe(right(-1, y));
     }
+    const below = field(shoreAt(0, 1, water));
+    const corner = field(shoreAt(1, 1, water));
+    for (let x = -1; x <= CHUNK_SIDE; x++) {
+      expect(left(x, CHUNK_SIDE)).toBe(below(x, 0));
+      expect(left(x, CHUNK_SIDE - 1)).toBe(below(x, -1));
+    }
+    expect(left(CHUNK_SIDE, CHUNK_SIDE)).toBe(corner(0, 0));
   });
 
   test("ゆるい斜めの岸で、1 マスの段がならされる", () => {
