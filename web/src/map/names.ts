@@ -101,6 +101,8 @@ const FACILITY_NAMES: Record<number, string> = {
   3: "駐車場",
   4: "駐車場ビル",
   5: "駅",
+  6: "児童公園",
+  7: "中央公園",
 };
 const FACILITY_FALLBACK = "施設";
 

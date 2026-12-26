@@ -819,7 +819,7 @@ mod tests {
     fn golden_hash() {
         assert_eq!(
             state_hash_of(&synthetic_population(42, 1_000)),
-            16_390_134_796_798_341_638
+            17_457_496_375_830_314_735
         );
     }
 }

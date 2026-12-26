@@ -56,6 +56,8 @@ const FACILITIES: [number, string][] = [
   [3, "平面の駐車場"],
   [4, "駐車場ビル"],
   [5, "駅"],
+  [6, "小さな公園"],
+  [7, "大きな公園"],
 ];
 
 const ROADS: [number, string][] = [
