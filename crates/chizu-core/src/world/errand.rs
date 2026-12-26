@@ -27,7 +27,7 @@ use crate::citizens::{Activity, CitizenRow, ScheduleState};
 use crate::clock::TICKS_PER_DAY;
 use crate::command::ZoneKind;
 use crate::id::{BuildingId, CitizenId};
-use crate::movement::HouseholdCar;
+use crate::movement::{HouseholdCar, lot_near};
 use crate::rng::{Pcg32, RngPurpose, rng};
 use crate::state_hash::{StateHash, StateHasher};
 use crate::tile::{TilePos, TileRect};
@@ -66,7 +66,7 @@ pub const IDLE_CHANCE: (u32, u32) = (3, 5);
 /// 用を済ませて昼のうちに家に帰った、その日に仕事のない住民が、もう一度出かける確率（分子, 分母）。
 pub const AGAIN_CHANCE: (u32, u32) = (1, 4);
 
-/// 仕事中の住民が、職場の近くへ昼食に出る確率（分子, 分母）。
+/// 仕事中の住民が、職場の近くへ昼食に出る確率（分子, 分母）。職場に着くか戻るたびに引く。
 pub const LUNCH_CHANCE: (u32, u32) = (1, 5);
 
 /// 昼食に出る時刻の早いほうの端（1 日の中の tick）。11 時半である。
@@ -130,7 +130,7 @@ pub const SHOP_CANDIDATES: usize = 8;
 /// 行き先を探す、家か職場の正面のマスからの範囲（マス）。近い店は、狭いほうで見つからなければ広いほうで探す。
 pub const SHOP_SEARCH_TILES: [i64; 2] = [32, 128];
 
-/// 仕事中の住民が外回りに出る確率（%）。職場の区画の種類と、車が職場に停めてあるか（`drives`）で違う。
+/// 仕事中の住民が外回りに出る確率（%）。職場に着くか戻るたびに引く。職場の区画の種類と、車が職場に停めてあるか（`drives`）で違う。
 /// 外回りの多い人ほど車で通うので、車のある人を多くする。
 pub const fn call_percent(zone: ZoneKind, drives: bool) -> u32 {
     match (zone, drives) {
@@ -366,12 +366,17 @@ impl World {
         self.population.home(row.household).flatten()
     }
 
-    /// 世帯の車を持ち、その車が手もとにあるか。`by` があれば、その住民が停めた車だけを手もとにあるとみなす。
-    fn has_car(&self, row: &CitizenRow, by: Option<CitizenId>) -> bool {
+    /// 世帯の車を持ち、その車が手もとにあるか。家にいる住民（`out` が `None`）なら世帯の枠に、出ている住民なら、
+    /// 自分で停めた車がいまいる建物の近くにあるときである。
+    fn has_car(&self, row: &CitizenRow, out: Option<(CitizenId, BuildingId)>) -> bool {
         self.owns_car(row.household)
             && match self.trips.household_car(row.household) {
-                Some(HouseholdCar::Parked { lot, by: who }) => match by {
-                    Some(id) => who == id && Some(lot) != self.own_lot(row.household),
+                Some(HouseholdCar::Parked { lot, by: who }) => match out {
+                    Some((id, at)) => {
+                        who == id
+                            && Some(lot) != self.own_lot(row.household)
+                            && lot_near(lot, at, &self.buildings, &self.facilities)
+                    }
                     None => Some(lot) == self.own_lot(row.household),
                 },
                 _ => false,
@@ -416,14 +421,21 @@ impl World {
         match row.schedule.next {
             Activity::Out => self.plan_stay(id, row).unwrap_or(planned),
             Activity::Home => {
-                if self.errands.forget(id) {
+                let from_home = self.errands.leaves_home(id);
+                if !self.errands.forget(id) {
+                    return self.plan_evening_errand(id, row, planned);
+                }
+                self.return_stranded_car(id);
+                if from_home {
                     self.plan_again(id, row, planned)
                 } else {
-                    self.plan_evening_errand(id, row, planned)
+                    planned
                 }
             }
             Activity::Work | Activity::Resume => {
-                self.errands.forget(id);
+                if self.errands.forget(id) {
+                    self.return_stranded_car(id);
+                }
                 self.plan_work_errand(id, row, planned)
             }
         }
@@ -441,7 +453,7 @@ impl World {
             STAY_MIN + u64::from(r.below(STAY_SPREAD))
         };
         let at = self.tick + stay;
-        let drives = working && self.has_car(row, Some(id));
+        let drives = working && self.has_car(row, Some((id, place)));
         let (num, den) = if drives {
             NEXT_CALL_CHANCE
         } else {
@@ -454,7 +466,9 @@ impl World {
         };
         let next = if r.chance(num, den) && fits && !super::people::daytime_only() {
             let aim = if working { Aim::Client } else { Aim::NearShop };
+            // 自分の職場に当たったら、次へは回らずに戻る
             self.pick_place(place, aim, drives, &mut r)
+                .filter(|to| Some(*to) != row.workplace)
         } else {
             None
         };
@@ -524,7 +538,7 @@ impl World {
             let at = day + LUNCH_FROM + u64::from(r.below(LUNCH_SPREAD));
             (at, true)
         });
-        let drives = self.has_car(row, Some(id));
+        let drives = self.has_car(row, Some((id, work)));
         let percent = call_percent(self.buildings.get(work)?.zone.kind(), drives);
         let from = (day + CALLS.start).max(now + CALL_AFTER);
         let span = (day + CALLS.end).0.min(last).checked_sub(from.0);
@@ -597,7 +611,7 @@ impl World {
         if !shops_open(at) || soon {
             return planned;
         }
-        let far = self.has_car(row, None);
+        let far = !SCHOOL_AGES.contains(&row.age) && self.has_car(row, None);
         let to = self
             .home_of(row)
             .and_then(|home| self.pick_place(home, aim, far, &mut r));
@@ -826,6 +840,8 @@ mod tests {
 mod evening_tests {
     use super::*;
     use crate::command::ZoneKind;
+    use crate::movement::LotId;
+    use crate::world::CitizenPlace;
     use crate::world::people::tests::{city, run_days};
 
     const HOUR: u64 = TICKS_PER_DAY / 24;
@@ -1024,6 +1040,80 @@ mod evening_tests {
             assert!(w.errands.here(id).is_none(), "{name}");
             assert!(w.population.citizen(id).unwrap().schedule.next != Activity::Work);
         }
+    }
+
+    /// 用から歩いて戻った住民の車が、家からも職場からも遠い所に残っていれば、世帯の枠に戻る。
+    #[test]
+    fn a_car_left_at_an_errand_goes_back_when_its_driver_does() {
+        for next in [Activity::Resume, Activity::Home] {
+            let mut w = town();
+            let (id, h, lot) = w
+                .population
+                .citizen_ids()
+                .find_map(|id| {
+                    let row = w.population.citizen(id)?;
+                    let (h, work) = (row.household, row.workplace?);
+                    let home = w.home_of(&row)?;
+                    let near = |lot, at| lot_near(lot, at, &w.buildings, &w.facilities);
+                    let lot = w.buildings.iter().find_map(|(b, _)| {
+                        let lot = LotId::Building(b);
+                        let far = !near(lot, home) && !near(lot, work);
+                        (far && w.buildings.parking_spaces(b) > 0).then_some(b)
+                    })?;
+                    let ready = row.trip.is_none() && w.owns_car(h) && w.own_lot(h).is_some();
+                    ready.then_some((id, h, lot))
+                })
+                .expect("車を置き去りにできる住民がいない");
+            w.trips.forget_car(h);
+            w.trips.place_car(h, id, LotId::Building(lot));
+            let until = w.tick + TICKS_PER_DAY;
+            w.errands.by_citizen.insert(
+                id,
+                Errand {
+                    base: Base::Work { until },
+                    here: Some(lot),
+                    next: None,
+                },
+            );
+            w.population.set_schedule(
+                id,
+                ScheduleState {
+                    next,
+                    depart_at: None,
+                },
+            );
+            w.switch_places(vec![id]);
+            let own = w.own_lot(h).unwrap();
+            assert_eq!(
+                w.trips.household_car(h),
+                Some(HouseholdCar::Parked { lot: own, by: id }),
+                "{next:?}"
+            );
+        }
+    }
+
+    /// 職場へ戻る途中で職をなくした住民は、着いたら用が消え、家にいることになる。
+    #[test]
+    fn losing_the_job_on_the_way_back_ends_the_errand() {
+        let mut w = town();
+        let id = loop {
+            w.step();
+            let back = w.errands.by_citizen.keys().copied().find(|id| {
+                let row = w.population.citizen(*id).unwrap();
+                row.schedule.next == Activity::Resume && row.trip.is_some()
+            });
+            if let Some(id) = back {
+                break id;
+            }
+            assert!(w.tick.0 < 3 * TICKS_PER_DAY, "職場へ戻る住民がいない");
+        };
+        w.population.set_workplace(id, None);
+        w.population.set_schedule(id, ScheduleState::default());
+        while w.population.citizen(id).unwrap().trip.is_some() {
+            w.step();
+        }
+        assert_eq!(w.errands.here(id), None);
+        assert_eq!(w.citizen_place(id), Some(CitizenPlace::Home));
     }
 
     /// 区画の種類ごとの建物の索引は、建物が増えても減っても、保存から読み戻しても、全部の建物から選び出したものと同じである。

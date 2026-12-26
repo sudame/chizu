@@ -199,10 +199,11 @@ impl World {
         self.place_new_cars(&gained);
     }
 
-    /// 住民 `citizen` が、車で帰れないまま家に着いたものとされるとき、自分が停めた車が置き去りになるなら、
+    /// 住民 `citizen` が、車に乗らずに家か職場に着くとき、自分が停めた車が置き去りになるなら、
     /// 車を外して世帯の枠に戻す（[`Self::place_new_cars`] と同じ形）。置き去りとは、家でも職場でもない所に
     /// 停めてあり、どちらからも歩いて取りに行けない遠さにあることである（[`crate::movement::Trips::return_stranded_car`]）。
-    /// 店を取り壊して家に着いたことにしたときと、店から家へ車で向かう経路を作れなかったときに呼ぶ。
+    /// 用から家か職場に戻ったときと、家や職場へ向かう経路を作れなかったときに呼ぶ。用の行き先を続けて回るときに、
+    /// 次の行き先のまわりに停める所がなければ、車を前の行き先に残して歩くので、歩いて戻った住民の車が残りうる。
     pub(super) fn return_stranded_car(&mut self, citizen: CitizenId) {
         let Some(row) = self.population.citizen(citizen) else {
             return;
@@ -415,6 +416,10 @@ impl World {
                 // 着いた所に停めた車は、本人がもうそこから出ないので、どこにもないものに戻す。
                 let own = self.own_lot(row.household);
                 self.trips.return_car(row.household, c.citizen, own);
+                // 用から戻る途中だったなら、用はもう終わっている。残すと、出てきた所にいるように見える。
+                if row.schedule.next != Activity::Out {
+                    self.errands.forget(c.citizen);
+                }
             }
         }
         arrived.sort_unstable();
