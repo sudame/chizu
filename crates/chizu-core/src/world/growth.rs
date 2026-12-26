@@ -1514,6 +1514,8 @@ mod tests {
             w.buildings.get_mut(*id).unwrap().form = LotForm::Lane;
             assert!(w.buildings().get(*id).unwrap().lane_plan().is_none());
         }
+        // 住む人の幸福度で止まらないよう、住宅の税率を下げておく。
+        w.tax_permille[ZoneKind::Residential.index()] = 50;
         run(&mut w, 4 * TICKS_PER_DAY);
         assert!(
             legacy.iter().any(|id| w

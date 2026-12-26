@@ -440,6 +440,13 @@ impl Population {
         &self.departures
     }
 
+    /// 世帯の蓄えを決める。世帯がいなければ何もしない。
+    pub(crate) fn set_household_money(&mut self, id: HouseholdId, money: Money) {
+        if self.contains_household(id) {
+            self.households.money[id.slot()] = money;
+        }
+    }
+
     /// 住む家のまだない世帯を足す。
     pub fn add_household(&mut self, money: Money) -> HouseholdId {
         let h = &mut self.households;

@@ -166,8 +166,8 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::car_place::fee_cap;
     use crate::car_place::testing::set_home_spaces_limit;
+    use crate::car_place::{CarPlace, fee_cap};
     use crate::clock::TICKS_PER_DAY;
     use crate::command::{Command, ServiceKind, ZoneKind};
     use crate::world::ApplyOutcome;
@@ -317,20 +317,29 @@ mod tests {
             w.apply(&Command::SetParkingFee { fee: max }),
             ApplyOutcome::Applied
         );
-        // 越してくる世帯の蓄えは SAVINGS_FOR_FULL_BONUS より少ないので、範囲の上限の料金は誰も払えない
-        let richest = Money(crate::happiness::SAVINGS_FOR_FULL_BONUS.0 - 1);
-        assert!(i64::from(max) > fee_cap(richest));
+        // 範囲の上限の料金を払えるのは、蓄えが SAVINGS_FOR_FULL_BONUS に届いた世帯だけである。借りている世帯は、まだ誰も届いていない
         assert_eq!(renters(&w), 12, "見直しを待たずに枠を返した");
         // 上限を超えた世帯は、枠を返すまでも料金を払わない
         assert_eq!(w.finances().parking_fees, Money::ZERO);
         let over = w.carless_households();
         assert!(over.iter().any(within));
         for c in over.iter().filter(|c| within(c)) {
-            assert_eq!(c.reason, CarlessReason::FeeTooHigh, "{c:?}");
+            let savings = w.population().household_money(c.household).unwrap();
+            let affords = fee_cap(savings) >= i64::from(max);
+            assert_eq!(c.reason != CarlessReason::FeeTooHigh, affords, "{c:?}");
         }
         run(&mut w, TICKS_PER_DAY);
-        assert_eq!(renters(&w), 0, "見直しで枠を返していない");
-        assert_eq!(w.finances().parking_fees, Money::ZERO);
+        // 見直しのあとも借りているのは、蓄えが増えて料金を払えるようになった世帯だけである
+        let rich = renters(&w);
+        assert!(rich < 12, "見直しで枠を返していない");
+        for h in w.population().household_ids() {
+            if matches!(w.car_places.get(h), Some(CarPlace::Shared(_))) {
+                let savings = w.population().household_money(h).unwrap();
+                assert!(fee_cap(savings) >= i64::from(max), "{savings:?}");
+            }
+        }
+        let paid = i64::try_from(rich).unwrap() * i64::from(max);
+        assert_eq!(w.finances().parking_fees, Money(paid));
         let gave_up = w.carless_households();
         assert!(count(&gave_up, CarlessReason::FeeTooHigh) > 12);
 
@@ -677,6 +686,7 @@ mod tests {
         let tax = w.tax_permille[ZoneKind::Residential.index()];
         let expect = crate::happiness::newcomer_happiness(
             tax,
+            w.newcomer_savings(),
             w.newcomer_commute(),
             w.newcomer_parking(),
             w.newcomer_environment(),
