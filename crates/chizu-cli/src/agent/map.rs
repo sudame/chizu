@@ -30,6 +30,7 @@ pub const LEGEND: &str = "\
   P W L G  公共施設（P 発電所、W 浄水場、L 平面の共同の駐車場、G 駐車場ビル）
   g V      公園（g 小さな公園、V 大きな公園）
   m h      医療（m 診療所、h 病院）
+  l n      ゴミ処理（l 埋立地、n 清掃工場）
   E        駅（駅の中の線路のマスも E にする）
   F        踏切（道路と線路が交わるマス。交差点と道路より先に出す）
   S s      信号のある交差点（s は横断歩道を外した腕がある。--layer traffic では混み具合の文字を先に出す）
@@ -82,8 +83,8 @@ fn environment_legend(name: &str) -> String {
     )
 }
 
-/// 医療の層で、住民のいる家の代わりに出す文字。1 文字にまとめたときは、いちばん届いていない家に合わせる。
-fn health_glyph(quality: u8) -> char {
+/// 公共サービスの層（医療、ゴミ処理）で、住民のいる家の代わりに出す文字。1 文字にまとめたときは、いちばん届いていない家に合わせる。
+fn quality_glyph(quality: u8) -> char {
     match quality {
         0 => '!',
         1..40 => '-',
@@ -92,8 +93,8 @@ fn health_glyph(quality: u8) -> char {
     }
 }
 
-/// 医療の層で、凡例の終わりに足す行。
-const HEALTH_LEGEND_LINE: &str = "  ! - + #  住民のいる家への医療の届き方（0〜100 のうち ! 0、- 40 未満、+ 80 未満、# 80 以上。R と D の代わりに出し、1 文字にまとめたときはいちばん低い家に合わせる。住民のいない家は R か D のまま）";
+/// 公共サービスの層（医療、ゴミ処理）で、凡例の終わりに足す行。
+const PUBLIC_LEGEND_LINE: &str = "  ! - + #  住民のいる家へのサービスの届き方（0〜100 のうち ! 0、- 40 未満、+ 80 未満、# 80 以上。R と D の代わりに出し、1 文字にまとめたときはいちばん低い家に合わせる。住民のいない家は R か D のまま）";
 
 /// 歩く人の層で、凡例の終わりに足す行。
 fn walkers_legend() -> String {
@@ -123,6 +124,8 @@ pub enum MapLayer {
     Park,
     /// 住宅を、医療の届き方の質の段階で出す。
     Health,
+    /// 住宅へのゴミ処理の届き方を出す。
+    Garbage,
     /// 渡るのを待っている歩く人の溜まり場を、人数の段階で出す。
     Walkers,
 }
@@ -137,9 +140,10 @@ impl MapLayer {
             "pollution" => Ok(MapLayer::Pollution),
             "park" => Ok(MapLayer::Park),
             "health" => Ok(MapLayer::Health),
+            "garbage" => Ok(MapLayer::Garbage),
             "walkers" => Ok(MapLayer::Walkers),
             _ => Err(format!(
-                "--layer {name:?} は知らない層。traffic、parking、rail、noise、pollution、park、health、walkers のどれかを使う"
+                "--layer {name:?} は知らない層。traffic、parking、rail、noise、pollution、park、health、garbage、walkers のどれかを使う"
             )),
         }
     }
@@ -200,8 +204,8 @@ struct Cell {
     carless: u32,
     /// 騒音、汚染、緑の強さの最大。それぞれの層でだけ入れる。
     environment: u8,
-    /// 医療の届き方の質。住民のいる家のうち、いちばん低い値である。
-    health: Option<u8>,
+    /// 層のサービスの届き方の質。住民のいる家のうち、いちばん低い値である。
+    quality: Option<u8>,
     /// 渡るのを待っている歩く人の、交差点か 1 マスごとの人数の最大。歩く人の層でだけ入れる。
     crowd: u32,
     /// 信号のある交差点があるか。
@@ -266,6 +270,8 @@ fn facility_letter(k: ServiceKind) -> char {
         ServiceKind::LargePark => 'V',
         ServiceKind::Clinic => 'm',
         ServiceKind::Hospital => 'h',
+        ServiceKind::Landfill => 'l',
+        ServiceKind::Incinerator => 'n',
     }
 }
 
@@ -320,8 +326,8 @@ impl Cell {
         if let Some(level) = environment_level(self.environment) {
             return fill_glyph(level);
         }
-        if let Some(quality) = self.health {
-            return health_glyph(quality);
+        if let Some(quality) = self.quality {
+            return quality_glyph(quality);
         }
         // 私道と駐車場に切り欠いたマスは、建物より先に出す。セルの中で建物のマスより少なければ、建物を出す。
         if self.lane > 0 && self.lane + self.lot >= self.building.iter().sum::<u32>() {
@@ -578,6 +584,7 @@ pub fn render(
         | MapLayer::Parking
         | MapLayer::Rail
         | MapLayer::Health
+        | MapLayer::Garbage
         | MapLayer::Walkers => None,
     };
     if let Some(pick) = pick {
@@ -597,16 +604,28 @@ pub fn render(
             });
         }
     }
-    if layer == MapLayer::Health {
+    let service = match layer {
+        MapLayer::Health => Some(PublicService::Health),
+        MapLayer::Garbage => Some(PublicService::Garbage),
+        MapLayer::Terrain
+        | MapLayer::Traffic
+        | MapLayer::Parking
+        | MapLayer::Rail
+        | MapLayer::Noise
+        | MapLayer::Pollution
+        | MapLayer::Park
+        | MapLayer::Walkers => None,
+    };
+    if let Some(service) = service {
         let pop = world.population();
         let homes: BTreeSet<_> = pop
             .household_ids()
             .filter_map(|h| pop.home(h).flatten())
             .collect();
         for b in homes.into_iter().filter_map(|id| world.buildings().get(id)) {
-            let quality = b.public[PublicService::Health.index()];
+            let quality = b.public[service.index()];
             grid.each_tile_in(b.area, |cell, _| {
-                cell.health = Some(cell.health.map_or(quality, |q| q.min(quality)));
+                cell.quality = Some(cell.quality.map_or(quality, |q| q.min(quality)));
             });
         }
     }
@@ -795,10 +814,10 @@ fn text(grid: &Grid, layer: MapLayer) -> String {
             out.push('\n');
             out.push_str(&walkers_legend());
         }
-        MapLayer::Health => {
+        MapLayer::Health | MapLayer::Garbage => {
             out.push_str(LEGEND);
             out.push('\n');
-            out.push_str(HEALTH_LEGEND_LINE);
+            out.push_str(PUBLIC_LEGEND_LINE);
         }
         MapLayer::Noise | MapLayer::Pollution | MapLayer::Park => {
             out.push_str(LEGEND);
@@ -1284,7 +1303,7 @@ mod tests {
         check(&world, '!');
         super::super::test_world::place(&mut world, ServiceKind::Clinic, 28);
         check(&world, '#');
-        let glyphs = [0, 1, 39, 40, 79, 80].map(health_glyph);
+        let glyphs = [0, 1, 39, 40, 79, 80].map(quality_glyph);
         assert_eq!(glyphs, ['!', '-', '-', '+', '+', '#']);
     }
 

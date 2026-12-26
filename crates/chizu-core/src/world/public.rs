@@ -161,7 +161,6 @@ mod tests {
 
     use super::*;
     use crate::command::{Command, ServiceKind, ZoneKind};
-    use crate::public_service::PUBLIC_WEIGHT;
     use crate::tile::{TilePos, TileRect};
     use crate::units::Money;
     use crate::world::ApplyOutcome;
@@ -217,7 +216,8 @@ mod tests {
         let mut w = grown();
         let need = w.public_state().need[HEALTH.index()];
         assert!(need > 0);
-        assert_eq!(w.newcomer_public(), 100 - need);
+        let missing = score(w.public_state().need, PublicLevels::default());
+        assert_eq!(w.newcomer_public(), missing);
         let lack = |w: &World| {
             w.happiness_causes()
                 .of(HappinessCause::LittleHealthcare)
@@ -225,19 +225,19 @@ mod tests {
         };
         let before = lack(&w);
         // 1 人ずつ、重みの和（12）分の 1 点で切り捨てる。
-        let want = i64::from(need) * i64::from(PUBLIC_WEIGHT);
+        let want = i64::from(need) * i64::from(HEALTH.weight());
         assert!((want - 9..=want).contains(&before), "{before} {want}");
 
         place(&mut w, ServiceKind::Clinic, 20);
         let after = quality(&w);
         assert!(after.values().any(|q| *q == 100));
         assert!(lack(&w) < before);
-        assert!(w.newcomer_public() > 100 - need);
+        assert!(w.newcomer_public() > missing);
         let s = w.public_summary(HEALTH);
         assert!(s.served > 0 && s.served <= s.capacity && s.served <= s.citizens);
         assert_eq!(w.public_loads(HEALTH)[0].1, s.served);
         let upkeep = ServiceKind::Clinic.upkeep_per_day();
-        assert_eq!(w.finances().public_upkeep, [upkeep]);
+        assert_eq!(w.finances().public_upkeep, [upkeep, Money::ZERO]);
 
         let back = World::from_snapshot(&w.to_snapshot()).unwrap();
         assert_eq!(back.state_hash(), w.state_hash());
@@ -246,7 +246,20 @@ mod tests {
         let area = TileRect::from_corners(TilePos::new(-59, 20), TilePos::new(-59, 20));
         assert_eq!(w.apply(&Command::Bulldoze { area }), ApplyOutcome::Applied);
         assert!(quality(&w).values().all(|q| *q == 0));
-        assert_eq!(w.finances().public_upkeep, [Money::ZERO]);
+        assert_eq!(w.finances().public_upkeep, [Money::ZERO; 2]);
+    }
+
+    /// 施設は、自分のサービスだけを受け持つ。
+    #[test]
+    fn a_site_serves_only_its_own_service() {
+        let mut w = grown();
+        place(&mut w, ServiceKind::Clinic, 20);
+        let garbage = PublicService::Garbage;
+        assert_eq!(w.public_summary(garbage).quality, 0);
+        place(&mut w, ServiceKind::Incinerator, 28);
+        assert!(w.public_summary(garbage).quality > 0);
+        assert!(w.public_summary(HEALTH).quality > 0);
+        assert_eq!(w.public_loads(garbage).len(), 1);
     }
 
     /// 近い家から枠を埋め、埋まった施設からあふれた家は、届く範囲の次に近い施設に入る。

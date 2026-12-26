@@ -1,4 +1,4 @@
-//! 住民の暮らしを支える公共サービス。いまは医療だけがある。
+//! 住民の暮らしを支える公共サービス。医療とゴミ処理がある。
 //!
 //! 施設（[`ServiceKind::public`]）は、受け持てる人数と、道のりで測った届く範囲を持つ。住宅への届き方は
 //! [`allot`] の 1 つに閉じ込める。
@@ -30,13 +30,15 @@ use crate::service::{Facility, Roads, building_point, facility_point};
 pub enum PublicService {
     /// 医療。
     Health = 0,
+    /// ゴミ処理。
+    Garbage = 1,
 }
 
 /// 届き方の質と、求められている割合の上限。
 pub const QUALITY_MAX: u8 = 100;
 
 impl PublicService {
-    pub const ALL: [PublicService; 1] = [PublicService::Health];
+    pub const ALL: [PublicService; 2] = [PublicService::Health, PublicService::Garbage];
 
     pub const fn index(self) -> usize {
         self as usize
@@ -46,6 +48,7 @@ impl PublicService {
     pub const fn wanted_from(self) -> u64 {
         match self {
             PublicService::Health => 1_500,
+            PublicService::Garbage => 6_000,
         }
     }
 
@@ -53,6 +56,7 @@ impl PublicService {
     pub const fn wanted_fully(self) -> u64 {
         match self {
             PublicService::Health => 5_000,
+            PublicService::Garbage => 15_000,
         }
     }
 
@@ -60,6 +64,7 @@ impl PublicService {
     pub const fn weight(self) -> u8 {
         match self {
             PublicService::Health => 6,
+            PublicService::Garbage => 5,
         }
     }
 
@@ -264,6 +269,8 @@ impl ServiceKind {
         let (service, capacity, reach) = match self {
             ServiceKind::Clinic => (PublicService::Health, 1_500, 64),
             ServiceKind::Hospital => (PublicService::Health, 8_000, 192),
+            ServiceKind::Landfill => (PublicService::Garbage, 4_000, 320),
+            ServiceKind::Incinerator => (PublicService::Garbage, 14_000, 320),
             ServiceKind::PowerPlant
             | ServiceKind::WaterPump
             | ServiceKind::ParkingLot

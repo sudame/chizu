@@ -48,7 +48,7 @@ const CAUSES_OF: Record<HappinessPartName, readonly HappinessCauseName[]> = {
   parking: ["carless", "farParking", "parkingFee"],
   wealth: ["jobless", "notWorkingAge", "lowSavings", "tax"],
   environment: ["littleGreen", "noise", "pollution"],
-  public: ["littleHealthcare"],
+  public: ["littleHealthcare", "littleGarbage"],
 };
 
 function causeLabel(name: HappinessCauseName, c: HappinessCauses): string {
@@ -88,6 +88,8 @@ function causeLabel(name: HappinessCauseName, c: HappinessCauses): string {
       return "汚染";
     case "littleHealthcare":
       return "医療が足りない";
+    case "littleGarbage":
+      return "ゴミ処理が足りない";
   }
 }
 
