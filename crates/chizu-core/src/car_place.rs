@@ -8,7 +8,7 @@
 //! 空いている枠を、枠を持たない世帯に順に配る。すでに枠を持つ世帯からは取り上げない。枠を取り上げると、
 //! その世帯の停めてある車が、停めてよい台数を超えて残るためである。
 //!
-//! 自宅の枠のない世帯は、家から [`SHARED_LOT_RADIUS`] マスの中の共同の駐車場の枠を借りる（[`CarPlace::Shared`]）。
+//! 車を持つ世帯（[`owns_car`]）のうち自宅の枠のない世帯は、家から [`SHARED_LOT_RADIUS`] マスの中の共同の駐車場の枠を借りる（[`CarPlace::Shared`]）。
 //! 借りる駐車場を探すのは `World` で、ここは結果を持つだけである。
 
 use serde::{Deserialize, Serialize};
@@ -17,9 +17,20 @@ use std::collections::BTreeMap;
 
 use crate::id::{BuildingId, HouseholdId};
 use crate::movement::LotId;
+use crate::rng::{RngPurpose, mix_words};
 use crate::state_hash::{StateHash, StateHasher};
 use crate::tile::TilePos;
 use crate::units::Money;
+
+/// 車を持つ世帯の割合（百分率）。
+pub const CAR_OWNERSHIP_PERCENT: u64 = 70;
+
+/// 種 `seed` の街の世帯 `h` が車を持つか。種と世帯の ID だけで決まり、状態には持たない。
+/// 車を持たない世帯は、共同の駐車場を借りず、車を置く枠がなくても困らない。
+pub fn owns_car(seed: u64, h: HouseholdId) -> bool {
+    let words = [u64::from(h.index), u64::from(h.generation)];
+    mix_words(seed, RngPurpose::CarOwnership, &words) % 100 < CAR_OWNERSHIP_PERCENT
+}
 
 /// 自宅の枠のない世帯が共同の駐車場を探す範囲。家の出入口のマスから、駐車場の正面のマスまでの直線の距離（マス）である。
 pub const SHARED_LOT_RADIUS: u64 = 32;
@@ -269,8 +280,9 @@ impl CarPlaces {
     ///
     /// `homes` は、いる世帯と住んでいる建物の組で、`spaces` は建物の自宅の枠の数である。
     /// 自宅の枠を持つ世帯は、同じ建物に住み続けるかぎり枠を持ち続ける。ただし、建物の枠の数より多くの世帯が
-    /// 枠を持っていれば、ID の大きい世帯から返させる。空いた枠は、枠を持たない世帯に ID の順に配り、
-    /// まだ余れば、共同の駐車場の枠を借りている世帯に ID の順に配る。借りていた枠は返す。
+    /// 枠を持っていれば、ID の大きい世帯から返させる。空いた枠は、枠を持たない世帯と、
+    /// 共同の駐車場の枠を借りている世帯に、合わせて ID の順に配る。借りていた枠は返す。枠を持たない世帯を先にすると、
+    /// 借りない世帯（[`owns_car`] が偽の世帯）がいつも借りている世帯より先になり、自宅の枠がそちらに偏る。
     /// 自宅の枠をもらえなかった借りている世帯は、家があるかぎり借りた枠を持ち続ける。
     /// 家のない世帯と、いなくなった世帯は枠をなくす。
     pub(crate) fn assign_homes(
@@ -297,16 +309,12 @@ impl CarPlaces {
             });
         }
         lost.extend(old.map(|(h, _)| h));
-        // 自宅の枠を持つ世帯、枠を持たない世帯、共同の駐車場の枠を借りている世帯の順に、それぞれ ID の順に配る。
+        // 自宅の枠を持つ世帯、残りの世帯（枠を持たないか、共同の駐車場の枠を借りている）の順に、それぞれ ID の順に配る。
         let mut rooms = Rooms::default();
-        for turn in 0..3 {
+        for holder in [true, false] {
             for r in &mut rows {
-                let rank = match r.held {
-                    Some(CarPlace::Home) => 0,
-                    None => 1,
-                    Some(CarPlace::Shared(_)) => 2,
-                };
-                let Some(b) = r.home.filter(|_| rank == turn) else {
+                let holds = r.held == Some(CarPlace::Home);
+                let Some(b) = r.home.filter(|_| holds == holder) else {
                     continue;
                 };
                 r.next = if rooms.take(b, &spaces) {
@@ -455,28 +463,26 @@ mod tests {
         assert_eq!(homes(&p), vec![1]);
     }
 
-    /// 借りている世帯は、家があるかぎり借りた枠を持ち続ける。空いた自宅の枠は、枠のない世帯に先に配り、
-    /// 余れば借りている世帯に配る。自宅の枠に移った世帯は、借りた枠を返す。
+    /// 共同の駐車場の枠を借りている世帯は、自宅の枠がないあいだ借りた枠を持ち続け、自宅の枠が空けば、枠を持たない
+    /// 世帯と合わせて ID の順にもらう。自宅の枠に移った世帯は、借りた枠を返す。
     #[test]
-    fn renters_keep_their_space_and_get_a_home_place_after_those_without() {
+    fn renters_and_those_without_get_home_places_in_id_order() {
         let mut p = CarPlaces::default();
         let corner = TilePos::new(4, 5);
         let all = [(h(1), Some(b(1))), (h(2), Some(b(1))), (h(3), Some(b(1)))];
-        p.rent(h(1), corner);
+        p.rent(h(2), corner);
         assert!(p.assign_homes(all, |_| 0).lost.is_empty());
-        assert_eq!(p.get(h(1)), Some(CarPlace::Shared(corner)));
+        assert_eq!(p.get(h(2)), Some(CarPlace::Shared(corner)));
         assert_eq!(p.rented_counts(), BTreeMap::from([(corner, 1)]));
-        let lost = p.assign_homes(all, |_| 2).lost;
-        assert!(lost.is_empty());
-        assert_eq!(p.get(h(1)), Some(CarPlace::Shared(corner)));
-        assert_eq!(
-            (p.get(h(2)), p.get(h(3))),
-            (Some(CarPlace::Home), Some(CarPlace::Home))
-        );
-        let lost = p.assign_homes(all, |_| 3).lost;
-        assert_eq!(lost, vec![h(1)]);
+        // 枠を持たない 1 が先で、借りている 2 が残る
+        assert!(p.assign_homes(all, |_| 1).lost.is_empty());
         assert_eq!(p.get(h(1)), Some(CarPlace::Home));
+        assert_eq!(p.get(h(2)), Some(CarPlace::Shared(corner)));
+        // 次は、枠を持たない 3 より、借りている 2 が先になる
+        assert_eq!(p.assign_homes(all, |_| 2).lost, vec![h(2)]);
+        assert_eq!((p.get(h(2)), p.get(h(3))), (Some(CarPlace::Home), None));
         assert!(p.rented_counts().is_empty());
+        assert!(p.assign_homes(all, |_| 3).lost.is_empty());
         // 家をなくした世帯は、借りた枠もなくす。
         p.rent(h(4), corner);
         let lost = p.assign_homes([(h(4), None)], |_| 3).lost;

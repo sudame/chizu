@@ -42,7 +42,7 @@ pub fn run(w: &mut World, ticks: u64) {
 }
 
 /// 道路 (10, 10)〜(30, 10) の南側に住宅を塗り、北側に発電所と浄水場を置いた街を、`days` 日進めたもの。
-/// 自宅の枠は 0 で、家のある世帯はすべて車を持てない。共同の駐車場は置いていない。
+/// 自宅の枠は 0 で、家のある、車を持つ世帯はすべて車を持てない。共同の駐車場は置いていない。
 pub fn carless_world(days: u64) -> (World, NoHomePlaces) {
     set_home_spaces_limit(Some(0));
     let guard = NoHomePlaces;

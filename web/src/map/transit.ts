@@ -373,5 +373,7 @@ export function transitTexts(
 /** 徒歩圏の世帯の文。 */
 export function householdsText(s: Pick<StationStat, "households" | "carless">): string {
   const n = s.households.toLocaleString("ja-JP");
-  return s.carless > 0 ? `${n} 世帯（車なし ${s.carless.toLocaleString("ja-JP")}）` : `${n} 世帯`;
+  return s.carless > 0
+    ? `${n} 世帯（車を持てない ${s.carless.toLocaleString("ja-JP")}）`
+    : `${n} 世帯`;
 }
