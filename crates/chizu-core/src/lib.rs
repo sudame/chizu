@@ -36,8 +36,8 @@ pub use citizens::{
 };
 pub use clock::{GameTime, TICKS_PER_DAY};
 pub use command::{
-    Command, Density, Heading, LOW_DENSITY_MAX_LEVEL, MAX_PARKING_FEE, MAX_TAX_PERMILLE, NodeId,
-    RoadKind, ServiceKind, SimSpeed, Zone, ZoneKind,
+    Command, Density, Detail, Heading, LOW_DENSITY_MAX_LEVEL, MAX_PARKING_FEE, MAX_TAX_PERMILLE,
+    NodeId, RoadKind, ServiceKind, SimSpeed, Zone, ZoneKind,
 };
 pub use environment::{Environment, Park, Reading};
 pub use id::{BuildingId, CitizenId, HouseholdId, TripId};

@@ -54,9 +54,14 @@ fn third_day(mut w: World, speed: SimSpeed) -> Day {
     }
 }
 
-/// 街が育つ 3 日間を、細かい計算だけと一括の計算だけで回し、3 日目の数字を比べる。
+/// 中速。
+fn middle() -> SimSpeed {
+    SimSpeed::new(48).unwrap()
+}
+
+/// 街が育つ 3 日間を、3 つの計算でそれぞれ回し、3 日目の数字を細かい計算と比べる。
 #[test]
-fn the_coarse_calculation_stays_close_to_the_fine_one() {
+fn the_coarse_calculations_stay_close_to_the_fine_one() {
     let mut city = small_grid_city(4);
     // 医療がないと育ちが鈍り、街が小さくなって揺れが大きく出る。街のまんなかの街区に病院を置く。
     let placed = city.apply(&Command::PlaceBuilding {
@@ -65,35 +70,38 @@ fn the_coarse_calculation_stays_close_to_the_fine_one() {
         rotation: 0,
     });
     assert_eq!(placed, ApplyOutcome::Applied);
-    let (fine, coarse) = std::thread::scope(|s| {
-        let fine = s.spawn(|| third_day(city.clone(), SimSpeed::NORMAL));
-        let coarse = third_day(city.clone(), SimSpeed::MAX);
-        (fine.join().unwrap(), coarse)
+    let (fine, links, whole) = std::thread::scope(|s| {
+        let run = |speed| {
+            let city = city.clone();
+            s.spawn(move || third_day(city, speed))
+        };
+        let (fine, links) = (run(SimSpeed::NORMAL), run(middle()));
+        let whole = third_day(city.clone(), SimSpeed::MAX);
+        (fine.join().unwrap(), links.join().unwrap(), whole)
     });
     let mut busiest: Vec<(&LinkId, &u64)> = fine.links.iter().collect();
     busiest.sort_by_key(|(link, n)| (std::cmp::Reverse(**n), **link));
     let busiest = &busiest[..50];
     let there: u64 = busiest.iter().map(|(_, n)| **n).sum();
-    let here: u64 = busiest
-        .iter()
-        .filter_map(|(l, _)| coarse.links.get(l))
-        .sum();
-    for (what, a, b) in [
-        ("通勤の時間の中央値", fine.commute, coarse.commute),
-        ("移動の時間の平均", fine.travel, coarse.travel),
-        ("移動の数", fine.arrived, coarse.arrived),
-        (
-            "税収",
-            fine.income.unsigned_abs(),
-            coarse.income.unsigned_abs(),
-        ),
-        ("混む 50 本のリンクの交通量", there, here),
-    ] {
-        assert!(a > 0, "{what} が 0 である");
-        assert!(
-            a.abs_diff(b) * 10 <= a,
-            "{what} のずれが 1 割を超えた: 細かい {a}、一括 {b}"
-        );
+    for (name, day) in [("区間", links), ("一括", whole)] {
+        let here: u64 = busiest.iter().filter_map(|(l, _)| day.links.get(l)).sum();
+        for (what, a, b) in [
+            ("通勤の時間の中央値", fine.commute, day.commute),
+            ("移動の時間の平均", fine.travel, day.travel),
+            ("移動の数", fine.arrived, day.arrived),
+            (
+                "税収",
+                fine.income.unsigned_abs(),
+                day.income.unsigned_abs(),
+            ),
+            ("混む 50 本のリンクの交通量", there, here),
+        ] {
+            assert!(a > 0, "{what} が 0 である");
+            assert!(
+                a.abs_diff(b) * 10 <= a,
+                "{what} のずれが 1 割を超えた: 細かい {a}、{name} {b}"
+            );
+        }
     }
 }
 
@@ -129,8 +137,9 @@ fn switching(saves: bool) -> Vec<u64> {
     set_speed(&mut w, SimSpeed::MAX);
     run(&mut w, TICKS_PER_DAY + 7 * HOUR);
     for (k, speed) in (0..).zip([
-        SimSpeed::MAX,
+        middle(),
         SimSpeed::NORMAL,
+        middle(),
         SimSpeed::MAX,
         SimSpeed::NORMAL,
     ]) {

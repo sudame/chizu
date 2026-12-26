@@ -9,12 +9,13 @@
 use std::collections::BTreeMap;
 
 use super::{CAR_LENGTH, MIN_GAP, Trips, signal};
+use crate::command::Detail;
 use crate::network::{Dir, LaneMode, LinkId, Network, SegmentId};
 use crate::routing::{BAND_TICKS, Delay, Delays};
 use crate::units::Tick;
 
 /// 車 1 台が車線の上でふさぐ長さ（mm）。車の長さと、止まったときの最小の車間である。
-const SPACING_MM: u64 = (CAR_LENGTH + MIN_GAP) as u64;
+pub(super) const SPACING_MM: u64 = (CAR_LENGTH + MIN_GAP) as u64;
 
 /// 段階の区切り（占有率の千分率）。
 const BUSY_PERMILLE: u64 = 120;
@@ -109,7 +110,7 @@ fn saturated_queue(net: &Network, link: LinkId, lanes: u64) -> u64 {
 impl Trips {
     /// 前に [`Trips::queue_delays`] を呼んでからリンクの終わりを抜けた車の、リンクと台数。
     ///
-    /// 一括の計算では、時間帯（[`BAND_TICKS`]）ごとに 1 回呼ぶと、リンクごとの所要時間の表が数えた直前の 1 時間の
+    /// 粗い計算では、時間帯（[`BAND_TICKS`]）ごとに 1 回呼ぶと、リンクごとの所要時間の表が数えた直前の 1 時間の
     /// 台数を、1 時間に入る時間帯の数に分けて返す。
     pub(crate) fn passed_cars(&self) -> Vec<(LinkId, u32)> {
         if self.is_coarse() {
@@ -204,12 +205,15 @@ impl Trips {
             if t.mode != LaneMode::Car || t.waiting {
                 continue;
             }
-            // 一括の計算の車は車線の上にいない。いるはずのリンクに数え、所要時間が長いリンクの車を止まっているとみなす。
+            // 粗い計算の車は車線の上にいない。いるはずのリンクに数え、区間の計算では列で待つ車を、一括の計算では
+            // 所要時間が長いリンクの車を、止まっているとみなす。
             if self.is_coarse() {
-                let link = self.placed(net, t).link();
+                let link = t.spot_link(self.clock);
                 let c = counts.entry((link.segment, link.dir)).or_default();
                 c.cars += 1;
-                c.stopped += u64::from(self.stats.is_slow(link.segment, link.dir, self.clock));
+                let slow = || self.stats.is_slow(link.segment, link.dir, self.clock);
+                let queued = self.detail == Detail::Links;
+                c.stopped += u64::from(if queued { self.is_held(t) } else { slow() });
                 continue;
             }
             let Some(lane) = net.lane(t.lane) else {
