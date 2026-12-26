@@ -514,6 +514,7 @@ function applyTheme(): void {
   renderer?.layers.setActive(activeLayers);
   send({ kind: "layers", active: activeLayers });
   trafficLines.clear();
+  labels.showParking(theme === "parking");
   updateDemandTheme();
   rebuildTransit();
   updateThemeLegend();
