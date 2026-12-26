@@ -133,7 +133,8 @@
         align-items: flex-start;
         gap: var(--gap);
         max-width: calc(100vw - 68px);
-        max-height: calc(100vh - 2 * var(--edge));
+        /* 左下の部品（縮尺など）に重ならない高さまでにする */
+        max-height: calc(100vh - 2 * var(--edge) - var(--meta-h, 66px) - var(--gap));
         box-sizing: border-box;
       }
       /* 欄が縦に積まれて足りなくなるときは、収支の欄だけが縮んでスクロールする */
