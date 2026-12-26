@@ -1,7 +1,7 @@
 // どの幅でも、帯と地図の部品のボタンが覆われず、開いた欄どうしが重ならないことを確かめる。
 
 import type { Page } from "@playwright/test";
-import { expect, test } from "./fixtures.ts";
+import { afterFrames, expect, test } from "./fixtures.ts";
 
 const WIDTHS = [1280, 1000, 900, 860, 780, 640, 500, 390, 360];
 
@@ -58,16 +58,6 @@ function fillNotices(page: Page): Promise<void> {
       list.append(li);
     }
   });
-}
-
-/** ページが 2 枠描くまで待つ。1 枠目の前に並べ直しと ResizeObserver の知らせが済み、2 枠目でそれが描かれる。 */
-function afterFrames(page: Page): Promise<void> {
-  return page.evaluate(
-    () =>
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      ),
-  );
 }
 
 function measure(page: Page) {

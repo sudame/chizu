@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
 import { build, preview } from "vite";
+import { afterFrames } from "./fixtures.ts";
 
 const NOTICE = "開発中のため、保存したデータは予告なく消えることがある";
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -89,21 +90,23 @@ test("開発中の断りが、道具の 2 段目と地図のボタンに重な�
       .locator("button[data-menu]")
       .evaluateAll((buttons) => buttons.map((b) => (b as HTMLElement).dataset.menu ?? ""));
     expect(menus).toContain("zone");
-    for (const width of [1280, 1024, 901, 900, 390, 320]) {
-      await page.setViewportSize({ width, height: 720 });
-      for (const menu of [null, ...menus]) {
-        const button = page.locator(`button[data-menu="${menu}"]`);
+    // 動いている街は描画に手間がかかり、1 つの操作が何倍も遅くなる
+    await page.locator("#pause").click();
+    for (const menu of [null, ...menus]) {
+      const button = page.locator(`button[data-menu="${menu}"]`);
+      if (menu !== null) {
+        await button.click();
+      }
+      for (const width of [1280, 1024, 901, 900, 390, 320]) {
+        await page.setViewportSize({ width, height: 720 });
         if (menu !== null) {
-          await button.click();
           await expect(page.locator(`#menu-${menu}`)).toBeVisible();
         }
-        // 幅を変えたあとの並べ直しは次の枠までかかる
-        await expect
-          .poll(() => overlapped(page), { message: `幅 ${width}、2 段目 ${menu ?? "なし"}` })
-          .toEqual([]);
-        if (menu !== null) {
-          await button.click();
-        }
+        await afterFrames(page);
+        expect(await overlapped(page), `幅 ${width}、2 段目 ${menu ?? "なし"}`).toEqual([]);
+      }
+      if (menu !== null) {
+        await button.click();
       }
     }
   });
