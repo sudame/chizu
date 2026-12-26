@@ -36,6 +36,13 @@ export const THEME_COLORS = {
   enoughRoad: hex("#1a73e8"),
   shortRoad: hex("#f29900"),
   unconnectedRoad: hex("#9aa0a6"),
+  // 駐車場の主題図。車を持てない世帯の家は赤の面に斜線、共同の駐車場は埋まり具合を青の濃さの 4 段で示す
+  carlessHome: hex("#f28b82"),
+  carlessHatch: hex("#d93025"),
+  lotFree: hex("#a8c7fa"),
+  lotBusy: hex("#669df6"),
+  lotNearlyFull: hex("#1a73e8"),
+  lotFull: hex("#174ea6"),
 } as const;
 
 /** 電気、水道、需要の主題図を出すあいだ、下の地図をこの割合だけ白で薄める。 */
@@ -72,10 +79,71 @@ export const TRAFFIC_LEVELS: readonly { label: string; color: Color }[] = [
 /** 交通のレイヤーの番号。chizu-wasm の layers::LAYERS の 3 番めである。交通は線で描くので、ここの面では塗らない。 */
 export const TRAFFIC_LAYER: LayerCode = 3;
 
-/** マスの面で塗るデータレイヤー（電気と水道）。 */
+/** 駐車場の値の塗り方。値は chizu-wasm の layers::PARKING_CARLESS_HOME などと同じ並び。 */
+const PARKING_STYLES: readonly ValueStyle[] = [
+  { kind: "none" },
+  { kind: "hatch", color: THEME_COLORS.carlessHome, accent: THEME_COLORS.carlessHatch },
+  { kind: "fill", color: THEME_COLORS.lotFree },
+  { kind: "fill", color: THEME_COLORS.lotBusy },
+  { kind: "fill", color: THEME_COLORS.lotNearlyFull },
+  { kind: "fill", color: THEME_COLORS.lotFull },
+];
+
+/**
+ * 共同の駐車場の埋まり具合の段階と凡例の名前。値は chizu-wasm の layers::PARKING_LOT_FREE などと同じ並びで、
+ * 台数に対する、借りられた枠と外来の車の割合である。
+ */
+export const PARKING_LOT_LEVELS: readonly { label: string; color: Color }[] = [
+  { label: "半分に満たない", color: THEME_COLORS.lotFree },
+  { label: "半分以上", color: THEME_COLORS.lotBusy },
+  { label: "8 割以上", color: THEME_COLORS.lotNearlyFull },
+  { label: "満車", color: THEME_COLORS.lotFull },
+];
+
+/** 駐車場のレイヤーの番号。chizu-wasm の layers::LAYERS の 4 番めである。 */
+export const PARKING_LAYER: LayerCode = 4;
+
+/** 騒音、汚染、公園の緑のレイヤーの番号。chizu-wasm の layers::LAYERS の番号である。 */
+export const NOISE_LAYER: LayerCode = 5;
+export const POLLUTION_LAYER: LayerCode = 6;
+export const GREEN_LAYER: LayerCode = 7;
+
+/** 騒音、汚染、緑の面の濃さ。下の地図の道路と建物が読めるように透かす。 */
+const ENVIRONMENT_ALPHA = 0.62;
+
+const levels = (names: readonly string[], colors: readonly string[]) =>
+  names.map((label, i) => ({ label, color: hex(colors[i] ?? "#000000", ENVIRONMENT_ALPHA) }));
+
+/**
+ * 騒音、汚染、緑の段階の色と凡例の名前。値は chizu-wasm の layers::ENVIRONMENT_LEVELS の段階で、
+ * 段が上がるほど暗くし、明るさの順でも読めるようにする。
+ */
+export const NOISE_LEVELS = levels(
+  ["少し聞こえる", "うるさい", "かなりうるさい", "とてもうるさい"],
+  ["#d7c6f2", "#b18be3", "#8547c9", "#4a148c"],
+);
+export const POLLUTION_LEVELS = levels(
+  ["少し汚れている", "汚れている", "かなり汚れている", "とても汚れている"],
+  ["#ecd9b4", "#cda463", "#95662a", "#4e2f0d"],
+);
+export const GREEN_LEVELS = levels(
+  ["少し届く", "届く", "よく届く", "とてもよく届く"],
+  ["#ceead6", "#81c995", "#34a853", "#0d652d"],
+);
+
+const fills = (items: readonly { color: Color }[]): readonly ValueStyle[] => [
+  { kind: "none" },
+  ...items.map((l): ValueStyle => ({ kind: "fill", color: l.color })),
+];
+
+/** マスの面で塗るデータレイヤー（電気、水道、駐車場、騒音、汚染、公園）。 */
 export const DATA_LAYERS: readonly DataLayer[] = [
   { code: 1, label: "電気", styles: SUPPLY_STYLES },
   { code: 2, label: "水道", styles: SUPPLY_STYLES },
+  { code: PARKING_LAYER, label: "駐車場", styles: PARKING_STYLES },
+  { code: NOISE_LAYER, label: "騒音", styles: fills(NOISE_LEVELS) },
+  { code: POLLUTION_LAYER, label: "汚染", styles: fills(POLLUTION_LEVELS) },
+  { code: GREEN_LAYER, label: "公園", styles: fills(GREEN_LEVELS) },
 ];
 
 // 塗り方の番号。シェーダーの u_style と同じ

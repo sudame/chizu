@@ -11,7 +11,14 @@ use chizu_core::{
     ScheduleState, TICKS_PER_DAY, Tick, Trips, bucket_at, rng,
 };
 
-use crate::{city_grid_100k, commute_requests, synthetic_population, walk_ends, zoned_grid_city};
+use chizu_core::network::LaneMode;
+use chizu_core::rail::choice::{RailPlanner, RideChoice, WalkEnd};
+use chizu_core::routing::Graph;
+
+use crate::{
+    RAIL_BENCH_LINES, city_grid_100k, commute_doors, commute_requests, rail_choice_inputs,
+    rail_trains_running, synthetic_population, walk_ends, zoned_grid_city,
+};
 
 /// 測定に使う種。
 pub const SEED: u64 = 1;
@@ -124,6 +131,163 @@ pub fn movers(each: u32, ticks: u64, now: &dyn Fn() -> u64) -> TickStats {
     }
 }
 
+/// 列車 512 本（分岐と共有する区間のある [`RAIL_BENCH_LINES`] 本の路線に [`crate::RAIL_BENCH_TRAINS`] 本ずつ）を
+/// `ticks` tick 動かす。1 tick は、列車の動き、閉塞の出入り、駅の止まりと折り返し、共有する区間をまとめて押さえる決まり、
+/// 行き詰まりの輪の検査である。列車が出そろってふだんの走り方になるまでは測らない。
+/// `left` は回し終えたときの列車の数である。
+pub fn rail_trains(ticks: u64, now: &dyn Fn() -> u64) -> TickStats {
+    let mut rail = rail_trains_running(SEED, RAIL_BENCH_LINES);
+    let count = u32::try_from(rail.train_count()).expect("列車が多すぎる");
+    let mut tick = Tick(1_000_000);
+    let mut worst = 0;
+    let start = now();
+    for _ in 0..ticks {
+        let t = now();
+        rail.step(tick);
+        worst = u64::max(worst, now() - t);
+        tick = tick.next();
+    }
+    TickStats {
+        count,
+        ticks,
+        total_ns: now() - start,
+        worst_ns: worst,
+        left: rail.train_count(),
+    }
+}
+
+/// 手段の選び方の時間。
+#[derive(Clone, Copy, Debug)]
+pub struct ChoiceStats {
+    pub requests: u32,
+    /// 1 件の平均（ns）。
+    pub mean_ns: u64,
+    /// 朝の山の 1 tick ぶん（1,000 件）の、いちばん長かった時間（ns）。
+    pub peak_tick_worst_ns: u64,
+    /// 鉄道の候補があった件数。
+    pub offered: usize,
+}
+
+impl ChoiceStats {
+    pub fn to_json(&self) -> String {
+        format!(
+            r#"{{"requests":{},"mean_ns":{},"peak_tick_worst_ns":{},"offered":{}}}"#,
+            self.requests, self.mean_ns, self.peak_tick_worst_ns, self.offered
+        )
+    }
+}
+
+/// 人口 10 万の規模の格子に、駅 200 と路線 64 本を置き、`requests` 件の移動を鉄道の候補の見積もりに通す。
+/// 設計 3.10 の 7 の `rail_choice_100k` である。1 件は、出発と行き先の出入口を両方の向きの歩道に直し、駅の
+/// 空間索引を 2 回引き（徒歩圏の駅ごとに駅まで歩く表を引く）、9 つの駅の組の表を引く。出入口は、住民の移動と
+/// 同じく建物の入口のリンクから直す。
+pub fn rail_choice(requests: u32, now: &dyn Fn() -> u64) -> ChoiceStats {
+    let net = city_grid_100k();
+    let walk = Graph::build(&net, LaneMode::Sidewalk);
+    let inputs = rail_choice_inputs(SEED);
+    let planner = RailPlanner::from_shapes(inputs.doors, &inputs.lines).with_walks(&net, &walk);
+    let choice = RideChoice::from_parts(&planner, inputs.live, Default::default(), 5);
+    let ends = commute_doors(SEED, &net, requests);
+    let mut offered = 0;
+    let mut worst = 0;
+    let start = now();
+    for chunk in ends.chunks(1_000) {
+        let t = now();
+        for [(ta, la, oa), (tb, lb, ob)] in chunk {
+            let a = WalkEnd::on_link(&net, *ta, *la, *oa);
+            let b = WalkEnd::on_link(&net, *tb, *lb, *ob);
+            offered += usize::from(black_box(choice.offer(&a, &b)).is_some());
+        }
+        worst = u64::max(worst, now() - t);
+    }
+    let total = now() - start;
+    ChoiceStats {
+        requests,
+        mean_ns: total / u64::from(requests.max(1)),
+        peak_tick_worst_ns: worst,
+        offered,
+    }
+}
+
+/// 駅の組の表の作り直しの時間。
+#[derive(Clone, Copy, Debug)]
+pub struct RebuildStats {
+    pub runs: u32,
+    /// 駅の空間索引と駅の組の表の時間。路線か本数だけが変わったときは、これだけを作り直す。
+    pub mean_ns: u64,
+    pub worst_ns: u64,
+    /// 駅まで歩く表の時間。道路の網か駅の出入口が変わったときは、これも作り直す。
+    pub walks_mean_ns: u64,
+    pub walks_worst_ns: u64,
+    /// 駅まで歩く表に入ったリンクの数の、駅ごとの平均（行きと帰りの和）。
+    pub walk_links: usize,
+    /// 組の数と、そのうち乗り換え 1 回の進路を持つ組の数。
+    pub pairs: usize,
+    pub transfer_pairs: usize,
+}
+
+impl RebuildStats {
+    pub fn to_json(&self) -> String {
+        format!(
+            r#"{{"runs":{},"mean_ns":{},"worst_ns":{},"walks_mean_ns":{},"walks_worst_ns":{},"walk_links":{},"pairs":{},"transfer_pairs":{}}}"#,
+            self.runs,
+            self.mean_ns,
+            self.worst_ns,
+            self.walks_mean_ns,
+            self.walks_worst_ns,
+            self.walk_links,
+            self.pairs,
+            self.transfer_pairs
+        )
+    }
+}
+
+/// 駅 200 と路線 64 本で、駅の空間索引と駅の組の表（乗り換え 1 回を含む）と、駅まで歩く表を `runs` 回
+/// 作り直す時間（ns）の平均と最悪と、組の数。設計 3.10 の 7 の `rail_table_rebuild` である。網は
+/// [`city_grid_100k`] で、歩道のグラフは経路探索が持つものを使うので、時間に入れない。
+pub fn rail_table_rebuild(runs: u32, now: &dyn Fn() -> u64) -> RebuildStats {
+    let net = city_grid_100k();
+    let walk = Graph::build(&net, LaneMode::Sidewalk);
+    let inputs = rail_choice_inputs(SEED);
+    let (mut total, mut worst) = (0, 0);
+    let (mut walks_total, mut walks_worst) = (0, 0);
+    let mut pairs = 0;
+    let mut transfer_pairs = 0;
+    let mut walk_links = 0;
+    for _ in 0..runs {
+        let doors = inputs.doors.clone();
+        let t = now();
+        let planner = RailPlanner::from_shapes(doors, &inputs.lines);
+        let w = now();
+        let planner = planner.with_walks(&net, &walk);
+        let end = now();
+        total += w - t;
+        worst = worst.max(w - t);
+        walks_total += end - w;
+        walks_worst = walks_worst.max(end - w);
+        let planner = black_box(planner);
+        pairs = planner.pairs();
+        transfer_pairs = planner.transfer_pairs();
+        let sizes: Vec<usize> = inputs
+            .doors
+            .iter()
+            .filter_map(|(id, _, _)| planner.door_walks(*id).map(|w| w.len()))
+            .collect();
+        walk_links = sizes.iter().sum::<usize>() / sizes.len().max(1);
+    }
+    let n = u64::from(runs.max(1));
+    RebuildStats {
+        runs,
+        mean_ns: total / n,
+        worst_ns: worst,
+        walks_mean_ns: walks_total / n,
+        walks_worst_ns: walks_worst,
+        walk_links,
+        pairs,
+        transfer_pairs,
+    }
+}
+
 /// 経路の一括探索の時間。
 #[derive(Clone, Copy, Debug)]
 pub struct BatchStats {
@@ -174,6 +338,9 @@ pub fn warm_up(now: &dyn Fn() -> u64) {
     black_box(day(10_000, 2 * u64::from(BUCKET_COUNT), now));
     black_box(movers(500, 20, now));
     black_box(route_batch(1_000, 1, now));
+    black_box(rail_trains(20, now));
+    black_box(rail_choice(2_000, now));
+    black_box(rail_table_rebuild(1, now));
 }
 
 /// 測る項目をすべて回し、JSON の 1 つのオブジェクトにする。
@@ -193,13 +360,19 @@ pub fn run_all(now: &dyn Fn() -> u64, memory: &dyn Fn() -> Option<u64>) -> Strin
     let movers_20k = movers(10_000, 300, now);
     let batch_1k = route_batch(1_000, 20, now);
     let batch_100k = route_batch(100_000, 3, now);
+    let trains_512 = rail_trains(1_000, now);
+    let choice_100k = rail_choice(250_000, now);
+    let rebuild = rail_table_rebuild(10, now);
     format!(
-        r#"{{"day_100k":{},"day_1m":{},"movers_20k":{},"route_batch_1k":{},"route_batch_100k":{},"memory_bytes":{{"start":{},"after_100k":{},"after_1m":{}}}}}"#,
+        r#"{{"day_100k":{},"day_1m":{},"movers_20k":{},"route_batch_1k":{},"route_batch_100k":{},"rail_trains":{},"rail_choice_100k":{},"rail_table_rebuild":{},"memory_bytes":{{"start":{},"after_100k":{},"after_1m":{}}}}}"#,
         day_100k.to_json(),
         day_1m.to_json(),
         movers_20k.to_json(),
         batch_1k.to_json(),
         batch_100k.to_json(),
+        trains_512.to_json(),
+        choice_100k.to_json(),
+        rebuild.to_json(),
         json_mem(base),
         json_mem(mem_100k),
         json_mem(mem_1m),

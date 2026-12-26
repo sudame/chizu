@@ -1,22 +1,40 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   balanceNote,
   deficitNote,
+  fareCommand,
   financeRows,
+  formatFare,
+  formatFee,
   formatMoney,
   formatRate,
   formatSigned,
   isDeficit,
+  PendingFee,
   PendingRates,
+  parkingFeeCommand,
   parseFinance,
+  policyCommand,
+  policyRow,
+  setupFinance,
+  steppedFee,
   steppedRate,
   summaryText,
   taxCommand,
 } from "./finance.ts";
 import { FINANCE_LENGTH, isWorkerToMain } from "./protocol/messages.ts";
 
-// 税率の上限、税率 4 つ、税収 4 つ、道路、発電所、浄水場
-const SAMPLE = [300, 100, 120, 100, 0, 1_000, 400, 300, 0, 180, 1_200, 0];
+// 税率の上限、税率 4 つ、税収 4 つ、道路、発電所、浄水場、駐車場の維持費、駐車場の料金、料金の上限、料金の収入、鉄道の維持費、
+// 運賃、運賃の上限、運賃の収入、公園の維持費。続けて政策ごとに、入れているか、使えるようになる人口、費用
+const SAMPLE = [
+  300, 100, 120, 100, 0, 1_000, 400, 300, 0, 180, 1_200, 0, 96, 10, 50, 120, 24, 5, 20, 60, 150, 0,
+  0, 40, 0, 0, 60, 0, 10_000, 60,
+];
+const NO_POLICIES = Array.from({ length: 9 }, () => 0);
+const DEFICIT = [
+  300, 100, 100, 100, 100, 0, 0, 0, 0, 180, 1_200, 0, 96, 10, 50, 0, 0, 5, 20, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0,
+];
 
 describe("parseFinance", () => {
   it("長さの違う配列は読まない", () => {
@@ -33,18 +51,64 @@ describe("parseFinance", () => {
       roadUpkeep: 180,
       powerUpkeep: 1_200,
       waterUpkeep: 0,
-      income: 1_700,
-      expenses: 1_380,
-      net: 320,
+      parkingUpkeep: 96,
+      railUpkeep: 24,
+      parkUpkeep: 150,
+      parkingFee: 10,
+      maxParkingFee: 50,
+      parkingFees: 120,
+      fare: 5,
+      maxFare: 20,
+      fares: 60,
+      policies: [
+        { on: false, needs: 0, cost: 40 },
+        { on: false, needs: 0, cost: 60 },
+        { on: false, needs: 10_000, cost: 60 },
+      ],
+      income: 1_880,
+      // 切っている政策の費用は入れない
+      expenses: 1_650,
+      net: 230,
     });
   });
 
+  it("入れた政策の費用だけを支出に足す", () => {
+    const on = [...SAMPLE];
+    on[21] = 1;
+    expect(parseFinance(on)?.expenses).toBe(1_690);
+    expect(parseFinance(on)?.net).toBe(190);
+  });
+
   it("支出が収入を上回れば赤字", () => {
-    const deficit = parseFinance([300, 100, 100, 100, 100, 0, 0, 0, 0, 180, 1_200, 0]);
-    expect(deficit?.net).toBe(-1_380);
+    const deficit = parseFinance(DEFICIT);
+    expect(deficit?.net).toBe(-1_476);
     expect(deficit !== null && isDeficit(deficit)).toBe(true);
     const f = parseFinance(SAMPLE);
     expect(f !== null && isDeficit(f)).toBe(false);
+  });
+});
+
+describe("政策の行", () => {
+  it("入れた政策は費用を、まだ使えない政策は要る人口を出す", () => {
+    expect(policyRow({ on: true, needs: 0, cost: 1_240 })).toEqual({
+      button: "入",
+      enabled: true,
+      note: "-1,240",
+    });
+    expect(policyRow({ on: false, needs: 0, cost: 60 }).button).toBe("切");
+    expect(policyRow({ on: false, needs: 10_000, cost: 60 })).toEqual({
+      button: "切",
+      enabled: false,
+      note: "人口 10,000 から",
+    });
+  });
+
+  it("名前と、入れるか切るかを送る", () => {
+    expect(policyCommand("QuietRoads", true)).toEqual({
+      kind: "SetPolicy",
+      policy: "QuietRoads",
+      on: true,
+    });
   });
 });
 
@@ -66,15 +130,15 @@ describe("文言と数字の整形", () => {
   it("見出しと所持金の横の文は、赤字のときだけそれを示す", () => {
     expect(summaryText(null)).toBe("収支");
     const surplus = parseFinance(SAMPLE);
-    expect(summaryText(surplus)).toBe("収支 +320 / 日");
+    expect(summaryText(surplus)).toBe("収支 +230 / 日");
     expect(deficitNote(surplus)).toBe("");
     expect(deficitNote(null)).toBe("");
-    const deficit = parseFinance([300, 100, 100, 100, 100, 0, 0, 0, 0, 180, 1_200, 0]);
-    expect(summaryText(deficit)).toBe("収支 -1,380 / 日（赤字）");
-    expect(deficitNote(deficit)).toBe("赤字 -1,380 / 日");
+    const deficit = parseFinance(DEFICIT);
+    expect(summaryText(deficit)).toBe("収支 -1,476 / 日（赤字）");
+    expect(deficitNote(deficit)).toBe("赤字 -1,476 / 日");
     // 上の帯には、黒字でも 1 日あたりの収支を出す
-    expect(balanceNote(surplus)).toBe("+320 / 日");
-    expect(balanceNote(deficit)).toBe("赤字 -1,380 / 日");
+    expect(balanceNote(surplus)).toBe("+230 / 日");
+    expect(balanceNote(deficit)).toBe("赤字 -1,476 / 日");
     expect(balanceNote(null)).toBe("");
   });
 
@@ -95,8 +159,13 @@ describe("文言と数字の整形", () => {
       { label: "道路の維持費", value: "-180" },
       { label: "発電所の維持費", value: "-1,200" },
       { label: "浄水場の維持費", value: "0" },
+      { label: "駐車場の維持費", value: "-96" },
+      { label: "鉄道の維持費", value: "-24" },
+      { label: "公園の維持費", value: "-150" },
     ]);
-    expect(rows.net).toEqual({ label: "差し引き", value: "+320" });
+    expect(rows.parkingFees).toEqual({ label: "駐車場の料金", value: "+120" });
+    expect(rows.fares).toEqual({ label: "鉄道の運賃", value: "+60" });
+    expect(rows.net).toEqual({ label: "差し引き", value: "+230" });
   });
 });
 
@@ -108,6 +177,88 @@ describe("税率の操作", () => {
     expect(steppedRate(300, 1, 300)).toBe(300);
     expect(steppedRate(295, 1, 300)).toBe(300);
     expect(steppedRate(5, -1, 300)).toBe(0);
+  });
+
+  it("駐車場の料金を 1 ずつ動かし、0 と上限で止める", () => {
+    expect(steppedFee(10, 1, 50)).toBe(11);
+    expect(steppedFee(10, -1, 50)).toBe(9);
+    expect(steppedFee(0, -1, 50)).toBe(0);
+    expect(steppedFee(50, 1, 50)).toBe(50);
+    expect(formatFee(10)).toBe("10 / 台");
+    expect(parkingFeeCommand(12)).toEqual({ kind: "SetParkingFee", fee: 12 });
+  });
+
+  it("運賃の文とコマンドを作る", () => {
+    expect(formatFare(5)).toBe("5 / 回");
+    expect(fareCommand(7)).toEqual({ kind: "SetFare", fare: 7 });
+  });
+
+  it("運賃の収入が入ると黒字になる", () => {
+    const base = parseFinance([
+      300,
+      0,
+      0,
+      0,
+      0,
+      100,
+      0,
+      0,
+      0,
+      120,
+      0,
+      0,
+      0,
+      10,
+      50,
+      0,
+      0,
+      5,
+      20,
+      0,
+      0,
+      ...NO_POLICIES,
+    ]);
+    const withFares = parseFinance([
+      300,
+      0,
+      0,
+      0,
+      0,
+      100,
+      0,
+      0,
+      0,
+      120,
+      0,
+      0,
+      0,
+      10,
+      50,
+      0,
+      0,
+      5,
+      20,
+      40,
+      0,
+      ...NO_POLICIES,
+    ]);
+    expect(base !== null && isDeficit(base)).toBe(true);
+    expect(withFares !== null && isDeficit(withFares)).toBe(false);
+    expect(withFares?.net).toBe(20);
+  });
+
+  it("押した先の料金を、反映されるまで覚える", () => {
+    const p = new PendingFee();
+    expect(p.press(1, 10, 50)).toBe(11);
+    p.receive(10);
+    expect(p.shown(10)).toBe(11);
+    expect(p.press(1, 10, 50)).toBe(12);
+    p.receive(12);
+    expect(p.shown(12)).toBe(12);
+    expect(p.press(1, 50, 50)).toBeNull();
+    expect(p.press(-1, 10, 50)).toBe(9);
+    p.reject();
+    expect(p.shown(10)).toBe(10);
   });
 
   it("SetTaxRate のコマンドを作る", () => {
@@ -170,5 +321,85 @@ describe("PendingRates", () => {
     p.reject();
     expect(p.shown("Industrial", 100)).toBe(100);
     expect(p.shown("Office", 100)).toBe(100);
+  });
+});
+
+describe("政策のボタン", () => {
+  /** 収支のパネルが使う分だけの要素。 */
+  class FakeElement {
+    textContent = "";
+    className = "";
+    type = "";
+    title = "";
+    disabled = false;
+    dataset: Record<string, string> = {};
+    attributes: Record<string, string> = {};
+    children: FakeElement[] = [];
+    classes = new Set<string>();
+    classList = {
+      toggle: (name: string, on: boolean) =>
+        on ? this.classes.add(name) : this.classes.delete(name),
+    };
+    press = () => {};
+    previousElementSibling: FakeElement | null = null;
+    append(...children: FakeElement[]) {
+      this.children.push(...children);
+    }
+    setAttribute(name: string, value: string) {
+      this.attributes[name] = value;
+    }
+    addEventListener(_: string, press: () => void) {
+      this.press = press;
+    }
+    querySelector(): FakeElement | null {
+      return null;
+    }
+    all(): FakeElement[] {
+      return [this, ...this.children.flatMap((c) => c.all())];
+    }
+  }
+
+  afterEach(() => {
+    delete (globalThis as { document?: unknown }).document;
+  });
+
+  it("押すと送って返事まで押せなくなり、反映されるか断られると戻る", () => {
+    (globalThis as { document?: unknown }).document = { createElement: () => new FakeElement() };
+    const root = new FakeElement();
+    const body = new FakeElement();
+    const parts: Record<string, FakeElement> = {
+      "[data-finance-summary]": new FakeElement(),
+      "[data-finance-body]": body,
+    };
+    root.querySelector = ((s: string) => parts[s] ?? null) as () => FakeElement | null;
+    const sent: unknown[] = [];
+    const panel = setupFinance(root as unknown as HTMLElement, (c) => sent.push(c));
+    const row = body.all().find((e) => e.dataset.policy === "QuietRoads");
+    const button = row?.children[1];
+    if (row === undefined || button === undefined) {
+      throw new Error("政策の行がない");
+    }
+    const finance = (on: number, needs: number) => {
+      const values = [...SAMPLE];
+      values.splice(24, 3, on, needs, 60);
+      return parseFinance(values) as NonNullable<ReturnType<typeof parseFinance>>;
+    };
+    panel.update(finance(0, 1_200));
+    expect(button.disabled).toBe(true);
+
+    panel.update(finance(0, 0));
+    expect([button.disabled, button.textContent]).toEqual([false, "切"]);
+    button.press();
+    expect(sent).toEqual([{ kind: "SetPolicy", policy: "QuietRoads", on: true }]);
+    expect(button.disabled).toBe(true);
+    panel.rejected();
+    expect([button.disabled, button.textContent]).toEqual([false, "切"]);
+
+    button.press();
+    panel.update(finance(1, 0));
+    expect([button.disabled, button.textContent]).toEqual([false, "入"]);
+    expect([button.attributes["aria-pressed"], row.classes.has("off")]).toEqual(["true", false]);
+    button.press();
+    expect(sent.at(-1)).toEqual({ kind: "SetPolicy", policy: "QuietRoads", on: false });
   });
 });

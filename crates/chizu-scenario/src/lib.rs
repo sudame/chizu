@@ -1,14 +1,463 @@
 //! テストとベンチマークに使う、種から決定論的に作る街。
 
 use chizu_core::citizens::draw_household;
+use chizu_core::network::TILE_MM;
+use chizu_core::rail::choice::{LineLive, LineShape, line_stops_of};
 use chizu_core::routing::{ROUTE_VARIANTS, RouteRequest};
 use chizu_core::{
-    CHUNK_SIDE, ChunkCoord, Command, LaneMode, Line, LinkId, Money, Network, Population,
-    RngPurpose, RoadKind, ServiceKind, Tick, TilePos, TileRect, World, ZoneKind, rng,
+    ApplyOutcome, CHUNK_SIDE, ChunkCoord, Command, LaneMode, Line, LinkId, Money, Network,
+    Population, Rail, RngPurpose, RoadKind, ServiceKind, Tick, TilePos, TileRect, World, ZoneKind,
+    rng,
 };
-use chizu_core::{LaneOffset, SidewalkPos};
+use chizu_core::{LaneOffset, LineId, SidewalkPos, StationId};
+use std::collections::BTreeMap;
 
 pub mod perf;
+
+/// [`rail_trains_city`] の路線の数。街に置ける路線の上限である。
+pub const RAIL_BENCH_LINES: usize = 64;
+
+/// [`rail_trains_city`] の路線ごとの列車の本数。64 本の路線と合わせて 512 本にする。
+pub const RAIL_BENCH_TRAINS: u8 = 8;
+
+/// 1 組の幅（マス）。
+const RAIL_UNIT_WIDTH: i64 = 260;
+
+/// 1 組の高さ（マス）。北の駅のホームから南の道路までの 14 行と、間の 4 行である。
+const RAIL_UNIT_HEIGHT: i64 = 18;
+
+/// 分岐と共有する区間のある 2 本の路線を 1 組にして、`lines / 2` 組並べた街。路線ごとに [`RAIL_BENCH_TRAINS`] 本を
+/// 走らせるよう決めてある（上限は 8 本）。
+///
+/// 1 組は、西と東の両側で線路が分かれる形である。真ん中の駅 M の両側に共有する線路があり、西は南の駅 V1 と
+/// 北の駅 V2、東は南の駅 E と北の駅 N へ、分岐で分かれる。路線は V1–M–E と V2–M–N で、M とその両側の線路を共有する。
+/// 4 つの終点はそれぞれ 1 本の路線だけが使う線路の先にあるので、ホームを 2 つ使えて、終点で折り返せる本数
+/// （`turn_cap`）が 8 本を上回る。終点を 2 本で分け合うと、折り返せる本数が足りずに列車が出そろわない（#375）。
+/// 原点のまわりの 21×21 チャンクを買い、水辺のない所を左上から順に探して置く。
+pub fn rail_trains_city(seed: u64, lines: usize) -> World {
+    const R: i32 = 10;
+    assert!(lines.is_multiple_of(2), "路線は 2 本ずつ置く");
+    let mut w = World::new_with_money(seed, Money(i64::MAX / 4)).with_unlimited_land();
+    // 買った土地に辺で接するチャンクしか買えないので、内側から外へ買い広げる。
+    for ring in 2..=R {
+        for cy in -ring..=ring {
+            for cx in -ring..=ring {
+                if cx.abs().max(cy.abs()) == ring {
+                    w.apply(&Command::BuyChunk {
+                        coord: ChunkCoord::new(cx, cy),
+                    });
+                }
+            }
+        }
+    }
+    for cy in -R..=R {
+        for cx in -R..=R {
+            w.apply(&Command::BuyChunk {
+                coord: ChunkCoord::new(cx, cy),
+            });
+        }
+    }
+    let side = CHUNK_SIDE as i64;
+    let (min, max) = (-i64::from(R) * side, (i64::from(R) + 1) * side - 1);
+    let mut made = 0;
+    let mut y = min + RAIL_UNIT_HEIGHT;
+    while made < lines && y <= max {
+        let mut x = min;
+        while made < lines && x + RAIL_UNIT_WIDTH <= max {
+            let land = (x..=x + RAIL_UNIT_WIDTH).all(|tx| {
+                (y - RAIL_UNIT_HEIGHT + 4..=y).all(|ty| w.is_buildable(TilePos::new(tx, ty)))
+            });
+            if land && place_rail_pair(&mut w, x, y) {
+                made += 2;
+                x += RAIL_UNIT_WIDTH + 4;
+            } else {
+                x += 8;
+            }
+        }
+        y += RAIL_UNIT_HEIGHT;
+    }
+    assert_eq!(made, lines, "路線を置ききれない");
+    w
+}
+
+/// `x` から東へ、y の道路に面した駅 V1、M、E と、y − 10 の道路に面した駅 V2、N、線路を置き、V1–M–E と V2–M–N の
+/// 路線を作る。置けなければ偽を返す。
+fn place_rail_pair(w: &mut World, x: i64, y: i64) -> bool {
+    let e = x + RAIL_UNIT_WIDTH - 3;
+    let station = |east: i64, row: i64| Command::PlaceBuilding {
+        kind: ServiceKind::Station,
+        at: TilePos::new(east, row + 1),
+        rotation: 2,
+    };
+    let rail = |from: (i64, i64), to: (i64, i64)| Command::BuildRail {
+        from: TilePos::new(from.0, from.1),
+        to: TilePos::new(to.0, to.1),
+    };
+    let road = |from: i64, to: i64, row: i64| Command::BuildRoad {
+        from: TilePos::new(from, row),
+        to: TilePos::new(to, row),
+        kind: RoadKind::Small,
+    };
+    let (south, north) = (y - 2, y - 12);
+    let commands = [
+        road(x, x + RAIL_UNIT_WIDTH, y),
+        road(x, x + 40, y - 10),
+        road(x + 121, x + RAIL_UNIT_WIDTH, y - 10),
+        station(x + 12, south),
+        station(x + 12, north),
+        station(x + 90, south),
+        station(e, south),
+        station(e, north),
+        rail((x + 12, south), (x + 81, south)),
+        rail((x + 12, north), (x + 50, north)),
+        // 西の分岐。北西の線路が、南の線路へ東南東に10 マス進んで合わさる。
+        rail((x + 50, north), (x + 60, south)),
+        rail((x + 90, south), (e - 9, south)),
+        // 東の分岐。南の線路から北東へ 10 マス進み、北の駅へ東へ向かう。
+        rail((x + 108, south), (x + 118, north)),
+        rail((x + 118, north), (e - 9, north)),
+    ];
+    if !commands.iter().all(|c| w.apply(c) == ApplyOutcome::Applied) {
+        return false;
+    }
+    let at = |tx, row| {
+        w.rail()
+            .station_at(TilePos::new(tx, row))
+            .expect("駅がない")
+    };
+    let (west_south, west_north, mid) = (at(x + 12, south), at(x + 12, north), at(x + 90, south));
+    let (east_south, east_north) = (at(e, south), at(e, north));
+    // 真ん中の M を通る共有の区間を挟んで、西と東の端がそれぞれ別々の終点になる。
+    for (from, to) in [(west_south, east_south), (west_north, east_north)] {
+        if w.apply(&Command::CreateLine { from, to: mid }) != ApplyOutcome::Applied {
+            return false;
+        }
+        let (line, _) = w.rail().lines().last().expect("路線がない");
+        let rest = [
+            Command::ExtendLine { line, station: to },
+            Command::SetLineTrains {
+                line,
+                trains: RAIL_BENCH_TRAINS,
+            },
+        ];
+        if !rest.iter().all(|c| w.apply(c) == ApplyOutcome::Applied) {
+            return false;
+        }
+    }
+    true
+}
+
+/// [`rail_trains_city`] の線路の網を、列車がすべて現れるまで回し、さらにふだんの走り方になるまで
+/// [`RAIL_BENCH_WARMUP`] tick 回したもの。
+pub fn rail_trains_running(seed: u64, lines: usize) -> Rail {
+    let w = rail_trains_city(seed, lines);
+    let mut rail = w.rail().clone();
+    let want = lines * usize::from(RAIL_BENCH_TRAINS);
+    let mut tick = w.tick();
+    for _ in 0..50_000 {
+        rail.step(tick);
+        tick = tick.next();
+        if rail.train_count() == want {
+            break;
+        }
+    }
+    assert_eq!(rail.train_count(), want, "列車が出そろわない");
+    for _ in 0..RAIL_BENCH_WARMUP {
+        rail.step(tick);
+        tick = tick.next();
+    }
+    assert_eq!(rail.train_count(), want, "列車が消えた");
+    assert_eq!(rail.tally().deadlock, 0, "行き詰まった");
+    rail
+}
+
+/// 列車が出そろってから、測り始めるまでに回す tick。出そろった直後は、駅で間を空けて待つ列車が
+/// 同じ tick に出るので、ふだんより重い。
+pub const RAIL_BENCH_WARMUP: u64 = 3_000;
+
+/// [`rail_choice_inputs`] の駅の数。
+pub const RAIL_CHOICE_STATIONS: u32 = 200;
+
+/// 手段の選び方のベンチマークに使う、[`city_grid_100k`] の上の駅と路線。
+pub struct RailChoiceInputs {
+    /// 駅の ID の順の、出入口のマスと位置。
+    pub doors: Vec<(StationId, TilePos, SidewalkPos)>,
+    /// 路線ごとの止まる所と、区間の時間と本数。路線の ID の順に並べる。
+    pub lines: Vec<LineShape>,
+    /// 路線ごとの、走っている本数と区間の時間。
+    pub live: BTreeMap<LineId, LineLive>,
+}
+
+/// [`city_grid_100k`]（約 4.6km 四方）に、駅 [`RAIL_CHOICE_STATIONS`] 個と路線 [`RAIL_BENCH_LINES`] 本を置いた形。
+///
+/// 駅は 15 × 14 の格子（約 330m おき）から 200 個を選んで置く。路線は、ある駅から格子の隣の駅へ種で選んで
+/// 進み、まだ通っていない駅を 12〜32 個つないだもので、4 本に 1 本は環状にする。線路は引かず、路線の形
+/// （止まる所の並び）と、走っている本数（4〜8 本）と、区間の時間（40〜120 tick）だけを作る。
+/// 出入口の位置は、駅のマスにいちばん近い東西の通りの、東向きの歩道の上に置く（駅まで歩く表を作るため）。
+/// 駅のマス（徒歩圏を測る所）は格子のまま変えない。
+pub fn rail_choice_inputs(seed: u64) -> RailChoiceInputs {
+    const COLS: i64 = 15;
+    const ROWS: i64 = 14;
+    const STEP: i64 = 41;
+    let station = |i: u32| StationId {
+        index: i,
+        generation: 0,
+    };
+    let pos = |i: u32| {
+        let i = i64::from(i);
+        TilePos::new(6 + (i % COLS) * STEP, 6 + (i / COLS) * STEP)
+    };
+    // `city_grid_100k` の通りは 12 マスおきで、東の端は x = 576 である。
+    let doors = (0..RAIL_CHOICE_STATIONS)
+        .map(|i| {
+            let t = pos(i);
+            let door = SidewalkPos {
+                tile: TilePos::new(t.x.min(575), (t.y + 6) / 12 * 12),
+                step: (1, 0),
+                along: LaneOffset(0),
+            };
+            (station(i), t, door)
+        })
+        .collect();
+    let n = i64::from(RAIL_CHOICE_STATIONS);
+    let mut lines = Vec::new();
+    let mut live = BTreeMap::new();
+    for k in 0..u32::try_from(RAIL_BENCH_LINES).expect("路線が多すぎる") {
+        let mut r = rng(seed, RngPurpose::JobAssignment, u64::from(k), Tick(7));
+        let want = 12 + r.below(21) as usize;
+        let mut at = i64::from(r.below(RAIL_CHOICE_STATIONS));
+        let mut seq = vec![at];
+        while seq.len() < want {
+            let (c, row) = (at % COLS, at / COLS);
+            let next: Vec<i64> = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .into_iter()
+                .map(|(dc, dr)| (c + dc, row + dr))
+                .filter(|(c, row)| (0..COLS).contains(c) && (0..ROWS).contains(row))
+                .map(|(c, row)| row * COLS + c)
+                .filter(|j| *j < n && !seq.contains(j))
+                .collect();
+            if next.is_empty() {
+                break;
+            }
+            let len = u32::try_from(next.len()).expect("隣が多すぎる");
+            at = next[r.below(len) as usize];
+            seq.push(at);
+        }
+        if seq.len() < 2 {
+            continue;
+        }
+        let stations: Vec<StationId> = seq
+            .iter()
+            .map(|i| station(u32::try_from(*i).expect("駅の番号")))
+            .collect();
+        let id = LineId {
+            index: k,
+            generation: 0,
+        };
+        let stops = line_stops_of(&stations, k % 4 == 3);
+        let segments: Vec<u32> = stops.iter().map(|_| 40 + r.below(81)).collect();
+        let trains = 4 + r.below(5);
+        live.insert(id, LineLive::new(trains, &segments));
+        lines.push(LineShape {
+            line: id,
+            stops,
+            segments,
+            trains,
+        });
+    }
+    RailChoiceInputs { doors, lines, live }
+}
+
+/// `count` 件の、家から職場への移動の出発と行き先の、正面のマスと、出入口の歩道のリンクとその始まりからの距離。
+/// [`commute_requests`] の車のリンクと同じ区間、同じ向きの歩道のリンクの真ん中である。
+pub fn commute_doors(
+    seed: u64,
+    net: &Network,
+    count: u32,
+) -> Vec<[(TilePos, LinkId, LaneOffset); 2]> {
+    let mid = |l: LinkId| {
+        let line = net.segment_line(l.segment).expect("リンクがない");
+        let walk = LinkId {
+            mode: LaneMode::Sidewalk,
+            ..l
+        };
+        let along =
+            LaneOffset(u32::try_from(line.len / 2 * TILE_MM.unsigned_abs()).expect("長すぎる"));
+        let spot = SidewalkPos::on_any_link(net, walk, along).expect("歩道がない");
+        (spot.tile, walk, along)
+    };
+    commute_requests(seed, net, count, 8)
+        .into_iter()
+        .map(|r| [mid(r.from), mid(r.to)])
+        .collect()
+}
+
+/// `count` 件の、家から職場への移動の出発と行き先の建物の正面のマス。[`commute_requests`] のリンクの真ん中のマスである。
+pub fn commute_tiles(seed: u64, net: &Network, count: u32) -> Vec<(TilePos, TilePos)> {
+    let mid = |l: LinkId| {
+        let line = net.segment_line(l.segment).expect("リンクがない");
+        line.tile(line.len / 2)
+    };
+    commute_requests(seed, net, count, 8)
+        .into_iter()
+        .map(|r| (mid(r.from), mid(r.to)))
+        .collect()
+}
+
+/// 東西に約 2km 離れた住宅（西）と工場（東）を通りで結び、通りの南の駅 2 つを線路でつないで、本数 `trains` の
+/// 路線を走らせる街。chizu-core の `rail_town` と同じ形で、住宅と工場の区画を通りに沿って広げてある。
+/// 本数が少ないほど 1 本の列車に乗る人が増える。
+pub fn rail_riders_town(trains: u8) -> World {
+    let seed = (5..)
+        .find(|s| chizu_core::world::highway_line(*s).start.y < 0)
+        .expect("北から入る種がない");
+    let mut w = World::new_with_money(seed, Money(1_000_000_000)).with_unlimited_land();
+    let at = TilePos::new;
+    let apply = |w: &mut World, c: Command| {
+        let out = w.apply(&c);
+        assert!(
+            matches!(out, ApplyOutcome::Applied | ApplyOutcome::AppliedPartly(_)),
+            "{c:?}: {out:?}"
+        );
+    };
+    let road = |from: TilePos, to: TilePos| Command::BuildRoad {
+        from,
+        to,
+        kind: RoadKind::Medium,
+    };
+    // 内側から外へ、まわりのチャンクを買い広げる。
+    for ring in 2_i32..=4 {
+        for cy in -ring..=ring {
+            for cx in -ring..=ring {
+                if i32::max(cx.abs(), cy.abs()) == ring {
+                    w.apply(&Command::BuyChunk {
+                        coord: ChunkCoord::new(cx, cy),
+                    });
+                }
+            }
+        }
+    }
+    apply(&mut w, road(at(-200, 0), at(200, 0)));
+    let inner = chizu_core::world::highway_line(w.seed()).start;
+    let corner = at(inner.x, 0);
+    if inner != corner {
+        apply(&mut w, road(inner, corner));
+    }
+    if !(-200..=200).contains(&corner.x) {
+        apply(&mut w, road(corner, at(corner.x.clamp(-200, 200), 0)));
+    }
+    for x in [-140, 125] {
+        apply(
+            &mut w,
+            Command::PlaceBuilding {
+                kind: ServiceKind::Station,
+                at: at(x, 1),
+                rotation: 0,
+            },
+        );
+    }
+    let west = w.rail().station_at(at(-140, 2)).expect("西の駅がない");
+    let east = w.rail().station_at(at(125, 2)).expect("東の駅がない");
+    apply(
+        &mut w,
+        Command::BuildRail {
+            from: at(-131, 2),
+            to: at(125, 2),
+        },
+    );
+    for (a, b, zone) in [
+        ((-200, -6), (-110, -1), chizu_core::Zone::Residential),
+        ((110, -6), (190, -1), chizu_core::Zone::Industrial),
+    ] {
+        apply(
+            &mut w,
+            Command::PaintZone {
+                area: TileRect::from_corners(at(a.0, a.1), at(b.0, b.1)),
+                zone: Some(zone),
+            },
+        );
+    }
+    let xs: Vec<i64> = [-80, -60, -40, -20, 20, 40, 60, 80]
+        .into_iter()
+        .filter(|x| (x - inner.x).abs() > 14)
+        .collect();
+    for (kind, x) in [
+        (ServiceKind::PowerPlant, xs[0]),
+        (ServiceKind::WaterPump, xs[1]),
+        (ServiceKind::WaterPump, xs[2]),
+    ] {
+        apply(
+            &mut w,
+            Command::PlaceBuilding {
+                kind,
+                at: at(x, -1),
+                rotation: 2,
+            },
+        );
+    }
+    apply(
+        &mut w,
+        Command::CreateLine {
+            from: west,
+            to: east,
+        },
+    );
+    let line = w.rail().lines().next().expect("路線がない").0;
+    apply(&mut w, Command::SetLineTrains { line, trains });
+    w
+}
+
+/// 乗る人のいちばん多く降りる 1 tick の直前の街と、乗る人のいちばん多い時点の街。
+pub struct RidersPeak {
+    /// 降りた人のいちばん多い tick の直前の街。読み戻して 1 tick 進めると、その tick になる。
+    pub before_peak: Vec<u8>,
+    /// その tick に鉄道を離れた人数。
+    pub alighted: u64,
+    /// 駅で待つ人と列車に乗る人の和がいちばん多い時点の街。
+    pub crowded: Vec<u8>,
+    /// その時点の乗る人の数。
+    pub riders: usize,
+}
+
+/// [`rail_riders_town`] を `days` 日回し、鉄道を離れた人（降りた人、待ちきれずに歩いた人、途中で降ろされた人）が
+/// いちばん多かった tick の直前の街と、乗る人のいちばん多かった時点の街を書き出す。
+pub fn rail_riders_peak(trains: u8, days: u64) -> RidersPeak {
+    let left = |w: &World| {
+        let t = w.rail().ride_tally();
+        t.alighted + t.gave_up + t.evicted
+    };
+    let mut w = rail_riders_town(trains);
+    let (mut peak, mut crowd) = ((0, 0), (0, 0));
+    for _ in 0..days * chizu_core::TICKS_PER_DAY {
+        let before = left(&w);
+        w.step();
+        let n = left(&w) - before;
+        if n > peak.0 {
+            peak = (n, w.tick().0);
+        }
+        let r = w.rail().rider_count();
+        if r > crowd.0 {
+            crowd = (r, w.tick().0);
+        }
+    }
+    let mut w = rail_riders_town(trains);
+    let mut out = RidersPeak {
+        before_peak: Vec::new(),
+        alighted: peak.0,
+        crowded: Vec::new(),
+        riders: crowd.0,
+    };
+    while out.before_peak.is_empty() || out.crowded.is_empty() {
+        if w.tick().0 + 1 == peak.1 {
+            out.before_peak = w.to_snapshot();
+        }
+        if w.tick().0 == crowd.1 {
+            out.crowded = w.to_snapshot();
+        }
+        w.step();
+    }
+    out
+}
 
 pub use chizu_core::citizens::MAX_HOUSEHOLD_SIZE;
 
@@ -39,6 +488,11 @@ pub fn synthetic_population(seed: u64, count: u32) -> Population {
 /// 水辺にかかる道路と区画は飛ばす。建物と住民はまだない。
 pub fn zoned_grid_city(seed: u64) -> World {
     grid_city(seed, 3, false)
+}
+
+/// [`zoned_grid_city`] を 5×5 チャンクに縮めた街。何日か続けて回すテストに使う。
+pub fn small_grid_city(seed: u64) -> World {
+    grid_city(seed, 2, false)
 }
 
 /// [`zoned_grid_city`] を 11×11 チャンクに広げ、5 列に 1 列の街区を区画にせず発電所と浄水場で埋めた街。
@@ -133,7 +587,7 @@ fn grid_city(seed: u64, radius: i32, serviced: bool) -> World {
                     TilePos::new(x + 1, y + 1),
                     TilePos::new(x + step - 1, y + step - 1),
                 ),
-                zone: Some(zone),
+                zone: Some(zone.into()),
             });
             // ところどころの街区の北の辺に、発電所 1 つと浄水場 2 つを置く。
             if (bx + by) % 4 == 0 && bx % 3 == 0 {
@@ -338,11 +792,39 @@ mod tests {
         assert!(minors > 0);
     }
 
+    /// ベンチマークの列車がそろう前提。どの路線も、終点で折り返せる本数（`turn_cap`）などの上限に抑えられずに、
+    /// [`RAIL_BENCH_TRAINS`] 本を走らせられる。崩れると `rail_trains` が「列車が出そろわない」で落ちる。
+    #[test]
+    fn rail_bench_city_runs_every_requested_train() {
+        let w = rail_trains_city(1, RAIL_BENCH_LINES);
+        assert_eq!(w.rail().lines().count(), RAIL_BENCH_LINES);
+        for (id, line) in w.rail().lines() {
+            assert_eq!(
+                line.allowed(),
+                RAIL_BENCH_TRAINS,
+                "{id:?}: 上限 {}、折り返し {}",
+                line.cap(),
+                line.turn_cap()
+            );
+        }
+    }
+
+    /// ベンチマークと同じ手順（列車が出そろう、ならし運転のあとも消えない、行き詰まらない）が、実際に
+    /// 回して通る。`rail_trains_running` の中のアサーションがそれを確かめる。
+    #[test]
+    fn rail_bench_trains_all_appear_and_keep_running() {
+        let rail = rail_trains_running(1, RAIL_BENCH_LINES);
+        assert_eq!(
+            rail.train_count(),
+            RAIL_BENCH_LINES * usize::from(RAIL_BENCH_TRAINS)
+        );
+    }
+
     #[test]
     fn golden_hash() {
         assert_eq!(
             state_hash_of(&synthetic_population(42, 1_000)),
-            7_946_534_084_356_939_145
+            17_457_496_375_830_314_735
         );
     }
 }

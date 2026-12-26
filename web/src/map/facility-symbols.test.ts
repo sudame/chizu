@@ -4,12 +4,14 @@ import {
   facilityOwner,
   facilitySymbols,
   GLYPH_PATHS,
+  layoutStep,
   layoutSymbols,
   SYMBOL_BORDER,
   SYMBOL_RADIUS,
   SYMBOL_RADIUS_FAR,
   symbolBox,
   symbolLook,
+  symbolShifts,
 } from "./facility-symbols.ts";
 import {
   facilityCandidates,
@@ -50,7 +52,14 @@ describe("施設の記号の見た目", () => {
   test("決まりの表の色と、種類ごとの絵を持つ", () => {
     expect(FACILITY_STYLES[1]).toMatchObject({ circle: "#e8710a", glyph: "bolt", name: "#a8500a" });
     expect(FACILITY_STYLES[2]).toMatchObject({ circle: "#12a4af", glyph: "drop", name: "#0b6f78" });
-    expect(Object.keys(GLYPH_PATHS).sort()).toEqual(["bolt", "drop"]);
+    for (const kind of [3, 4]) {
+      expect(FACILITY_STYLES[kind]).toMatchObject({ circle: "#5f6b7a", glyph: "parking" });
+    }
+    expect(FACILITY_STYLES[5]).toMatchObject({ circle: "#5f6b7a", glyph: "train" });
+    for (const kind of [6, 7]) {
+      expect(FACILITY_STYLES[kind]).toMatchObject({ circle: "#188038", glyph: "tree" });
+    }
+    expect(Object.keys(GLYPH_PATHS).sort()).toEqual(["bolt", "drop", "parking", "train", "tree"]);
   });
 });
 
@@ -364,6 +373,114 @@ describe("施設の名前と記号", () => {
     for (let i = 1; i <= 80; i++) {
       expect(snapshot(10 + i * 0.25)).toEqual(first);
     }
+  });
+
+  // 400 まとまりを並べた街。1 画面に候補の上限（100）を超えて入る
+  const crowded = facilityLabels(
+    0,
+    Array.from({ length: 400 }, (_, i) => {
+      const [x, y] = [(i % 20) * 12, Math.floor(i / 20) * 12];
+      return [x, y, x + 1, y + 1, 2];
+    }).flat(),
+    () => false,
+  );
+
+  test("密な街でパンしても、画面に収まっている名前は出たり消えたりしない", () => {
+    const view = { width: 1600, height: 1000 };
+    for (const zoom of [4.5, 6, 8, 10.5]) {
+      let shown = new Map<string, { x0: number; x1: number }>();
+      for (let i = 0; i <= 80; i++) {
+        const camera = { x: 100 + i * 0.25, y: 120, zoom };
+        const stage = nextLabelStage(zoom, STAGE_STANDARD);
+        const symbols = layoutSymbols(crowded, camera, view);
+        const ids = new Set(shown.keys());
+        const candidates = facilityCandidates(crowded, camera, view, stage, measure, symbols, ids);
+        const placed = placeLabels(candidates, ids, []);
+        const now = new Map(placed.map((c) => [c.id, c.box]));
+        expect(now.size).toBeGreaterThan(0);
+        // 右へパンするので、画面の左端から出る名前だけが消えてよい
+        const step = 0.25 * zoom;
+        for (const [id, box] of shown) {
+          if (box.x0 - step >= 0) expect(now.has(id), `倍率 ${zoom} の ${i} 回目 ${id}`).toBe(true);
+        }
+        shown = now;
+      }
+    }
+  });
+
+  test("段の中のどの倍率でも、記号どうしは重ならない", () => {
+    let seed = 1;
+    const random = () => {
+      seed = (seed * 48271) % 2147483647;
+      return seed / 2147483647;
+    };
+    let nearest = Number.POSITIVE_INFINITY;
+    for (let city = 0; city < 20; city++) {
+      const side = 10 + random() * 60;
+      const list = facilityLabels(
+        0,
+        Array.from({ length: 40 }, () => {
+          const [x, y] = [Math.floor(random() * side), Math.floor(random() * side)];
+          return [x, y, x + 1, y + 1, 1 + Math.floor(random() * 5)];
+        }).flat(),
+        () => false,
+      );
+      for (let zoom = 1; zoom < 10; zoom *= 1.01) {
+        const placed = layoutSymbols(
+          list,
+          { x: 20, y: 20, zoom },
+          { width: 3000, height: 3000 },
+        ).filter((s) => s.phase !== "member");
+        const min = 2 * (symbolLook(zoom).radius + SYMBOL_BORDER);
+        placed.forEach((a, i) => {
+          for (const b of placed.slice(0, i)) {
+            nearest = Math.min(nearest, Math.hypot(a.sx - b.sx, a.sy - b.sy) - min);
+          }
+        });
+      }
+    }
+    expect(nearest).toBeGreaterThanOrEqual(0);
+  });
+
+  test("密な街で寄るとき、出ている記号を優先して、消える記号を減らす", () => {
+    let seed = 7;
+    const random = () => {
+      seed = (seed * 48271) % 2147483647;
+      return seed / 2147483647;
+    };
+    const list = facilityLabels(
+      0,
+      Array.from({ length: 300 }, () => {
+        const [x, y] = [Math.floor(random() * 160), Math.floor(random() * 160)];
+        return [x, y, x + 1, y + 1, 1 + Math.floor(random() * 5)];
+      }).flat(),
+      () => false,
+    );
+    const vanished = (keep: boolean) => {
+      let n = 0;
+      let shown = new Set<string>();
+      for (let step = 0; step <= 12; step++) {
+        const shifts = symbolShifts(list, 2 ** (step / 12), keep ? shown : new Set());
+        const now = new Set([...shifts].filter(([, s]) => s !== null).map(([key]) => key));
+        for (const key of shown) if (!now.has(key)) n++;
+        shown = now;
+      }
+      return n;
+    };
+    expect(vanished(true)).toBeLessThan(vanished(false) / 3);
+  });
+
+  test("記号の配置を決め直す段は、倍率の比で分ける", () => {
+    const changes = (from: number) => {
+      let n = 0;
+      for (let k = 1; k <= 50; k++) {
+        const [a, b] = [from * (1 + (k - 1) * 0.001), from * (1 + k * 0.001)];
+        if (layoutStep(a) !== layoutStep(b)) n++;
+      }
+      return n;
+    };
+    // 5% 寄るあいだに変わるのは、どの倍率でも多くて 1 回
+    for (const zoom of [1, 4, 16, 100]) expect(changes(zoom)).toBeLessThanOrEqual(1);
   });
 
   test("施設のまとまりが 400 あっても、道路の名前を置く", () => {

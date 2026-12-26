@@ -34,7 +34,7 @@
 //! |---|---|---|
 //! | 1 | `BuildRoad` | from `TilePos`、to `TilePos`、kind `u8` |
 //! | 2 | `Bulldoze` | area `TileRect` |
-//! | 3 | `PaintZone` | area `TileRect`、zone `u8`（0 は区画を消す） |
+//! | 3 | `PaintZone` | area `TileRect`、zone `u8`（0 は区画を消す。1〜5 は `Zone` の値） |
 //! | 4 | `PlaceBuilding` | kind `u8`、at `TilePos`、rotation `u8` |
 //! | 5 | `SetSignal` | index `u32`、generation `u16`、on `u8`（0 か 1） |
 //! | 6 | `BuyChunk` | cx `i32`、cy `i32` |
@@ -42,15 +42,29 @@
 //! | 8 | `SetSimSpeed` | 倍率 `u16` |
 //! | 9 | `UpgradeRoad` | from `TilePos`、to `TilePos`、kind `u8` |
 //! | 10 | `SetCrosswalk` | index `u32`、generation `u16`、arm `u8`（`Heading` の値）、on `u8`（0 か 1） |
+//! | 11 | `SetParkingFee` | fee `u16` |
+//! | 12 | `BuildRail` | from `TilePos`、to `TilePos` |
+//! | 13 | `CreateLine` | from の index `u32`、generation `u16`、to の index `u32`、generation `u16`（駅の ID） |
+//! | 14 | `ExtendLine` | line の index `u32`、generation `u16`、station の index `u32`、generation `u16` |
+//! | 15 | `RemoveLine` | line の index `u32`、generation `u16` |
+//! | 16 | `SetLineTrains` | line の index `u32`、generation `u16`、trains `u8`（0〜16） |
+//! | 17 | `InsertLineStation` | line の index `u32`、generation `u16`、after_index `u8`、station の index `u32`、generation `u16` |
+//! | 18 | `SetFare` | fare `u16`（0〜20） |
+//! | 19 | `UpgradeFacility` | at `TilePos`、level `u8`（上げた先の段。2〜3） |
+//! | 20 | `SetPolicy` | policy `u8`（`Policy` の値）、on `u8`（0 か 1） |
 //!
 //! 形式を変えるときは版を上げる。種類の番号は使い回さない。種類を足すだけなら、古い記録はそのまま
-//! 読めるので版は上げない。
+//! 読めるので版は上げない。`PaintZone` の区画に低密度の住宅（5）を足したときも、同じ理由で版を上げていない。
+//! 1 は前から住宅で、いまは高密度の住宅と読む。`BuildRail`（12）と、`PlaceBuilding` の駅（施設の種類 5）を足したときも
+//! 同じ理由で版を上げていない。路線のコマンド（13〜17）、運賃（18）、施設の改良（19）、政策（20）も同じである。
 
 use core::fmt;
 
 use crate::command::{
-    Command, Heading, InvalidCommand, NodeId, RoadKind, ServiceKind, SimSpeed, ZoneKind,
+    Command, Heading, InvalidCommand, NodeId, RoadKind, ServiceKind, SimSpeed, Zone, ZoneKind,
 };
+use crate::policy::Policy;
+use crate::rail::{LineId, StationId};
 use crate::tile::{ChunkCoord, TilePos, TileRect};
 use crate::units::Tick;
 use crate::world::{ApplyOutcome, DenyReason, World};
@@ -441,6 +455,66 @@ fn encode_command(w: &mut Writer, c: &Command) {
             w.u8(arm as u8);
             w.u8(u8::from(on));
         }
+        Command::SetParkingFee { fee } => {
+            w.u8(11);
+            w.u16(fee);
+        }
+        Command::BuildRail { from, to } => {
+            w.u8(12);
+            w.tile(from);
+            w.tile(to);
+        }
+        Command::CreateLine { from, to } => {
+            w.u8(13);
+            w.u32(from.index);
+            w.u16(from.generation);
+            w.u32(to.index);
+            w.u16(to.generation);
+        }
+        Command::ExtendLine { line, station } => {
+            w.u8(14);
+            w.u32(line.index);
+            w.u16(line.generation);
+            w.u32(station.index);
+            w.u16(station.generation);
+        }
+        Command::InsertLineStation {
+            line,
+            after_index,
+            station,
+        } => {
+            w.u8(17);
+            w.u32(line.index);
+            w.u16(line.generation);
+            w.u8(after_index);
+            w.u32(station.index);
+            w.u16(station.generation);
+        }
+        Command::RemoveLine { line } => {
+            w.u8(15);
+            w.u32(line.index);
+            w.u16(line.generation);
+        }
+        Command::SetLineTrains { line, trains } => {
+            w.u8(16);
+            w.u32(line.index);
+            w.u16(line.generation);
+            w.u8(trains);
+        }
+        Command::SetFare { fare } => {
+            w.u8(18);
+            w.u16(fare);
+        }
+        Command::UpgradeFacility { at, level } => {
+            w.u8(19);
+            w.tile(at);
+            w.u8(level);
+        }
+        Command::SetPolicy { policy, on } => {
+            w.u8(20);
+            w.u8(policy as u8);
+            w.u8(u8::from(on));
+        }
     }
 }
 
@@ -456,7 +530,7 @@ fn decode_command(r: &mut Reader<'_>) -> Result<Command, DecodeError> {
             area: r.rect()?,
             zone: match r.u8()? {
                 0 => None,
-                code => Some(r.check_code("ZoneKind", ZoneKind::from_code(code))?),
+                code => Some(r.check_code("Zone", Zone::from_code(code))?),
             },
         },
         4 => Command::PlaceBuilding {
@@ -502,13 +576,73 @@ fn decode_command(r: &mut Reader<'_>) -> Result<Command, DecodeError> {
             let on = r.check(on <= 1, "SetCrosswalk の on", on == 1)?;
             Command::SetCrosswalk { node, arm, on }
         }
+        11 => Command::SetParkingFee { fee: r.u16()? },
+        12 => Command::BuildRail {
+            from: r.tile()?,
+            to: r.tile()?,
+        },
+        13 => Command::CreateLine {
+            from: StationId {
+                index: r.u32()?,
+                generation: r.u16()?,
+            },
+            to: StationId {
+                index: r.u32()?,
+                generation: r.u16()?,
+            },
+        },
+        14 => Command::ExtendLine {
+            line: LineId {
+                index: r.u32()?,
+                generation: r.u16()?,
+            },
+            station: StationId {
+                index: r.u32()?,
+                generation: r.u16()?,
+            },
+        },
+        17 => Command::InsertLineStation {
+            line: LineId {
+                index: r.u32()?,
+                generation: r.u16()?,
+            },
+            after_index: r.u8()?,
+            station: StationId {
+                index: r.u32()?,
+                generation: r.u16()?,
+            },
+        },
+        15 => Command::RemoveLine {
+            line: LineId {
+                index: r.u32()?,
+                generation: r.u16()?,
+            },
+        },
+        16 => Command::SetLineTrains {
+            line: LineId {
+                index: r.u32()?,
+                generation: r.u16()?,
+            },
+            trains: r.u8()?,
+        },
+        18 => Command::SetFare { fare: r.u16()? },
+        19 => Command::UpgradeFacility {
+            at: r.tile()?,
+            level: r.u8()?,
+        },
+        20 => {
+            let policy = r.code("Policy", Policy::from_code)?;
+            let on = r.u8()?;
+            let on = r.check(on <= 1, "SetPolicy の on", on == 1)?;
+            Command::SetPolicy { policy, on }
+        }
         other => return Err(DecodeError::UnknownCommand(other)),
     };
     Ok(c)
 }
 
 /// 再生のあいだに適用したコマンドの件数。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReplayStats {
     pub applied: u64,
     pub not_implemented: u64,
@@ -516,6 +650,19 @@ pub struct ReplayStats {
     pub denied: u64,
     /// 却下した件数の、理由ごとの内訳。添え字は [`DenyReason::index`] である。
     pub denied_by: [u64; DenyReason::ALL.len()],
+}
+
+// 配列の `Default` は 32 要素までしか導けないので、手で書く。
+impl Default for ReplayStats {
+    fn default() -> Self {
+        ReplayStats {
+            applied: 0,
+            not_implemented: 0,
+            rejected: 0,
+            denied: 0,
+            denied_by: [0; DenyReason::ALL.len()],
+        }
+    }
 }
 
 /// `world` を `ticks` だけ進める。
@@ -555,7 +702,8 @@ pub fn replay(world: &mut World, log: &CommandLog, ticks: u64) -> ReplayStats {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::MAX_TAX_PERMILLE;
+    use crate::command::{MAX_PARKING_FEE, MAX_TAX_PERMILLE};
+    use crate::rail::line::MAX_LINE_TRAINS;
     use crate::tile::WORLD_LIMIT;
     use proptest::prelude::*;
 
@@ -571,7 +719,7 @@ mod tests {
             },
             Command::PaintZone {
                 area: TileRect::from_corners(TilePos::new(0, 0), TilePos::new(3, 3)),
-                zone: Some(ZoneKind::Industrial),
+                zone: Some(Zone::Industrial),
             },
             Command::PaintZone {
                 area: TileRect::from_corners(TilePos::new(1, 1), TilePos::new(2, 2)),
@@ -612,6 +760,73 @@ mod tests {
                 },
                 arm: Heading::NE,
                 on: false,
+            },
+            Command::SetParkingFee {
+                fee: MAX_PARKING_FEE,
+            },
+            Command::BuildRail {
+                from: TilePos::new(20, -3),
+                to: TilePos::new(26, 3),
+            },
+            Command::PlaceBuilding {
+                kind: ServiceKind::Station,
+                at: TilePos::new(-30, 12),
+                rotation: 0,
+            },
+            Command::CreateLine {
+                from: StationId {
+                    index: 0,
+                    generation: 0,
+                },
+                to: StationId {
+                    index: 7,
+                    generation: 3,
+                },
+            },
+            Command::ExtendLine {
+                line: LineId {
+                    index: 1,
+                    generation: 2,
+                },
+                station: StationId {
+                    index: 3,
+                    generation: 4,
+                },
+            },
+            Command::InsertLineStation {
+                line: LineId {
+                    index: 1,
+                    generation: 2,
+                },
+                after_index: 3,
+                station: StationId {
+                    index: 5,
+                    generation: 6,
+                },
+            },
+            Command::SetLineTrains {
+                line: LineId {
+                    index: 0,
+                    generation: 0,
+                },
+                trains: MAX_LINE_TRAINS,
+            },
+            Command::RemoveLine {
+                line: LineId {
+                    index: 5,
+                    generation: 6,
+                },
+            },
+            Command::SetFare {
+                fare: crate::rail::MAX_FARE,
+            },
+            Command::UpgradeFacility {
+                at: TilePos::new(-3, 7),
+                level: 2,
+            },
+            Command::SetPolicy {
+                policy: Policy::CleanIndustry,
+                on: true,
             },
         ]
     }
@@ -719,10 +934,48 @@ mod tests {
         rect.extend_from_slice(&0_i64.to_le_bytes());
         rect.extend_from_slice(&0_i64.to_le_bytes());
         assert!(invalid_command(&rect));
+        assert!(invalid_command(&[11, 51, 0])); // 駐車場の料金 51
+        assert!(CommandLog::decode(&single(0, 0, &[11, 50, 0])).is_ok());
+        assert!(invalid_command(&[18, 21, 0])); // 運賃 21
+        assert!(CommandLog::decode(&single(0, 0, &[18, 20, 0])).is_ok());
         assert_eq!(
-            CommandLog::decode(&single(0, 0, &[11])),
-            Err(DecodeError::UnknownCommand(11))
+            CommandLog::decode(&single(0, 0, &[21])),
+            Err(DecodeError::UnknownCommand(21))
         );
+        // 施設の段は 2〜3 だけを読む。
+        let level = |n: u8| {
+            let mut c = vec![19];
+            c.extend_from_slice(&[0; 16]);
+            c.push(n);
+            c
+        };
+        for n in [0, 1, 4] {
+            assert!(invalid_command(&level(n)), "段 {n}");
+        }
+        assert!(CommandLog::decode(&single(0, 0, &level(3))).is_ok());
+        // 列車の本数は 0〜16 だけを読む。
+        let trains = |n: u8| {
+            let mut c = vec![16];
+            c.extend_from_slice(&[0; 6]);
+            c.push(n);
+            c
+        };
+        assert!(CommandLog::decode(&single(0, 0, &trains(16))).is_ok());
+        assert!(invalid_command(&trains(17)));
+        assert!(invalid(&[
+            4, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        ])); // 施設の種類 8
+        // 線路は道路と同じく、縦横か 45 度の斜めの直線だけを読む。
+        let rail = |to: (i64, i64)| {
+            let mut c = vec![12];
+            for v in [0, 0, to.0, to.1] {
+                c.extend_from_slice(&i64::to_le_bytes(v));
+            }
+            c
+        };
+        assert!(CommandLog::decode(&single(0, 0, &rail((3, -3)))).is_ok());
+        assert!(invalid_command(&rail((2, 1))));
+        assert!(invalid_command(&rail((0, 0))));
         // 腕の向きは 0〜7、on は 0 か 1 だけを読む。
         let crosswalk = |arm: u8, on: u8| {
             let mut c = vec![10];
@@ -925,6 +1178,25 @@ mod tests {
         }
     }
 
+    /// 低密度の住宅の塗りは、区画の番号 5 として書き、同じ版のまま読み戻せる。6 以上は断る。
+    #[test]
+    fn low_density_paint_roundtrips_as_code_five() {
+        let area = TileRect::from_corners(TilePos::new(4, 4), TilePos::new(9, 6));
+        let paint = Command::PaintZone {
+            area,
+            zone: Some(Zone::ResidentialLow),
+        };
+        let mut log = CommandLog::new();
+        log.record(Tick(3), paint).unwrap();
+        let bytes = log.encode();
+        assert_eq!(*bytes.last().unwrap(), 5);
+        let back = CommandLog::decode(&bytes).unwrap();
+        assert_eq!(back.entries()[0].command, paint);
+        let mut bad = bytes.clone();
+        *bad.last_mut().unwrap() = 6;
+        assert!(CommandLog::decode(&bad).is_err());
+    }
+
     #[test]
     fn replay_in_pieces_matches_replay_in_one_go() {
         let log = sample_log();
@@ -933,16 +1205,21 @@ mod tests {
         assert_eq!(
             stats,
             ReplayStats {
-                applied: 6,
+                applied: 9,
                 not_implemented: 0,
                 rejected: 0,
-                denied: 5,
+                denied: 13,
                 denied_by: {
                     let mut by = [0; DenyReason::ALL.len()];
+                    by[DenyReason::NoFacilityToUpgrade.index()] = 1;
+                    by[DenyReason::NotUnlocked.index()] = 1;
                     by[DenyReason::NotJunction.index()] = 2;
-                    by[DenyReason::NoRoadAccess.index()] = 1;
+                    by[DenyReason::NoRoadAccess.index()] = 2;
                     by[DenyReason::NothingToBulldoze.index()] = 1;
                     by[DenyReason::NotAdjacent.index()] = 1;
+                    // 駅を置けていないので、路線を作れず、路線もない。
+                    by[DenyReason::NoSuchStation.index()] = 1;
+                    by[DenyReason::NoSuchLine.index()] = 4;
                     by
                 },
             }
@@ -977,6 +1254,7 @@ mod tests {
             any::<i32>(),
         ];
         let zone = proptest::sample::select(ZoneKind::ALL.to_vec());
+        let paint_zone = proptest::sample::select(Zone::ALL.to_vec());
         prop_oneof![
             (
                 coord.clone(),
@@ -994,9 +1272,9 @@ mod tests {
                     kind: RoadKind::from_code(k).unwrap(),
                 }),
             rect.clone().prop_map(|area| Command::Bulldoze { area }),
-            (small_rect, proptest::option::of(zone.clone()))
+            (small_rect, proptest::option::of(paint_zone))
                 .prop_map(|(area, zone)| Command::PaintZone { area, zone }),
-            (1_u8..=2, tile, any::<u8>()).prop_map(|(k, at, rotation)| Command::PlaceBuilding {
+            (1_u8..=5, tile, any::<u8>()).prop_map(|(k, at, rotation)| Command::PlaceBuilding {
                 kind: ServiceKind::from_code(k).unwrap(),
                 at,
                 rotation,
@@ -1037,6 +1315,53 @@ mod tests {
                     on,
                 }
             ),
+            (0..=MAX_PARKING_FEE).prop_map(|fee| Command::SetParkingFee { fee }),
+            (
+                -200_i64..200,
+                -200_i64..200,
+                -1_i64..=1,
+                -1_i64..=1,
+                1_i64..=1_100
+            )
+                .prop_map(|(x, y, sx, sy, n)| Command::BuildRail {
+                    from: TilePos::new(x, y),
+                    to: TilePos::new(x + sx * n, y + sy * n),
+                }),
+            line_command(),
+        ]
+    }
+
+    /// 路線のコマンド。ID はどの値も指せる。
+    fn line_command() -> impl Strategy<Value = Command> {
+        let station =
+            (0_u32..4, 0_u16..2).prop_map(|(index, generation)| StationId { index, generation });
+        let line =
+            (0_u32..4, 0_u16..2).prop_map(|(index, generation)| LineId { index, generation });
+        prop_oneof![
+            (station.clone(), station.clone())
+                .prop_map(|(from, to)| Command::CreateLine { from, to }),
+            (line.clone(), station.clone())
+                .prop_map(|(line, station)| Command::ExtendLine { line, station }),
+            (line.clone(), 0_u8..40, station.clone()).prop_map(|(line, after_index, station)| {
+                Command::InsertLineStation {
+                    line,
+                    after_index,
+                    station,
+                }
+            }),
+            line.clone().prop_map(|line| Command::RemoveLine { line }),
+            (line, 0_u8..=20).prop_map(|(line, trains)| Command::SetLineTrains { line, trains }),
+            (0_u16..=crate::rail::MAX_FARE).prop_map(|fare| Command::SetFare { fare }),
+            (-80_i64..80, -80_i64..80, 0_u8..=4).prop_map(|(x, y, level)| {
+                Command::UpgradeFacility {
+                    at: TilePos::new(x, y),
+                    level,
+                }
+            }),
+            (0..Policy::ALL.len(), any::<bool>()).prop_map(|(i, on)| Command::SetPolicy {
+                policy: Policy::ALL[i],
+                on,
+            }),
         ]
     }
 

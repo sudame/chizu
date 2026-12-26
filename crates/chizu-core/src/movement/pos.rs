@@ -94,33 +94,32 @@ impl SidewalkPos {
         if self.along.0 > per {
             return None;
         }
-        net.segments_in_chunk(self.tile.chunk()?)
-            .iter()
-            .find_map(|s| {
-                let seg = net.segment(*s)?;
-                let line = net.segment_line(*s)?;
-                let (k, n) = (line.position_of(self.tile)?, line.position_of(next)?);
-                let dir = if n == k + 1 {
-                    Dir::Forward
-                } else if k == n + 1 {
-                    Dir::Backward
-                } else {
-                    return None;
-                };
-                let link = LinkId {
-                    segment: *s,
-                    dir,
-                    mode,
-                };
-                (mode == LaneMode::Car || seg.kind.has_sidewalks()).then_some(())?;
-                let steps = match dir {
-                    Dir::Forward => k,
-                    Dir::Backward => line.len - k,
-                };
-                let steps = u32::try_from(steps).ok()?;
-                let offset = steps.checked_mul(per)?.checked_add(self.along.0)?;
-                Some((link, LaneOffset(offset)))
-            })
+        self.tile.chunk()?;
+        net.segments_on(self.tile).iter().find_map(|s| {
+            let seg = net.segment(*s)?;
+            let line = net.segment_line(*s)?;
+            let (k, n) = (line.position_of(self.tile)?, line.position_of(next)?);
+            let dir = if n == k + 1 {
+                Dir::Forward
+            } else if k == n + 1 {
+                Dir::Backward
+            } else {
+                return None;
+            };
+            let link = LinkId {
+                segment: *s,
+                dir,
+                mode,
+            };
+            (mode == LaneMode::Car || seg.kind.has_sidewalks()).then_some(())?;
+            let steps = match dir {
+                Dir::Forward => k,
+                Dir::Backward => line.len - k,
+            };
+            let steps = u32::try_from(steps).ok()?;
+            let offset = steps.checked_mul(per)?.checked_add(self.along.0)?;
+            Some((link, LaneOffset(offset)))
+        })
     }
 
     /// ワールド座標。斜めの 1 歩の中の距離は、縦横の成分に直して切り捨てる。

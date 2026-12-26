@@ -67,7 +67,57 @@ describe("三重バッファ", () => {
       moverCount: 0,
       baseCx: -3,
       baseCy: 5,
+      trainCarCount: 0,
+      trainBaseCx: 2,
+      trainBaseCy: -7,
+      closedCrossingCount: 0,
     });
+  });
+
+  test("列車の車両は移動体のあとに、移動体と同じ語の並びで置かれる", () => {
+    const buffer = allocateSnapshotBuffer();
+    const writer = new TestWriter(buffer);
+    const reader = new SnapshotReader(buffer, 0);
+    writer.publish((words, base) => {
+      words[base + layout.header.trainCarCount] = 2;
+      for (let i = 0; i < 2; i++) {
+        const at = base + layout.carsStart + i * layout.moverWords;
+        words[at + layout.mover.id] = 40 + i;
+      }
+    });
+    const header = reader.acquire();
+    expect(header?.trainCarCount).toBe(2);
+    const cars = reader.cars(header?.trainCarCount ?? 0);
+    expect(cars.length).toBe(2 * layout.moverWords);
+    expect(cars[layout.mover.id]).toBe(40);
+    expect(cars[layout.moverWords + layout.mover.id]).toBe(41);
+    // 移動体の欄とは重ならない
+    expect(layout.carsStart).toBe(layout.slotHeaderWords + layout.maxMovers * layout.moverWords);
+    expect(reader.cars(10 ** 6).length).toBe(layout.maxTrainCars * layout.moverWords);
+  });
+
+  test("閉じている踏切のマスは車両のあとに、x と y の組で置かれる", () => {
+    const buffer = allocateSnapshotBuffer();
+    const writer = new TestWriter(buffer);
+    const reader = new SnapshotReader(buffer, 0);
+    writer.publish((words, base) => {
+      words[base + layout.header.closedCrossingCount] = 2;
+      const at = base + layout.crossingsStart;
+      words[at] = 30;
+      words[at + 1] = (-8 >>> 0) as number;
+      words[at + layout.crossingWords] = 5;
+      words[at + layout.crossingWords + 1] = 6;
+    });
+    const header = reader.acquire();
+    expect(header?.closedCrossingCount).toBe(2);
+    expect(Array.from(reader.closedCrossings(header?.closedCrossingCount ?? 0))).toEqual([
+      30, -8, 5, 6,
+    ]);
+    // 車両の欄とは重ならない
+    expect(layout.crossingsStart).toBe(layout.carsStart + layout.maxTrainCars * layout.moverWords);
+    expect(reader.closedCrossings(10 ** 6).length).toBe(
+      layout.maxClosedCrossings * layout.crossingWords,
+    );
   });
 
   test("読み手は最新の枠を読み、書き手の枠とは重ならない", () => {

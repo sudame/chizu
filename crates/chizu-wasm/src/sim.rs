@@ -4,25 +4,41 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use chizu_core::building::{DemandFactorKind, demand_factors};
+use chizu_core::policy::Policy;
 use chizu_core::record::RecordError;
 use chizu_core::service::building_demand;
-use chizu_core::world::economy::{chunk_slots, milestone_population};
+use chizu_core::world::economy::{Unlock, chunk_slots, milestone_population, unlocks};
 use chizu_core::world::growth::GROWTH_INTERVAL;
 use chizu_core::zone::ZONE_DEPTH;
 use chizu_core::{
     ApplyOutcome, CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Command, CommandLog, DenyReason, GameTime,
-    Layer, Line, NodeControl, SegmentKind, ServiceKind, StateHasher, TerrainTiles, Tick, TilePos,
-    TileRect, TileUse, World, terrain,
+    Layer, Line, NodeControl, SegmentKind, ServiceKind, SiteBlock, SitePreview, StateHasher,
+    TerrainTiles, Tick, TilePos, TileRect, TileUse, World, terrain,
 };
 
 use crate::snapshot::{Header, Mover, TripleBuffer};
 
 /// [`Sim::overview`] が返す数のうち、固定の並びの個数。そのあとに止まっている道路網の並びが続く。画面の側の `OVERVIEW_LENGTH` と合わせる。
-pub const OVERVIEW_LENGTH: usize = 21;
+pub const OVERVIEW_LENGTH: usize = 23;
+
+/// [`Sim::overview`] のうち、駐車場の点数の平均の位置。固定の並びの最後の 1 つ手前で、最後は環境の点数である。
+#[cfg(test)]
+const PARKING_AT: usize = OVERVIEW_LENGTH - 2;
+
+/// [`Sim::carless`] が返す数のうち、固定の並びの個数。そのあとに世帯の多い区切りの並びが続く。画面の側の `CARLESS_FIXED` と合わせる。
+pub const CARLESS_FIXED: usize = 6;
+
+/// [`Sim::carless`] が並べる、世帯の多い区切りの数の上限。
+pub const CARLESS_AREAS: usize = 10;
+
+/// [`Sim::rail_stats`] の先頭の見出しの数と、駅 1 つ、路線 1 本の数の個数。画面の側の `RAIL_STATS_*` と合わせる。
+pub const RAIL_STATS_HEADER: usize = 4;
+pub const RAIL_STATS_STATION: usize = 14;
+pub const RAIL_STATS_LINE: usize = 8;
 
 /// [`Sim::city_stats`] が返す数のうち、固定の並びの個数。そのあとに需要の内訳が続く。
 /// 画面の側は `city-stats-layout.json` から読むので、変えたら `CHIZU_UPDATE_LAYOUT=1 cargo test -p chizu-wasm` で書き直す。
-pub const CITY_STATS_FIXED: usize = 26;
+pub const CITY_STATS_FIXED: usize = 29;
 
 /// 画面の側が読む、街の数字の並びと要因の番号の表。
 pub fn city_stats_layout_json() -> String {
@@ -34,6 +50,23 @@ pub fn city_stats_layout_json() -> String {
         "{{\n  \"fixedLength\": {CITY_STATS_FIXED},\n  \"zones\": 4,\n  \"factorKinds\": {{\n{}\n  }}\n}}\n",
         kinds.join(",\n")
     )
+}
+
+/// 画面の側が読む、人口のマイルストーンで使えるようになるものの一覧。段階の小さい順に並ぶ。
+pub fn unlocks_json() -> String {
+    let rows: Vec<String> = unlocks()
+        .into_iter()
+        .map(|(milestone, unlock)| {
+            let what = match unlock {
+                Unlock::FacilityLevel(level) => {
+                    format!("\"kind\": \"facilityLevel\", \"level\": {level}")
+                }
+                Unlock::Policy(p) => format!("\"kind\": \"policy\", \"policy\": \"{p:?}\""),
+            };
+            format!("  {{ \"milestone\": {milestone}, {what} }}")
+        })
+        .collect();
+    format!("[\n{}\n]\n", rows.join(",\n"))
 }
 
 pub struct Sim {
@@ -52,6 +85,9 @@ pub struct Sim {
     /// 最後に集めた移動体と、その基準のチャンク。
     movers: Vec<Mover>,
     movers_base: ChunkCoord,
+    /// 公開のたびに集め直す列車の車両と、その基準のチャンク。範囲によらず全部書く。
+    cars: Vec<Mover>,
+    cars_base: ChunkCoord,
     /// その前の回に集めた移動体。集め直すたびに `movers` と入れ替える。
     movers_before: Vec<Mover>,
     /// 移動体を描くために覚えておく、車ごとの覚え書きと道筋。描画のためだけに覚え、状態には入れない。
@@ -63,7 +99,9 @@ pub struct Sim {
     /// 建物の表の版の控え。`(記録の件数, 建つ・育つが走った回数, 版)` で、前の 2 つが変わったときだけ計算し直す。
     buildings_version: Cell<Option<(usize, u64, f64)>>,
     /// 街の数字の電気と水道の分の控え。`(供給の版, 値)` で、版が変わったときだけ計算し直す。
-    utility_cache: Cell<Option<(u64, [f64; 14])>>,
+    utility_cache: Cell<Option<(u64, [f64; 17])>>,
+    /// 線路と駅の版。線路や駅を変えうるコマンドを受けるたびに上げる。画面向けで、状態には入れない。
+    rail_revision: u64,
 }
 
 /// 記録したコマンドを適用した結果。
@@ -71,6 +109,8 @@ pub struct Sim {
 pub struct Report {
     pub seq: u64,
     pub outcome: ApplyOutcome,
+    /// 画面に添える文。断った理由か、塗り残しの理由か、施設を置いて消えた建物の数。
+    pub note: Option<String>,
 }
 
 impl Sim {
@@ -90,12 +130,15 @@ impl Sim {
             mover_view: None,
             movers: Vec::new(),
             movers_base: ChunkCoord::default(),
+            cars: Vec::new(),
+            cars_base: ChunkCoord::default(),
             movers_before: Vec::new(),
             mover_memory: crate::movers::Memory::default(),
             movers_key: None,
             unrecorded_ops: 0,
             buildings_version: Cell::new(None),
             utility_cache: Cell::new(None),
+            rail_revision: 0,
             edge_signatures: BTreeMap::new(),
         };
         sim.note_edge_changes();
@@ -132,7 +175,25 @@ impl Sim {
         command.validate().map_err(RecordError::Invalid)?;
         let seq = self.log.record(self.world.tick(), command)?;
         let touched = self.lines_touched_by(&command);
+        let site = if let Command::PlaceBuilding { kind, at, rotation } = command {
+            Some(self.world.site_preview(kind, at, rotation))
+        } else {
+            None
+        };
         let outcome = self.world.apply_recorded(seq, &command);
+        if matches!(
+            command,
+            Command::BuildRail { .. }
+                | Command::Bulldoze { .. }
+                | Command::PlaceBuilding { .. }
+                | Command::CreateLine { .. }
+                | Command::ExtendLine { .. }
+                | Command::InsertLineStation { .. }
+                | Command::RemoveLine { .. }
+                | Command::SetLineTrains { .. }
+        ) {
+            self.rail_revision += 1;
+        }
         if outcome == ApplyOutcome::Applied {
             self.mark_near_road_changes(&touched);
             // 隣のチャンクを買うと、辺の近くの塗れるマスが変わる。
@@ -152,7 +213,15 @@ impl Sim {
             }
         }
         self.note_edge_changes();
-        self.reports.push(Report { seq, outcome });
+        let site = site.unwrap_or_default();
+        let note = match outcome {
+            ApplyOutcome::Applied => demolished_text(&site),
+            ApplyOutcome::Denied(reason) | ApplyOutcome::AppliedPartly(reason) => {
+                Some(deny_text_on(reason, &site))
+            }
+            ApplyOutcome::Rejected | ApplyOutcome::NotImplemented => None,
+        };
+        self.reports.push(Report { seq, outcome, note });
         Ok(seq)
     }
 
@@ -185,7 +254,7 @@ impl Sim {
             .owned()
             .then(|| self.world.buildable_mask(TileRect { min, max }, None));
         for (i, tile) in tiles.iter_mut().enumerate() {
-            let road = layer.occupancy[i] == TileUse::Road;
+            let road = matches!(layer.occupancy[i], TileUse::Road | TileUse::Crossing);
             if road {
                 *tile |= TILE_ROAD;
             }
@@ -460,6 +529,7 @@ impl Sim {
         let mut h = StateHasher::new();
         h.write(self.world.buildings());
         h.write(self.world.facilities());
+        h.write(self.world.rail());
         (h.finish() & ((1 << 52) - 1)) as f64
     }
 
@@ -471,7 +541,7 @@ impl Sim {
     }
 
     /// 建物を、1 つにつき `[min の x, min の y, max の x, max の y, 区画の種類, 段階, 供給]` の 7 つの数で返す。
-    /// 区画の種類は `ZoneKind` の値、供給は電気が届いていれば 1、水道が届いていれば 2 を足した値である。
+    /// 区画の種類は `Zone` の番号（高密度の住宅は 1、低密度の住宅は 5）、供給は電気が届いていれば 1、水道が届いていれば 2 を足した値である。
     pub fn buildings(&self) -> Vec<f64> {
         let mut out = Vec::new();
         for (_, b) in self.world.buildings().iter() {
@@ -483,13 +553,20 @@ impl Sim {
         out
     }
 
-    /// 切り欠いた駐車場の形を、切り欠く建物の分だけ返す。並びは [`crate::lots::encode`] にある。
+    /// 切り欠いた駐車場の形を、切り欠く建物の分と、共同の駐車場の分だけ返す。並びは [`crate::lots::encode`] にある。
     /// 間口のどちらの端に寄せるかは道路網で変わるので、版は建物の表と道路網の両方で決まる。
     pub fn lots(&self) -> Vec<f64> {
-        crate::lots::encode(
-            self.world.network(),
+        let net = self.world.network();
+        let mut out = crate::lots::encode(
+            net,
+            self.world.seed(),
             self.world.buildings().iter().map(|(_, b)| b),
-        )
+        );
+        out.extend(crate::lots::encode_facilities(
+            net,
+            self.world.facilities().iter(),
+        ));
+        out
     }
 
     /// 停めてある車の台数を、駐車場のある建物の分だけ返す。並びは [`crate::lots::encode_parked`] にある。
@@ -498,9 +575,40 @@ impl Sim {
         crate::lots::encode_parked(&self.world)
     }
 
-    /// 施設を `at` に置けるかを、向き 0〜3 のそれぞれについて中核の判定で調べる。状態は変えない。
-    pub fn service_probe(&self, kind: ServiceKind, at: TilePos) -> [Result<(), DenyReason>; 4] {
-        [0, 1, 2, 3].map(|r| self.world.check_service(kind, at, r).map(|_| ()))
+    /// 施設を `at` に置く敷地の様子を、向き 0〜3 の順に返す。状態は変えない。向きごとに
+    /// `[家をなくす世帯の数, 置けないマスの数, 消える建物の数, 置けないマスごとの x, y, 消える建物ごとの min の x, y, max の x, y]`。
+    pub fn service_sites(&self, kind: ServiceKind, at: TilePos) -> [Vec<f64>; 4] {
+        [0, 1, 2, 3].map(|r| {
+            let site = self.world.site_preview(kind, at, r);
+            let mut out = vec![
+                site.displaced_households as f64,
+                site.blocked.len() as f64,
+                site.buildings.len() as f64,
+            ];
+            out.extend(
+                site.blocked
+                    .iter()
+                    .flat_map(|(t, _)| [t.x as f64, t.y as f64]),
+            );
+            for b in &site.buildings {
+                out.extend([b.min.x, b.min.y, b.max.x, b.max.y].map(|v| v as f64));
+            }
+            out
+        })
+    }
+
+    /// 施設を `at` に置けない理由の文を、向き 0〜3 の順に返す。置ける向きは `None`。状態は変えない。
+    pub fn service_deny_texts(&self, kind: ServiceKind, at: TilePos) -> [Option<String>; 4] {
+        [0, 1, 2, 3].map(|r| {
+            let reason = self.world.check_service(kind, at, r).err()?;
+            // 何と重なるかを書くときだけ、敷地を調べる。
+            let site = if reason == DenyReason::Occupied {
+                self.world.site_preview(kind, at, r)
+            } else {
+                SitePreview::default()
+            };
+            Some(deny_text_on(reason, &site))
+        })
     }
 
     /// マス `at` にある建物か施設の様子を、[`crate::inspect::encode`] の形の数で返す。何もなければ空。
@@ -516,6 +624,46 @@ impl Sim {
         crate::inspect::encode(found)
     }
 
+    /// 長方形を取り壊したときに消えるものを、状態を変えずに求める。範囲が世界の外なら空。
+    ///
+    /// 先頭から、消える道路のマスの数、施設の数、建物の数、家をなくす世帯の数、道路の区間の数、
+    /// 線路のマスの数、駅の数、線路の数が続き、区間ごとに `[始点の x, 始点の y, 終点の x, 終点の y]`、
+    /// 施設ごとに `[min の x, min の y, max の x, max の y]`、建物ごとと駅ごとに同じ 4 つ、
+    /// 線路ごとに区間と同じ 4 つが、この順に並ぶ。その後ろに、消える道路のマスごとの `[x, y]` と、
+    /// 消える線路のマスごとの `[x, y]` が続く（ほかの区間や線路が残って通るマスは入らない）。
+    pub fn bulldoze_preview(&self, a: TilePos, b: TilePos) -> Vec<f64> {
+        let area = chizu_core::TileRect::from_corners(a, b);
+        if !area.in_world() {
+            return Vec::new();
+        }
+        let p = self.world.bulldoze_preview(area);
+        let mut out = vec![
+            p.road_tiles as f64,
+            p.facilities.len() as f64,
+            p.buildings.len() as f64,
+            p.displaced_households as f64,
+            p.segments.len() as f64,
+            p.rail_tiles as f64,
+            p.stations.len() as f64,
+            p.tracks.len() as f64,
+        ];
+        for l in &p.segments {
+            let (s, e) = (l.start, l.end());
+            out.extend([s.x, s.y, e.x, e.y].map(|v| v as f64));
+        }
+        for r in p.facilities.iter().chain(&p.buildings).chain(&p.stations) {
+            out.extend([r.min.x, r.min.y, r.max.x, r.max.y].map(|v| v as f64));
+        }
+        for l in &p.tracks {
+            let (s, e) = (l.start, l.end());
+            out.extend([s.x, s.y, e.x, e.y].map(|v| v as f64));
+        }
+        for t in p.removed_road_tiles.iter().chain(&p.removed_rail_tiles) {
+            out.extend([t.x, t.y].map(|v| v as f64));
+        }
+        out
+    }
+
     /// 施設を、1 つにつき `[min の x, min の y, max の x, max の y, 種類]` の 5 つの数で返す。
     /// 種類は `ServiceKind` の値である。
     pub fn facilities(&self) -> Vec<f64> {
@@ -525,10 +673,353 @@ impl Sim {
             out.extend([a.min.x, a.min.y, a.max.x, a.max.y].map(|v| v as f64));
             out.push(f64::from(f.kind as u8));
         }
+        // 駅は施設の一覧に入らないが、画面では施設の記号と名前で示すので、続けて並べる
+        for (_, st) in self.world.rail().stations() {
+            let a = st.area;
+            out.extend([a.min.x, a.min.y, a.max.x, a.max.y].map(|v| v as f64));
+            out.push(f64::from(ServiceKind::Station as u8));
+        }
         out
     }
 
-    /// 街の数字を次の 26 個の数で返す。建物の数、世帯の上限、雇える職場の数（税率が高いと建物の上限より少ない）、
+    /// 線路と駅の版。画面は、この値が変わったときだけ線路と駅の形を受け取り直す。
+    pub fn rail_revision(&self) -> u64 {
+        self.rail_revision
+    }
+
+    /// 線路を、1 本につき `[a の x, a の y, b の x, b の y, 駅の線路か（0 か 1）]` の 5 つの数で返す。
+    /// 座標は端のノードのマスで、線路は複線の 1 組である。
+    pub fn rail_tracks(&self) -> Vec<f64> {
+        let rail = self.world.rail();
+        let mut out = Vec::new();
+        for (id, track) in rail.tracks() {
+            let line = rail.track_line(id).expect("線路の直線がない");
+            let end = line.end();
+            out.extend([line.start.x, line.start.y, end.x, end.y].map(|v| v as f64));
+            out.push(f64::from(u8::from(track.station.is_some())));
+        }
+        out
+    }
+
+    /// 駅を、1 つにつき `[min の x, min の y, max の x, max の y, 道路へ向かう 1 歩の x, y]` の 6 つの数で返す。
+    pub fn rail_stations(&self) -> Vec<f64> {
+        let mut out = Vec::new();
+        for (_, st) in self.world.rail().stations() {
+            let a = st.area;
+            out.extend([a.min.x, a.min.y, a.max.x, a.max.y].map(|v| v as f64));
+            out.extend([st.toward_road.0, st.toward_road.1].map(|v| v as f64));
+        }
+        out
+    }
+
+    /// 踏切を、1 つにつき
+    /// `[x, y, 道路の 1 歩の x, y, 線路の 1 歩の x, y, 道路の種類の番号]` の 7 つの数で返す。マスの順に並べる。
+    /// 道路の 1 歩と線路の 1 歩は、通る向きを 8 方向のどれかで表す（向きの正負は決まっていない）。
+    /// 閉じているかは毎 tick 変わるので、ここには入れず、三重バッファの枠に書く。
+    pub fn rail_crossings(&self) -> Vec<f64> {
+        let rail = self.world.rail();
+        let net = self.world.network();
+        let mut out = Vec::new();
+        for t in rail.crossings() {
+            let Some(id) = net.segments_through(t).first().copied() else {
+                continue;
+            };
+            let (Some(line), Some(segment), Some(step)) =
+                (net.segment_line(id), net.segment(id), rail.rail_step_at(t))
+            else {
+                continue;
+            };
+            out.extend([
+                t.x as f64,
+                t.y as f64,
+                line.step.0 as f64,
+                line.step.1 as f64,
+                step.0 as f64,
+                step.1 as f64,
+                f64::from(segment_kind_code(segment.kind)),
+            ]);
+        }
+        out
+    }
+
+    /// 路線を、1 路線につき
+    /// `[添え字, 世代, 環状か, 決めた本数, 本数の上限, 走らせる本数, 止まっているか, 運転間隔(tick。なければ 0), 1 周の見込み(tick),
+    /// 駅の数, 線路の数, 待てる所の数, 理由に挙げる路線の数, 終点で折り返せる本数,
+    /// 終点で折り返せる本数を決めている終点のホームの数（決めている終点がなければ 0）, その駅の敷地の min の x, y,
+    /// そのホームで折り返すほかの路線の数,
+    /// 上限を決めているもの（0 は決めているものなし、1 は待てる所の数、2 は共有の区画の分け前）,
+    /// 2 のとき、区画の枠, 路線の分, 枠を分けるほかの路線の数,
+    /// 折り返せる本数を区画の分け直しで抑えているか（0 か 1）, 1 のとき、区画の枠, 路線の分, 枠を分けるほかの路線の数]`
+    /// の 26 個の数に、駅ごとの `[敷地の min の x, y]` と、
+    /// 線路ごとの `[a の x, y, b の x, y]` と、理由に挙げる路線ごとの `[添え字, 世代]` を続けて返す。
+    /// 理由に挙げる路線は、上限が 0 の路線が進路を共有するほかの路線である。上限が 0 でなければ 0 本にする。
+    /// 線路は進路に出てくるものを、重ならないよう最初に出てきた順に並べる。駅は路線の順である。
+    /// 路線の添え字と世代は、路線のコマンドで路線を指すのにそのまま使う。
+    pub fn rail_lines(&self) -> Vec<f64> {
+        let rail = self.world.rail();
+        let mut out = Vec::new();
+        for (id, line) in rail.lines() {
+            let mut seen = BTreeSet::new();
+            let mut tracks = Vec::new();
+            for step in &line.path {
+                if seen.insert(step.track)
+                    && let Some(l) = rail.track_line(step.track)
+                {
+                    let e = l.end();
+                    tracks.push([l.start.x, l.start.y, e.x, e.y]);
+                }
+            }
+            let stations: Vec<[i64; 2]> = line
+                .stations
+                .iter()
+                .filter_map(|s| rail.station(*s))
+                .map(|st| [st.area.min.x, st.area.min.y])
+                .collect();
+            let capacity = rail.line_capacity(id).expect("路線がある");
+            let limit = capacity.turn_limit.as_ref();
+            let limit_at = limit
+                .and_then(|t| rail.station(t.station))
+                .map_or([0, 0], |st| [st.area.min.x, st.area.min.y]);
+            let shared: &[chizu_core::LineId] = if capacity.cap == 0 {
+                &capacity.shared_with
+            } else {
+                &[]
+            };
+            let (cap_kind, cap_zone) = match &capacity.cap_limit {
+                None => (0.0, None),
+                Some(chizu_core::CapLimit::WaitPlaces) => (1.0, None),
+                Some(chizu_core::CapLimit::Zone(z)) => (2.0, Some(z)),
+            };
+            let zone_numbers = |z: Option<&chizu_core::ZoneShare>| {
+                z.map_or([0.0; 3], |z| {
+                    [
+                        f64::from(z.room),
+                        f64::from(z.share),
+                        z.shared_with.len() as f64,
+                    ]
+                })
+            };
+            let [cap_room, cap_share, cap_others] = zone_numbers(cap_zone);
+            let turn_zone = capacity.turn_zone.as_ref();
+            let [turn_room, turn_share, turn_others] = zone_numbers(turn_zone);
+            out.extend([
+                f64::from(id.index),
+                f64::from(id.generation),
+                f64::from(u8::from(line.looped)),
+                f64::from(line.trains),
+                f64::from(line.cap()),
+                f64::from(line.allowed()),
+                f64::from(u8::from(line.stopped)),
+                line.headway_ticks().unwrap_or(0) as f64,
+                line.round_trip_ticks() as f64,
+                stations.len() as f64,
+                tracks.len() as f64,
+                capacity.wait_places as f64,
+                shared.len() as f64,
+                f64::from(line.turn_cap()),
+                limit.map_or(0.0, |t| f64::from(t.platforms)),
+                limit_at[0] as f64,
+                limit_at[1] as f64,
+                limit.map_or(0.0, |t| t.shared_with.len() as f64),
+                cap_kind,
+                cap_room,
+                cap_share,
+                cap_others,
+                f64::from(u8::from(turn_zone.is_some())),
+                turn_room,
+                turn_share,
+                turn_others,
+            ]);
+            out.extend(stations.iter().flatten().map(|v| *v as f64));
+            out.extend(tracks.iter().flatten().map(|v| *v as f64));
+            out.extend(
+                shared
+                    .iter()
+                    .flat_map(|l| [f64::from(l.index), f64::from(l.generation)]),
+            );
+        }
+        out
+    }
+
+    /// 駅と路線の読み取り用の数を返す。画面の主題図「公共交通」、駅の検査の欄、知らせが読む。毎 tick は変わらないので、
+    /// 画面へは間引いて送る。先頭は [`RAIL_STATS_HEADER`] 個の `[駅の数, 路線の数, 待ちきれず歩いた人（積み上げ）,
+    /// 途中で歩きに戻った人（積み上げ）]`、続いて駅ごとに [`RAIL_STATS_STATION`] 個の
+    /// `[添え字, 世代, 敷地の min の x, y, 出入口のマスの x, y, 出入口があるか（0 か 1）, 徒歩圏の世帯, そのうち車を持てない世帯,
+    /// 待っている人, 乗った人（積み上げ）, 降りた人（積み上げ）, 直前に乗りきれず人が残ったか（0 か 1）,
+    /// 徒歩圏の世帯のうち、ほかの駅の徒歩圏にも入る世帯]`、
+    /// 路線ごとに [`RAIL_STATS_LINE`] 個の
+    /// `[添え字, 世代, いちばん混んだ列車の乗車率（‰）, 乗った人（積み上げ）, 待っている人, 乗りきれず人が残った（駅、向き）の数,
+    /// 列車に乗っている人, 走っている列車]` を並べる。状態は変えない。
+    pub fn rail_stats(&self) -> Vec<f64> {
+        let rail = self.world.rail();
+        let rides = rail.ride_tally();
+        let ids: Vec<chizu_core::StationId> = rail.stations().map(|(id, _)| id).collect();
+        let doors: Vec<Option<TilePos>> =
+            ids.iter().map(|id| self.world.station_door(*id)).collect();
+        // 出入口のある駅だけ、徒歩圏の世帯を数える
+        let with_door: Vec<TilePos> = doors.iter().flatten().copied().collect();
+        let mut counted = self.world.catchments(&with_door).into_iter();
+        let mut out = vec![
+            ids.len() as f64,
+            rail.lines().count() as f64,
+            rides.gave_up as f64,
+            rides.evicted as f64,
+        ];
+        for (id, door) in ids.iter().zip(&doors) {
+            let Some(st) = rail.station(*id) else {
+                continue;
+            };
+            let near = door.and_then(|_| counted.next()).unwrap_or_default();
+            let (boarded, alighted) = rides.station_counts.get(id).copied().unwrap_or((0, 0));
+            let left = rail.left_behind().iter().any(|(s, _, _)| s == id);
+            let at = door.unwrap_or(st.area.min);
+            out.extend([
+                f64::from(id.index),
+                f64::from(id.generation),
+                st.area.min.x as f64,
+                st.area.min.y as f64,
+                at.x as f64,
+                at.y as f64,
+                f64::from(u8::from(door.is_some())),
+                f64::from(near.households),
+                f64::from(near.carless),
+                rail.waiting_at(*id) as f64,
+                boarded as f64,
+                alighted as f64,
+                f64::from(u8::from(left)),
+                f64::from(near.shared),
+            ]);
+        }
+        for (id, _) in rail.lines() {
+            let running = rail.trains().filter(|(_, t)| t.line == id).count();
+            let aboard: usize = rail
+                .trains()
+                .filter(|(_, t)| t.line == id)
+                .map(|(tid, _)| rail.aboard(tid).len())
+                .sum();
+            let waiting: usize = rail
+                .queues()
+                .filter(|((_, line, _), _)| *line == id)
+                .map(|(_, q)| q.len())
+                .sum();
+            let left = rail
+                .left_behind()
+                .iter()
+                .filter(|(_, line, _)| *line == id)
+                .count();
+            out.extend([
+                f64::from(id.index),
+                f64::from(id.generation),
+                rail.line_load_permille(id) as f64,
+                rides.line_boarded.get(&id).copied().unwrap_or(0) as f64,
+                waiting as f64,
+                left as f64,
+                aboard as f64,
+                running as f64,
+            ]);
+        }
+        out
+    }
+
+    /// 日の変わり目に画面が控える、乗り降りの積み上げを返す。先頭は待ちきれず歩いた人（積み上げ）、
+    /// 続いて駅ごとに `[添え字, 世代, 乗った人（積み上げ）, 降りた人（積み上げ）]` を並べる。
+    /// [`Sim::rail_stats`] と違って徒歩圏の世帯を数えないので軽い。状態は変えない。
+    pub fn rail_tally(&self) -> Vec<f64> {
+        let rail = self.world.rail();
+        let rides = rail.ride_tally();
+        let mut out = vec![rides.gave_up as f64];
+        for (id, _) in rail.stations() {
+            let (boarded, alighted) = rides.station_counts.get(&id).copied().unwrap_or((0, 0));
+            out.extend([
+                f64::from(id.index),
+                f64::from(id.generation),
+                boarded as f64,
+                alighted as f64,
+            ]);
+        }
+        out
+    }
+
+    /// 駅を間口のマス `at` に向き 0〜3 で置いたときの、`[出入口の x, y, 徒歩圏の世帯, そのうち車を持てない世帯]` を、
+    /// 向きの順に返す。置けない向きは空にする。駅を置く前の円と世帯の数に使う。状態は変えない。
+    pub fn station_probe(&self, at: TilePos) -> [Option<[f64; 4]>; 4] {
+        [0, 1, 2, 3].map(|r| {
+            let door = self.world.station_door_if_placed(at, r)?;
+            let near = self.world.catchments(&[door]).pop().unwrap_or_default();
+            Some([
+                door.x as f64,
+                door.y as f64,
+                f64::from(near.households),
+                f64::from(near.carless),
+            ])
+        })
+    }
+
+    /// 道路のコマンド（`BuildRoad`、`UpgradeRoad`）を、街の写しに適用したときの踏切と路線への響きを返す。
+    /// 先頭は新しくできる踏切の数、続いて本数の上限が下がる路線ごとに `[添え字, 世代, 前の上限, 後の上限]`。
+    /// 線路がなければ踏切はできないので写しを作らない。道路のコマンド以外と、適用できないコマンドは空を返す。状態は変えない。
+    pub fn road_probe(&self, command: &Command) -> Vec<f64> {
+        if !matches!(
+            command,
+            Command::BuildRoad { .. } | Command::UpgradeRoad { .. }
+        ) || self.world.rail().tracks().next().is_none()
+        {
+            return Vec::new();
+        }
+        let caps = |w: &chizu_core::World| -> std::collections::BTreeMap<_, _> {
+            w.rail().lines().map(|(id, l)| (id, l.cap())).collect()
+        };
+        let before_caps = caps(&self.world);
+        let before: std::collections::BTreeSet<TilePos> = self.world.rail().crossings().collect();
+        let mut after_world = self.world.rail_probe_copy();
+        if after_world.apply(command) != chizu_core::ApplyOutcome::Applied {
+            return Vec::new();
+        }
+        let made = after_world
+            .rail()
+            .crossings()
+            .filter(|t| !before.contains(t))
+            .count();
+        let mut out = vec![made as f64];
+        for (id, line) in after_world.rail().lines() {
+            if let Some(&was) = before_caps.get(&id)
+                && line.cap() < was
+            {
+                out.extend([
+                    f64::from(id.index),
+                    f64::from(id.generation),
+                    f64::from(was),
+                    f64::from(line.cap()),
+                ]);
+            }
+        }
+        out
+    }
+
+    /// 線路を `from` から `to` に引けるかを、状態を変えずに調べる。引けないときは理由の文を、
+    /// 引けるなら `None` を返し、どちらも建設費を添える。直線の形が正しくないときの建設費は 0 である。
+    pub fn rail_probe(&self, from: TilePos, to: TilePos) -> (Option<String>, i64) {
+        let Ok(line) = Line::between(from, to) else {
+            return (
+                Some("線路は縦横か 45 度の直線で、1,024 マスまで引ける".to_string()),
+                0,
+            );
+        };
+        let cost = chizu_core::rail::rail_cost(&line).0;
+        match self.world.check_build_rail(&line) {
+            Ok(_) => (None, cost),
+            Err(reason) => {
+                let command = chizu_core::Command::BuildRail { from, to };
+                let detail = self
+                    .world
+                    .crossing_denial(&command)
+                    .filter(|d| d.reason == reason);
+                (Some(deny_text_at(reason, detail)), cost)
+            }
+        }
+    }
+
+    /// 街の数字を次の数で返す。建物の数、世帯の上限、雇える職場の数（税率が高いと建物の上限より少ない）、
     /// 住宅・商業・工業・オフィスの需要、電気の供給量、水道の供給量、電気と水道の需要、
     /// 電気と水道のそれぞれで供給量が需要に足りない網の数、
     /// 電気と水道のそれぞれで施設のない網の数、電気と水道のそれぞれの不足量、
@@ -538,7 +1029,9 @@ impl Sim {
     /// 発電所 1 基と浄水場 1 基で増える住民の数（決まらないときは 0）。
     /// 人数の求め方は `chizu_core::service::headroom_people` と `facility_people` にある。建物がまだなく主の網がないうちは、施設の供給量の合計で見る。
     /// 供給量は道路網につながった施設の合計である。余りは網をまたいで足さず、主の網で見る。
-    /// そのあとに、需要の内訳が続く。区画の種類ごとに、要因の数と、要因ごとの `[要因の番号, 寄与]` を並べる。
+    /// そのあとに、主の網を見分ける印（`chizu_core::service::SupplyBalance::network_mark`。主の網がなければ 0）が 1 個と、
+    /// 主の網以外で余りが 1 割を切った網の数（電気、水道の順）が 2 個、
+    /// 続けて需要の内訳が続く。区画の種類ごとに、要因の数と、要因ごとの `[要因の番号, 寄与]` を並べる。
     pub fn city_stats(&self) -> Vec<f64> {
         let buildings = self.world.buildings();
         let capacity = buildings.capacity();
@@ -553,8 +1046,11 @@ impl Sim {
         let breakdown = demand_factors(&self.world.city_stats());
         out.extend(breakdown.totals().map(|d| d as f64));
         let utility = self.utility_numbers();
-        out.extend(utility);
+        out.extend(&utility[..14]);
         out.extend(self.headroom_people_numbers(&utility));
+        // 主の網を見分ける印。画面が、需要の控えを別の網のものと比べないために使う。そのあとは余りの少ないほかの網の数
+        out.push(utility[14]);
+        out.extend(&utility[15..]);
         debug_assert_eq!(out.len(), CITY_STATS_FIXED);
         // 固定の並びのあとに、需要の内訳を区画の種類（住宅・商業・工業・オフィスの順）ごとに並べる。
         // 種類ごとに、要因の数、そのあとに要因ごとの `[要因の番号, 寄与]`。番号は `DemandFactorKind` の値である。
@@ -570,7 +1066,7 @@ impl Sim {
 
     /// 街の数字のうち、余りが住民の何人分かの 3 個と、施設 1 基で増える人数の 2 個。`utility` は [`Sim::utility_numbers`] の値である。
     /// 住民の数は建物の表が変わらなくても動くので、キャッシュの外で毎回求める。
-    fn headroom_people_numbers(&self, utility: &[f64; 14]) -> [f64; 5] {
+    fn headroom_people_numbers(&self, utility: &[f64; 17]) -> [f64; 5] {
         let [
             power,
             water,
@@ -579,6 +1075,9 @@ impl Sim {
             main_power,
             main_water,
             main_need,
+            _,
+            _,
+            _,
             _,
             _,
         ] = *utility;
@@ -610,18 +1109,18 @@ impl Sim {
         }
     }
 
-    /// 街の数字のうち、電気と水道の 14 個。電気の供給量、水道の供給量、需要、足りない網の数（電気、水道）、
+    /// 街の数字のうち、電気と水道の 14 個と、主の網を見分ける印 1 個と、主の網以外で余りが 1 割を切った網の数 2 個。電気の供給量、水道の供給量、需要、足りない網の数（電気、水道）、
     /// 施設のない網の数と不足量、主の網の値と、ほかの網の数。
     /// 道路と建物の全体をたどって求めるので、建物の表と道路網の版（[`crate::layers::supply_version`]）が
     /// 変わらないあいだは前の値を使い回す。
-    fn utility_numbers(&self) -> [f64; 14] {
+    fn utility_numbers(&self) -> [f64; 17] {
         let version = crate::layers::supply_version(self);
         if let Some((cached, numbers)) = self.utility_cache.get()
             && cached == version
         {
             return numbers;
         }
-        let (totals, main, gaps) = crate::layers::utility_summary(&self.world);
+        let (totals, main, gaps, mark, tight) = crate::layers::utility_summary(&self.world);
         let [power, water, power_short, water_short] = totals;
         let need: u64 = self
             .world
@@ -629,11 +1128,13 @@ impl Sim {
             .iter()
             .map(|(_, b)| building_demand(b))
             .sum();
-        let mut out = [0.0; 14];
+        let mut out = [0.0; 17];
         let values = [power, water, need, power_short, water_short]
             .into_iter()
             .chain(gaps)
-            .chain(main);
+            .chain(main)
+            .chain([mark])
+            .chain(tight);
         for (slot, v) in out.iter_mut().zip(values) {
             *slot = v as f64;
         }
@@ -668,7 +1169,7 @@ impl Sim {
                 out.extend([
                     b.area.min.x as f64,
                     b.area.min.y as f64,
-                    b.zone.index() as f64,
+                    b.zone.kind().index() as f64,
                     f64::from(full),
                 ]);
             }
@@ -691,8 +1192,10 @@ impl Sim {
     }
 
     /// 収支の見込みを次の数で返す。税率の上限（‰）、区画の種類ごとの税率（‰）、区画の種類ごとの税収、
-    /// 道路の維持費、発電所と浄水場の維持費。区画の種類の順は住宅、商業、工業、オフィス。
-    /// 金額はどれも 1 日あたりである。
+    /// 道路の維持費、発電所と浄水場の維持費、共同の駐車場の維持費、共同の駐車場の料金、料金の上限、料金の収入、鉄道の維持費、
+    /// 鉄道の運賃、運賃の上限、前の日の運賃の収入、公園の維持費。そのあとに、街の政策（[`Policy::ALL`] の順）ごとに、
+    /// 入れていれば 1、入れられるようになる人口（もう入れられるなら 0）、入れたときの 1 日の費用の 3 つを並べる。
+    /// 区画の種類の順は住宅、商業、工業、オフィス。金額はどれも 1 日あたりである。
     pub fn finance(&self) -> Vec<f64> {
         let f = self.world.finances();
         let mut out = vec![f64::from(chizu_core::command::MAX_TAX_PERMILLE)];
@@ -700,7 +1203,63 @@ impl Sim {
         out.extend(f.taxes.map(|m| m.0 as f64));
         out.push(f.road_upkeep.0 as f64);
         out.extend(f.facility_upkeep.map(|m| m.0 as f64));
+        out.push(f.parking_upkeep.0 as f64);
+        out.push(f64::from(self.world.parking_fee()));
+        out.push(f64::from(chizu_core::command::MAX_PARKING_FEE));
+        out.push(f.parking_fees.0 as f64);
+        out.push(f.rail_upkeep.0 as f64);
+        out.push(f64::from(self.world.rail().fare()));
+        out.push(f64::from(chizu_core::rail::MAX_FARE));
+        out.push(f.fares.0 as f64);
+        out.push(f.park_upkeep.0 as f64);
+        let costs = self.world.policy_costs();
+        for p in Policy::ALL {
+            let needs = if self.world.milestone() < p.milestone() {
+                milestone_population(p.milestone())
+            } else {
+                0
+            };
+            out.push(f64::from(u8::from(self.world.policies().is_on(p))));
+            out.push(needs as f64);
+            out.push(costs[p.index()].0 as f64);
+        }
         out
+    }
+
+    /// 車を持てない世帯を、次の数で返す。家のある世帯のうち、車を置く枠のない世帯である。
+    /// 世帯の数、理由ごとの数（範囲に駐車場がない、満車、料金が上限を超える、借りるのを待っている、道路に面していない）が [`CARLESS_FIXED`] 個、
+    /// そのあとに、世帯の多い区切り（8×8 マス）の上位 [`CARLESS_AREAS`] 件ぶんの `[真ん中のマスの x, y, 世帯の数]` が続く。
+    /// 状態は変えない。
+    pub fn carless(&self) -> Vec<f64> {
+        let all = self.world.carless_households();
+        let mut by_reason = [0_u64; chizu_core::CarlessReason::ALL.len()];
+        for c in &all {
+            by_reason[c.reason.index()] += 1;
+        }
+        let mut out = vec![all.len() as f64];
+        out.extend(by_reason.map(|n| n as f64));
+        debug_assert_eq!(out.len(), CARLESS_FIXED);
+        for a in chizu_core::carless_areas(&all, CARLESS_AREAS) {
+            let center = a.center();
+            out.extend([center.x as f64, center.y as f64, f64::from(a.households)]);
+        }
+        out
+    }
+
+    /// 家の正面のマスが `at` から [`chizu_core::car_place::SHARED_LOT_RADIUS`] マスの中にある、車を持てない世帯の数。
+    /// 共同の駐車場を `at` に置く前に、届く範囲の中の世帯を見せるのに使う。状態は変えない。
+    pub fn carless_in_range(&self, at: TilePos) -> f64 {
+        let r = i128::from(chizu_core::car_place::SHARED_LOT_RADIUS);
+        let near = |c: &chizu_core::Carless| {
+            let d = |p: i64, q: i64| i128::from(p) - i128::from(q);
+            let (dx, dy) = (d(c.front.x, at.x), d(c.front.y, at.y));
+            dx * dx + dy * dy <= r * r
+        };
+        self.world
+            .carless_households()
+            .iter()
+            .filter(|c| near(c))
+            .count() as f64
     }
 
     /// 人口と幸福度とマイルストーンを、次の [`OVERVIEW_LENGTH`] 個の数で返す。
@@ -708,6 +1267,7 @@ impl Sim {
     /// 次の段階に届く人口、いまの段階までで買える枠の数、次の段階で買える枠の数。
     /// そのあとに、住宅・商業・工業・オフィスの順で、区画ごとに
     /// 電気か水道の余裕がなくて新築が止まっている間口の数、そのうち電気、水道の余裕がない間口の数を並べる。
+    /// 最後に、駐車場の点数の平均と環境の点数の平均を置く（あとから足した要素なので、ほかの要素の位置を変えないよう末尾にした）。
     /// 建物の表が変わらなくても動く値なので、街の数字（[`Sim::city_stats`]）とは別に返す。
     pub fn overview(&self) -> Vec<f64> {
         let (happiness, parts) = self.world.happiness_summary();
@@ -727,6 +1287,7 @@ impl Sim {
         for b in blocks {
             out.extend([b.blocked, b.no_power, b.no_water].map(|v| v as f64));
         }
+        out.extend([parts.parking, parts.environment].map(f64::from));
         // 最初の [`OVERVIEW_LENGTH`] 個のあとに、新築が止まっている道路網ごとの `[x, y, 足りない資源]` を並べる。
         // `x, y` は網の中で止まっている間口のうち座標が最小のマス、足りない資源は電気が 1、水道が 2 の和である。
         // 網は中核が決めた順に並ぶ。
@@ -743,6 +1304,7 @@ impl Sim {
     /// 移動体が動くので、どの速度でも送る。
     pub fn publish(&mut self) {
         self.collect_movers();
+        self.cars_base = crate::trains::collect_cars(&self.world, &mut self.cars);
         let base = self.movers_base;
         let tick = self.world.tick();
         let time = GameTime::at(tick);
@@ -756,8 +1318,12 @@ impl Sim {
             paused: self.paused,
             base_cx: base.cx,
             base_cy: base.cy,
+            train_base_cx: self.cars_base.cx,
+            train_base_cy: self.cars_base.cy,
         };
-        self.snapshot.publish(&header, &self.movers);
+        let closed = crate::trains::closed_crossings(&self.world);
+        self.snapshot
+            .publish(&header, &self.movers, &self.cars, &closed);
     }
 }
 
@@ -794,7 +1360,83 @@ pub fn deny_text(reason: DenyReason) -> &'static str {
             "その向きに、横断歩道を置ける道路の腕がない（高速道路には置かない）"
         }
         DenyReason::CrosswalkUnchanged => "横断歩道はもうその状態になっている",
+        DenyReason::RailTooSharp => "線路はノードで 45 度までしか曲げられない",
+        DenyReason::RailTooManyBranches => "線路の分岐は 1 つのノードに 1 つまで",
+        DenyReason::RailNoRoute => "途中で向きを変えずに線路で届かない",
+        DenyReason::NoSuchStation => "その駅はない",
+        DenyReason::NoSuchLine => "その路線はない",
+        DenyReason::LineLimit => "路線の数か、路線の駅の数が上限に届いている",
+        DenyReason::StationInLine => "その駅はもう路線に入っている",
+        DenyReason::LineStarvesOther => {
+            "ほかの路線と分ける待てる所の枠が足りず、その路線の列車が走れなくなる"
+        }
+        DenyReason::HighwayCrossing => "高速道路には踏切を置けない",
+        DenyReason::CrossingNearJunction => "踏切は交差点と曲がり角から道路に沿って 2 マス以上離す",
+        DenyReason::NodeOnCrossing => {
+            "踏切のマスでは、道路をつなぐ、分ける、曲げることも、線路の端や分岐を置くこともできない"
+        }
+        DenyReason::CrossingTooClose => "すぐ隣にほかの踏切がある",
+        DenyReason::LineStarvesSelf => {
+            "待てる所の枠が回ってこず、その路線は走れないうえに、ほかの路線の列車が減る"
+        }
+        DenyReason::NoFacilityToUpgrade => "ここには、その段に改良できる施設がない",
+        DenyReason::NotUnlocked => "人口がまだ少なく、使えない",
     }
+}
+
+/// `deny_text` に、踏切の決まりで断った場所を添えた文。場所が分からなければ `deny_text` と同じである。
+pub fn deny_text_at(reason: DenyReason, detail: Option<chizu_core::CrossingDenial>) -> String {
+    let text = deny_text(reason);
+    let Some(d) = detail else {
+        return text.to_string();
+    };
+    let (Some(crossing), Some(near)) = (d.crossing, d.near) else {
+        return text.to_string();
+    };
+    let what = match reason {
+        DenyReason::CrossingNearJunction => "近い交差点か曲がり角",
+        DenyReason::CrossingTooClose => "近い踏切",
+        _ => return text.to_string(),
+    };
+    format!(
+        "{text}（踏切になるマス ({}, {})、{what} ({}, {})）",
+        crossing.x, crossing.y, near.x, near.y
+    )
+}
+
+/// `deny_text` を、施設の敷地で何に重なったかまで書いた文にする。重なりで断ったのでなければ `deny_text` と同じである。
+pub fn deny_text_on(reason: DenyReason, site: &SitePreview) -> String {
+    let kinds: std::collections::BTreeSet<SiteBlock> = site.blocked.iter().map(|b| b.1).collect();
+    let names: Vec<&str> = kinds
+        .into_iter()
+        .filter_map(|b| match b {
+            SiteBlock::NotOwned | SiteBlock::Water => None,
+            SiteBlock::Road => Some("道路"),
+            SiteBlock::Rail => Some("線路"),
+            SiteBlock::Crossing => Some("踏切"),
+            SiteBlock::Facility => Some("ほかの施設"),
+            SiteBlock::Station => Some("駅"),
+        })
+        .collect();
+    if reason != DenyReason::Occupied || names.is_empty() {
+        return deny_text(reason).to_string();
+    }
+    format!("{}と重なる", names.join("と"))
+}
+
+/// 施設を置いて消えた建物の文。消えていなければ `None`。
+fn demolished_text(site: &SitePreview) -> Option<String> {
+    if site.buildings.is_empty() {
+        return None;
+    }
+    let homeless = match site.displaced_households {
+        0 => String::new(),
+        n => format!("。{n} 世帯が家をなくした"),
+    };
+    Some(format!(
+        "敷地の建物 {} 棟を取り壊した{homeless}",
+        site.buildings.len()
+    ))
 }
 
 fn rect_contains(r: TileRect, t: TilePos) -> bool {
@@ -807,7 +1449,7 @@ pub const TILE_WATER: u8 = 1;
 pub const TILE_ROAD: u8 = 1 << 1;
 /// 区画を塗れる（道路から奥行きの範囲にある、買った陸の空き）マスのビット。
 pub const TILE_ZONABLE: u8 = 1 << 2;
-/// 区画の種類（`ZoneKind` の値、なければ 0）を置くビットの位置。3 ビットを使う。
+/// 区画の種類（`Zone` の値。低密度の住宅は 5。なければ 0）を置くビットの位置。3 ビットを使う。
 pub const TILE_ZONE_SHIFT: u8 = 3;
 /// 区画の種類を取り出すマスク（`TILE_ZONE_SHIFT` だけずらしたあとに掛ける）。
 pub const TILE_ZONE_MASK: u8 = 0b111;
@@ -828,7 +1470,7 @@ fn encode_terrain(terrain: &TerrainTiles) -> Vec<u8> {
 mod tests {
     use super::*;
     use chizu_core::command::MAX_TAX_PERMILLE;
-    use chizu_core::{Chunk, RoadKind, SimSpeed, ZoneKind};
+    use chizu_core::{Chunk, RoadKind, SimSpeed, Zone, ZoneKind};
 
     fn has_water(sim: &Sim, coord: ChunkCoord) -> bool {
         sim.chunk_tiles(coord).iter().any(|t| t & TILE_WATER != 0)
@@ -981,12 +1623,31 @@ mod tests {
     }
 
     #[test]
+    fn buildings_send_the_zone_code_of_each_density() {
+        for (zone, code) in [(Zone::Residential, 1.0), (Zone::ResidentialLow, 5.0)] {
+            let mut sim = Sim::new(0);
+            sim.submit(road((10, 10), (30, 10))).unwrap();
+            sim.submit(Command::PaintZone {
+                area: TileRect::from_corners(TilePos::new(10, 11), TilePos::new(30, 16)),
+                zone: Some(zone),
+            })
+            .unwrap();
+            sim.advance(chizu_core::world::growth::GROWTH_INTERVAL as u32 + 1);
+            let buildings = sim.buildings();
+            assert!(!buildings.is_empty(), "{zone:?} の家が建たない");
+            for b in buildings.chunks(7) {
+                assert_eq!(b[4], code, "{zone:?}");
+            }
+        }
+    }
+
+    #[test]
     fn buildings_and_city_stats_follow_growth() {
         let mut sim = Sim::new(0);
         sim.submit(road((10, 10), (30, 10))).unwrap();
         sim.submit(Command::PaintZone {
             area: TileRect::from_corners(TilePos::new(10, 11), TilePos::new(30, 16)),
-            zone: Some(ZoneKind::Residential),
+            zone: Some(Zone::Residential),
         })
         .unwrap();
         let version = sim.buildings_version();
@@ -994,6 +1655,7 @@ mod tests {
         assert_eq!(sim.city_stats()[..3], [0.0, 0.0, 0.0]);
         // 人口がないうちは人数が決まらない
         assert_eq!(sim.city_stats()[21..26], [0.0; 5]);
+        assert_eq!(sim.city_stats()[26], 0.0, "主の網がないので印もない");
         sim.advance(chizu_core::world::growth::GROWTH_INTERVAL as u32 + 1);
         let buildings = sim.buildings();
         let count = sim.world().buildings().len();
@@ -1071,7 +1733,7 @@ mod tests {
         sim.submit(road((10, 10), (30, 10))).unwrap();
         sim.submit(Command::PaintZone {
             area: TileRect::from_corners(TilePos::new(10, 11), TilePos::new(30, 16)),
-            zone: Some(ZoneKind::Residential),
+            zone: Some(Zone::Residential),
         })
         .unwrap();
         sim.advance(chizu_core::world::growth::GROWTH_INTERVAL as u32 + 1);
@@ -1079,7 +1741,7 @@ mod tests {
         let [blocked, no_power, no_water] = [o[9], o[10], o[11]];
         assert!(blocked > 0.0, "{o:?}");
         assert_eq!([no_power, no_water], [blocked, blocked], "{o:?}");
-        assert!(o[12..OVERVIEW_LENGTH].iter().all(|v| *v == 0.0), "{o:?}");
+        assert!(o[12..PARKING_AT].iter().all(|v| *v == 0.0), "{o:?}");
         // 発電所だけなら水道だけが、浄水場だけなら電気だけが足りない
         let place = |sim: &mut Sim, kind, x| {
             sim.submit(Command::PlaceBuilding {
@@ -1104,7 +1766,7 @@ mod tests {
         sim.submit(road((10, 10), (30, 10))).unwrap();
         sim.submit(Command::PaintZone {
             area: TileRect::from_corners(TilePos::new(10, 11), TilePos::new(30, 16)),
-            zone: Some(ZoneKind::Residential),
+            zone: Some(Zone::Residential),
         })
         .unwrap();
         sim.advance(chizu_core::world::growth::GROWTH_INTERVAL as u32 + 1);
@@ -1151,7 +1813,7 @@ mod tests {
         }
         sim.submit(Command::PaintZone {
             area: TileRect::from_corners(TilePos::new(10, 11), TilePos::new(30, 16)),
-            zone: Some(ZoneKind::Residential),
+            zone: Some(Zone::Residential),
         })
         .unwrap();
         // 主の網には浄水場だけを置くので、電気が足りない
@@ -1175,6 +1837,7 @@ mod tests {
         );
         let stats = sim.city_stats();
         assert!(stats[9] > 0.0, "{stats:?}");
+        assert!(stats[26] > 0.0, "主の網の印がある: {stats:?}");
         let power = ServiceKind::PowerPlant.capacity() as f64;
         // 主の網の電気は 0、合計は 1 基ぶん。ほかの網は電気だけが 1 つある。
         assert_eq!(stats[7], power, "{stats:?}");
@@ -1213,7 +1876,7 @@ mod tests {
         sim.submit(road((10, 10), (30, 10))).unwrap();
         sim.submit(Command::PaintZone {
             area: TileRect::from_corners(TilePos::new(10, 11), TilePos::new(30, 16)),
-            zone: Some(ZoneKind::Residential),
+            zone: Some(Zone::Residential),
         })
         .unwrap();
         sim.submit(Command::PlaceBuilding {
@@ -1238,11 +1901,14 @@ mod tests {
         assert_eq!(o[6], 250.0);
         assert_eq!(o[7], 6.0);
         assert_eq!(o[8], 9.0);
-        assert!(o[9..].iter().all(|v| *v == 0.0));
+        assert!(o[9..PARKING_AT].iter().all(|v| *v == 0.0));
+        // 駐車場と環境の点数は、ほかの要素と同じく中立の値から始まる
+        assert_eq!(o[PARKING_AT..OVERVIEW_LENGTH], [50.0, 50.0]);
+        assert!(o[OVERVIEW_LENGTH..].is_empty());
     }
 
     #[test]
-    fn service_probe_does_not_count_the_highway_as_a_road() {
+    fn service_texts_do_not_count_the_highway_as_a_road() {
         // 高速道路が東へ出ていく種を選び、その先のチャンクを買って高速道路の脇に置けるようにする
         let seed = (0..256)
             .find(|s| {
@@ -1264,15 +1930,259 @@ mod tests {
             outcomes.iter().all(|o| *o == ApplyOutcome::Applied),
             "{seed} {a} {outcomes:?}"
         );
-        let probe = sim.service_probe(ServiceKind::WaterPump, TilePos::new(131, a + 1));
+        let probe = sim.service_deny_texts(ServiceKind::WaterPump, TilePos::new(131, a + 1));
         // 0（北の高速道路に向く）は置けず、1（東の普通の道路に向く）は置ける
-        assert!(probe[0].is_err());
-        assert_eq!(probe[1], Ok(()));
+        assert!(probe[0].is_some());
+        assert_eq!(probe[1], None);
         // 高速道路にしか面していないマスには、どの向きでも置けない。高速道路には歩道がないので、
         // 北に向けると「道路に面していない」になる
-        let lonely = sim.service_probe(ServiceKind::WaterPump, TilePos::new(150, a + 1));
-        assert_eq!(lonely[0], Err(DenyReason::NoRoadAccess));
-        assert!(lonely.iter().all(Result::is_err), "{lonely:?}");
+        let lonely = sim.service_deny_texts(ServiceKind::WaterPump, TilePos::new(150, a + 1));
+        assert_eq!(
+            lonely[0].as_deref(),
+            Some(deny_text(DenyReason::NoRoadAccess))
+        );
+        assert!(lonely.iter().all(Option::is_some), "{lonely:?}");
+    }
+
+    /// 施設を置けないときは何に重なったかを、置いて建物が消えたときは棟の数を、画面へ送る。
+    #[test]
+    fn placing_a_facility_tells_what_is_in_the_way_and_what_it_removed() {
+        let mut sim = crate::inspect::tests::town(false);
+        let place = |x: i64, y: i64| Command::PlaceBuilding {
+            kind: ServiceKind::WaterPump,
+            at: TilePos::new(x, y),
+            rotation: 0,
+        };
+        sim.take_reports();
+        sim.submit(place(20, 10)).unwrap();
+        let denied = sim.take_reports().remove(0);
+        assert_eq!(denied.outcome, ApplyOutcome::Denied(DenyReason::Occupied));
+        assert_eq!(denied.note.as_deref(), Some("道路と重なる"));
+        let texts = sim.service_deny_texts(ServiceKind::WaterPump, TilePos::new(20, 10));
+        assert_eq!(texts[0].as_deref(), Some("道路と重なる"));
+        let blocked = &sim.service_sites(ServiceKind::WaterPump, TilePos::new(20, 10))[0];
+        assert_eq!((blocked[1], blocked[4]), (2.0, 10.0), "{blocked:?}");
+
+        let home = sim
+            .world()
+            .buildings()
+            .iter()
+            .next()
+            .expect("建物がない")
+            .1
+            .front;
+        let site = sim.service_sites(ServiceKind::WaterPump, home)[0].clone();
+        assert!(site[2] >= 1.0, "{site:?}");
+        assert_eq!(site.len(), 3 + 2 * site[1] as usize + 4 * site[2] as usize);
+        let before = sim.world().buildings().iter().count();
+        sim.submit(place(home.x, home.y)).unwrap();
+        let done = sim.take_reports().remove(0);
+        assert_eq!(done.outcome, ApplyOutcome::Applied);
+        assert_eq!(
+            before - sim.world().buildings().iter().count(),
+            site[2] as usize
+        );
+        let note = done.note.expect("消えた建物の文がない");
+        assert!(
+            note.starts_with(&format!("敷地の建物 {} 棟を取り壊した", site[2])),
+            "{note}"
+        );
+    }
+
+    #[test]
+    fn bulldoze_preview_lists_the_whole_segment_for_one_tile() {
+        let mut sim = Sim::new(0);
+        sim.submit(road((10, 10), (30, 10))).unwrap();
+        let before = sim.world().network().road_tile_count();
+        let p = sim.bulldoze_preview(TilePos::new(20, 10), TilePos::new(20, 10));
+        // 道路のマス、施設、建物、家をなくす世帯、区間、線路のマス、駅、線路の数の順で、区間は両端のマスで指す
+        assert_eq!(&p[..8], &[21.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(&p[8..12], &[10.0, 10.0, 30.0, 10.0]);
+        // 区間のあとに、消える道路のマスが 21 個 [x, y] で続く
+        assert_eq!(p.len(), 12 + 2 * 21);
+        assert_eq!(&p[12..16], &[10.0, 10.0, 11.0, 10.0]);
+        // 見積もりでは街は変わらず、世界の外は空を返す
+        assert_eq!(sim.world().network().road_tile_count(), before);
+        let far = TilePos::new(1 << 40, 0);
+        assert!(sim.bulldoze_preview(far, far).is_empty());
+    }
+
+    #[test]
+    fn bulldoze_preview_lists_the_rail_and_the_station() {
+        let mut sim = Sim::new(0);
+        sim.submit(road((0, 10), (30, 10))).unwrap();
+        // 敷地は x 3〜12、y 7〜9 で、駅の線路は y = 8 の x 3〜12 である
+        sim.submit(Command::PlaceBuilding {
+            kind: ServiceKind::Station,
+            at: TilePos::new(12, 9),
+            rotation: 2,
+        })
+        .unwrap();
+        sim.submit(Command::BuildRail {
+            from: TilePos::new(12, 8),
+            to: TilePos::new(20, 8),
+        })
+        .unwrap();
+        assert_eq!(sim.world().rail().tracks().count(), 2);
+        let p = sim.bulldoze_preview(TilePos::new(5, 7), TilePos::new(15, 8));
+        // 駅と、範囲にかかる駅の線路と外の線路が消える。線路のマスは x 3〜20 の 18 マス
+        assert_eq!(&p[..8], &[0.0, 0.0, 0.0, 0.0, 0.0, 18.0, 1.0, 2.0]);
+        assert_eq!(&p[8..12], &[3.0, 7.0, 12.0, 9.0]);
+        // 線路のマスの一覧が、数と同じ 18 個 [x, y] で続く
+        assert_eq!(p.len(), 8 + 4 * 3 + 2 * 18);
+    }
+
+    #[test]
+    fn rail_probe_gives_the_reason_and_the_cost_without_changing_the_city() {
+        let mut sim = Sim::new(0);
+        sim.submit(road((0, 10), (30, 10))).unwrap();
+        let money = sim.world().money();
+        // 空き地に引ける線路は、理由がなく、中核の建設費と同じ額になる
+        let (reason, cost) = sim.rail_probe(TilePos::new(2, 4), TilePos::new(12, 4));
+        assert_eq!(reason, None);
+        assert_eq!(
+            cost,
+            chizu_core::rail::rail_cost(
+                &Line::between(TilePos::new(2, 4), TilePos::new(12, 4)).unwrap()
+            )
+            .0
+        );
+        // 道路に沿う線路は断る。道路の区間の途中を横切る線路は踏切になる
+        let (reason, _) = sim.rail_probe(TilePos::new(5, 10), TilePos::new(15, 10));
+        assert_eq!(reason.as_deref(), Some(deny_text(DenyReason::Occupied)));
+        let (reason, _) = sim.rail_probe(TilePos::new(5, 6), TilePos::new(5, 14));
+        assert_eq!(reason, None);
+        // 道路の端（ノード）で始まる線路は、踏切のマスにノードを置くので断る
+        let (reason, _) = sim.rail_probe(TilePos::new(0, 10), TilePos::new(0, 14));
+        assert_eq!(
+            reason.as_deref(),
+            Some(deny_text(DenyReason::NodeOnCrossing))
+        );
+        // 直線でない指定は形の誤りとして断り、建設費は 0
+        let (reason, cost) = sim.rail_probe(TilePos::new(0, 0), TilePos::new(5, 2));
+        assert!(reason.is_some());
+        assert_eq!(cost, 0);
+        assert_eq!(sim.world().money(), money);
+        assert_eq!(sim.world().rail().tracks().count(), 0);
+    }
+
+    #[test]
+    fn rail_probe_names_the_junction_that_is_too_close_to_a_crossing() {
+        let mut sim = Sim::new(0);
+        sim.submit(road((0, 10), (30, 10))).unwrap();
+        sim.submit(road((20, 0), (20, 20))).unwrap();
+        // 交差点 (20, 10) の隣の踏切になる線路は、近い交差点のマスを文に添えて断る
+        let (reason, _) = sim.rail_probe(TilePos::new(10, 11), TilePos::new(30, 11));
+        let reason = reason.expect("断る");
+        assert!(
+            reason.starts_with(deny_text(DenyReason::CrossingNearJunction)),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("(20, 11)") && reason.contains("(20, 10)"),
+            "{reason}"
+        );
+        // 1 マス挟めば引ける
+        let (reason, _) = sim.rail_probe(TilePos::new(10, 12), TilePos::new(30, 12));
+        assert_eq!(reason, None);
+    }
+
+    #[test]
+    fn rail_lines_carry_the_wait_places_and_the_cap_limit_when_the_cap_is_positive() {
+        let world =
+            World::new_with_money(0, chizu_core::Money(1_000_000_000)).with_unlimited_land();
+        let mut sim = Sim::from_parts(world, CommandLog::new());
+        sim.submit(road((0, 10), (70, 10))).unwrap();
+        for x in [12, 62] {
+            sim.submit(Command::PlaceBuilding {
+                kind: ServiceKind::Station,
+                at: TilePos::new(x, 9),
+                rotation: 2,
+            })
+            .unwrap();
+        }
+        sim.submit(Command::BuildRail {
+            from: TilePos::new(12, 8),
+            to: TilePos::new(53, 8),
+        })
+        .unwrap();
+        let ids: Vec<_> = sim.world().rail().stations().map(|(id, _)| id).collect();
+        sim.submit(Command::CreateLine {
+            from: ids[0],
+            to: ids[1],
+        })
+        .unwrap();
+        let data = sim.rail_lines();
+        let (id, line) = {
+            let rail = sim.world().rail();
+            let (id, line) = rail.lines().next().unwrap();
+            (id, line.cap())
+        };
+        let c = sim.world().rail().line_capacity(id).unwrap();
+        assert!(line > 0);
+        // 見出しの 12 番目が待てる所の数、13 番目が理由に挙げる路線の数、14 番目が終点で折り返せる本数
+        assert_eq!(data[11], c.wait_places as f64);
+        assert_eq!(data[12], 0.0);
+        assert_eq!(data[13], f64::from(c.turn_cap));
+        // 両端の駅でホーム 2 つに列車が入れるので、折り返せる本数は上限より小さくなく、決めている終点はない
+        assert_eq!(&data[14..18], &[0.0; 4]);
+        // 上限は待てる所の数で決まり、区画の分け前は出ない。折り返せる本数を区画の分で抑えてもいない
+        assert_eq!(data[18], 1.0);
+        assert_eq!(&data[19..26], &[0.0; 7]);
+        // 見出し 26 個、駅 2 つ、線路 n 本のあとに理由の路線が続かない
+        assert_eq!(data.len(), 26 + 4 + data[10] as usize * 4);
+    }
+
+    #[test]
+    fn rail_data_follows_the_commands() {
+        let mut sim = Sim::new(0);
+        sim.submit(road((0, 10), (30, 10))).unwrap();
+        let before = sim.rail_revision();
+        assert!(sim.rail_tracks().is_empty());
+        assert!(sim.rail_stations().is_empty());
+        sim.submit(Command::PlaceBuilding {
+            kind: ServiceKind::Station,
+            at: TilePos::new(12, 9),
+            rotation: 2,
+        })
+        .unwrap();
+        sim.submit(Command::BuildRail {
+            from: TilePos::new(12, 8),
+            to: TilePos::new(20, 8),
+        })
+        .unwrap();
+        assert!(sim.rail_revision() > before);
+        // 駅の線路と外の線路の 2 本で、駅の線路だけ印が立つ
+        let tracks = sim.rail_tracks();
+        assert_eq!(tracks.len(), 10);
+        assert_eq!(tracks.iter().skip(4).step_by(5).sum::<f64>(), 1.0);
+        // 駅の敷地と道路へ向かう向き
+        assert_eq!(sim.rail_stations(), vec![3.0, 7.0, 12.0, 9.0, 0.0, 1.0]);
+        // 駅は施設の記号と名前を出すため、施設の並びの最後に添える
+        let facilities = sim.facilities();
+        assert_eq!(
+            &facilities[facilities.len() - 5..],
+            &[3.0, 7.0, 12.0, 9.0, 5.0]
+        );
+        // 線路の維持費が収支の運賃の手前に出る
+        let finance = sim.finance();
+        assert_eq!(finance.len(), 30);
+        assert_eq!(finance[16], sim.world().finances().rail_upkeep.0 as f64);
+        assert!(finance[16] > 0.0);
+    }
+
+    #[test]
+    fn the_station_changes_the_buildings_version() {
+        let mut sim = Sim::new(0);
+        sim.submit(road((0, 10), (30, 10))).unwrap();
+        let before = sim.buildings_version();
+        sim.submit(Command::PlaceBuilding {
+            kind: ServiceKind::Station,
+            at: TilePos::new(12, 9),
+            rotation: 2,
+        })
+        .unwrap();
+        assert_ne!(sim.buildings_version(), before);
     }
 
     #[test]
@@ -1300,7 +2210,7 @@ mod tests {
         }
         sim.submit(Command::PaintZone {
             area: TileRect::from_corners(TilePos::new(10, 11), TilePos::new(30, 16)),
-            zone: Some(ZoneKind::Residential),
+            zone: Some(Zone::Residential),
         })
         .unwrap();
         // 建つ、供給が届く、段階が上がって需要が増える、を 1 tick ずつ確かめる
@@ -1328,7 +2238,7 @@ mod tests {
         sim.submit(road((10, 10), (30, 10))).unwrap();
         sim.submit(Command::PaintZone {
             area: TileRect::from_corners(TilePos::new(10, 11), TilePos::new(30, 16)),
-            zone: Some(ZoneKind::Residential),
+            zone: Some(Zone::Residential),
         })
         .unwrap();
         let fresh = |sim: &Sim| sim.buildings_hash();
@@ -1369,7 +2279,7 @@ mod tests {
         let before = sim.chunk_tiles_version(origin);
         sim.submit(Command::PaintZone {
             area: TileRect::from_corners(TilePos::new(12, 11), TilePos::new(14, 12)),
-            zone: Some(ZoneKind::Commercial),
+            zone: Some(Zone::Commercial),
         })
         .unwrap();
         assert_eq!(
@@ -1383,6 +2293,28 @@ mod tests {
         sim.submit(road((60, 30), (60, 40))).unwrap();
         assert_ne!(sim.chunk_tiles_version(east), east_before);
         assert_ne!(sim.chunk_tiles(east)[30 * CHUNK_SIDE] & TILE_ZONABLE, 0);
+    }
+
+    /// 低密度の住宅のマスは `Zone` の値 5 で送り、高密度の住宅（1）と画面で見分けられる。
+    #[test]
+    fn low_density_tiles_go_to_the_screen_as_their_own_zone() {
+        let mut sim = Sim::new(0);
+        let origin = ChunkCoord::new(0, 0);
+        sim.submit(road((10, 10), (20, 10))).unwrap();
+        sim.submit(Command::PaintZone {
+            area: TileRect::from_corners(TilePos::new(12, 11), TilePos::new(14, 12)),
+            zone: Some(Zone::ResidentialLow),
+        })
+        .unwrap();
+        sim.submit(Command::PaintZone {
+            area: TileRect::from_corners(TilePos::new(16, 11), TilePos::new(18, 12)),
+            zone: Some(Zone::Residential),
+        })
+        .unwrap();
+        let tiles = sim.chunk_tiles(origin);
+        let code = |x: usize| (tiles[12 * CHUNK_SIDE + x] >> TILE_ZONE_SHIFT) & TILE_ZONE_MASK;
+        assert_eq!(code(13), 5);
+        assert_eq!(code(17), 1);
     }
 
     #[test]
@@ -1471,7 +2403,7 @@ mod tests {
     fn finance_follows_tax_rate_commands_and_the_log() {
         let mut sim = Sim::new(0);
         let before = sim.finance();
-        assert_eq!(before.len(), 12);
+        assert_eq!(before.len(), 30);
         assert_eq!(before[0], f64::from(MAX_TAX_PERMILLE));
         // 住宅、商業、工業、オフィスの順の税率
         assert_eq!(&before[1..5], &[100.0; 4]);
@@ -1562,6 +2494,79 @@ mod tests {
         assert!(
             actual == expected,
             "{STATS_LAYOUT_FILE} が Rust 側の並びと食い違う。\
+             CHIZU_UPDATE_LAYOUT=1 cargo test -p chizu-wasm で書き直す"
+        );
+    }
+
+    const UNLOCKS_FILE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../web/src/protocol/unlocks.json"
+    );
+
+    #[test]
+    fn unlocks_file_matches() {
+        let expected = unlocks_json();
+        if std::env::var_os("CHIZU_UPDATE_LAYOUT").is_some() {
+            std::fs::write(UNLOCKS_FILE, &expected).unwrap();
+        }
+        let actual = std::fs::read_to_string(UNLOCKS_FILE).unwrap_or_default();
+        assert!(
+            actual == expected,
+            "{UNLOCKS_FILE} が Rust 側の一覧と食い違う。\
+             CHIZU_UPDATE_LAYOUT=1 cargo test -p chizu-wasm で書き直す"
+        );
+    }
+
+    const HOME_COUNT_FILE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../web/src/protocol/home-count-fixture.json"
+    );
+
+    /// 画面の側は、低密度の家の棟の数を世帯数の式から求める（`web/src/map/lots.ts` の `homeCount`）。
+    /// 中核の `Building::households` と食い違わないよう、大きさと段階ごとの世帯数をここで書き出し、画面のテストが読む。
+    #[test]
+    fn home_count_fixture_matches_the_core_households() {
+        let mut sim = Sim::new(0);
+        sim.submit(road((10, 10), (30, 10))).unwrap();
+        sim.submit(Command::PaintZone {
+            area: TileRect::from_corners(TilePos::new(10, 11), TilePos::new(30, 16)),
+            zone: Some(Zone::ResidentialLow),
+        })
+        .unwrap();
+        sim.advance(chizu_core::world::growth::GROWTH_INTERVAL as u32 + 1);
+        let template = *sim
+            .world()
+            .buildings()
+            .iter()
+            .map(|(_, b)| b)
+            .next()
+            .expect("低密度の家が建たない");
+        let mut rows = Vec::new();
+        for w in 1..=4i64 {
+            for h in 1..=4i64 {
+                for level in 1..=5u8 {
+                    let mut b = template;
+                    b.zone = Zone::ResidentialLow;
+                    b.level = level;
+                    b.area = TileRect::from_corners(
+                        TilePos::new(100, 100),
+                        TilePos::new(100 + w - 1, 100 + h - 1),
+                    );
+                    rows.push(format!(
+                        "  {{ \"w\": {w}, \"h\": {h}, \"level\": {level}, \"households\": {} }}",
+                        b.households()
+                    ));
+                }
+            }
+        }
+        let expected = format!("[\n{}\n]\n", rows.join(",\n"));
+        if std::env::var_os("CHIZU_UPDATE_LAYOUT").is_some() {
+            std::fs::write(HOME_COUNT_FILE, &expected).unwrap();
+        }
+        let actual = std::fs::read_to_string(HOME_COUNT_FILE).unwrap();
+        assert!(
+            actual == expected,
+            "{HOME_COUNT_FILE} が中核の世帯数と食い違う。\
              CHIZU_UPDATE_LAYOUT=1 cargo test -p chizu-wasm で書き直す"
         );
     }
@@ -1726,5 +2731,111 @@ mod tests {
         sim.set_mover_view(None);
         sim.publish();
         assert!(sim.movers.is_empty());
+    }
+
+    /// 車を持てない世帯の数と理由、世帯の多い所が、中核の読み取りと合う。共同の駐車場を置くと、範囲の中の世帯が借りて減る。
+    #[test]
+    fn carless_counts_match_the_core_and_fall_when_a_lot_is_placed() {
+        let (mut sim, _guard) = crate::test_town::carless_town(2);
+        let housed = sim.world().carless_households().len();
+        assert!(housed > 12, "世帯が足りない: {housed}");
+        let out = sim.carless();
+        assert_eq!(out[0], housed as f64);
+        // 駐車場がないので、理由は範囲に駐車場がないだけ
+        assert_eq!(out[1..CARLESS_FIXED], [housed as f64, 0.0, 0.0, 0.0, 0.0]);
+        assert!(out.len() > CARLESS_FIXED && (out.len() - CARLESS_FIXED) % 3 == 0);
+        let areas = &out[CARLESS_FIXED..];
+        assert!(areas.len() / 3 <= CARLESS_AREAS);
+        // 区画の数の和は世帯の数以下で、多い順に並ぶ
+        let counts: Vec<f64> = areas.chunks(3).map(|a| a[2]).collect();
+        assert!(counts.windows(2).all(|w| w[0] >= w[1]), "{counts:?}");
+        assert!(counts.iter().sum::<f64>() <= housed as f64);
+        // 画面が寄せる先は、世帯のいる区切りの真ん中である
+        let lot_at = TilePos::new(24, 9);
+        assert_eq!(sim.carless_in_range(lot_at), housed as f64);
+        assert_eq!(sim.carless_in_range(TilePos::new(500, 9)), 0.0);
+
+        crate::test_town::place_lot(&mut sim, ServiceKind::ParkingLot, 24);
+        // 置いただけでは貸さない。次の移住を見る tick で、範囲の中の世帯が借りる
+        assert_eq!(sim.carless()[4], housed as f64, "借りるのを待っている");
+        sim.advance(chizu_core::world::people::MIGRATION_INTERVAL as u32);
+        let after = sim.carless();
+        let rented: u32 = sim.world().car_places().rented_counts().values().sum();
+        assert_eq!(rented, 12, "平面の駐車場の 12 台ぶんが借りられる");
+        let now = sim.world().carless_households().len();
+        assert!(now >= housed - 12, "借りた世帯が減った分より多い");
+        assert_eq!(after[0], now as f64);
+        assert_eq!(after[2], after[0], "残りは満車");
+        assert_eq!(after[1..2], [0.0]);
+        assert_eq!(after[4], 0.0);
+    }
+
+    #[test]
+    fn finance_includes_the_parking_upkeep() {
+        let (mut sim, _guard) = crate::test_town::carless_town(0);
+        assert_eq!(sim.finance()[12], 0.0);
+        crate::test_town::place_lot(&mut sim, ServiceKind::ParkingLot, 24);
+        crate::test_town::place_lot(&mut sim, ServiceKind::ParkingGarage, 28);
+        sim.advance(1);
+        let f = sim.finance();
+        let upkeep = ServiceKind::ParkingLot.upkeep_per_day().0
+            + ServiceKind::ParkingGarage.upkeep_per_day().0;
+        assert_eq!(f[12], upkeep as f64);
+        // 発電所と浄水場の欄には入らない
+        assert_eq!(f[10], ServiceKind::PowerPlant.upkeep_per_day().0 as f64);
+        assert_eq!(f[11], ServiceKind::WaterPump.upkeep_per_day().0 as f64);
+        let core = sim.world().finances();
+        assert_eq!(core.parking_upkeep.0, upkeep);
+    }
+
+    #[test]
+    fn finance_includes_the_parking_fee_and_its_income() {
+        let (mut sim, _guard) = crate::test_town::carless_town(1);
+        let f = sim.finance();
+        assert_eq!(f.len(), 30);
+        assert_eq!(f[13], f64::from(chizu_core::world::INITIAL_PARKING_FEE));
+        assert_eq!(f[14], f64::from(chizu_core::command::MAX_PARKING_FEE));
+        assert_eq!(f[15], 0.0);
+        crate::test_town::place_lot(&mut sim, ServiceKind::ParkingLot, 24);
+        sim.advance(120);
+        let rented: u64 = sim
+            .world()
+            .car_places()
+            .rented_counts()
+            .values()
+            .map(|n| u64::from(*n))
+            .sum();
+        assert!(rented > 0, "借りた世帯がいない");
+        assert_eq!(sim.finance()[15], (rented * 10) as f64);
+        sim.submit(Command::SetParkingFee { fee: 30 }).unwrap();
+        sim.advance(1);
+        assert_eq!(sim.finance()[13], 30.0);
+    }
+
+    #[test]
+    fn finance_lists_the_policies() {
+        let (sim, _guard) = crate::test_town::carless_town(1);
+        let f = sim.finance();
+        let people = sim.world().housed_citizens() as f64;
+        assert!(people > 0.0);
+        for (p, v) in Policy::ALL.into_iter().zip(f[21..].chunks(3)) {
+            let needs = milestone_population(p.milestone()) as f64;
+            let cost = people * p.cost_per_citizen().0 as f64;
+            assert_eq!(v, [0.0, needs, cost], "{p:?}");
+        }
+    }
+
+    #[test]
+    fn finance_includes_the_fare_and_its_income() {
+        let (mut sim, _guard) = crate::test_town::carless_town(1);
+        let f = sim.finance();
+        assert_eq!(f[17], f64::from(chizu_core::rail::INITIAL_FARE));
+        assert_eq!(f[18], f64::from(chizu_core::rail::MAX_FARE));
+        assert_eq!(f[19], 0.0);
+        sim.submit(Command::SetFare { fare: 12 }).unwrap();
+        sim.advance(1);
+        let f = sim.finance();
+        assert_eq!(f[17], 12.0);
+        assert_eq!(f[19], sim.world().finances().fares.0 as f64);
     }
 }

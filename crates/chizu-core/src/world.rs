@@ -5,15 +5,19 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::building::Buildings;
+use crate::car_place::CarPlaces;
+use crate::environment::{Environment, REFRESH_TICKS};
 use crate::service::Facility;
 
 use crate::chunk::{Chunk, Layer, TileUse};
 use crate::citizens::{CitizenChange, CitizenRow, Population};
-use crate::command::{Command, RoadKind, SimSpeed, ZoneKind};
+use crate::command::{Command, RoadKind, SimSpeed, Zone, ZoneKind};
 use crate::happiness::{CitizenContext, update_citizen};
 use crate::id::{BuildingId, CitizenId, TripId};
 use crate::movement::{Mover, SidewalkPos, Trips};
 use crate::network::{Line, Network, TILE_MM, road_cost};
+use crate::policy::{Policies, Policy};
+use crate::rail::{LineId, Rail, rail_cost};
 use crate::rng::{RngPurpose, mix_words};
 use crate::routing::{AstarRouter, BAND_TICKS, Delays, GraphError};
 use crate::schedule::bucket_at;
@@ -27,6 +31,9 @@ pub const INITIAL_MONEY: Money = Money(500_000);
 
 /// 始めたときの税率（‰）。
 pub const INITIAL_TAX_PERMILLE: u16 = 100;
+
+/// 始めたときの共同の駐車場の料金（借りた枠 1 つあたりの 1 日の額）。
+pub const INITIAL_PARKING_FEE: u16 = 10;
 
 /// 始めたときに買ってあるチャンクの範囲。原点を中心とする 3×3 である。
 pub const START_CHUNK_RADIUS: i32 = 1;
@@ -104,10 +111,41 @@ pub enum DenyReason {
     NoCrosswalkArm = 18,
     /// 腕の横断歩道が、もうその状態になっている。
     CrosswalkUnchanged = 19,
+    /// 線路が、ノードで 45 度より大きく向きを変える。
+    RailTooSharp = 20,
+    /// 線路のノードに集まる線路が 3 本（分岐 1 つ）を超える。
+    RailTooManyBranches = 21,
+    /// 路線の駅へ、途中で向きを変えずに線路で届かない。
+    RailNoRoute = 22,
+    /// 指した駅がない。
+    NoSuchStation = 23,
+    /// 指した路線がない。
+    NoSuchLine = 24,
+    /// 路線の数（64）か、路線の駅の数（32）の上限に届いている。環状にした路線にも、もう駅を足せない。
+    LineLimit = 25,
+    /// 駅がもう路線に入っている（環状にするために最初の駅を指すときを除く）。
+    StationInLine = 26,
+    /// 路線を作るか延ばすと、共有の区画の待てる所の枠をほかの路線に分けきれず、その路線の本数の上限が 0 になる（走れなくなる）。
+    LineStarvesOther = 27,
+    /// 線路が高速道路を横切る。踏切は高速道路に置かない。
+    HighwayCrossing = 28,
+    /// 踏切が、道路に沿って 2 マス以内に交差点か曲がり角のノードを持つ。道路を引いて、既にある踏切の
+    /// 2 マス以内に交差点か曲がり角ができるときも、これで断る。
+    CrossingNearJunction = 29,
+    /// 踏切のマスに、道路のノードか、線路の端、分岐、曲がりのノードを置くことになる。
+    NodeOnCrossing = 30,
+    /// 踏切のまわりの 8 マスに、ほかの踏切がある。
+    CrossingTooClose = 31,
+    /// 路線を作るか延ばすと、その路線の本数の上限が 0 になって走れないうえに、ほかの路線の上限を下げる。
+    LineStarvesSelf = 32,
+    /// マスに発電所も浄水場もないか、指した段がいまの段の 1 つ上でない（もう上げきっているときを含む）。
+    NoFacilityToUpgrade = 33,
+    /// 人口のマイルストーンに届いていないので、まだ使えない。
+    NotUnlocked = 34,
 }
 
 impl DenyReason {
-    pub const ALL: [DenyReason; 20] = [
+    pub const ALL: [DenyReason; 35] = [
         DenyReason::NotOwned,
         DenyReason::Water,
         DenyReason::NotEnoughMoney,
@@ -128,6 +166,21 @@ impl DenyReason {
         DenyReason::RoadKindUnchanged,
         DenyReason::NoCrosswalkArm,
         DenyReason::CrosswalkUnchanged,
+        DenyReason::RailTooSharp,
+        DenyReason::RailTooManyBranches,
+        DenyReason::RailNoRoute,
+        DenyReason::NoSuchStation,
+        DenyReason::NoSuchLine,
+        DenyReason::LineLimit,
+        DenyReason::StationInLine,
+        DenyReason::LineStarvesOther,
+        DenyReason::HighwayCrossing,
+        DenyReason::CrossingNearJunction,
+        DenyReason::NodeOnCrossing,
+        DenyReason::CrossingTooClose,
+        DenyReason::LineStarvesSelf,
+        DenyReason::NoFacilityToUpgrade,
+        DenyReason::NotUnlocked,
     ];
 
     pub fn index(self) -> usize {
@@ -152,6 +205,10 @@ pub struct World {
     speed: SimSpeed,
     money: Money,
     tax_permille: [u16; 4],
+    /// 共同の駐車場の、借りた枠 1 つあたりの 1 日の料金。街で 1 つである。
+    parking_fee: u16,
+    /// 入れている街の政策。
+    policies: Policies,
     /// メモリに置いているチャンク。いまは買った土地だけを置く。
     chunks: BTreeMap<ChunkCoord, Chunk>,
     /// 始めてから買ったチャンクの数。最初から買ってあるチャンクは数えない。
@@ -164,11 +221,17 @@ pub struct World {
     ledger_carry: i64,
     network: Network,
     population: Population,
+    /// 世帯ごとの、車を置く枠。
+    car_places: CarPlaces,
     buildings: Buildings,
-    /// プレイヤーが置いた公共の施設。置いた順に並ぶ。
+    /// プレイヤーが置いた公共の施設。置いた順に並ぶ。駅は入れず、`rail` に持つ。
     facilities: Vec<Facility>,
+    /// 線路の網と駅。
+    rail: Rail,
     /// 建物の需要か施設が変わり、電気と水道の届き方を判定し直す必要がある。
     supply_dirty: bool,
+    /// 騒音、汚染、公園の緑。
+    environment: Environment,
     lots: growth::LotFronts,
     /// 適用済みの記録の次の番号。記録から続きを回すときは、この番号から適用する。
     next_seq: u64,
@@ -176,18 +239,37 @@ pub struct World {
     /// 車の経路の費用に足す、混み具合から見積もった遅れ。時間帯ごとに 1 回見積もり直す。
     delays: Delays,
     errands: errand::Errands,
+    /// 物流のトラック。
+    freight: freight::Freight,
     /// 通勤の移動の結果の集計。読み取り用で、状態ハッシュには入れない。
     traffic: traffic::TrafficTally,
+    /// 始まりからの転入と転出の世帯と住民の数。読み取り用で、状態ハッシュには入れない。
+    migration_totals: people::MigrationTotals,
     router: RouterSlot,
+    /// 駅の組の表。路線か線路か道路が変わったら捨て、次に使うときに作り直す。状態に入れない。
+    #[serde(skip)]
+    planner: ride::PlannerSlot,
 }
 
+mod bulldoze;
+pub mod carless;
+mod catchment;
 mod commute;
+mod consistency;
+mod crossing;
 pub mod economy;
 mod errand;
+pub mod freight;
 pub mod growth;
 pub mod people;
+mod ride;
+mod site;
 mod traffic;
 
+pub use bulldoze::BulldozePreview;
+pub use catchment::Catchment;
+pub use crossing::CrossingDenial;
+pub use site::{SiteBlock, SitePreview};
 pub use traffic::{CarSample, CitizenPlaces, CommuteDistances, CommuteTimes, DayTraffic, Traffic};
 
 /// 網から作り直せる経路探索。状態に入れず、`World` どうしを比べるときも見ない。
@@ -285,6 +367,8 @@ impl World {
             speed: SimSpeed::NORMAL,
             money: INITIAL_MONEY,
             tax_permille: [INITIAL_TAX_PERMILLE; 4],
+            parking_fee: INITIAL_PARKING_FEE,
+            policies: Policies::default(),
             chunks,
             chunks_bought: 0,
             milestone: 0,
@@ -292,16 +376,22 @@ impl World {
             ledger_carry: 0,
             network,
             population: Population::default(),
-            buildings: Buildings::default(),
+            car_places: CarPlaces::default(),
+            buildings: Buildings::with_seed(seed),
             facilities: Vec::new(),
+            rail: Rail::new(),
             supply_dirty: false,
+            environment: Environment::default(),
             lots: Default::default(),
             next_seq: 0,
             trips: Trips::default(),
             delays: Delays::default(),
             errands: Default::default(),
+            freight: Default::default(),
             traffic: Default::default(),
+            migration_totals: Default::default(),
             router,
+            planner: Default::default(),
         };
         let coords: Vec<ChunkCoord> = world.chunks.keys().copied().collect();
         for coord in coords {
@@ -310,8 +400,14 @@ impl World {
         world
     }
 
-    /// マスの使い道を網に合わせて書き直し、変えたチャンクの版を上げる。メモリにないチャンクのマスは飛ばす。
+    /// マスの使い道を道路と線路の網に合わせて書き直し、変えたチャンクの版を上げる。メモリにないチャンクのマスは飛ばす。
+    /// 道路と線路の両方が通れば踏切、道路だけなら道路、駅の敷地なら駅、線路だけなら線路、どれでもなければ空きにする。
+    /// 線路の網の踏切の一覧もそろえる。
     fn sync_road_tiles(&mut self, tiles: impl IntoIterator<Item = TilePos>) {
+        let tiles: Vec<TilePos> = tiles.into_iter().collect();
+        if !self.rail.is_unused() {
+            self.sync_crossings(&tiles);
+        }
         let mut edits = BTreeMap::<ChunkCoord, Vec<(usize, TileUse)>>::new();
         for t in tiles {
             let Some(coord) = t.chunk().filter(|c| self.chunks.contains_key(c)) else {
@@ -319,7 +415,17 @@ impl World {
             };
             let (lx, ly) = t.local();
             let u = if self.network.is_road_tile(t) {
-                TileUse::Road
+                if !self.rail.is_unused() && self.rail.is_rail_tile(t) {
+                    TileUse::Crossing
+                } else {
+                    TileUse::Road
+                }
+            } else if self.rail.is_unused() {
+                TileUse::Empty
+            } else if self.rail.station_at(t).is_some() {
+                TileUse::Station
+            } else if self.rail.is_rail_tile(t) {
+                TileUse::Rail
             } else {
                 TileUse::Empty
             };
@@ -334,8 +440,8 @@ impl World {
             chunk.edit_layer(Layer::Ground, |tiles| {
                 for (i, u) in list {
                     tiles.occupancy[i] = u;
-                    // 道路を引いたマスの区画は消える。
-                    if u == TileUse::Road {
+                    // 道路か線路を引いたマスの区画は消える。
+                    if u != TileUse::Empty {
                         tiles.zone[i] = None;
                     }
                 }
@@ -345,14 +451,14 @@ impl World {
     }
 
     /// マスの区画。メモリにないチャンクのマスは `None` である。
-    pub fn zone_at(&self, t: TilePos) -> Option<ZoneKind> {
+    pub fn zone_at(&self, t: TilePos) -> Option<Zone> {
         let chunk = self.chunks.get(&t.chunk()?)?;
         let (lx, ly) = t.local();
         chunk.layer(Layer::Ground)?.zone[local_index(lx, ly)]
     }
 
     /// 区画の表をまとめて書き換え、変えたチャンクの版を上げる。
-    fn write_zones(&mut self, edits: BTreeMap<ChunkCoord, Vec<(usize, Option<ZoneKind>)>>) {
+    fn write_zones(&mut self, edits: BTreeMap<ChunkCoord, Vec<(usize, Option<Zone>)>>) {
         let touched = World::edited_tiles(&edits);
         for (coord, list) in edits {
             let chunk = self.chunks.get_mut(&coord).expect("チャンクがない");
@@ -373,11 +479,11 @@ impl World {
     /// それ以外（道路を除く）のマスより多ければ [`DenyReason::Occupied`]、そうでなければ [`DenyReason::NoZonableTile`] である。
     /// 同じ区画がすでに載ったマスは、空きでも建物が建っていても、塗れたものとして同じに数える。
     /// 塗れなかったマス（道路を除く）が 1 つもなければ [`DenyReason::ZoneUnchanged`] である。
-    fn paint_zone(&mut self, area: TileRect, zone: Option<ZoneKind>) -> ApplyOutcome {
+    fn paint_zone(&mut self, area: TileRect, zone: Option<Zone>) -> ApplyOutcome {
         // 塗れるのは、建物の建ちうるマス（道路に面した間口から奥へ途切れずに続くマス）だけである。
         // 道路から奥行きの範囲にあっても、間口との間に塗れないマスを挟んで切れたマスは塗らない。
         let near = zone.map(|z| self.buildable_mask(area, Some(z)));
-        let mut edits = BTreeMap::<ChunkCoord, Vec<(usize, Option<ZoneKind>)>>::new();
+        let mut edits = BTreeMap::<ChunkCoord, Vec<(usize, Option<Zone>)>>::new();
         // 塗れなかったマスのうち、建物か施設のマスと、道路でも建物でもないマスの数。
         let mut unpainted = false;
         let mut partly = false;
@@ -405,11 +511,12 @@ impl World {
                     if tiles.zone[idx] != zone {
                         unpainted = true;
                         match tiles.occupancy[idx] {
-                            TileUse::Building | TileUse::Facility => {
+                            TileUse::Building | TileUse::Facility | TileUse::Station => {
                                 partly = true;
                                 blocked_by_building += 1;
                             }
-                            TileUse::Road => {}
+                            // 線路と踏切のマスも、道路のマスと同じく区画を載せる所ではない。
+                            TileUse::Road | TileUse::Rail | TileUse::Crossing => {}
                             TileUse::Empty => {
                                 partly = true;
                                 blocked_otherwise += 1;
@@ -445,7 +552,7 @@ impl World {
     /// 長方形の中で、道路から奥行きの範囲を外れた区画を消す。
     fn prune_zones(&mut self, area: TileRect) {
         let near = near_road(&self.network, area);
-        let mut edits = BTreeMap::<ChunkCoord, Vec<(usize, Option<ZoneKind>)>>::new();
+        let mut edits = BTreeMap::<ChunkCoord, Vec<(usize, Option<Zone>)>>::new();
         for (i, t) in tiles_of(area).enumerate() {
             if near[i] || self.zone_at(t).is_none() {
                 continue;
@@ -501,7 +608,7 @@ impl World {
     /// 始点か終点が道路のないマスで、引く向きの 1 歩外のマスに、つなげられる道路（高速道路の内側の端、
     /// ほかの道路の端や途中）があれば、そのマスまで 1 マス延ばす。延ばした先で交差点ができる。
     /// 向きが違う（横や平行に隣り合う）道路には延ばさない。延ばした道路が引けないとき
-    /// （土地を買っていない、重なる、角で交わる、所持金が足りないなど）は延ばさない。
+    /// （土地を買っていない、重なる、道路や線路と角で交わる、所持金が足りないなど）は延ばさない。
     pub fn joined_road(&self, from: TilePos, to: TilePos, kind: RoadKind) -> (TilePos, TilePos) {
         if Line::between(from, to).is_err() {
             return (from, to);
@@ -521,6 +628,8 @@ impl World {
             let (f, t) = (if s { before } else { from }, if e { after } else { to });
             if let Ok(longer) = Line::between(f, t)
                 && self.network.check_road(&longer).is_ok()
+                && !self.rail.crosses_corner(&longer)
+                && self.check_road_crossings(&longer).is_ok()
                 && road_cost(kind, &longer) <= self.money
             {
                 return (f, t);
@@ -538,21 +647,109 @@ impl World {
         }
         if line.tiles().any(|t| {
             self.tile_state(t)
-                .is_some_and(|(_, u)| u == TileUse::Facility)
+                .is_some_and(|(_, u)| matches!(u, TileUse::Facility | TileUse::Station))
         }) {
             return ApplyOutcome::Denied(DenyReason::Occupied);
         }
+        // 既にある踏切のマスを通ると、そこに道路のノードができる。
+        if line.tiles().any(|t| {
+            self.tile_state(t)
+                .is_some_and(|(_, u)| u == TileUse::Crossing)
+        }) {
+            return ApplyOutcome::Denied(DenyReason::NodeOnCrossing);
+        }
+        // 線路とマスの角で交わる道路は、踏切にできないので断る。
+        if self.rail.crosses_corner(&line) {
+            return ApplyOutcome::Denied(DenyReason::CornerCrossing);
+        }
+        let crossings = match self.check_road_crossings(&line) {
+            Ok(c) => c,
+            Err(reason) => return ApplyOutcome::Denied(reason),
+        };
         let cost = road_cost(kind, &line);
         if self.money < cost {
             return ApplyOutcome::Denied(DenyReason::NotEnoughMoney);
         }
-        if let Err(reason) = self.network.build_road(&line, kind) {
+        if let Err(reason) = self.network.check_road(&line) {
+            return ApplyOutcome::Denied(reason);
+        }
+        self.trips
+            .note_before_change(&self.network, &self.network.split_targets(&line));
+        self.network
+            .build_road(&line, kind)
+            .expect("引けると確かめた道路が引けない");
+        self.money = self.money - cost;
+        for c in crossings {
+            self.rail.split_for_crossing(c);
+        }
+        self.sync_road_tiles(line.tiles().collect::<Vec<_>>());
+        self.refresh_buildings();
+        ApplyOutcome::Applied
+    }
+
+    /// 線路を引く。土地と所持金は道路と同じく確かめる。道路のマスと、駅と施設のマスは通れない。
+    /// 駅のマスは、駅の線路の端のマスで線路を始めるか終えるときだけ通れる。建物のマスを通れば、その建物は取り壊す。
+    fn build_rail(&mut self, from: TilePos, to: TilePos) -> ApplyOutcome {
+        let Ok(line) = Line::between(from, to) else {
+            return ApplyOutcome::Rejected;
+        };
+        let cost = match self.check_build_rail(&line) {
+            Ok(cost) => cost,
+            Err(reason) => return ApplyOutcome::Denied(reason),
+        };
+        let extra = self
+            .check_rail_crossings(&line)
+            .expect("確かめた踏切が置けない");
+        if let Err(reason) = self.rail.build_rail(&line, &extra) {
             return ApplyOutcome::Denied(reason);
         }
         self.money = self.money - cost;
         self.sync_road_tiles(line.tiles().collect::<Vec<_>>());
         self.refresh_buildings();
         ApplyOutcome::Applied
+    }
+
+    /// 線路を引けるかを、状態を変えずに調べる。引けるなら建設費を返す。
+    /// 画面が引く前に理由と費用を示すために公開してあり、`BuildRail` の適用と同じ順で調べる。
+    pub fn check_build_rail(&self, line: &Line) -> Result<Money, DenyReason> {
+        line.tiles().try_for_each(|t| self.check_buildable(t))?;
+        let blocked = (0..=line.len).any(|k| {
+            let t = line.tile(k);
+            match self.tile_state(t).map(|(_, u)| u) {
+                Some(TileUse::Facility) => true,
+                Some(TileUse::Station) => {
+                    !((k == 0 || k == line.len) && self.rail.is_station_end(t))
+                }
+                Some(
+                    TileUse::Empty
+                    | TileUse::Building
+                    | TileUse::Rail
+                    | TileUse::Road
+                    | TileUse::Crossing,
+                )
+                | None => false,
+            }
+        });
+        if blocked {
+            return Err(DenyReason::Occupied);
+        }
+        // 道路とマスの角で交わる線路は、踏切にできないので断る。
+        if self.network.crosses_corner(line) {
+            return Err(DenyReason::CornerCrossing);
+        }
+        // 道路を横切るマスは、踏切の決まりを満たすときだけ通れる。
+        let extra = self.check_rail_crossings(line)?;
+        let cost = rail_cost(line);
+        if self.money < cost {
+            return Err(DenyReason::NotEnoughMoney);
+        }
+        self.rail.check_rail(line, &extra)?;
+        Ok(cost)
+    }
+
+    /// 線路の網と駅。
+    pub fn rail(&self) -> &Rail {
+        &self.rail
     }
 
     /// 直線と同じ 1 歩を通る道路の区間を、区間ごと `kind` に変える。費用は区間ごとの建設費の差額で、
@@ -572,14 +769,11 @@ impl World {
         }
         self.money = self.money - change.cost;
         // 区間を消す前に、その区間を通る移動の車線の番号と描いていたずれを控え、その場で探し直す。
-        let noted = self
-            .trips
-            .note_before_change(&self.network, &change.segments);
+        self.trips
+            .note_before_change(&self.network, &change.segments.iter().copied().collect());
         self.network.change_road_kind(&change);
         self.refresh_buildings();
-        let lost = self
-            .trips
-            .reroute_noted(&self.network, &mut self.router.router, &noted);
+        let lost = self.trips.reroute(&self.network, &mut self.router.router);
         self.end_commutes(lost);
         ApplyOutcome::Applied
     }
@@ -588,15 +782,19 @@ impl World {
     // 施設と建物も道路と同じく、長方形にかかれば取り除く。建物の下の区画は残すので、需要があればまた建つ。
     fn bulldoze(&mut self, area: TileRect) -> ApplyOutcome {
         let cleared = self.bulldoze_facilities(area) + self.bulldoze_buildings(area);
+        let rail = self.rail.bulldoze(area);
+        self.trips
+            .note_before_change(&self.network, &self.network.bulldoze_targets(area));
         let removed = match self.network.bulldoze(area) {
             Ok(removed) => removed,
-            Err(_) if cleared > 0 => Vec::new(),
+            Err(_) if cleared > 0 || !rail.is_empty() => Vec::new(),
             Err(reason) => return ApplyOutcome::Denied(reason),
         };
         self.sync_road_tiles(
             removed
                 .iter()
                 .flat_map(|l| l.tiles().collect::<Vec<_>>())
+                .chain(rail.tiles())
                 .collect::<Vec<_>>(),
         );
         // 消した道路にだけ面していた区画も消える。
@@ -604,11 +802,22 @@ impl World {
             self.prune_zones(around(line.start, line.end()));
         }
         self.refresh_buildings();
+        if cleared > 0 {
+            self.refresh_environment();
+        }
         ApplyOutcome::Applied
     }
 
     pub fn seed(&self) -> u64 {
         self.seed
+    }
+
+    /// 書き出しに入れない、種から写した値と、状態から作り直せる値を作り直す。書き出しから読み戻したあとに呼ぶ。
+    pub(crate) fn restore_derived(&mut self) {
+        self.buildings.set_seed(self.seed);
+        self.rail.restore_plans();
+        self.trips.restore_due();
+        self.car_places.restore();
     }
 
     /// 次に進める tick。これまでに進めた tick 数でもある。
@@ -626,6 +835,16 @@ impl World {
 
     pub fn tax_permille(&self, zone: ZoneKind) -> u16 {
         self.tax_permille[zone.index()]
+    }
+
+    /// 共同の駐車場の、借りた枠 1 つあたりの 1 日の料金。
+    pub fn parking_fee(&self) -> u16 {
+        self.parking_fee
+    }
+
+    /// 入れている街の政策。
+    pub fn policies(&self) -> Policies {
+        self.policies
     }
 
     pub fn chunk(&self, coord: ChunkCoord) -> Option<&Chunk> {
@@ -664,8 +883,8 @@ impl World {
         self.sync_router();
         let now = self.tick;
         let (net, router) = (&self.network, &mut self.router.router);
-        self.trips
-            .spawn_drive(net, router, &self.buildings, (from, to), now)
+        let sites = (&self.buildings, self.facilities.as_slice());
+        self.trips.spawn_drive(net, router, sites, (from, to), now)
     }
 
     /// マスの範囲 `rect` にいる移動体を ID の順に返す。状態は変えない。
@@ -696,6 +915,11 @@ impl World {
     /// 区画に建った建物。
     pub fn buildings(&self) -> &Buildings {
         &self.buildings
+    }
+
+    /// 騒音、汚染、公園の緑。
+    pub fn environment(&self) -> &Environment {
+        &self.environment
     }
 
     pub fn population(&self) -> &Population {
@@ -758,6 +982,7 @@ impl World {
         if fresh {
             self.sync_chunk_roads(coord);
         }
+        self.refresh_environment();
         ApplyOutcome::Applied
     }
 
@@ -778,12 +1003,57 @@ impl World {
         if command.validate().is_err() {
             return ApplyOutcome::Rejected;
         }
+        // 本数を変えても、上限で抑えられて走らせる本数が変わらなければ、駅の組の表は同じになる。本数で共有の区画の
+        // 枠を分けるので、ほかの路線の走らせる本数も変わることがある。
+        let allowed = |w: &World| -> Vec<(LineId, u8)> {
+            w.rail.lines().map(|(id, l)| (id, l.allowed())).collect()
+        };
+        let allowed_before = match command {
+            Command::SetLineTrains { .. } => allowed(self),
+            _ => Vec::new(),
+        };
         let outcome = self.apply_valid(command);
         self.trips.forget_lots(&self.buildings);
+        // 路線か線路か道路か、路線の走らせる本数が変わったら、駅の組の表を作り直す。乗り換えの進路は、走らせる
+        // 本数で待ちを見込んで絞るためである。
+        match command {
+            Command::SetSimSpeed { .. }
+            | Command::SetTaxRate { .. }
+            | Command::SetParkingFee { .. }
+            | Command::SetFare { .. }
+            | Command::PaintZone { .. }
+            | Command::UpgradeFacility { .. }
+            | Command::SetPolicy { .. }
+            | Command::SetSignal { .. }
+            | Command::SetCrosswalk { .. } => {}
+            Command::BuyChunk { .. }
+            | Command::BuildRoad { .. }
+            | Command::UpgradeRoad { .. }
+            | Command::BuildRail { .. }
+            | Command::CreateLine { .. }
+            | Command::ExtendLine { .. }
+            | Command::InsertLineStation { .. }
+            | Command::RemoveLine { .. }
+            | Command::Bulldoze { .. }
+            | Command::PlaceBuilding { .. } => self.planner.forget(),
+            Command::SetLineTrains { .. } => {
+                if allowed(self) != allowed_before {
+                    self.planner.forget();
+                }
+            }
+        }
+        // 路線や駅がなくなって乗れなくなった人を、歩く移動に戻す。
+        self.release_rail_exits();
         outcome
     }
 
     fn apply_valid(&mut self, command: &Command) -> ApplyOutcome {
+        if matches!(
+            command,
+            Command::BuildRoad { .. } | Command::UpgradeRoad { .. } | Command::Bulldoze { .. }
+        ) {
+            self.trips.catch_up(&self.network);
+        }
         match *command {
             Command::SetSimSpeed { speed } => {
                 self.speed = speed;
@@ -793,14 +1063,42 @@ impl World {
                 self.tax_permille[zone.index()] = permille;
                 ApplyOutcome::Applied
             }
+            // 上限を超えた世帯が枠を返すのは、1 日 1 回の見直しのときである。
+            Command::SetParkingFee { fee } => {
+                self.parking_fee = fee;
+                ApplyOutcome::Applied
+            }
+            Command::SetFare { fare } => {
+                self.rail.set_fare(fare);
+                ApplyOutcome::Applied
+            }
             Command::BuyChunk { coord } => self.buy_chunk(coord),
             Command::BuildRoad { from, to, kind } => self.build_road(from, to, kind),
             Command::UpgradeRoad { from, to, kind } => self.upgrade_road(from, to, kind),
+            Command::BuildRail { from, to } => self.build_rail(from, to),
+            Command::CreateLine { from, to } => {
+                outcome(self.rail.create_line(from, to).map(|_| ()))
+            }
+            Command::ExtendLine { line, station } => outcome(self.rail.extend_line(line, station)),
+            Command::InsertLineStation {
+                line,
+                after_index,
+                station,
+            } => outcome(self.rail.insert_line_station(line, after_index, station)),
+            Command::RemoveLine { line } => outcome(self.rail.remove_line(line)),
+            Command::SetLineTrains { line, trains } => {
+                outcome(self.rail.set_line_trains(line, trains))
+            }
             Command::Bulldoze { area } => self.bulldoze(area),
             Command::PaintZone { area, zone } => self.paint_zone(area, zone),
             Command::PlaceBuilding { kind, at, rotation } => self.place_service(kind, at, rotation),
+            Command::UpgradeFacility { at, level } => self.upgrade_facility(at, level),
+            Command::SetPolicy { policy, on } => self.set_policy(policy, on),
             Command::SetSignal { node, on } => match self.network.set_signal(node, on) {
-                Ok(()) => ApplyOutcome::Applied,
+                Ok(()) => {
+                    self.router.router.set_signals(&self.network);
+                    ApplyOutcome::Applied
+                }
                 Err(reason) => ApplyOutcome::Denied(reason),
             },
             Command::SetCrosswalk { node, arm, on } => {
@@ -823,8 +1121,17 @@ impl World {
         F: Fn(&CitizenContext, CitizenId, CitizenRow) -> Option<CitizenChange> + Sync,
     {
         self.sync_router();
+        // 計算を切り替えるのは tick の頭だけである。
+        let coarse = self.speed.is_coarse();
+        if let Some(delays) = self.trips.begin_tick(&self.network, self.tick, coarse) {
+            self.delays = delays;
+            self.router.router.set_delays(&self.delays);
+        }
         let (seed, tick, tax_permille) = (self.seed, self.tick, self.tax_permille);
         let buildings = &self.buildings;
+        let (car_places, facilities, parking_fee) =
+            (&self.car_places, &self.facilities[..], self.parking_fee);
+        let environment = &self.environment;
         self.population
             .update_bucket(bucket_at(tick), |population, id, row| {
                 let ctx = CitizenContext {
@@ -833,25 +1140,69 @@ impl World {
                     population,
                     buildings,
                     tax_permille,
+                    car_places,
+                    facilities,
+                    parking_fee,
+                    environment,
                 };
                 update(&ctx, id, row)
             });
         if tick.0 % BAND_TICKS == DELAY_PHASE {
-            self.estimate_delays();
+            // 遅れを見積もると、抜けた車の数え上げが 0 に戻るので、その前に読む。
+            self.count_road_traffic();
+            if !coarse {
+                self.estimate_delays();
+            }
+        }
+        if tick.0 % REFRESH_TICKS == DELAY_PHASE {
+            self.refresh_environment();
+        }
+        if coarse {
+            // 一括の計算の車は、出発のときに着く tick まで決めるので、途中で経路を見直さない。
+            self.look_ahead();
+        } else {
+            let router = &mut self.router.router;
+            self.trips.divert(&self.network, router, &self.delays, tick);
         }
         self.update_people();
-        let ended = self
-            .trips
-            .step(&self.network, &mut self.router.router, tick);
+        self.update_freight();
+        let crossings = self.crossings_at_tick_start();
+        let (net, router) = (&self.network, &mut self.router.router);
+        let ended = match &crossings {
+            None => self.trips.step(net, router, tick),
+            Some((_, rail)) => self.trips.step_with_rail(net, router, tick, rail),
+        };
         self.end_commutes(ended);
+        self.board_riders();
+        self.step_trains(tick, crossings);
+        self.release_rail_exits();
         self.grow_buildings();
         self.update_economy();
         self.tick = tick.next();
     }
 
+    /// 抜けた車の数を、環境の交通量に混ぜる。
+    fn count_road_traffic(&mut self) {
+        let chunks = &self.chunks;
+        self.environment
+            .count_traffic(&self.network, self.trips.passed_cars().into_iter(), |c| {
+                chunks.contains_key(&c)
+            });
+    }
+
+    /// 騒音、汚染、公園の緑を求め直す。
+    pub(crate) fn refresh_environment(&mut self) {
+        self.environment.refresh(
+            &self.buildings,
+            &self.facilities,
+            self.policies,
+            self.chunks.keys().copied(),
+        );
+    }
+
     /// 車線に並んでいる車から、車のリンクごとの遅れを見積もり直し、経路探索の費用に入れる。
     fn estimate_delays(&mut self) {
-        self.delays = self.trips.queue_delays(&self.network);
+        self.delays = self.trips.queue_delays(&self.network, self.tick);
         self.router.router.set_delays(&self.delays);
     }
 
@@ -864,6 +1215,47 @@ impl World {
         Ok(())
     }
 
+    /// 道路や線路のコマンドを試し打ちするための、軽い写し。
+    /// 道路と線路の網、土地とマスの使い道、線路、所持金、施設だけを写し、住民、建物、移動、経路探索の表は空にする。
+    /// 道路を引いたときの踏切と路線の上限は網と線路だけで決まるので、`apply` の結果の線路はこの写しでも `World` 全体を写したときと同じになる。
+    /// 時間は進められず、建物や住民を見る問い合わせも正しくないので、`apply` した線路を読む以外には使わない。
+    pub fn rail_probe_copy(&self) -> World {
+        World {
+            seed: self.seed,
+            tick: self.tick,
+            speed: self.speed,
+            money: self.money,
+            tax_permille: self.tax_permille,
+            parking_fee: self.parking_fee,
+            policies: self.policies,
+            chunks: self.chunks.clone(),
+            chunks_bought: self.chunks_bought,
+            milestone: self.milestone,
+            unlimited_land: self.unlimited_land,
+            ledger_carry: 0,
+            network: self.network.clone(),
+            population: Population::default(),
+            car_places: CarPlaces::default(),
+            buildings: Buildings::with_seed(self.seed),
+            facilities: self.facilities.clone(),
+            rail: self.rail.clone(),
+            supply_dirty: false,
+            environment: Environment::default(),
+            lots: Default::default(),
+            next_seq: self.next_seq,
+            trips: Trips::default(),
+            delays: Delays::default(),
+            errands: Default::default(),
+            freight: Default::default(),
+            traffic: Default::default(),
+            migration_totals: Default::default(),
+            router: RouterSlot {
+                router: AstarRouter::new(&Network::new()),
+            },
+            planner: Default::default(),
+        }
+    }
+
     /// 状態ハッシュ。表は決まった順番で書き出す。
     pub fn state_hash(&self) -> u64 {
         let mut h = StateHasher::new();
@@ -872,13 +1264,48 @@ impl World {
     }
 }
 
+/// 断る理由つきの結果を、コマンドの結果にする。
+fn outcome(r: Result<(), DenyReason>) -> ApplyOutcome {
+    match r {
+        Ok(()) => ApplyOutcome::Applied,
+        Err(reason) => ApplyOutcome::Denied(reason),
+    }
+}
+
 impl StateHash for World {
     fn write_state(&self, h: &mut StateHasher) {
+        self.write_state_without_rail(h);
+        // 線路も駅も置いたことがなく、運賃も変えていない街は、鉄道を入れる前と同じハッシュになるよう、鉄道の欄を書かない。
+        if !self.rail.is_blank() {
+            h.write(&1_u8);
+            h.write(&self.rail);
+        }
+        // 施設を改良していない街も同じく、段の欄を書かない。
+        if self.facilities.iter().any(|f| f.level > 1) {
+            h.write(&2_u8);
+            for f in &self.facilities {
+                h.write(&f.level);
+            }
+        }
+        // 政策を入れていない街も同じである。
+        if self.policies.any() {
+            h.write(&3_u8);
+            for p in Policy::ALL {
+                h.write(&self.policies.is_on(p));
+            }
+        }
+    }
+}
+
+impl World {
+    /// 状態ハッシュに書く欄のうち、鉄道のほかのもの。
+    pub(crate) fn write_state_without_rail(&self, h: &mut StateHasher) {
         h.write(&self.seed);
         h.write(&self.tick);
         h.write(&self.speed.multiplier());
         h.write(&self.money);
         h.write(&self.tax_permille);
+        h.write(&self.parking_fee);
         h.write(&self.chunks);
         h.write(&self.chunks_bought);
         h.write(&self.milestone);
@@ -886,15 +1313,25 @@ impl StateHash for World {
         h.write(&self.ledger_carry);
         h.write(&self.network);
         h.write(&self.population);
+        h.write(&self.car_places);
         h.write(&self.trips);
         h.write(&self.delays);
         h.write(&self.errands);
+        // 人のいない街は、物流を入れる前と同じハッシュになるよう、トラックがなければ書かない。
+        if !self.freight.is_empty() {
+            h.write(&2_u8);
+            h.write(&self.freight);
+        }
         h.write(&self.buildings);
         h.write(&self.facilities);
         h.write(&self.supply_dirty);
+        h.write(&self.environment);
         h.write(&self.next_seq);
     }
 }
+
+#[cfg(test)]
+mod road_change_tests;
 
 #[cfg(test)]
 mod tests {
@@ -926,10 +1363,25 @@ mod tests {
             | DenyReason::NoRoadToChange
             | DenyReason::RoadKindUnchanged
             | DenyReason::NoCrosswalkArm
-            | DenyReason::CrosswalkUnchanged => DenyReason::ALL.contains(&r),
+            | DenyReason::CrosswalkUnchanged
+            | DenyReason::RailTooSharp
+            | DenyReason::RailTooManyBranches
+            | DenyReason::RailNoRoute
+            | DenyReason::NoSuchStation
+            | DenyReason::NoSuchLine
+            | DenyReason::LineLimit
+            | DenyReason::StationInLine
+            | DenyReason::LineStarvesOther
+            | DenyReason::HighwayCrossing
+            | DenyReason::CrossingNearJunction
+            | DenyReason::NodeOnCrossing
+            | DenyReason::CrossingTooClose
+            | DenyReason::LineStarvesSelf
+            | DenyReason::NoFacilityToUpgrade
+            | DenyReason::NotUnlocked => DenyReason::ALL.contains(&r),
         };
         assert!(DenyReason::ALL.into_iter().all(listed));
-        assert_eq!(DenyReason::ALL.len(), 20);
+        assert_eq!(DenyReason::ALL.len(), 35);
     }
     use crate::command::MAX_TAX_PERMILLE;
 
@@ -964,6 +1416,23 @@ mod tests {
         assert_eq!(w.tax_permille(ZoneKind::Office), 150);
         assert_eq!(w.tax_permille(ZoneKind::Residential), INITIAL_TAX_PERMILLE);
         assert_ne!(w.state_hash(), before);
+    }
+
+    #[test]
+    fn set_parking_fee() {
+        let mut w = World::new(0);
+        assert_eq!(w.parking_fee(), INITIAL_PARKING_FEE);
+        let before = w.state_hash();
+        let cmd = Command::SetParkingFee { fee: 30 };
+        assert_eq!(w.apply(&cmd), ApplyOutcome::Applied);
+        assert_eq!(w.parking_fee(), 30);
+        assert_ne!(w.state_hash(), before);
+        let before = w.clone();
+        let over = Command::SetParkingFee {
+            fee: crate::command::MAX_PARKING_FEE + 1,
+        };
+        assert_eq!(w.apply(&over), ApplyOutcome::Rejected);
+        assert_eq!(w, before);
     }
 
     #[test]
@@ -1028,6 +1497,38 @@ mod tests {
         let n = w.network().node(node).unwrap();
         assert_eq!(n.segments.len(), 2);
         assert_eq!(n.control, crate::network::NodeControl::None);
+    }
+
+    #[test]
+    fn signals_reach_the_route_costs_without_a_rebuild_and_survive_a_snapshot() {
+        let mut w = World::new(0);
+        road(&mut w, (0, 5), (10, 5), RoadKind::Small);
+        road(&mut w, (5, 0), (5, 10), RoadKind::Small);
+        w.step();
+        let node = w.network().node_at(TilePos::new(5, 5)).unwrap();
+        let version = w.router.router.version();
+        assert_eq!(version, w.network().version());
+        let free = w.router.router.graph(crate::network::LaneMode::Car).clone();
+        let on = Command::SetSignal { node, on: true };
+        assert_eq!(w.apply(&on), ApplyOutcome::Applied);
+        // 網の版は上げず、グラフを作り直さずに費用だけを変える。網から作り直したグラフと同じになる。
+        assert_eq!(w.router.router.version(), version);
+        let lit = w.router.router.graph(crate::network::LaneMode::Car).clone();
+        assert_ne!(lit, free);
+        assert_eq!(
+            &lit,
+            AstarRouter::new(w.network()).graph(crate::network::LaneMode::Car)
+        );
+        // 書き出して読み戻した街も、同じ費用で探す。
+        let back = World::from_snapshot(&w.to_snapshot()).unwrap();
+        assert_eq!(
+            back.router.router.graph(crate::network::LaneMode::Car),
+            &lit
+        );
+        assert_eq!(back.state_hash(), w.state_hash());
+        let off = Command::SetSignal { node, on: false };
+        assert_eq!(w.apply(&off), ApplyOutcome::Applied);
+        assert_eq!(w.router.router.graph(crate::network::LaneMode::Car), &free);
     }
 
     fn road(w: &mut World, from: (i64, i64), to: (i64, i64), kind: RoadKind) -> ApplyOutcome {
@@ -1223,6 +1724,33 @@ mod tests {
         assert_eq!(w.joined_road(from, to, RoadKind::Small), (from, to));
     }
 
+    /// 延ばした直線が斜めの線路と角で交わるなら延ばさず、延ばさない形のまま引ける。
+    #[test]
+    fn does_not_join_when_the_longer_line_crosses_a_rail_corner() {
+        let t = TilePos::new;
+        let mut w = World::new(0);
+        assert_eq!(
+            road(&mut w, (10, 20), (15, 25), RoadKind::Small),
+            ApplyOutcome::Applied
+        );
+        let rail = Command::BuildRail {
+            from: t(19, 22),
+            to: t(14, 27),
+        };
+        assert_eq!(w.apply(&rail), ApplyOutcome::Applied);
+        let (from, to) = (t(16, 26), t(20, 30));
+        let (f, to2) = w.joined_road(from, to, RoadKind::Small);
+        assert_eq!((f, to2), (from, to));
+        assert_eq!(
+            w.apply(&Command::BuildRoad {
+                from: f,
+                to: to2,
+                kind: RoadKind::Small
+            }),
+            ApplyOutcome::Applied
+        );
+    }
+
     #[test]
     fn a_road_does_not_join_the_highway_midway_or_the_outside_end() {
         let w = World::new(0);
@@ -1345,7 +1873,10 @@ mod tests {
 
     fn paint(w: &mut World, a: (i64, i64), b: (i64, i64), zone: Option<ZoneKind>) -> ApplyOutcome {
         let area = TileRect::from_corners(TilePos::new(a.0, a.1), TilePos::new(b.0, b.1));
-        w.apply(&Command::PaintZone { area, zone })
+        w.apply(&Command::PaintZone {
+            area,
+            zone: zone.map(Zone::from),
+        })
     }
 
     #[test]
@@ -1365,8 +1896,8 @@ mod tests {
             "道路から 6 マスを超えた奥は塗れない"
         );
         assert_eq!(w.chunk(origin).unwrap().version(), v + 1);
-        assert_eq!(w.zone_at(TilePos::new(5, 6)), res);
-        assert_eq!(w.zone_at(TilePos::new(10, 6)), res);
+        assert_eq!(w.zone_at(TilePos::new(5, 6)), res.map(Zone::from));
+        assert_eq!(w.zone_at(TilePos::new(10, 6)), res.map(Zone::from));
         assert_eq!(w.zone_at(TilePos::new(5, 7)), None);
         assert_eq!(
             w.zone_at(TilePos::new(5, 0)),
@@ -1384,7 +1915,7 @@ mod tests {
         // 消す。
         assert_eq!(paint(&mut w, (0, 1), (1, 6), None), ApplyOutcome::Applied);
         assert_eq!(w.zone_at(TilePos::new(0, 1)), None);
-        assert_eq!(w.zone_at(TilePos::new(2, 1)), res);
+        assert_eq!(w.zone_at(TilePos::new(2, 1)), res.map(Zone::from));
         assert_eq!(
             paint(&mut w, (0, 1), (1, 6), None),
             ApplyOutcome::Denied(DenyReason::ZoneUnchanged)
@@ -1400,7 +1931,7 @@ mod tests {
             ApplyOutcome::AppliedPartly(DenyReason::NoZonableTile),
             "買っていない土地や水辺は塗れない"
         );
-        assert_eq!(w.zone_at(TilePos::new(127, 1)), Some(ZoneKind::Office));
+        assert_eq!(w.zone_at(TilePos::new(127, 1)), Some(Zone::Office));
         assert_eq!(w.zone_at(TilePos::new(128, 1)), None);
         // 水辺は is_buildable と同じ判定で弾く。
         assert!(w.check_buildable(TilePos::new(128, 1)).is_err());
@@ -1418,8 +1949,8 @@ mod tests {
         // 消した道路にだけ面していたマスは消え、残った道路にも面するマスは残る。
         assert_eq!(w.zone_at(TilePos::new(5, -3)), None);
         assert_eq!(w.zone_at(TilePos::new(5, 3)), None);
-        assert_eq!(w.zone_at(TilePos::new(5, 4)), res);
-        assert_eq!(w.zone_at(TilePos::new(5, 14)), res);
+        assert_eq!(w.zone_at(TilePos::new(5, 4)), res.map(Zone::from));
+        assert_eq!(w.zone_at(TilePos::new(5, 14)), res.map(Zone::from));
     }
 
     #[test]

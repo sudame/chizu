@@ -1,4 +1,4 @@
-//! 発電所と浄水場、電気と水道の供給の判定。
+//! プレイヤーが置く施設と、電気と水道の供給の判定。
 //!
 //! 供給の判定は [`evaluate_supply`] の 1 つに閉じ込める。いまの判定は次のとおりである。
 //! - 道路網でつながった範囲（連結成分）ごとに、施設の供給量と建物の需要を足す。
@@ -10,6 +10,7 @@
 //! 電気と水道で 1 回ずつ、区間の数を S、建物の数を B として O(S log S + B log B) で済む。
 //!
 //! 区画に新しい建物が建つのは、その範囲の電気と水道に余りがあるときだけである（[`Headroom`]）。
+//! 余りが供給量の 1 割を切ると、新築と段階の上昇を間引き、余りが減るほど間を空ける（[`Headroom::open`]）。
 //! 施設のない範囲にも [`UNSUPPLIED_ALLOWANCE`] までは建つので、施設を置く前に家が数軒建つ。
 
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
 use crate::building::{Building, Buildings};
 use crate::command::ServiceKind;
+use crate::environment::Park;
 use crate::id::BuildingId;
 use crate::network::{Dir, LinkId, Network, SegmentId};
 use crate::state_hash::{StateHash, StateHasher};
@@ -25,11 +27,71 @@ use crate::tile::{TilePos, TileRect};
 use crate::units::Money;
 
 impl ServiceKind {
-    pub const ALL: [ServiceKind; 2] = [ServiceKind::PowerPlant, ServiceKind::WaterPump];
+    /// 施設の一覧（`World::facilities`）に入る種類。駅（[`ServiceKind::Station`]）は線路の網に持つので入れない。
+    /// 施設の種類ごとの表は、この長さで作り、[`ServiceKind::index`] で引く。
+    pub const ALL: [ServiceKind; 6] = [
+        ServiceKind::PowerPlant,
+        ServiceKind::WaterPump,
+        ServiceKind::ParkingLot,
+        ServiceKind::ParkingGarage,
+        ServiceKind::SmallPark,
+        ServiceKind::LargePark,
+    ];
 
-    /// `ALL` の中での位置。施設の種類ごとの表の添え字に使う。
+    /// 電気と水道を供給する施設。並びは [`ServiceKind::utility_slot`] の順である。
+    pub const UTILITIES: [ServiceKind; 2] = [ServiceKind::PowerPlant, ServiceKind::WaterPump];
+
+    /// 共同の駐車場。
+    pub const PARKING: [ServiceKind; 2] = [ServiceKind::ParkingLot, ServiceKind::ParkingGarage];
+
+    /// `ALL` の中での位置。施設の種類ごとの表の添え字に使う。駅は `ALL` に入らないので、`ALL.len()` になる。
     pub fn index(self) -> usize {
-        self as usize - 1
+        match self {
+            ServiceKind::PowerPlant => 0,
+            ServiceKind::WaterPump => 1,
+            ServiceKind::ParkingLot => 2,
+            ServiceKind::ParkingGarage => 3,
+            ServiceKind::SmallPark => 4,
+            ServiceKind::LargePark => 5,
+            ServiceKind::Station => ServiceKind::ALL.len(),
+        }
+    }
+
+    /// 電気なら 0、水道なら 1。ほかの施設は電気も水道も供給しないので `None`。
+    pub fn utility_slot(self) -> Option<usize> {
+        match self {
+            ServiceKind::PowerPlant => Some(0),
+            ServiceKind::WaterPump => Some(1),
+            ServiceKind::ParkingLot
+            | ServiceKind::ParkingGarage
+            | ServiceKind::Station
+            | ServiceKind::SmallPark
+            | ServiceKind::LargePark => None,
+        }
+    }
+
+    /// 共同の駐車場か。
+    pub fn is_parking(self) -> bool {
+        self.parking_spaces() > 0
+    }
+
+    /// 公園の効き目。公園でなければ `None`。
+    pub fn park(self) -> Option<Park> {
+        match self {
+            ServiceKind::SmallPark => Some(Park {
+                green: 40,
+                radius: 16,
+            }),
+            ServiceKind::LargePark => Some(Park {
+                green: 100,
+                radius: 32,
+            }),
+            ServiceKind::PowerPlant
+            | ServiceKind::WaterPump
+            | ServiceKind::ParkingLot
+            | ServiceKind::ParkingGarage
+            | ServiceKind::Station => None,
+        }
     }
 
     /// 建設費。
@@ -37,6 +99,11 @@ impl ServiceKind {
         match self {
             ServiceKind::PowerPlant => Money(60_000),
             ServiceKind::WaterPump => Money(25_000),
+            ServiceKind::ParkingLot => Money(3_000),
+            ServiceKind::ParkingGarage => Money(72_000),
+            ServiceKind::Station => Money(25_000),
+            ServiceKind::SmallPark => Money(6_000),
+            ServiceKind::LargePark => Money(80_000),
         }
     }
 
@@ -45,22 +112,96 @@ impl ServiceKind {
         match self {
             ServiceKind::PowerPlant => Money(1_200),
             ServiceKind::WaterPump => Money(600),
+            ServiceKind::ParkingLot => Money(96),
+            ServiceKind::ParkingGarage => Money(2_400),
+            ServiceKind::Station => Money(400),
+            ServiceKind::SmallPark => Money(150),
+            ServiceKind::LargePark => Money(2_000),
         }
     }
 
     /// 間口と奥行き（マス）。
     pub fn size(self) -> (u64, u64) {
         match self {
-            ServiceKind::PowerPlant => (4, 4),
-            ServiceKind::WaterPump => (2, 2),
+            ServiceKind::PowerPlant | ServiceKind::ParkingGarage => (4, 4),
+            ServiceKind::WaterPump | ServiceKind::ParkingLot | ServiceKind::SmallPark => (2, 2),
+            ServiceKind::LargePark => (6, 6),
+            ServiceKind::Station => (crate::rail::STATION_FRONTAGE, crate::rail::STATION_DEPTH),
         }
     }
 
-    /// 供給量。建物の需要と同じ単位である。
+    /// 電気か水道の供給量。建物の需要と同じ単位である。ほかの施設は 0。
     pub fn capacity(self) -> u64 {
         match self {
             ServiceKind::PowerPlant => 3_600,
             ServiceKind::WaterPump => 3_000,
+            ServiceKind::ParkingLot
+            | ServiceKind::ParkingGarage
+            | ServiceKind::Station
+            | ServiceKind::SmallPark
+            | ServiceKind::LargePark => 0,
+        }
+    }
+
+    /// 共同の駐車場の台数。平面は 1 マスに 3 台、駐車場ビルはそれを 5 層に積む。ほかの施設は 0。
+    pub fn parking_spaces(self) -> u32 {
+        match self {
+            ServiceKind::PowerPlant
+            | ServiceKind::WaterPump
+            | ServiceKind::Station
+            | ServiceKind::SmallPark
+            | ServiceKind::LargePark => 0,
+            ServiceKind::ParkingLot => 12,
+            ServiceKind::ParkingGarage => 240,
+        }
+    }
+}
+
+/// 施設の段の上限。1 が置いたときの段である。
+pub const MAX_FACILITY_LEVEL: u8 = 3;
+
+/// 発電所と浄水場の、段ごとの値。改良しても敷地は変わらない。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FacilityLevel {
+    /// 1 つ下の段からこの段に上げる費用。段 1 では建設費。
+    pub cost: Money,
+    /// 1 日あたりの維持費。
+    pub upkeep: Money,
+    /// 供給量。
+    pub capacity: u64,
+    /// 敷地から出る騒音と汚染の、段 1 に対する割合（%）。
+    pub emission_percent: u32,
+    /// この段に上げられるようになる、人口のマイルストーンの段階。0 なら始めから使える。
+    pub milestone: u32,
+}
+
+impl ServiceKind {
+    /// 段 `level` の値。改良できない種類の施設は段 1 だけを持つ。ない段なら `None`。
+    ///
+    /// 供給量あたりの費用と維持費は、同じ施設を足すより高い。代わりに、敷地も新しい汚染の出どころも増えない。
+    pub fn level(self, level: u8) -> Option<FacilityLevel> {
+        let upgraded = |cost, upkeep, capacity, emission_percent, milestone| {
+            Some(FacilityLevel {
+                cost: Money(cost),
+                upkeep: Money(upkeep),
+                capacity,
+                emission_percent,
+                milestone,
+            })
+        };
+        match (self, level) {
+            (_, 1) => Some(FacilityLevel {
+                cost: self.cost(),
+                upkeep: self.upkeep_per_day(),
+                capacity: self.capacity(),
+                emission_percent: 100,
+                milestone: 0,
+            }),
+            (ServiceKind::PowerPlant, 2) => upgraded(45_000, 2_000, 5_400, 100, 2),
+            (ServiceKind::PowerPlant, 3) => upgraded(150_000, 3_600, 7_200, 40, 5),
+            (ServiceKind::WaterPump, 2) => upgraded(19_000, 1_000, 4_500, 100, 2),
+            (ServiceKind::WaterPump, 3) => upgraded(60_000, 1_600, 6_000, 100, 5),
+            _ => None,
         }
     }
 }
@@ -79,6 +220,21 @@ pub struct Facility {
     pub toward_road: (i64, i64),
     /// 面した道路の歩道のリンク。道路が分かれると付け直し、道路がなくなると `None` になる。
     pub entrance: Option<LinkId>,
+    /// 段。1 から始まり、[`MAX_FACILITY_LEVEL`] まで上げられる。
+    pub level: u8,
+}
+
+impl Facility {
+    /// いまの段の値。
+    pub fn stats(&self) -> FacilityLevel {
+        self.kind.level(self.level).expect("施設にない段")
+    }
+
+    /// 次の段と、その値。もう上げられなければ `None`。
+    pub fn next_level(&self) -> Option<(u8, FacilityLevel)> {
+        let next = self.level + 1;
+        self.kind.level(next).map(|l| (next, l))
+    }
 }
 
 impl StateHash for Supply {
@@ -89,6 +245,7 @@ impl StateHash for Supply {
 }
 
 impl StateHash for Facility {
+    // 段は、改良した施設があるときだけ `World` がまとめて書く。
     fn write_state(&self, h: &mut StateHasher) {
         h.write(&(self.kind as u8));
         for t in [self.area.min, self.area.max, self.front] {
@@ -193,49 +350,60 @@ pub fn facility_people(kind: ServiceKind, total_demand: u64, citizens: u64) -> O
     Some(u64::try_from(people).expect("供給量は正なので人数は負にならない"))
 }
 
-/// 余りの人数（[`headroom_people`]）が、このペースでどう動くか。
+/// 余りが、このペースでどう動くか。量の単位は呼び出し側が決める（供給量と同じ単位でも、人数でもよい）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeadroomTrend {
     /// すでに足りない（余りが負）。
     Short,
-    /// 余りが減っていない（増えたか、同じ）。`per_day` は 1 日あたりの増え（0 以上）。
+    /// 需要が増えていない（減ったか、同じ）。`per_day` は 1 日あたりの余りの増え（0 以上）。
     NotShrinking { per_day: i128 },
-    /// 余りが減っている。`drop_per_day` は 1 日あたりの減り（正）、
-    /// `ticks_until_out` は同じ減り方が続くとして、余りが 0 を割るまでの tick の数。
+    /// 需要が増えて、余りが減っている。`drop_per_day` は 1 日あたりの余りの減り（正）、
+    /// `ticks_until_out` は同じ伸びが続くとして、余りが 0 を割るまでの tick の数。
     Shrinking {
         drop_per_day: i128,
         ticks_until_out: u64,
     },
 }
 
-/// 減り方を求めるのに要る最短の間隔（tick）。ゲーム内の 1 時間である。これより短いと、人口の端数の揺れが減りに見えてしまう。
+/// 減り方を求めるのに要る最短の間隔（tick）。ゲーム内の 1 時間である。画面が見積もりを出し始める最短の控えにも使う。
 pub const MIN_TREND_TICKS: u64 = crate::clock::TICKS_PER_DAY / 24;
 
-/// `elapsed_ticks` 前の余りの人数 `before` と、いまの `now` から、このペースの先を見積もる。読み取り用で、状態には入れない。
+/// 需要の伸びから、余りの先を見積もる。読み取り用で、状態には入れない。
 ///
-/// 経過が [`MIN_TREND_TICKS`] に満たないときは `None`。
-/// 減りは `(before - now) × TICKS_PER_DAY ÷ elapsed_ticks`（1 日あたり、小数は切り捨て）、
-/// 尽きるまでは `now × elapsed_ticks ÷ (before - now)`（tick、小数は切り捨て）で、どちらも整数で求める。
-pub fn headroom_trend(before: i128, now: i128, elapsed_ticks: u64) -> Option<HeadroomTrend> {
-    if elapsed_ticks < MIN_TREND_TICKS {
+/// `headroom` はいまの余り（供給量 − 需要）、`demand_growth_per_day` は 1 日前の同じ時刻からの需要の伸びである。
+/// 同じ時刻どうしで比べるので、朝の建設の波を 1 日の伸びと取り違えない。供給量の変化は伸びに入らないので、施設を足した直後でも見積もれる。
+/// 余りが負なら [`HeadroomTrend::Short`]、伸びが 0 以下なら [`HeadroomTrend::NotShrinking`]、
+/// 正なら尽きるまでを `headroom × TICKS_PER_DAY ÷ 伸び`（tick、小数は切り捨て）で求める。どれも整数で求める。
+pub fn demand_trend(headroom: i128, demand_growth_per_day: i128) -> HeadroomTrend {
+    if headroom < 0 {
+        return HeadroomTrend::Short;
+    }
+    if demand_growth_per_day <= 0 {
+        return HeadroomTrend::NotShrinking {
+            per_day: -demand_growth_per_day,
+        };
+    }
+    let day = i128::from(crate::clock::TICKS_PER_DAY);
+    let ticks = headroom * day / demand_growth_per_day;
+    HeadroomTrend::Shrinking {
+        drop_per_day: demand_growth_per_day,
+        ticks_until_out: u64::try_from(ticks).unwrap_or(u64::MAX),
+    }
+}
+
+/// 2 つの控え `(tick, 需要)` のあいだの `at` の需要を、直線でつないで求める。`lo` からの増減の小数は 0 向きに切り捨てる。
+/// `lo.0 <= at <= hi.0` でないとき、`lo.0 >= hi.0` で間が決まらないときは、`lo.0 == hi.0 == at` を除いて `None`。
+pub fn interpolate_demand(lo: (u64, u64), hi: (u64, u64), at: u64) -> Option<u64> {
+    if at < lo.0 || at > hi.0 {
         return None;
     }
-    if now < 0 {
-        return Some(HeadroomTrend::Short);
+    if lo.0 == hi.0 {
+        return (lo.1 == hi.1).then_some(lo.1);
     }
-    let elapsed = i128::from(elapsed_ticks);
-    let day = i128::from(crate::clock::TICKS_PER_DAY);
-    let drop = before - now;
-    if drop <= 0 {
-        return Some(HeadroomTrend::NotShrinking {
-            per_day: -drop * day / elapsed,
-        });
-    }
-    let ticks = now * elapsed / drop;
-    Some(HeadroomTrend::Shrinking {
-        drop_per_day: drop * day / elapsed,
-        ticks_until_out: u64::try_from(ticks).unwrap_or(u64::MAX),
-    })
+    let span = i128::from(hi.0 - lo.0);
+    let off = i128::from(at - lo.0);
+    let v = i128::from(lo.1) + (i128::from(hi.1) - i128::from(lo.1)) * off / span;
+    u64::try_from(v).ok()
 }
 
 /// 道路網の連結成分ごとの、電気と水道の釣り合い。
@@ -262,6 +430,18 @@ impl SupplyBalance {
             }
         }
         best.map(|(_, i)| i)
+    }
+
+    /// 成分 `component` を見分ける印。成分の中でいちばん小さい区間の ID を、0 にならない 1 つの数にしたもの。
+    /// 読み取り用で、状態には入れない。道路を足しても、いちばん小さい区間が消えなければ変わらない。
+    /// 主の網が別の網に替わったかを見分けるのに使う。区間のない成分は `None`。
+    pub fn network_mark(&self, component: usize) -> Option<u64> {
+        self.segments
+            .iter()
+            .filter(|(_, c)| *c == component)
+            .map(|(id, _)| id)
+            .min()
+            .map(|id| ((u64::from(id.index) + 1) << 16) | u64::from(id.generation))
     }
 }
 
@@ -292,9 +472,9 @@ pub fn isolated_facilities(
     facilities
         .iter()
         .filter(|f| {
-            let slot = match f.kind {
-                ServiceKind::PowerPlant => 0,
-                ServiceKind::WaterPump => 1,
+            // 共同の駐車場と公園は電気も水道も供給しないので、網につながっていなくても知らせない。
+            let Some(slot) = f.kind.utility_slot() else {
+                return false;
             };
             let Some(&c) = f.entrance.and_then(|e| of_segment.get(&e.segment)) else {
                 return true;
@@ -324,12 +504,10 @@ fn tally(network: &Network, facilities: &[Facility], buildings: &Buildings) -> T
     let mut comps = Components::of(network);
     let mut balance = vec![[Balance::default(); 2]; comps.parent.len()];
     for f in facilities {
-        if let Some(c) = f.entrance.and_then(|e| comps.of_link(network, e)) {
-            let slot = match f.kind {
-                ServiceKind::PowerPlant => 0,
-                ServiceKind::WaterPump => 1,
-            };
-            balance[c][slot].capacity += f.kind.capacity();
+        if let Some(c) = f.entrance.and_then(|e| comps.of_link(network, e))
+            && let Some(slot) = f.kind.utility_slot()
+        {
+            balance[c][slot].capacity += f.stats().capacity;
         }
     }
     let placed = buildings
@@ -360,24 +538,35 @@ struct OnSegment {
 
 /// 区間ごとの、両端のノードの添え字と長さ（mm）。
 struct Roads {
-    ends: BTreeMap<SegmentId, (usize, usize, u64)>,
+    /// 区間の添え字で引く。
+    ends: Vec<Option<(SegmentId, usize, usize, u64)>>,
     /// ノードの添え字ごとの、隣のノードの添え字と区間の長さ。
     adjacent: Vec<Vec<(usize, u64)>>,
 }
 
 impl Roads {
     fn of(network: &Network, nodes: usize) -> Roads {
-        let mut ends = BTreeMap::new();
+        let mut ends = Vec::new();
         let mut adjacent = vec![Vec::new(); nodes];
         for (id, s) in network.segments() {
             let line = network.segment_line(id).expect("区間の線がない");
             let len = u64::try_from(line.length().0).expect("区間の長さが負");
             let (a, b) = (s.a.index as usize, s.b.index as usize);
-            ends.insert(id, (a, b, len));
+            let slot = id.index as usize;
+            if ends.len() <= slot {
+                ends.resize(slot + 1, None);
+            }
+            ends[slot] = Some((id, a, b, len));
             adjacent[a].push((b, len));
             adjacent[b].push((a, len));
         }
         Roads { ends, adjacent }
+    }
+
+    /// 区間の両端のノードの添え字と長さ。
+    fn segment(&self, id: SegmentId) -> Option<(usize, usize, u64)> {
+        let (found, a, b, len) = (*self.ends.get(id.index as usize)?)?;
+        (found == id).then_some((a, b, len))
     }
 
     /// 始点の集まりから各ノードまでの最短の道のり。届かないノードは `None`。
@@ -396,7 +585,7 @@ impl Roads {
             }
         }
         for p in sources {
-            let Some(&(a, b, len)) = self.ends.get(&p.segment) else {
+            let Some((a, b, len)) = self.segment(p.segment) else {
                 continue;
             };
             reach(&mut dist, &mut heap, a, p.from_a);
@@ -416,7 +605,7 @@ impl Roads {
 
     /// 点 `p` までの最短の道のり。`dist` は [`Roads::distances`] の結果で、`same` は `p` と同じ区間にある始点である。
     fn distance_to(&self, dist: &[Option<u64>], same: &[u64], p: OnSegment) -> Option<u64> {
-        let &(a, b, len) = self.ends.get(&p.segment)?;
+        let (a, b, len) = self.segment(p.segment)?;
         let via_a = dist[a].map(|d| d.checked_add(p.from_a).expect("道のりがあふれた"));
         let via_b = dist[b].map(|d| d.checked_add(len - p.from_a).expect("道のりがあふれた"));
         let direct = same.iter().map(|s| s.abs_diff(p.from_a)).min();
@@ -464,8 +653,16 @@ pub fn evaluate_supply(
         .iter()
         .map(|(id, _)| (*id, Supply::default()))
         .collect();
-    for kind in ServiceKind::ALL {
-        let slot = kind.index();
+    // 電気と水道で同じなので、先に 1 回だけ求める。
+    let points: Vec<(Option<OnSegment>, u64)> = t
+        .placed
+        .iter()
+        .map(|(id, _)| {
+            let b = buildings.get(*id).expect("建物がない");
+            (building_point(network, b), building_demand(b))
+        })
+        .collect();
+    for (slot, kind) in ServiceKind::UTILITIES.into_iter().enumerate() {
         let sources: Vec<OnSegment> = facilities
             .iter()
             .filter(|f| f.kind == kind)
@@ -481,15 +678,15 @@ pub fn evaluate_supply(
             .placed
             .iter()
             .enumerate()
-            .filter_map(|(i, (id, c))| {
-                let b = buildings.get(*id).expect("建物がない");
-                let d = building_point(network, b)
+            .zip(&points)
+            .filter_map(|((i, (_, c)), (point, demand))| {
+                let d = point
                     .and_then(|p| {
                         let same = on_segment.get(&p.segment).map_or(&[][..], Vec::as_slice);
                         roads.distance_to(&dist, same, p)
                     })
                     .unwrap_or(u64::MAX);
-                Some(((*c)?, d, i, building_demand(b)))
+                Some(((*c)?, d, i, *demand))
             })
             .collect();
         order.sort_unstable();
@@ -499,9 +696,10 @@ pub fn evaluate_supply(
                 Some(rest) if demand <= rest => {
                     left[c] = Some(rest - demand);
                     let s = &mut out[i].1;
-                    match kind {
-                        ServiceKind::PowerPlant => s.power = true,
-                        ServiceKind::WaterPump => s.water = true,
+                    if slot == 0 {
+                        s.power = true;
+                    } else {
+                        s.water = true;
                     }
                 }
                 // 収まらない建物が出たら、この成分のそれより遠い建物には配らない。
@@ -512,14 +710,37 @@ pub fn evaluate_supply(
     out
 }
 
-/// 供給の足りない網にも、施設を置く前に建ってよい建物の需要の合計。小さな家が数軒建つ程度にする。
+/// 施設のない網にも、施設を置く前に建ってよい建物の需要の合計。小さな家が数軒建つ程度にする。
+/// 施設のある網には足さない。足すと、成長がいつも供給量をこの分だけ超えて止まり、電気か水道の届かない建物が残る。
 pub const UNSUPPLIED_ALLOWANCE: u64 = 48;
+
+/// 余りが供給量のこの分の 1 を切ったら、成長を間引く。画面が前もって知らせる境目（1 割）と同じである。
+pub const LOW_HEADROOM_DIVISOR: u64 = 10;
+
+/// 成長を間引くあいだ、残りの余りをおよそ何回の成長で使うか。120 回はゲーム内の半日である。
+/// 残りに比例した速さで使うので、余りが減るほど遅くなり、尽きる前に知らせが何日も出る。
+const LOW_HEADROOM_STEPS: u64 = 120;
+
+/// 間を決めるときに見込む、1 棟が増やす需要。いちばん大きな敷地（4×6 マス）が建つか段階を 1 つ上げる分である。
+/// 建てる大きさによらず同じ間にするのは、小さい建物ほど通りやすくなって敷地が細切れにならないようにするためである。
+const GROWTH_UNIT: u64 = 24;
+
+/// 余りを使う成長の種類。間引くあいだは 2 つに交互に番を回し、片方だけが余りを使い切らないようにする。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GrowthTurn {
+    LevelUp = 0,
+    Build = 1,
+}
 
 /// 連結成分ごとの、新しい建物に回せる電気と水道の残り。区画に建物を建てるときに使う。
 pub(crate) struct Headroom {
     comps: Components,
     /// ノードの添え字ごとの `[電気, 水道]` の残り。負なら足りない。成分の代表の添え字のところにだけ値が入る。
     left: Vec<[i64; 2]>,
+    /// `left` と同じ並びの、成長を間引きはじめる余りの境目。施設のない網では 0 で、間引かない。
+    low: Vec<[i64; 2]>,
+    /// `left` と同じ並びの、この回に成長した数。
+    pub(crate) grown: Vec<u64>,
 }
 
 impl Headroom {
@@ -530,23 +751,72 @@ impl Headroom {
     ) -> Headroom {
         let t = tally(network, facilities, buildings);
         let allowance = i64::try_from(UNSUPPLIED_ALLOWANCE).expect("余地があふれた");
+        let to_i64 = |v: u64| i64::try_from(v).expect("供給量か需要があふれた");
         let left = t
             .balance
             .iter()
             .map(|b| {
                 b.map(|s| {
-                    let cap = i64::try_from(s.capacity).expect("供給量があふれた");
-                    let need = i64::try_from(s.demand).expect("需要があふれた");
-                    cap.checked_sub(need)
-                        .and_then(|r| r.checked_add(allowance))
-                        .expect("余地があふれた")
+                    let cap = if s.capacity == 0 {
+                        allowance
+                    } else {
+                        to_i64(s.capacity)
+                    };
+                    cap.checked_sub(to_i64(s.demand)).expect("余地があふれた")
                 })
             })
             .collect();
+        let low = t
+            .balance
+            .iter()
+            .map(|b| b.map(|s| to_i64(s.capacity / LOW_HEADROOM_DIVISOR)))
+            .collect();
         Headroom {
+            grown: vec![0; t.balance.len()],
             comps: t.comps,
             left,
+            low,
         }
+    }
+
+    /// 余りが 1 割を切って、成長を間引いている網があるか。
+    pub(crate) fn any_tight(&self) -> bool {
+        self.left
+            .iter()
+            .zip(&self.low)
+            .any(|(left, low)| left[0] < low[0] || left[1] < low[1])
+    }
+
+    /// 出入口が `link` の網で、`step` 回めの成長に `turn` の番が回っているか。
+    ///
+    /// 電気と水道の余りがどちらも供給量の 1 割以上なら、いつも真である。どちらかが 1 割を切った網では、
+    /// 余りに反比例した間を空けて 1 回に 1 つだけ通す（余りが
+    /// 大きく、毎回通しても足りないときは、1 回に通す数を増やす）。残りに比例した速さで余りを使うので、なめらかに遅くなる。
+    pub(crate) fn open(
+        &mut self,
+        network: &Network,
+        link: LinkId,
+        step: u64,
+        turn: GrowthTurn,
+    ) -> bool {
+        let Some(c) = self.comps.of_link(network, link) else {
+            return false;
+        };
+        let tight = (0..2)
+            .filter(|s| self.left[c][*s] < self.low[c][*s])
+            .map(|s| self.left[c][s])
+            .min();
+        let Some(left) = tight else {
+            return true;
+        };
+        let Some(left) = u64::try_from(left).ok().filter(|l| *l > 0) else {
+            return false;
+        };
+        let every = (GROWTH_UNIT * LOW_HEADROOM_STEPS)
+            .div_ceil(left)
+            .clamp(1, LOW_HEADROOM_STEPS);
+        let count = (left / (GROWTH_UNIT * LOW_HEADROOM_STEPS)).max(1);
+        self.grown[c] < count && step.is_multiple_of(every) && (step / every) % 2 == turn as u64
     }
 
     /// 出入口が `link` の網に建てられる建物の需要の上限。電気と水道の少ないほうで、余裕がなければ `None`。
@@ -577,6 +847,7 @@ impl Headroom {
         if self.left[c].iter().any(|r| *r < d) {
             return false;
         }
+        self.grown[c] += 1;
         for r in &mut self.left[c] {
             *r -= d;
         }
@@ -626,7 +897,10 @@ pub fn supply_balance(
 
 #[cfg(test)]
 mod tests {
-    use super::{HeadroomTrend, MIN_TREND_TICKS, facility_people, headroom_people, headroom_trend};
+    use super::MAX_FACILITY_LEVEL;
+    use super::{
+        HeadroomTrend, demand_trend, facility_people, headroom_people, interpolate_demand,
+    };
     use crate::clock::TICKS_PER_DAY;
     use crate::command::ServiceKind;
 
@@ -652,62 +926,97 @@ mod tests {
     }
 
     #[test]
-    fn shrinking_headroom_gives_time_until_out() {
-        // 1 日（7,200 tick）で 1,500 人分から 1,000 人分へ減った。1 日あたり 500 人分の減りで、あと 2 日で尽きる。
+    fn growing_demand_gives_time_until_out() {
+        // 余り 1,000 で、需要が 1 日に 500 伸びる。あと 2 日で尽きる。
         assert_eq!(
-            headroom_trend(1500, 1000, TICKS_PER_DAY),
-            Some(HeadroomTrend::Shrinking {
+            demand_trend(1000, 500),
+            HeadroomTrend::Shrinking {
                 drop_per_day: 500,
                 ticks_until_out: 2 * TICKS_PER_DAY,
-            })
+            }
         );
-        // 半日で同じだけ減ったなら、1 日あたりは 1,000 人分で、あと 1 日で尽きる
+        // 余りが同じでも、伸びが倍なら尽きるのは半分の時間
         assert_eq!(
-            headroom_trend(1500, 1000, TICKS_PER_DAY / 2),
-            Some(HeadroomTrend::Shrinking {
+            demand_trend(1000, 1000),
+            HeadroomTrend::Shrinking {
                 drop_per_day: 1000,
                 ticks_until_out: TICKS_PER_DAY,
-            })
+            }
         );
-    }
-
-    #[test]
-    fn growing_or_flat_headroom_does_not_run_out() {
+        // 余りが 0 ちょうどで伸びていれば、すぐ尽きる
         assert_eq!(
-            headroom_trend(1000, 1500, TICKS_PER_DAY),
-            Some(HeadroomTrend::NotShrinking { per_day: 500 })
-        );
-        assert_eq!(
-            headroom_trend(1000, 1000, TICKS_PER_DAY),
-            Some(HeadroomTrend::NotShrinking { per_day: 0 })
-        );
-    }
-
-    #[test]
-    fn a_shortage_is_short_whatever_the_slope() {
-        assert_eq!(
-            headroom_trend(500, -10, TICKS_PER_DAY),
-            Some(HeadroomTrend::Short)
-        );
-        assert_eq!(
-            headroom_trend(-500, -10, TICKS_PER_DAY),
-            Some(HeadroomTrend::Short)
-        );
-        // 0 ちょうどは、まだ足りなくはない。減っていれば、すぐ尽きる
-        assert_eq!(
-            headroom_trend(100, 0, TICKS_PER_DAY),
-            Some(HeadroomTrend::Shrinking {
-                drop_per_day: 100,
+            demand_trend(0, 10),
+            HeadroomTrend::Shrinking {
+                drop_per_day: 10,
                 ticks_until_out: 0,
-            })
+            }
         );
     }
 
     #[test]
-    fn too_short_a_span_has_no_trend() {
-        assert_eq!(headroom_trend(1500, 1000, MIN_TREND_TICKS - 1), None);
-        assert_eq!(headroom_trend(1500, 1000, 0), None);
-        assert!(headroom_trend(1500, 1000, MIN_TREND_TICKS).is_some());
+    fn flat_or_falling_demand_does_not_run_out() {
+        assert_eq!(
+            demand_trend(1000, 0),
+            HeadroomTrend::NotShrinking { per_day: 0 }
+        );
+        assert_eq!(
+            demand_trend(1000, -300),
+            HeadroomTrend::NotShrinking { per_day: 300 }
+        );
+    }
+
+    #[test]
+    fn a_shortage_is_short_whatever_the_growth() {
+        assert_eq!(demand_trend(-1, 500), HeadroomTrend::Short);
+        assert_eq!(demand_trend(-1, -500), HeadroomTrend::Short);
+    }
+
+    #[test]
+    fn the_estimate_does_not_depend_on_how_much_supply_was_added() {
+        // 施設を足すと余りは増えるが、需要の伸びは変わらない。尽きるまでは余りに比例して延びるだけ。
+        let before = demand_trend(300, 600);
+        let after = demand_trend(300 + 3600, 600);
+        let (
+            HeadroomTrend::Shrinking {
+                drop_per_day: a, ..
+            },
+            HeadroomTrend::Shrinking {
+                drop_per_day: b, ..
+            },
+        ) = (before, after)
+        else {
+            panic!("どちらも減っている");
+        };
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn demand_is_interpolated_between_two_samples() {
+        assert_eq!(
+            interpolate_demand((100, 1000), (300, 1200), 200),
+            Some(1100)
+        );
+        // 端はその値、切り捨ては 0 向き
+        assert_eq!(
+            interpolate_demand((100, 1000), (300, 1200), 100),
+            Some(1000)
+        );
+        assert_eq!(
+            interpolate_demand((100, 1000), (400, 1001), 200),
+            Some(1000)
+        );
+        assert_eq!(interpolate_demand((100, 1000), (400, 998), 200), Some(1000));
+        assert_eq!(interpolate_demand((100, 1000), (400, 995), 200), Some(999));
+        // 減る向きでもよい
+        assert_eq!(interpolate_demand((0, 100), (10, 0), 5), Some(50));
+        // 外は求めない。同じ tick は、値が同じときだけ
+        assert_eq!(interpolate_demand((100, 1000), (300, 1200), 99), None);
+        assert_eq!(interpolate_demand((100, 1000), (300, 1200), 301), None);
+        assert_eq!(
+            interpolate_demand((100, 1000), (100, 1000), 100),
+            Some(1000)
+        );
+        assert_eq!(interpolate_demand((100, 1000), (100, 1001), 100), None);
     }
 
     #[test]
@@ -735,5 +1044,26 @@ mod tests {
         assert_eq!(headroom_people(500, 2300, 0), None);
         assert_eq!(headroom_people(500, 0, 1000), None);
         assert_eq!(headroom_people(500, 0, 0), None);
+    }
+
+    /// 改良は、同じ施設を足すより供給量あたりの費用も維持費も高い。段を上げるほど、供給量は増え続ける。
+    #[test]
+    fn upgrading_costs_more_per_supply_than_adding() {
+        for kind in ServiceKind::UTILITIES {
+            let first = kind.level(1).unwrap();
+            for l in 2..=MAX_FACILITY_LEVEL {
+                let (prev, now) = (kind.level(l - 1).unwrap(), kind.level(l).unwrap());
+                let extra = now.capacity.checked_sub(prev.capacity).unwrap() as i64;
+                let base = first.capacity as i64;
+                assert!(extra > 0);
+                assert!(now.cost.0 * base > first.cost.0 * extra, "{kind:?} {l}");
+                assert!(
+                    (now.upkeep.0 - prev.upkeep.0) * base > first.upkeep.0 * extra,
+                    "{kind:?} {l}"
+                );
+            }
+        }
+        assert_eq!(ServiceKind::PowerPlant.level(MAX_FACILITY_LEVEL + 1), None);
+        assert_eq!(ServiceKind::SmallPark.level(2), None);
     }
 }

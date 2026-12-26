@@ -18,6 +18,10 @@ export const MAX_ROAD_TILES = 1024;
 export type Tool =
   | { kind: "none" }
   | { kind: "road"; road: RoadKindName }
+  /** 線路を、始点と終点のマスを押して直線に引く。 */
+  | { kind: "rail" }
+  /** 駅を 1 つずつ押して、路線を作る・延ばす。 */
+  | { kind: "line" }
   /** なぞった直線が通る既存の道路を、区間ごと road の種類に変える。 */
   | { kind: "upgrade"; road: RoadKindName }
   | { kind: "bulldoze" }
@@ -92,6 +96,13 @@ export function roadCost(table: RoadCostTable, kind: RoadKindName, from: Tile, t
 export function buildRoadCommand(kind: RoadKindName, from: Tile, to: Tile): CommandMessage {
   return { kind: "BuildRoad", road: kind, fromX: from.x, fromY: from.y, toX: to.x, toY: to.y };
 }
+
+export function buildRailCommand(from: Tile, to: Tile): CommandMessage {
+  return { kind: "BuildRail", fromX: from.x, fromY: from.y, toX: to.x, toY: to.y };
+}
+
+/** 駅まで歩く範囲（マス）。chizu-core の設計（docs/design.md の 3.10）の `STATION_WALK_RADIUS` と同じ。 */
+export const STATION_WALK_RADIUS = 64;
 
 export function upgradeRoadCommand(kind: RoadKindName, from: Tile, to: Tile): CommandMessage {
   return { kind: "UpgradeRoad", road: kind, fromX: from.x, fromY: from.y, toX: to.x, toY: to.y };
@@ -197,8 +208,10 @@ export function paintZoneCommand(zone: ZoneName, a: Tile, b: Tile): CommandMessa
   };
 }
 
-/** chizu-wasm の service_table の中身。 */
-export type ServiceInfo = { cost: number; width: number; depth: number };
+/** chizu-wasm の service_table の中身。spaces は共同の駐車場の台数で、ほかの施設は 0。 */
+export type ServiceInfo = { cost: number; width: number; depth: number; spaces: number };
+
+const SERVICE_STRIDE = 4;
 
 export function parseServiceTable(table: ArrayLike<number>): Record<ServiceName, ServiceInfo> {
   const at = (i: number) => {
@@ -208,9 +221,20 @@ export function parseServiceTable(table: ArrayLike<number>): Record<ServiceName,
     }
     return v;
   };
+  const info = (i: number): ServiceInfo => ({
+    cost: at(i * SERVICE_STRIDE),
+    width: at(i * SERVICE_STRIDE + 1),
+    depth: at(i * SERVICE_STRIDE + 2),
+    spaces: at(i * SERVICE_STRIDE + 3),
+  });
   return {
-    PowerPlant: { cost: at(0), width: at(1), depth: at(2) },
-    WaterPump: { cost: at(3), width: at(4), depth: at(5) },
+    PowerPlant: info(0),
+    WaterPump: info(1),
+    ParkingLot: info(2),
+    ParkingGarage: info(3),
+    Station: info(4),
+    SmallPark: info(5),
+    LargePark: info(6),
   };
 }
 
@@ -247,6 +271,29 @@ export function serviceFootprint(
     min: { x: Math.min(at.x, far.x), y: Math.min(at.y, far.y) },
     max: { x: Math.max(at.x, far.x), y: Math.max(at.y, far.y) },
   };
+}
+
+/** 共同の駐車場の届く範囲（マス）。chizu-core の SHARED_LOT_RADIUS と同じ。 */
+export const SHARED_LOT_RADIUS = 32;
+
+/**
+ * 共同の駐車場を置く前に出す、届く範囲の説明。carless は範囲の中の車を持てない世帯の数で、
+ * 中核の答えがまだ届いていなければ null にする。
+ */
+export function parkingRangeNote(carless: number | null, spaces: number): string {
+  const range = `範囲 ${SHARED_LOT_RADIUS} マス`;
+  const lot = `${spaces.toLocaleString("ja-JP")} 台`;
+  return carless === null
+    ? `${range}・${lot}`
+    : `${range}の中で車を持てない世帯 ${carless.toLocaleString("ja-JP")}・${lot}`;
+}
+
+/** 公園の緑が届く範囲（マス）。敷地の真ん中から測る。chizu-core の ServiceKind::park と同じ。 */
+export const PARK_RADIUS = { SmallPark: 16, LargePark: 32 } as const;
+
+/** 公園を置く前に出す、届く範囲と効き目の説明。 */
+export function parkRangeNote(service: keyof typeof PARK_RADIUS): string {
+  return `範囲 ${PARK_RADIUS[service]} マスの住宅の幸福度（環境）を上げる`;
 }
 
 /** 中核に問い合わせた、向き 0〜3 ごとの置けるか。置けるなら null、置けないなら理由の文。 */

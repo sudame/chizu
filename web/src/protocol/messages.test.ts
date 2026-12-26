@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { CITY_STATS_LENGTH } from "./city-stats.ts";
-import { CHUNK_AREA, isWorkerToMain } from "./messages.ts";
+import { CHUNK_AREA, isWorkerToMain, OVERVIEW_LENGTH } from "./messages.ts";
 
 describe("isWorkerToMain", () => {
   const ready = {
@@ -12,7 +12,7 @@ describe("isWorkerToMain", () => {
     n: 3,
     sum: 6n,
     roadCosts: [250, 450, 750, 8000, 11314],
-    serviceTable: [60000, 4, 4, 25000, 2, 2],
+    serviceTable: [60000, 4, 4, 0, 25000, 2, 2, 0, 3000, 2, 2, 12, 72000, 4, 4, 240],
     seed: "0",
   };
   const roads = {
@@ -32,11 +32,29 @@ describe("isWorkerToMain", () => {
     expect(isWorkerToMain({ kind: "chunks", chunks: [] })).toBe(true);
     expect(isWorkerToMain(roads)).toBe(true);
     const probe = { kind: "service-probe", service: "WaterPump", x: 3, y: -4 };
-    expect(isWorkerToMain({ ...probe, results: [null, "道路に面していない", null, null] })).toBe(
+    const answer = { ...probe, sites: [[], [0, 0, 0], [], []], carless: 0, doors: [] };
+    expect(isWorkerToMain({ ...answer, results: [null, "道路に面していない", null, null] })).toBe(
       true,
     );
-    expect(isWorkerToMain({ ...probe, results: [null, null, null] })).toBe(false);
-    expect(isWorkerToMain({ ...probe, results: [null, 1, null, null] })).toBe(false);
+    expect(isWorkerToMain({ ...answer, results: [null, null, null] })).toBe(false);
+    expect(isWorkerToMain({ ...answer, results: [null, 1, null, null] })).toBe(false);
+    // 敷地の様子は 4 つの向きの数の並びで届く
+    expect(isWorkerToMain({ ...answer, results: [null, null, null, null], sites: [[]] })).toBe(
+      false,
+    );
+    // 共同の駐車場の届く範囲の世帯の数が、数でなければ受け取らない
+    expect(
+      isWorkerToMain({ ...answer, results: [null, null, null, null], carless: undefined }),
+    ).toBe(false);
+    // 駅の向きごとの出入口は配列で届く
+    expect(isWorkerToMain({ ...answer, results: [null, null, null, null], doors: 3 })).toBe(false);
+    const stats = { kind: "rail-stats", tick: 10, stats: new Float64Array(4) };
+    expect(isWorkerToMain(stats)).toBe(true);
+    expect(isWorkerToMain({ ...stats, tick: 1.5 })).toBe(false);
+    expect(isWorkerToMain({ ...stats, stats: [0, 0, 0, 0] })).toBe(false);
+    const day = { kind: "rail-day", tick: 7200, tally: new Float64Array(1) };
+    expect(isWorkerToMain(day)).toBe(true);
+    expect(isWorkerToMain({ ...day, tally: [0] })).toBe(false);
     const inspect = { kind: "inspect", query: { kind: "tile", x: 3, y: -4 }, info: [] };
     expect(isWorkerToMain(inspect)).toBe(true);
     expect(isWorkerToMain({ ...inspect, info: [2, 1, 1200, 1200] })).toBe(true);
@@ -59,7 +77,12 @@ describe("isWorkerToMain", () => {
     expect(isWorkerToMain({ ...buildings, stats: [1, 2] })).toBe(false);
     expect(isWorkerToMain({ ...buildings, tick: undefined })).toBe(false);
     // 駐車場の形は、見出しの長方形と枠の並びの数のとおりに続く
-    const lot = [10, 12, 3, 0, 1, 1, 10, 12, 11, 13, 10, 12, 11, 13, 1, 0, 3];
+    const lot = [10, 12, 3, 0, 1, 1, 0, 0, 10, 12, 11, 13, 10, 12, 11, 13, 1, 0, 3];
+    // 私道の敷地は、私道と家の長方形が続く
+    const lane = [10, 12, 1, 0, 1, 1, 1, 1, ...[10, 12, 11, 13], ...[10, 12, 11, 13, 1, 0, 1]];
+    const laneLot = [...lane, ...[10, 12, 10.375, 15], ...[11, 12, 12, 13]];
+    expect(isWorkerToMain({ ...buildings, lots: new Float64Array(laneLot) })).toBe(true);
+    expect(isWorkerToMain({ ...buildings, lots: new Float64Array(lane) })).toBe(false);
     expect(isWorkerToMain({ ...buildings, lots: new Float64Array(lot) })).toBe(true);
     expect(isWorkerToMain({ ...buildings, lots: new Float64Array([...lot, ...lot]) })).toBe(true);
     expect(isWorkerToMain({ ...buildings, lots: new Float64Array(lot.slice(0, -1)) })).toBe(false);
@@ -67,11 +90,12 @@ describe("isWorkerToMain", () => {
     expect(isWorkerToMain({ ...buildings, lots: undefined })).toBe(false);
     const overview = {
       kind: "overview",
-      overview: Array.from({ length: 21 }, (_, i) => i),
+      overview: Array.from({ length: OVERVIEW_LENGTH }, (_, i) => i),
       stalls: [40, 12, 3],
       isolated: [10, -59, 1],
       lotShortage: [0, 1, 0, 0],
       parkingShortage: [12, 30, 1, 5],
+      carless: [3, 2, 1, 0, 0, 0, 12, 20, 3],
       tick: 3600,
     };
     expect(isWorkerToMain(overview)).toBe(true);
@@ -86,12 +110,17 @@ describe("isWorkerToMain", () => {
     expect(isWorkerToMain({ ...overview, parkingShortage: [] })).toBe(true);
     expect(isWorkerToMain({ ...overview, parkingShortage: [1, 2, 3] })).toBe(false);
     expect(isWorkerToMain({ ...overview, parkingShortage: undefined })).toBe(false);
+    // 車を持てない世帯は、固定の 5 つのあとに 3 つずつの区切りが続く
+    expect(isWorkerToMain({ ...overview, carless: [0, 0, 0, 0, 0, 0] })).toBe(true);
+    expect(isWorkerToMain({ ...overview, carless: [0, 0, 0, 0, 0] })).toBe(false);
+    expect(isWorkerToMain({ ...overview, carless: [0, 0, 0, 0, 0, 0, 1, 2] })).toBe(false);
+    expect(isWorkerToMain({ ...overview, carless: undefined })).toBe(false);
     expect(isWorkerToMain({ ...overview, tick: undefined })).toBe(false);
     expect(isWorkerToMain({ ...overview, overview: [1, 2] })).toBe(false);
     expect(
       isWorkerToMain({
         ...overview,
-        overview: Array.from({ length: 21 }, (_, i) => (i === 8 ? "8" : i)),
+        overview: Array.from({ length: OVERVIEW_LENGTH }, (_, i) => (i === 8 ? "8" : i)),
       }),
     ).toBe(false);
     expect(isWorkerToMain({ kind: "outcome", id: 3, seq: 1, outcome: "Denied", reason: "x" })).toBe(

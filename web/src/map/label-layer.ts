@@ -37,10 +37,21 @@ import {
   type TextStyle,
   type Viewport,
 } from "./labels.ts";
+import type { Lot } from "./lots.ts";
 import { chunkOf } from "./names.ts";
+import type { Tile } from "./roads.ts";
+import type { TransitText } from "./transit.ts";
+
+/** 施設の種類の番号のうち駅（ServiceKind::Station）。 */
+const STATION_KIND = 5;
 
 const FONT_FAMILY = '"Hiragino Sans", "Noto Sans JP", system-ui, sans-serif';
 const HALO = "#ffffff";
+// 公共交通の主題図の文字（駅の徒歩圏の世帯の数）。交通の系統の灰青より濃い色にする
+const TRANSIT_TEXT_PX = 12;
+const TRANSIT_TEXT_COLOR = "#3c4a5c";
+// この倍率より引くと、車を持てない世帯の数を省いて、世帯の数だけにする
+const TRANSIT_FULL_TEXT_ZOOM = 3;
 const SHIELD_COLOR = "#1e7b4a";
 const SHIELD_RADIUS = 5;
 const SHIELD_BORDER = 1.5;
@@ -69,6 +80,9 @@ export function hasWater(tiles: Uint8Array): boolean {
   return false;
 }
 
+const sameNumbers = (a: ArrayLike<number>, b: ArrayLike<number>) =>
+  a.length === b.length && Array.from(a).every((v, i) => v === b[i]);
+
 export class LabelLayer {
   readonly canvas: HTMLCanvasElement;
   readonly #ctx: CanvasRenderingContext2D;
@@ -79,6 +93,7 @@ export class LabelLayer {
   #seed: string | null = null;
   #segments: ArrayLike<number> = [];
   #buildings: ArrayLike<number> = [];
+  #lots: ReadonlyMap<string, Lot> = new Map();
   #facilities: ArrayLike<number> = [];
   #runs: RoadRun[] = [];
   #districts: DistrictLabel[] = [];
@@ -87,8 +102,11 @@ export class LabelLayer {
   #parking: ParkingLabel[] = [];
   #parkingDirty = false;
   #symbols: PlacedSymbol[] = [];
+  /** 公共交通の主題図で、駅の丸の下に書く文字（徒歩圏の世帯の数）。主題図を選んでいなければ空。 */
+  #transit: TransitText[] = [];
   #roadsDirty = false;
   #placesDirty = false;
+  #facilitiesDirty = false;
   #stage = STAGE_STANDARD;
   #viewKey = "";
   #lastFrame: number | null = null;
@@ -147,6 +165,7 @@ export class LabelLayer {
     this.#seed = seed;
     this.#roadsDirty = true;
     this.#placesDirty = true;
+    this.#facilitiesDirty = true;
   }
 
   setRoads(segments: ArrayLike<number>): void {
@@ -154,9 +173,18 @@ export class LabelLayer {
     this.#roadsDirty = true;
   }
 
-  setBuildings(buildings: ArrayLike<number>, facilities: ArrayLike<number>): void {
+  setBuildings(
+    buildings: ArrayLike<number>,
+    facilities: ArrayLike<number>,
+    lots: ReadonlyMap<string, Lot>,
+  ): void {
     this.#buildings = buildings;
-    this.#facilities = facilities;
+    this.#lots = lots;
+    // 建物の知らせは施設が変わらなくても届く。施設が同じなら、名前と記号のずらし方を求め直さない
+    if (!sameNumbers(this.#facilities, facilities)) {
+      this.#facilities = facilities;
+      this.#facilitiesDirty = true;
+    }
     this.#placesDirty = true;
     this.#parkingDirty = true;
   }
@@ -177,6 +205,7 @@ export class LabelLayer {
     if (this.#water.get(key) !== water) {
       this.#water.set(key, water);
       this.#placesDirty = true;
+      this.#facilitiesDirty = true;
     }
   }
 
@@ -184,6 +213,26 @@ export class LabelLayer {
   // マスが届く前のチャンクは水辺か分からず、「浜」の地区が別の名前で出てしまうので、届くまで出さない
   readonly #known = (x: number, y: number) =>
     this.#water.has(`${chunkOf(Math.floor(x))},${chunkOf(Math.floor(y))}`);
+
+  /**
+   * 駅の名前。`min` は駅の敷地の左上のマスで、`max` は右下のマスである。駅の名前は同じ地区の駅のまとまりで決まる
+   * ので、地図に出している名前（施設の名前）を引く。マスが届く前のチャンクの駅など、まだ名前がないときは null。
+   */
+  stationName(min: Tile, max: Tile): string | null {
+    const cx = (min.x + max.x + 1) / 2;
+    const cy = (min.y + max.y + 1) / 2;
+    const found = this.#facilityLabels.find(
+      (f) => f.kind === STATION_KIND && f.members.some((m) => m.x === cx && m.y === cy),
+    );
+    return found?.name ?? null;
+  }
+
+  /** 公共交通の主題図の文字を差し替える。空にすれば消す。 */
+  setTransit(texts: readonly TransitText[]): void {
+    this.#transit = [...texts];
+    // 次のフレームで描き直す
+    this.#viewKey = "";
+  }
 
   /** 毎フレーム呼ぶ。要るときだけ置き場所を求め直し、描き直す。 */
   frame(camera: CameraView, viewport: Viewport, now: number): void {
@@ -200,14 +249,18 @@ export class LabelLayer {
       this.#districts = districtLabels(this.#seed, this.#buildings, this.#isWaterside).filter((d) =>
         this.#water.has(`${d.cx},${d.cy}`),
       );
-      this.#facilityLabels = facilityLabels(this.#seed, this.#facilities, this.#isWaterside).filter(
-        (f) => this.#known(f.x, f.y),
-      );
       this.#placesDirty = false;
       changed = true;
     }
+    if (this.#seed !== null && this.#facilitiesDirty) {
+      this.#facilityLabels = facilityLabels(this.#seed, this.#facilities, this.#isWaterside).filter(
+        (f) => this.#known(f.x, f.y),
+      );
+      this.#facilitiesDirty = false;
+      changed = true;
+    }
     if (this.#parkingDirty) {
-      this.#parking = parkingLabels(this.#buildings, this.#indoor);
+      this.#parking = parkingLabels(this.#buildings, this.#indoor, this.#lots);
       this.#parkingDirty = false;
       changed = true;
     }
@@ -239,6 +292,7 @@ export class LabelLayer {
     };
     // 記号の位置は 1 回だけ求め、名前の候補と置けない範囲と描画で使う
     this.#symbols = layoutSymbols(this.#facilityLabels, camera, viewport);
+    const shown = this.#fader.shown();
     const candidates: Candidate[] = [
       ...roadCandidates(this.#runs, camera, viewport, this.#stage, measure),
       ...districtCandidates(this.#districts, camera, viewport, this.#stage, measure),
@@ -249,6 +303,7 @@ export class LabelLayer {
         this.#stage,
         measure,
         this.#symbols,
+        shown,
       ),
       ...parkingCandidates(this.#parking, camera, viewport, this.#stage, measure),
     ];
@@ -259,10 +314,7 @@ export class LabelLayer {
     const symbolObstacles: Obstacle[] = this.#symbols
       .filter((s) => s.alpha > OBSTACLE_ALPHA)
       .map((s) => ({ ...symbolBox(s, look.radius), owner: s.key }));
-    const placed = placeLabels(candidates, this.#fader.shown(), [
-      ...this.#readObstacles(),
-      ...symbolObstacles,
-    ]);
+    const placed = placeLabels(candidates, shown, [...this.#readObstacles(), ...symbolObstacles]);
     this.#fader.update(placed);
     // test:wasm が読む
     const texts = placed.map((c) => c.text).join("|");
@@ -303,6 +355,7 @@ export class LabelLayer {
       ctx.clearRect(0, 0, width, height);
     }
     this.#drawSymbols(camera, viewport);
+    this.#drawTransit(camera, viewport);
     for (const { label, alpha } of this.#fader.items()) {
       const sprite = this.#sprite(label.text, label.style, label.vertical);
       const sx = (label.wx - camera.x) * camera.zoom + viewport.width / 2;
@@ -322,6 +375,34 @@ export class LabelLayer {
       }
     }
     ctx.globalAlpha = 1;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  /** 公共交通の主題図の、駅の徒歩圏の世帯の数。駅の記号の下に書く。画面の外のものは描かない。 */
+  #drawTransit(camera: CameraView, viewport: Viewport): void {
+    if (this.#transit.length === 0) {
+      return;
+    }
+    const ctx = this.#ctx;
+    const look = symbolLook(camera.zoom);
+    ctx.setTransform(this.#dpr, 0, 0, this.#dpr, 0, 0);
+    ctx.font = `600 ${TRANSIT_TEXT_PX}px ${FONT_FAMILY}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = HALO;
+    ctx.fillStyle = TRANSIT_TEXT_COLOR;
+    for (const t of this.#transit) {
+      const sx = (t.x - camera.x) * camera.zoom + viewport.width / 2;
+      const sy = (t.y - camera.y) * camera.zoom + viewport.height / 2 + look.radius + 4;
+      if (sx < -200 || sy < -20 || sx > viewport.width + 200 || sy > viewport.height + 20) {
+        continue;
+      }
+      const text = camera.zoom < TRANSIT_FULL_TEXT_ZOOM ? t.short : t.text;
+      ctx.strokeText(text, sx, sy);
+      ctx.fillText(text, sx, sy);
+    }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
 

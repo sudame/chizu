@@ -20,10 +20,11 @@ import type {
   Outcome,
   WorkerToMain,
 } from "./protocol/messages.ts";
-import { OVERVIEW_LENGTH } from "./protocol/messages.ts";
+import { isParking, OVERVIEW_LENGTH, serviceCode } from "./protocol/messages.ts";
 import { layout } from "./protocol/snapshot.ts";
 import { startSimulation } from "./save/worker-side.ts";
 import { stepBudget, tickRate } from "./speed.ts";
+import { TICKS_PER_DAY } from "./utility-trend.ts";
 
 const SUM_N = 10_000_000;
 const FRAME_MS = 1000 / 60;
@@ -98,6 +99,38 @@ function sendRoads(sim: Simulation): void {
   const segments = sim.road_segments();
   const nodes = sim.road_nodes();
   reply({ kind: "roads", revision, segments, nodes }, [segments.buffer, nodes.buffer]);
+}
+
+// 線路と駅は版が変わったときだけ、全体を送り直す。線路は数百本ほどで、道路網と同じ考え方で足りる。
+// 踏切は道路を引いても生まれるので、道路網の版が変わったときは踏切の一覧を求め、前と違うときも送り直す。
+// 閉じているかは毎 tick 変わるので、ここには入れず、三重バッファの枠で送る
+let sentRailRevision = -1;
+let checkedNetworkRevision = -1;
+let sentCrossings = "";
+function sendRail(sim: Simulation): void {
+  const revision = sim.rail_revision();
+  const networkRevision = sim.network_version();
+  if (revision === sentRailRevision && networkRevision === checkedNetworkRevision) {
+    return;
+  }
+  const crossings = sim.rail_crossings();
+  const crossingsKey = crossings.join(",");
+  const railChanged = revision !== sentRailRevision;
+  checkedNetworkRevision = networkRevision;
+  if (!railChanged && crossingsKey === sentCrossings) {
+    return;
+  }
+  sentRailRevision = revision;
+  sentCrossings = crossingsKey;
+  const tracks = sim.rail_tracks();
+  const stations = sim.rail_stations();
+  const lines = sim.rail_lines();
+  reply({ kind: "rail", revision, tracks, stations, lines, crossings }, [
+    tracks.buffer,
+    stations.buffer,
+    lines.buffer,
+    crossings.buffer,
+  ]);
 }
 
 // 車を描く道筋は、新しく求めたものだけを送る。枠が指す道筋を画面が先に受け取れるよう、枠を書く前に送る
@@ -197,6 +230,54 @@ function sendFinance(sim: Simulation, now: number, force = false): void {
   }
 }
 
+// 駅と路線の読み取り用の数。徒歩圏の世帯を数え直すので、間引いて送る。駅も路線もなければ送らない
+// （前に送ったあとで全部なくなったときは、空の数を 1 回送って画面に消させる）
+const RAIL_STATS_INTERVAL_MS = 1000;
+let railStatsAt = Number.NEGATIVE_INFINITY;
+let sentRailStats = false;
+function sendRailStats(sim: Simulation, now: number, force = false): void {
+  if (!force && now - railStatsAt < RAIL_STATS_INTERVAL_MS) {
+    return;
+  }
+  railStatsAt = now;
+  const stats = sim.rail_stats();
+  const empty = stats[0] === 0 && stats[1] === 0;
+  if (empty && !sentRailStats) {
+    return;
+  }
+  sentRailStats = !empty;
+  reply({ kind: "rail-stats", tick: sim.current_tick(), stats }, [stats.buffer]);
+}
+
+// 日が変わった tick の乗り降りの積み上げ。画面の「今日の乗り降り」の起点になる。
+// rail_stats は約 1 秒ごとなので、その値を起点にすると日の頭の数秒（時間を速めるほど長い）が抜ける。
+// 日の変わり目で進める数を区切り、ちょうどの tick で軽い積み上げだけを送る。駅がなければ送らない
+function sendRailDay(sim: Simulation): void {
+  const tally = sim.rail_tally();
+  if (tally.length > 1) {
+    reply({ kind: "rail-day", tick: sim.current_tick(), tally }, [tally.buffer]);
+  }
+}
+
+/** `ticks` だけ進める。日の変わり目をまたぐときは、そこで区切って `sendRailDay` を呼ぶ。 */
+function advanceByDay(sim: Simulation, ticks: number): void {
+  let left = ticks;
+  while (left > 0) {
+    const tick = sim.current_tick();
+    const chunk = Math.min(left, TICKS_PER_DAY - (tick % TICKS_PER_DAY));
+    sim.advance(chunk);
+    const after = sim.current_tick();
+    if (after === tick) {
+      // 止まっていて進まない
+      return;
+    }
+    left -= chunk;
+    if (after % TICKS_PER_DAY === 0) {
+      sendRailDay(sim);
+    }
+  }
+}
+
 // 人口と幸福度は建物の表が変わらなくても動く。住民の数だけ数え直すので、間引いて送る。
 // 一時停止中は街が進まないので、最初の 1 回のあとは送らない。最初の 1 回を画面は基準にする
 const OVERVIEW_INTERVAL_MS = 500;
@@ -216,6 +297,7 @@ function sendOverview(sim: Simulation, now: number, paused: boolean, force = fal
     isolated: [...sim.isolated_facilities()],
     lotShortage: [...sim.lot_shortage()],
     parkingShortage: [...sim.parking_shortage()],
+    carless: [...sim.carless()],
     tick: sim.current_tick(),
   });
 }
@@ -234,11 +316,12 @@ function run(sim: Simulation): {
     const step = stepBudget(budget, now - last, rate, paused, MAX_BACKLOG_SECONDS);
     budget = step.budget;
     last = now;
-    sim.advance(step.ticks);
+    advanceByDay(sim, step.ticks);
     sendMoverPaths(sim);
     sim.publish();
     sendOutcomes(sim);
     sendRoads(sim);
+    sendRail(sim);
     sendSignals(sim);
     sendBuildings(sim);
     sendParked(sim, now, paused);
@@ -246,6 +329,7 @@ function run(sim: Simulation): {
       sendCityStats(sim, now);
     }
     sendFinance(sim, now);
+    sendRailStats(sim, now);
     sendOverview(sim, now, paused);
     sendChunks(sim);
     layerSender.send(sim, reply, CHUNKS_PER_FRAME, now);
@@ -304,6 +388,7 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
         submit(sim, message.id, message.command);
         sendOutcomes(sim);
         sendRoads(sim);
+        sendRail(sim);
         sendSignals(sim);
         sendBuildings(sim);
         sendParked(sim, performance.now(), false, true);
@@ -322,9 +407,25 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
         break;
       case "probe-service": {
         const { service, x, y } = message;
-        const code = service === "PowerPlant" ? 1 : 2;
+        const code = serviceCode(service);
         const results = [...sim.service_probe(code, x, y)] as (string | null)[];
-        reply({ kind: "service-probe", service, x, y, results });
+        // 共同の駐車場は、届く範囲の中の車を持てない世帯の数も添える
+        const carless = isParking(service) ? sim.carless_in_range(x, y) : 0;
+        // 駅は、向きごとの出入口と徒歩圏の世帯の数も添える
+        const doors = service === "Station" ? (sim.station_probe(x, y) as (number[] | null)[]) : [];
+        const sites = [...sim.service_sites(code, x, y)].map((v) => Array.from(v as Float64Array));
+        reply({ kind: "service-probe", service, x, y, results, sites, carless, doors });
+        break;
+      }
+      case "probe-rail": {
+        const { x0, y0, x1, y1 } = message;
+        const [reason, cost] = sim.rail_probe(x0, y0, x1, y1) as [string | null, number];
+        reply({ kind: "rail-probe", x0, y0, x1, y1, reason, cost });
+        break;
+      }
+      case "probe-road": {
+        const info = Array.from(sim.road_probe(message.command));
+        reply({ kind: "road-probe", key: message.key, info });
         break;
       }
       case "inspect": {
@@ -334,6 +435,12 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
             ? sim.inspect(query.x, query.y)
             : sim.inspect_target(...query.target);
         reply({ kind: "inspect", query, info: [...info] });
+        break;
+      }
+      case "bulldoze-preview": {
+        const { x0, y0, x1, y1 } = message;
+        const info = [...sim.bulldoze_preview(x0, y0, x1, y1)];
+        reply({ kind: "bulldoze-preview", x0, y0, x1, y1, info });
         break;
       }
       case "feedback": {

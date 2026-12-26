@@ -4,12 +4,12 @@
 //! 差し替えれば、交通量や幸福度のレイヤーも同じ形で足せる。値の意味（色）は画面の側の
 //! `web/src/map/layers.ts` が決める。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chizu_core::service::{Balance, SupplyBalance, supply_balance};
 use chizu_core::zone::tiles_of;
 use chizu_core::{
-    CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Congestion, SegmentId, SegmentKind, ServiceKind,
+    CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Congestion, Reading, SegmentId, SegmentKind, ServiceKind,
     StateHasher, TilePos, World,
 };
 use wasm_bindgen::prelude::*;
@@ -57,7 +57,45 @@ pub const LAYERS: &[DataLayer] = &[
         version: traffic_version,
         values: traffic_values,
     },
+    DataLayer {
+        code: 4,
+        version: parking_version,
+        values: parking_values,
+    },
+    DataLayer {
+        code: 5,
+        version: environment_version,
+        values: |w| environment_values(w, |r| r.noise),
+    },
+    DataLayer {
+        code: 6,
+        version: environment_version,
+        values: |w| environment_values(w, |r| r.pollution),
+    },
+    DataLayer {
+        code: 7,
+        version: environment_version,
+        values: |w| environment_values(w, |r| r.green),
+    },
 ];
+
+/// 騒音、汚染、公園のレイヤーの段階の下の端。0〜100 の値を、下回る段階から順に 0（塗らない）、1、2、3、4 にする。
+pub const ENVIRONMENT_LEVELS: [u8; 4] = [10, 30, 50, 70];
+
+// 駐車場のレイヤーの値。0 は何も塗らない
+/// 車を持てない世帯のいる家。
+pub const PARKING_CARLESS_HOME: u8 = 1;
+/// 共同の駐車場で、借りられた枠と外来の車が台数の半分に満たない。
+pub const PARKING_LOT_FREE: u8 = 2;
+/// 共同の駐車場で、台数の半分以上、8 割に満たない。
+pub const PARKING_LOT_BUSY: u8 = 3;
+/// 共同の駐車場で、台数の 8 割以上、空きが残っている。
+pub const PARKING_LOT_NEARLY_FULL: u8 = 4;
+/// 満車の共同の駐車場。
+pub const PARKING_LOT_FULL: u8 = 5;
+
+/// 駐車場のレイヤーを作り直す間隔（tick）。世帯の枠は移住を見る間隔（60 tick）ごとに動くので、それに合わせる。
+pub const PARKING_REFRESH_TICKS: u64 = 60;
 
 // 交通のレイヤーの値。0 は何も塗らない。中核の `Congestion` の段階に 1 を足した値である
 /// 空いている道路。
@@ -109,10 +147,7 @@ pub fn supply_version(sim: &Sim) -> u64 {
 /// 建物は中核が判定して持っている供給の有無で、道路は網ごとの供給量と需要の釣り合いで塗る。
 // 建物が建った tick は、中核が次の tick の頭まで供給を判定し直さないので、道路は足りていても新しい建物は赤になる
 fn supply_values(world: &World, kind: ServiceKind) -> LayerGrid {
-    let slot = match kind {
-        ServiceKind::PowerPlant => 0,
-        ServiceKind::WaterPump => 1,
-    };
+    let slot = kind.utility_slot().expect("電気か水道の施設でない");
     let mut grid = LayerGrid::default();
     let network = world.network();
     let balance = supply_balance(network, world.facilities(), world.buildings());
@@ -138,9 +173,10 @@ fn supply_values(world: &World, kind: ServiceKind) -> LayerGrid {
         }
     }
     for (_, b) in world.buildings().iter() {
-        let on = match kind {
-            ServiceKind::PowerPlant => b.supply.power,
-            ServiceKind::WaterPump => b.supply.water,
+        let on = if slot == 0 {
+            b.supply.power
+        } else {
+            b.supply.water
         };
         let value = if on {
             SUPPLY_BUILDING_ON
@@ -160,6 +196,82 @@ fn traffic_version(sim: &Sim) -> u64 {
     h.write(&sim.network_version());
     h.write(&(sim.world().tick().0 / TRAFFIC_REFRESH_TICKS));
     h.finish()
+}
+
+/// 建物の表か施設、道路網が変わるか、`PARKING_REFRESH_TICKS` が過ぎると変わる。
+fn parking_version(sim: &Sim) -> u64 {
+    let mut h = StateHasher::new();
+    h.write(&sim.buildings_version().to_bits());
+    h.write(&sim.network_version());
+    h.write(&(sim.world().tick().0 / PARKING_REFRESH_TICKS));
+    h.finish()
+}
+
+/// 騒音と汚染と緑を求め直すと変わる。
+fn environment_version(sim: &Sim) -> u64 {
+    sim.world().environment().version()
+}
+
+/// 住民の幸福度に使うのと同じ、マスごとの騒音、汚染、緑を段階に直して塗る。
+fn environment_values(world: &World, pick: fn(&Reading) -> u8) -> LayerGrid {
+    let mut grid = LayerGrid::default();
+    for c in world.chunks().filter(|c| c.owned()) {
+        let Some(readings) = world.environment().chunk_readings(c.coord()) else {
+            continue;
+        };
+        let values: Vec<u8> = readings
+            .iter()
+            .map(|r| environment_level(pick(r)))
+            .collect();
+        if values.iter().any(|v| *v != 0) {
+            grid.chunks.insert(c.coord(), values);
+        }
+    }
+    grid
+}
+
+fn environment_level(value: u8) -> u8 {
+    ENVIRONMENT_LEVELS.iter().filter(|l| value >= **l).count() as u8
+}
+
+/// 共同の駐車場の埋まり具合の値。台数に対する、借りられた枠と外来の車（停まっているか押さえているか）の和の割合で決める。
+pub fn parking_lot_value(spaces: u32, taken: u32) -> u8 {
+    if taken >= spaces {
+        PARKING_LOT_FULL
+    } else if u64::from(taken) * 10 >= u64::from(spaces) * 8 {
+        PARKING_LOT_NEARLY_FULL
+    } else if u64::from(taken) * 2 >= u64::from(spaces) {
+        PARKING_LOT_BUSY
+    } else {
+        PARKING_LOT_FREE
+    }
+}
+
+/// 車を持てない世帯のいる家のマスと、共同の駐車場の埋まり具合を塗る。
+fn parking_values(world: &World) -> LayerGrid {
+    let mut grid = LayerGrid::default();
+    for f in world.facilities().iter().filter(|f| f.kind.is_parking()) {
+        let lot = world.trips().shared_lot(f.area.min);
+        let taken = lot.rented + lot.visitors.parked + lot.visitors.reserved;
+        let value = parking_lot_value(f.kind.parking_spaces(), taken);
+        for t in tiles_of(f.area) {
+            grid.set(t, value);
+        }
+    }
+    let homes: BTreeSet<_> = world
+        .carless_households()
+        .into_iter()
+        .map(|c| c.home)
+        .collect();
+    for id in homes {
+        let Some(b) = world.buildings().get(id) else {
+            continue;
+        };
+        for t in tiles_of(b.area) {
+            grid.set(t, PARKING_CARLESS_HOME);
+        }
+    }
+    grid
 }
 
 /// 高速道路を除くすべての区間を、混み具合の段階で塗る。車のいない区間は「空いている」になる。
@@ -281,13 +393,37 @@ pub fn utility_gaps(world: &World) -> [u64; 4] {
 
 /// [`utility_totals`]、[`utility_main`]、[`utility_gaps`] を、供給の釣り合いを 1 回だけ作って求める。
 /// 釣り合いは全道路と全建物をたどるので、3 つ続けて求めるときはこちらを使う。
-pub fn utility_summary(world: &World) -> ([u64; 4], [u64; 5], [u64; 4]) {
+/// 4 つ目は、主の網（電気の側）を見分ける印（[`SupplyBalance::network_mark`]）。主の網がないときは 0。
+/// 5 つ目は、主の網以外で、余りが少ないか尽きて成長が鈍っている施設のある網の数（電気、水道）。
+pub fn utility_summary(world: &World) -> ([u64; 4], [u64; 5], [u64; 4], u64, [u64; 2]) {
     let balance = supply_balance(world.network(), world.facilities(), world.buildings());
+    let mark = balance
+        .main_network(0)
+        .and_then(|i| balance.network_mark(i))
+        .unwrap_or(0);
     (
         totals_of(&balance),
         main_of(&balance),
         gaps_of(&balance.components),
+        mark,
+        tight_others(&balance),
     )
+}
+
+/// 主の網以外で、需要が供給量以下でも余りが 1 割を切っている網の数（電気、水道）。
+/// 需要が供給量を超えた網は、不足量（[`utility_gaps`]）で知らせるので数えない。
+fn tight_others(balance: &SupplyBalance) -> [u64; 2] {
+    [0, 1].map(|slot| {
+        let main = balance.main_network(slot);
+        balance
+            .components
+            .iter()
+            .enumerate()
+            .filter(|(i, c)| {
+                Some(*i) != main && c[slot].demand <= c[slot].capacity && c[slot].is_tight()
+            })
+            .count() as u64
+    })
 }
 
 fn gaps_of(components: &[[Balance; 2]]) -> [u64; 4] {
@@ -365,8 +501,9 @@ impl Simulation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chizu_core::ServiceKind;
     use chizu_core::world::growth::GROWTH_INTERVAL;
-    use chizu_core::{ApplyOutcome, Command, RoadKind, TileRect, ZoneKind};
+    use chizu_core::{ApplyOutcome, Command, RoadKind, TileRect, Zone, ZoneKind};
 
     fn value_at(cache: &mut LayerCache, sim: &Sim, layer: &DataLayer, t: TilePos) -> u8 {
         let c = t.chunk().unwrap();
@@ -386,7 +523,7 @@ mod tests {
         .unwrap();
         sim.submit(Command::PaintZone {
             area: TileRect::from_corners(TilePos::new(10, 11), TilePos::new(30, 16)),
-            zone: Some(ZoneKind::Residential),
+            zone: Some(Zone::Residential),
         })
         .unwrap();
         sim.advance(GROWTH_INTERVAL as u32 + 1);
@@ -515,7 +652,7 @@ mod tests {
             sim.submit(road((10, y), (30, y))).unwrap();
             sim.submit(Command::PaintZone {
                 area: TileRect::from_corners(TilePos::new(10, y + 1), TilePos::new(25, y + 4)),
-                zone: Some(zone),
+                zone: Some(Zone::from(zone)),
             })
             .unwrap();
         }
@@ -576,5 +713,73 @@ mod tests {
         };
         assert_eq!(road_value(b), SUPPLY_ROAD_SHORT);
         assert_eq!(road_value(Balance::default()), SUPPLY_ROAD_NONE);
+    }
+
+    /// 駐車場のレイヤーは、車を持てない世帯のいる家と、共同の駐車場の埋まり具合を塗る。
+    #[test]
+    fn parking_layer_marks_carless_homes_and_the_fill_of_shared_lots() {
+        let (mut sim, _guard) = crate::test_town::carless_town(2);
+        let layer = LAYERS
+            .iter()
+            .find(|l| l.code == 4)
+            .expect("駐車場の層がない");
+        let mut cache = LayerCache::default();
+        // 駐車場がないうちは、世帯のいる家がすべて塗られ、塗られない建物はない
+        let world = sim.world();
+        let homes: Vec<_> = world
+            .carless_households()
+            .into_iter()
+            .map(|c| c.home)
+            .collect();
+        assert!(!homes.is_empty());
+        for id in &homes {
+            let b = world.buildings().get(*id).unwrap();
+            for t in tiles_of(b.area) {
+                assert_eq!(value_at(&mut cache, &sim, layer, t), PARKING_CARLESS_HOME);
+            }
+        }
+        // 駐車場を置くと、その敷地が埋まり具合で塗られ、借りた分だけ車を持てない家が減る
+        let before = sim.world().carless_households().len();
+        crate::test_town::place_lot(&mut sim, ServiceKind::ParkingLot, 24);
+        sim.advance(chizu_core::world::people::MIGRATION_INTERVAL as u32 * 2);
+        let world = sim.world();
+        let lot = world.facilities().last().unwrap();
+        assert_eq!(world.trips().shared_lot(lot.area.min).rented, 12);
+        for t in tiles_of(lot.area) {
+            assert_eq!(
+                value_at(&mut cache, &sim, layer, t),
+                PARKING_LOT_FULL,
+                "{t:?}"
+            );
+        }
+        assert!(sim.world().carless_households().len() + 12 >= before);
+        // 借りた世帯だけの家は塗られず、車を持てない世帯が残る家は塗られる
+        let still: std::collections::BTreeSet<_> = sim
+            .world()
+            .carless_households()
+            .into_iter()
+            .map(|c| c.home)
+            .collect();
+        for (id, b) in sim.world().buildings().iter() {
+            let want = if still.contains(&id) {
+                PARKING_CARLESS_HOME
+            } else {
+                0
+            };
+            let t = b.area.min;
+            assert_eq!(value_at(&mut cache, &sim, layer, t), want, "{t:?}");
+        }
+    }
+
+    #[test]
+    fn parking_lot_values_step_with_the_share_taken() {
+        assert_eq!(parking_lot_value(10, 0), PARKING_LOT_FREE);
+        assert_eq!(parking_lot_value(10, 4), PARKING_LOT_FREE);
+        assert_eq!(parking_lot_value(10, 5), PARKING_LOT_BUSY);
+        assert_eq!(parking_lot_value(10, 7), PARKING_LOT_BUSY);
+        assert_eq!(parking_lot_value(10, 8), PARKING_LOT_NEARLY_FULL);
+        assert_eq!(parking_lot_value(10, 9), PARKING_LOT_NEARLY_FULL);
+        assert_eq!(parking_lot_value(10, 10), PARKING_LOT_FULL);
+        assert_eq!(parking_lot_value(10, 11), PARKING_LOT_FULL);
     }
 }

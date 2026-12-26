@@ -14,5 +14,13 @@
     "isolatedModules": true,
     "skipLibCheck": true
   },
-  "include": ["src", "scripts", "vite.config.ts", "feedback-plugin.ts", "dev-tools.ts"]
+  "include": [
+    "src",
+    "scripts",
+    "e2e",
+    "playwright.config.ts",
+    "vite.config.ts",
+    "feedback-plugin.ts",
+    "dev-tools.ts"
+  ]
 }

@@ -15,10 +15,12 @@ chizu は、Cities: Skylines II（CS2）の軽量版として作る 2D の都市
 ## 作業の手順
 
 1. 作業は、マネージャーが用意した worktree の中で行う。すでに worktree の中にいるので、新しく worktree を作らず、本体のディレクトリにも移らない。`git worktree add` と `gwq` は使わない。
-2. 作業の途中は、変えたところに絞って確かめる。`mise run test` と `mise run lint` は重いビルドとテストを何本も回すので、PR を作る直前に 1 回だけ回し、両方が通ることを確かめる。
+2. 手元では、変えたところに絞って確かめる。`mise run test` 全体は重いビルドとテストを何本も回すので手元では回さず、CI に任せる。PR を作る直前に、絞ったテストと lint を 1 回回して通ることを確かめる。lint は軽いので、`mise run lint` 全体でもよい。
    - Rust：`RAYON_NUM_THREADS=2 mise run cargo -- nextest run -p <クレート>`、`mise run cargo -- clippy -p <クレート> --all-targets -- -D warnings`。cargo を直接打つと sccache を通らないことがあるので、`mise run cargo` から呼ぶ。`RAYON_NUM_THREADS=2` は test:rust と同じく、rayon のスレッドが待つあいだに CPU を使い切らないようにする
    - 画面：`mise run test:web`、`mise run lint:web`
-   - WASM の境目や描画を変えたときだけ：`mise run test:wasm`
+   - WASM の境目や描画を変えたときだけ：`mise run test:wasm`。CI でも回るが、画面の不具合は手元で見つけたいので、変えたときは PR を作る前に 1 回回す
+   - ゴールデンを変えるときは、書き直しのために `mise run golden:update` を手元で回す（後の「ゴールデンの書き直しと main との衝突」）
+   - PR を作ったら CI の結果を見る。落ちたら、担当がログを読んで直す。マネージャーには、直せなかったときと判断に迷ったときだけ報告する
 3. コミットメッセージは日本語で書き、末尾に `Co-Authored-By:` の行を付ける。
 4. `git push -u origin <branch>` のあと `gh pr create --base main` で PR を作る。本文は日本語で短く書く。
 
@@ -39,7 +41,7 @@ mise run lint          # 静的検査をすべて回す
 mise run cargo -- ...  # mise の環境（sccache を含む）で cargo を回す
 mise run test:rust     # cargo nextest run --workspace。doctest は回さない
 mise run lint:md       # markdown の検査（rumdl）
-mise run lint:actions  # ワークフローの検査（jactionlint）
+mise run lint:actions  # ワークフローの検査（arbitre）
 mise run lint:rust     # cargo fmt --check、cargo clippy、chizu-core と chizu-scenario の浮動小数点の検査、doctest がないことの検査
 mise run lint:wasm     # wasm32 のターゲットで chizu-wasm に cargo clippy
 mise run lint:web      # Biome と tsc --noEmit
@@ -48,14 +50,16 @@ mise run test:wasm     # ビルドしたページをヘッドレスの Chrome �
 mise run build         # build:wasm と build:web をまとめて回す
 mise run build:wasm    # chizu-wasm をスレッドつきでビルドし、wasm-bindgen で web/wasm につなぎのコードを作る
 mise run build:web     # Vite で web/dist にビルドする
-mise run build:wasm-test  # test:wasm と lint:web が使う WASM。手元では LTO のない wasm-dev、CI では wasm-release でビルドする
+mise run build:wasm-test  # 手元の test:wasm と lint:web が使う WASM。LTO のない wasm-dev でビルドする。CI は build の結果（wasm-release）を使う
 mise run build:web-test   # test:wasm が使う。build:wasm-test の WASM で、開発用の UI を残した e2e のモードで web/dist にビルドする
 mise run dev           # WASM をビルドしてから Vite の開発サーバーを立てる
 mise run play          # 遊ぶ用の開発サーバーを立てっぱなしにし、origin の main が進んだら立て直す
 mise run test:play     # scripts/play.sh の小さな関数を確かめる
+mise run golden:update # ゴールデンと書き出しをまとめて書き直す。CI では回さない
 mise run bench         # ネイティブのベンチマーク（criterion）。CI では回さない
 mise run build:bench   # ベンチマークをビルドだけする。CI はこれでベンチが壊れていないかを見る
 mise run bench:wasm    # スレッドつきの WASM をヘッドレスの Chrome で測り、ネイティブと並べた JSON を出す。CI では回さない
+mise run bench:draw    # 段ごとに 1 フレームの描画の時間を測る。比べる dist を 名前=パス で並べると交互に測る。CI では回さない
 ```
 
 `mise run play` は `~/.cache/chizu-play` に origin を clone し、60 秒ごとに main を見て、進んでいたらビルドし直して立て直す。開いているページは自動で読み直され、右下に配信している版が出る。
@@ -64,9 +68,18 @@ mise run bench:wasm    # スレッドつきの WASM をヘッドレスの Chrome
 
 フィードバックと「歩く人を出す」道具は開発用の UI で、開発サーバー（`mise run dev` と `mise run play`）と e2e のモードのビルドにだけ出す。
 `mise run build:web` の本番のビルドでは、`web/dev-tools.ts` の決まりで部品とコードを外し、代わりに開発中であることの断りを左下に出す。
-`index.html` の開発用の部品は `<!-- dev-only -->` で、本番だけの部品は `<!-- prod-only -->` で囲む。本番のビルドの形は test:wasm の `scripts/test-prod-build.ts` で確かめる。
+`index.html` の開発用の部品は `<!-- dev-only -->` で、本番だけの部品は `<!-- prod-only -->` で囲む。本番のビルドの形は test:wasm の `e2e/prod-build.e2e.ts` で確かめる。
 
 `test` と `lint` は、`test:*` と `lint:*` のタスクを束ねたものである。CI はそれぞれを別のジョブで呼ぶ。
+`test:wasm` は、`mise run test:wasm -- save.e2e.ts` のようにファイルの名前や `-g` を付けると、一部だけを回せる。CI では、Playwright の `--shard` で 4 つのジョブに分ける。
+CI の WASM は `build` のジョブが 1 回だけビルドし、`lint-web` と `test-wasm` に渡す。一緒に渡す `web/dist` は e2e のモードでビルドし直したもので、本番には出せない。
+
+ブラウザのテストは `web/e2e/` に Playwright Test で書く。
+
+- 1 つのテストは 1 つのことを確かめ、ほかのテストの後に回ることを前提にしない。
+- 始まりの街は `game.open(コマンドの列)` で作る。画面の操作で作るのは、その操作を確かめるテストだけにする。
+- 時間で待たず、画面が `data-*` に出す値を `expect` で待つ。
+- ブラウザがなくても確かめられることは、Vitest か Rust のテストに書く。
 
 test:rust は nextest で回すので、doctest は回らない。`cargo test --workspace --doc` は cdylib と bin のクレートを外してビルドするので、依存まで別の成果物になり、ビルドし直しになる。
 そのため、いまは doctest を置かず、lint:rust の `scripts/check-no-doctest.sh` で doctest になるコードのブロックを断る。doctest を足すときは、test:rust に `cargo test --workspace --doc` を足し、この検査を外す。
@@ -86,11 +99,23 @@ WASM のスレッドに要る rustflags は `.cargo/config.toml` で wasm32 の�
 街の数字（`city_stats`）の固定の並びの個数と、需要の要因の番号の表は `crates/chizu-wasm/src/sim.rs` で決め、`web/src/protocol/city-stats-layout.json` に書き出して画面の側で読む。
 変えたときは `CHIZU_UPDATE_LAYOUT=1 cargo test -p chizu-wasm` でこの JSON を書き直し、同じ PR に含める。
 
+人口のマイルストーンで使えるようになるものの一覧は `crates/chizu-core/src/world/economy.rs` の `unlocks` で決め、`web/src/protocol/unlocks.json` に書き出して画面の側で読む。
+変えたときは、同じコマンドでこの JSON を書き直す。
+
 Rust のツールチェーンは `rust-toolchain.toml` で日付つきの nightly に固定している。
 mise は `mise.toml` の `idiomatic_version_file_enable_tools` でこのファイルから版を読むので、`mise.toml` の `[tools]` には `rust` を書かない。
 
 ツールを足すときは、`mise.toml` の `[tools]` に版を固定して書く。`npx` などで実行時に取ってこない。
 タスクを足したり変えたりしたら、`.github/workflows/ci.yml` のジョブもそろえる。
+
+## クラウド環境
+
+Claude のクラウド環境では、環境のセットアップスクリプトから `scripts/cloud-setup.sh` を回し、ツールと依存を入れておく。
+クラウド環境からは、ほかのリポジトリの GitHub Release を取れないので、`mise install` だけではツールがそろわない。このスクリプトは同じ版を conda-forge、crates.io、npm、PyPI から入れる。
+
+- `mise` がないとき、ツールがないと言われたとき、main を取り込んで `mise.toml` の版が変わったときは、`scripts/cloud-setup.sh` を回し直す。何度回してもよい。
+- `mise.toml` にツールを足したら、このスクリプトにも入れ方を足す。
+- 画面を目で確かめるときは、`mise run dev` を裏で立て、入っている Playwright の Chromium で `http://localhost:5173` を開く。
 
 ## フィードバック
 
@@ -128,7 +153,7 @@ cargo run -p chizu-cli -- agent act <dir> <commands.json> [--verbose]  # いま�
 cargo run -p chizu-cli -- agent advance <dir> <ticks>     # 時間を進める
 cargo run -p chizu-cli -- agent observe <dir>             # 街の様子を JSON で出す
 cargo run -p chizu-cli -- agent export <dir>              # 再現の手順を、Issue に貼れる markdown で出す
-cargo run -p chizu-cli -- agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic]  # 範囲の地図を文字のマス目で出す（traffic は道路を混み具合で出す）
+cargo run -p chizu-cli -- agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail|noise|pollution|park]  # 範囲の地図を文字のマス目で出す（traffic は道路を混み具合で、rail は線路を路線の色の番号で、noise と pollution と park は騒音と汚染と公園の緑の強さで出す）
 ```
 
 map は observe と同じく何も書かず、フィードバックのディレクトリにも打てる。1 マスを 1 文字にして、先頭に凡例、上に x、行頭に y の目盛りを付ける。
@@ -143,8 +168,17 @@ observe は、人と車の動きも出す（`citizenPlaces`、`traffic`、`migra
 act の結果は、コマンドごとの `outcome` と理由だけを返す。記録に入った形のコマンドは `--verbose` を付けたときだけ添える。
 `NotOwned` で断ったときは、`notOwned` に買っていないマスと、そのマスを含むチャンク（いま買える `chunks` と、辺で接していない `chunksNotAdjacent`）を付ける（中核の `DenyReason` は変えず、chizu-cli が買った土地と照らして求める）。
 
+施設を `Occupied` で断ったときは `blockedBy` に、当たったものの種類（道路、線路、踏切、施設、駅）とマスを付ける。
+施設を置いて敷地の建物が消えたときは `demolished` に、棟の数と家をなくした世帯の数を付ける。どちらも中核の `World::site_preview` で求める。
+
+`CrossingNearJunction` と `CrossingTooClose` で断ったときは `crossingNear`（`crossing` 踏切になるはずだったマス、`near` 近い交差点か曲がり角か踏切のマス、`nearKind`）、
+`LineStarvesOther` で断ったときは `starvedLine`（上限が 0 になる路線の id）を付ける。どちらも中核の読み取り用の関数（`World::crossing_denial`、`Rail::starved_by_command`）で求める。
+消えた列車は `removedTrains` の数に加えて、路線ごとの内訳を `removedTrainsByLine` に付ける。上限が 0 の理由（`capReason`）には、待てる所になれない短い線路 `shortSpans` を付ける。
+
 observe は、前の observe からの増減を `sinceLastObserve` に出す。前の値は、`agent new` で作ったセッションの `last-observe.json` に残す。
 フィードバックのディレクトリには書かないので、そこでは `null` になる。observe が書くので、observe は排他のロックを取る。
+
+`--layer rail` は、線路を通る路線の色の番号の文字（A B J K M N Q U）にし、止まっている路線の線路を `x`、乗りきれず人が残った駅を `!`、駅の出入口から 64 マス以内の空きマスを `:` で出す。凡例の下に路線ごとの本数と乗車率が付く。observe の `rail.stations` には、徒歩圏の世帯（`households`、`carless`）と出入口（`door`）がある。
 
 map は、電気か水が届いていない建物を、区画の文字の代わりに `*`（電気）、`^`（水）、`%`（両方）で示す。
 
@@ -170,7 +204,22 @@ Issue にそのまま貼れる markdown で出す。何も書かないので、�
 - 保存データを作るのと再生するのは `crates/chizu-wasm/src/save.rs`、画面の側は `web/src/save/` にある。IndexedDB に書くのはメインスレッドで、再生は Worker の中で少しずつ回す。
 - 記録の形式の版が違う保存データは読めないものとして断る。版の運用は `crates/chizu-core/src/record.rs` の先頭にある。
 - 街の状態は `World::to_snapshot` で書き出す。形式と版の運用は `crates/chizu-core/src/snapshot.rs` の先頭にある。`World` に欄を足したり、欄の型や順番を変えたりしたら版を上げる。書き出したバイト列のハッシュは `tests/golden/snapshot.hash` に固定してあり、形が変わるとゴールデンのテストが落ちる。
+- 読み戻すときは、検査の値と形に加えて、表のあいだの参照（住民の家と職場、移動の経路と車線、列車の路線など）が食い違っていないかを `crates/chizu-core/src/world/consistency.rs` で確かめ、食い違えば断る。表のあいだの参照を足したら、ここにも足す。所持金や時刻のような数の大きさは見ない。
 - 保存データには状態ハッシュを添えてあり、読み込んで作り直した街のハッシュと食い違えば画面に示す。
+
+## ゴールデンの書き直しと main との衝突
+
+並行した PR がそれぞれ `SNAPSHOT_VERSION` を上げ、ゴールデンを書き直すので、後から入る PR は main と衝突しやすい。衝突は次の手順で機械的に解く。
+
+1. `git fetch origin` のあと `git merge origin/main` で取り込む。
+2. `crates/chizu-core/tests/golden/` の `*.hash` と `*.rec`、`web/src/protocol/` の `snapshot-layout.json`、`city-stats-layout.json`、`unlocks.json`、`snapshot-fixture.bin` の衝突は、どちらの側でもよいので解く。中身は次で書き直す。
+3. `SNAPSHOT_VERSION`（`crates/chizu-core/src/snapshot.rs` の 1 行）が衝突したら、main の値の次にする。自分の PR で版を上げていないなら、main の値のままにする。
+4. `mise run golden:update` を回す。chizu-core のゴールデン（`snapshot.hash` を含む）を書き直してから、chizu-wasm の書き出しを書き直す。
+5. 書き直したものをコミットする。そのうえで、変えたクレートに絞ったテストを回し、push する。
+
+`golden:update` は意図した変更を取り込むための道具である。ゴールデンが意図しない形で変わったときは、書き直さずに原因を直す。ゴールデンが変わる理由は、これまでどおり PR の本文に書く。
+
+版はバイト列の頭に入って `snapshot.hash` に効く。版だけを後から上げても、ゴールデンを書き直さないと CI は通らない。そのため、版を上げるのは PR の作者とし、マネージャーがマージの直前に上げる形にはしない。
 
 ## 依存の更新
 
@@ -179,7 +228,7 @@ Issue にそのまま貼れる markdown で出す。何も書かないので、�
 - 毎朝 9 時前（Asia/Tokyo）に動く。脆弱性は OSV で見つけ、待たずに PR を作る。
 - メジャー以外は 1 つの PR にまとめ、出てから 3 日たった版だけを使い、CI が通ったら自動でマージする。メジャーは依存ごとの PR になり、人が見てマージする。
 - wasm-bindgen のクレートと mise の CLI は、別の 1 つの PR でそろえて上げる。
-- `rust-toolchain.toml` の nightly は Renovate では上げない。日付を変えるときは手で書き換える。
+- `rust-toolchain.toml` の nightly の日付も、メジャー以外の更新に含めて自動で上げる。新しい clippy の指摘などで CI が落ちたら、直す PR を先に main に入れる。
 
 メジャー以外は人が見ずにマージされるので、壊れたら test か lint が落ちるようにテストを保つ。
 

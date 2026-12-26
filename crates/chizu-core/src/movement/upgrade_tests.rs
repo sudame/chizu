@@ -49,12 +49,11 @@ impl Cars {
     fn change(&mut self, from: (i64, i64), to: (i64, i64), kind: RoadKind) {
         let line = Line::between(TilePos::new(from.0, from.1), TilePos::new(to.0, to.1)).unwrap();
         let change = self.net.plan_road_kind(&line, kind).unwrap();
-        let noted = self.trips.note_before_change(&self.net, &change.segments);
+        self.trips
+            .note_before_change(&self.net, &change.segments.iter().copied().collect());
         self.net.change_road_kind(&change);
         assert!(self.router.sync(&self.net));
-        let lost = self
-            .trips
-            .reroute_noted(&self.net, &mut self.router, &noted);
+        let lost = self.trips.reroute(&self.net, &mut self.router);
         assert!(lost.is_empty(), "通れなくなった車がある {lost:?}");
         self.check();
     }
@@ -257,7 +256,7 @@ fn cars_pushed_off_a_narrowed_road_count_as_stopped_on_the_road() {
     assert!(!off.is_empty(), "車線を外れた車がいない");
     // 区間の途中で車線に戻るのを待つ車は、建物の前から出発を待つ車ではない。
     assert!(off.iter().all(|t| t.rejoining && !t.waiting_to_depart()));
-    let before = CarSample::of(&c.trips);
+    let before = CarSample::of(&c.trips, &c.net);
     assert_eq!(before.waiting_at_curb(), 0);
     assert!(before.stopped_on_road_since(&before) >= off.len());
     // 止まっている車として、道路の遅れにも数える。
@@ -268,7 +267,7 @@ fn cars_pushed_off_a_narrowed_road_count_as_stopped_on_the_road() {
         .filter(|(_, t)| t.link() == link && t.speed.0 < congestion::QUEUED_BELOW)
         .count() as u64;
     assert_eq!(
-        c.trips.queue_delays(&c.net).get(link),
+        c.trips.queue_delays(&c.net, Tick::ZERO).get(link),
         on_link * congestion::QUEUE_MS_PER_CAR / c.net.link_lanes(link).count() as u64
     );
     c.run_until_empty(600);

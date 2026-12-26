@@ -14,7 +14,8 @@ env:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # main では打ち切らない。マージが続くと、キャッシュを保存する前に毎回打ち切られてしまう
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   lint-md:
@@ -24,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
           install_args: rumdl
@@ -37,10 +38,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
-          install_args: jactionlint shellcheck
+          install_args: arbitre shellcheck
       - run: mise run lint:actions
 
   lint-rust:
@@ -53,7 +54,7 @@ jobs:
       - id: cargo-cache
         uses: ./.github/actions/cargo-cache-restore
       # rust の版は mise.toml の設定で rust-toolchain.toml から読む
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
           install_args: rust ripgrep
@@ -62,9 +63,25 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target
-          key: cargo-target-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+          key: cargo-target-${{ github.job }}-all-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
 
   test-rust:
+    name: test-rust (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # nextest が回す対象を 3 つに分け、それぞれ要るものだけをビルドする。合わせるとすべてになる
+        include:
+          - part: unit
+            targets: --lib --bins --exclude chizu-core
+          - part: core
+            targets: --lib --bins --exclude chizu-cli --exclude chizu-scenario --exclude chizu-wasm --exclude chizu-bench-wasm
+          - part: integration
+            targets: --test *
+    env:
+      # テストの時間の大半は街を何日も回すところなので、CI ではビルドが少し延びても最適化を上げる。
+      # overflow-checks と debug-assertions は dev の profile のまま有効である
+      CARGO_PROFILE_DEV_OPT_LEVEL: 3
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -73,25 +90,43 @@ jobs:
           persist-credentials: false
       - id: cargo-cache
         uses: ./.github/actions/cargo-cache-restore
-      # rust の版は mise.toml の設定で rust-toolchain.toml から読む
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
         with:
-          cache_save: ${{ github.ref == 'refs/heads/main' }}
+          part: ${{ matrix.part }}
+      # rust の版は mise.toml の設定で rust-toolchain.toml から読む
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          cache_save: ${{ github.ref == 'refs/heads/main' && matrix.part == 'unit' }}
           install_args: rust aqua:nextest-rs/nextest/cargo-nextest
-      - run: mise run test:rust
+      - run: |
+          read -ra targets <<< "$TARGETS"
+          mise run test:rust -- "${targets[@]}"
+        env:
+          TARGETS: ${{ matrix.targets }}
       - if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.target-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target
-          key: cargo-target-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
-      # ネイティブの registry の保存は 1 つのジョブだけが行う
-      - if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.registry-hit != 'true'
+          key: cargo-target-${{ github.job }}-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+      # ネイティブの registry の保存は、テスト用の依存まですべて取る integration だけが行う
+      - if: github.ref == 'refs/heads/main' && matrix.part == 'integration' && steps.cargo-cache.outputs.registry-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
           key: cargo-registry-native-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
+  # 必須チェックの名前を保つ。分けたどれかが落ちるか飛ばされたら落とす
+  test-rust-all:
+    name: test-rust
+    needs: test-rust
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.test-rust.result }}
 
   lint-wasm:
     runs-on: ubuntu-26.04
@@ -104,39 +139,40 @@ jobs:
         uses: ./.github/actions/cargo-cache-restore
         with:
           registry: wasm
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
           install_args: rust
+      - run: scripts/ci-age-rust-src.sh
       - run: mise run lint:wasm
       - if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.target-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target
-          key: cargo-target-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+          key: cargo-target-${{ github.job }}-all-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
 
   lint-web:
+    needs: build
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: cargo-cache
-        uses: ./.github/actions/cargo-cache-restore
-        with:
-          registry: wasm
-      # tsc が wasm-bindgen の作る型定義を読むので、WASM のビルドに要るものも入れる
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
-          install_args: rust github:wasm-bindgen/wasm-bindgen node pnpm biome
-      - run: mise run lint:web
-      - if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.target-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          install_args: node pnpm biome
+      # tsc が wasm-bindgen の作る型定義を読むので、build のジョブが作ったものを使う
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: target
-          key: cargo-target-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+          path: |
+            web/wasm
+            web/dist
+          key: web-build-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - run: mise run install:web
+      - run: mise run --skip-deps lint:web
 
   test-web:
     runs-on: ubuntu-26.04
@@ -145,41 +181,58 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
           install_args: node pnpm
       - run: mise run test:web
 
+  # ブラウザのテストは CPU を使い切るので、Playwright の --shard で 4 つのマシンに分ける
   test-wasm:
+    name: test-wasm (${{ matrix.part }})
+    needs: [build, build-cli]
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/4, 2/4, 3/4, 4/4]
     runs-on: ubuntu-26.04
     timeout-minutes: 15
+    env:
+      CHIZU_CLI: ${{ github.workspace }}/target/debug/chizu-cli
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: cargo-cache
-        uses: ./.github/actions/cargo-cache-restore
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
-          registry: wasm
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
-        with:
-          cache_save: ${{ github.ref == 'refs/heads/main' }}
-          install_args: rust github:wasm-bindgen/wasm-bindgen node pnpm http:chrome-headless-shell
-      - run: mise run test:wasm
-      - if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.target-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target
-          key: cargo-target-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
-      # wasm32 の registry の保存は 1 つのジョブだけが行う
-      - if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.registry-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          cache_save: ${{ github.ref == 'refs/heads/main' && matrix.part == '1/4' }}
+          install_args: node pnpm http:chrome-headless-shell
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: cargo-registry-wasm-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+            web/wasm
+            web/dist
+          key: web-build-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/debug/chizu-cli
+          key: chizu-cli-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - run: mise run install:web
+      - run: mise run --skip-deps test:wasm -- --shard=${{ matrix.part }}
+
+  # 必須チェックの名前を保つ。分けたどれかが落ちるか飛ばされたら落とす
+  test-wasm-all:
+    name: test-wasm
+    needs: test-wasm
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.test-wasm.result }}
 
   test-play:
     runs-on: ubuntu-26.04
@@ -189,7 +242,7 @@ jobs:
         with:
           persist-credentials: false
       # bash と git だけで回るので、ツールは入れない
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           install: false
       - run: mise run test:play
@@ -205,16 +258,58 @@ jobs:
         uses: ./.github/actions/cargo-cache-restore
         with:
           registry: wasm
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
           install_args: rust github:wasm-bindgen/wasm-bindgen node pnpm
+      - run: scripts/ci-age-rust-src.sh
       - run: mise run build
+      # test-wasm は開発用の UI を押して確かめるので、同じ WASM で、渡す web/dist だけを e2e のモードで作り直す
+      - run: mise run --skip-deps build:web-test
+      # lint-web と test-wasm がこの結果を使う。artifact ではなく cache で渡し、鍵を実行の番号にして、ほかの実行のものを使わないようにする
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            web/wasm
+            web/dist
+          key: web-build-${{ github.run_id }}
       - if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.target-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target
-          key: cargo-target-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+          key: cargo-target-${{ github.job }}-all-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+      # wasm32 の registry の保存は 1 つのジョブだけが行う
+      - if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.registry-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-registry-wasm-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
+  build-cli:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: cargo-cache
+        uses: ./.github/actions/cargo-cache-restore
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+          install_args: rust
+      - run: mise run build:cli-test
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/debug/chizu-cli
+          key: chizu-cli-${{ github.run_id }}
+      - if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.target-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: cargo-target-${{ github.job }}-all-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
 
   build-bench:
     runs-on: ubuntu-26.04
@@ -225,7 +320,7 @@ jobs:
           persist-credentials: false
       - id: cargo-cache
         uses: ./.github/actions/cargo-cache-restore
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
           install_args: rust
@@ -234,4 +329,4 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target
-          key: cargo-target-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+          key: cargo-target-${{ github.job }}-all-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}

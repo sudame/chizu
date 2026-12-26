@@ -343,7 +343,7 @@ fn bundles_in_the_direction_that_covers_more_requests() {
         .iter()
         .filter_map(|j| match j {
             Job::Bundle { toward, others, .. } => Some((*toward, others.len())),
-            Job::Single(_) => None,
+            Job::Near { .. } => None,
         })
         .collect();
     assert_eq!(bundled, [(Toward::Forward, 60)]);
@@ -394,7 +394,12 @@ fn mixed_modes_do_not_reallocate_the_scratch() {
     reqs.sort();
     let mut s = Scratches::default();
     for r in &reqs {
-        router.solve(&Job::Single(r.key()), &mut s);
+        let near = Job::Near {
+            mode: r.mode,
+            from: r.from,
+            goals: SmallVec::from_slice(&[r.to]),
+        };
+        router.solve(&near, &mut s);
     }
     assert_eq!((s.car.allocations(), s.walk.allocations()), (1, 1));
 }
@@ -794,6 +799,129 @@ fn delays_steer_cars_to_the_parallel_road_and_survive_a_rebuild() {
     assert_eq!(router.route_batch(&[req])[0], free[0]);
 }
 
+#[test]
+fn delays_never_raise_a_link_cost_past_the_cap() {
+    let mut n = Network::new();
+    road(&mut n, (0, 0), (20, 0), RoadKind::Small);
+    let straight = link(&n, (0, 0), (20, 0), LaneMode::Car);
+    let mut router = AstarRouter::new(&n);
+    let free = router.graph(LaneMode::Car).link_cost(straight).unwrap();
+    // 上限より短い遅れはそのまま足し、長い遅れは自由に走れたときの所要時間の上限の倍までに収める。
+    router.set_delays(&Delays::from_sorted([(straight, free)]));
+    assert_eq!(
+        router.graph(LaneMode::Car).link_cost(straight),
+        Some(2 * free)
+    );
+    router.set_delays(&Delays::from_sorted([(straight, 100 * free)]));
+    assert_eq!(
+        router.graph(LaneMode::Car).link_cost(straight),
+        Some(graph::DELAY_CAP_TIMES * free)
+    );
+}
+
+#[test]
+fn signal_wait_adds_to_queue_delays_but_not_to_measured_ones() {
+    let mut n = Network::new();
+    road(&mut n, (0, 0), (20, 0), RoadKind::Small);
+    road(&mut n, (20, -10), (20, 10), RoadKind::Small);
+    let node = n.node_at(TilePos::new(20, 0)).unwrap();
+    n.set_signal(node, true).unwrap();
+    let car = LaneMode::Car;
+    let into = link(&n, (0, 0), (20, 0), car);
+    let away = link(&n, (20, 0), (0, 0), car);
+    let cross = link(&n, (20, -10), (20, 0), car);
+    let mut router = AstarRouter::new(&n);
+    let g = router.graph(car);
+    let free = g.link_cost(away).unwrap();
+    // 交わる軸に車が来なければ、待つのは黄と全方向の赤のあいだだけである。
+    let idle = 5 * 5 * 1_000 / 70;
+    assert_eq!(g.signal_wait(into), Some(idle));
+    assert_eq!(g.signal_wait(away), Some(0));
+    assert_eq!(g.link_cost(into), Some(free + idle));
+    assert_eq!(
+        router
+            .graph(LaneMode::Sidewalk)
+            .signal_wait(link(&n, (0, 0), (20, 0), LaneMode::Sidewalk)),
+        Some(0)
+    );
+    // 交わる軸の腕が忙しく、青を使い切ると、十字路と同じ見込みになる。信号へ向かうリンクにだけ足す。
+    let busy = |d: Delays| d.with_busy([(cross, 1_000)]);
+    let wait = 40 * 40 * 1_000 / 140;
+    router.set_delays(&busy(Delays::default()));
+    assert_eq!(router.graph(car).signal_wait(into), Some(wait));
+    assert_eq!(router.graph(car).link_cost(away), Some(free));
+    assert_eq!(router.graph(car).link_cost(into), Some(free + wait));
+    // 並んでいる台数から見積もった遅れには、待ちの見込みを足す。遅れの上限は見込みの手前で決める。
+    router.set_delays(&busy(Delays::from_sorted([(into, 5_000)])));
+    assert_eq!(router.graph(car).link_cost(into), Some(free + 5_000 + wait));
+    router.set_delays(&busy(Delays::from_sorted([(into, 100 * free)])));
+    assert_eq!(
+        router.graph(car).link_cost(into),
+        Some(graph::DELAY_CAP_TIMES * free + wait)
+    );
+    // 抜けた台数から測った遅れは信号で待った時間を含むので、見込みとの長いほうにする。
+    let measured = |ms| busy(Delays::from_rows([(into, Delay { ms, measured: true })]));
+    router.set_delays(&measured(wait / 2));
+    assert_eq!(router.graph(car).link_cost(into), Some(free + wait));
+    router.set_delays(&measured(wait + 3_000));
+    assert_eq!(router.graph(car).link_cost(into), Some(free + wait + 3_000));
+    // 信号を外すと、遅れはそのままに、見込みだけを除く。
+    n.set_signal(node, false).unwrap();
+    router.set_signals(&n);
+    assert_eq!(router.graph(car).signal_wait(into), Some(0));
+    router.set_delays(&busy(Delays::from_sorted([(into, 5_000)])));
+    assert_eq!(router.graph(car).link_cost(into), Some(free + 5_000));
+}
+
+#[test]
+fn busy_links_without_signals_keep_the_cached_routes() {
+    let n = grid(6);
+    let mut router = AstarRouter::new(&n);
+    router.route_batch(&requests(&n, 300));
+    let all = router.cached();
+    assert!(all > 0);
+    // 信号がなければ、忙しさは費用を変えないので、覚えた結果を捨てない。
+    let l = n.links().find(|l| l.mode == LaneMode::Car).unwrap();
+    router.set_delays(&Delays::default().with_busy([(l, 500)]));
+    assert_eq!(router.cached(), all);
+    assert_eq!(router.delays().busy().count(), 1);
+}
+
+#[test]
+fn placing_a_signal_drops_only_the_car_routes_it_may_change() {
+    let mut n = grid(6);
+    let mut router = AstarRouter::new(&n);
+    router.route_batch(&requests(&n, 300));
+    let walks = router
+        .cache
+        .keys()
+        .filter(|k| k.mode == LaneMode::Sidewalk)
+        .count();
+    let all = router.cached();
+    assert!(walks > 0 && walks < all);
+    // 交差点でないノードは信号を置けないので、何も変わらない。
+    router.set_signals(&n);
+    assert_eq!(router.cached(), all);
+    let (junction, _) = n.nodes().find(|(_, x)| x.segments.len() >= 3).unwrap();
+    n.set_signal(junction, true).unwrap();
+    router.set_signals(&n);
+    assert_eq!(router.cached(), walks, "歩く経路の覚えた結果は残す");
+    check_cached_size(&router);
+    // 網がグラフより新しければ、作り直すまで何もしない。
+    let version = router.version();
+    router.route_batch(&requests(&n, 300));
+    let cached = router.cached();
+    road(&mut n, (100, 100), (110, 100), RoadKind::Small);
+    n.set_signal(junction, false).unwrap();
+    router.set_signals(&n);
+    assert_eq!((router.version(), router.cached()), (version, cached));
+    router.rebuild(&n);
+    assert_eq!(
+        router.graph(LaneMode::Car),
+        AstarRouter::new(&n).graph(LaneMode::Car)
+    );
+}
+
 /// 覚えている結果の大きさが、残っている結果から数え直した値と同じであることを確かめる。
 fn check_cached_size(router: &AstarRouter) {
     let want: usize = router.cache.values().map(size_of_entry).sum();
@@ -891,6 +1019,10 @@ fn surely_connected_agrees_with_the_search_around_a_highway_exit() {
                 };
                 let surely = router.surely_connected(mode, *a, *b);
                 assert!(!surely || route, "{mode:?} {a:?} から {b:?} へは経路がない");
+                let never = router.surely_disconnected(mode, *a, *b);
+                assert!(!never || !route, "{mode:?} {a:?} から {b:?} へは経路がある");
+                // 探して見つからない組は、同じリンクへ戻る組のほか、どれも探さずに断れる。
+                assert!(route || never || a == b, "{mode:?} {a:?} から {b:?}");
                 sure += usize::from(surely);
                 found += usize::from(route);
                 missing += usize::from(!route);
@@ -907,4 +1039,204 @@ fn surely_connected_agrees_with_the_search_around_a_highway_exit() {
     let back = link(&n, (8, 40), (8, 8), LaneMode::Car);
     assert!(!router.surely_connected(LaneMode::Car, out, back));
     assert!(astar(router.graph(LaneMode::Car), out, back, &mut s).is_none());
+}
+
+/// 入口が道のりの上限の中にある頂点への距離は、根からの A* の費用と同じになり、入口が上限を超える頂点は入らない。
+/// 辺を逆にたどった距離は、その頂点から根への A* の費用と同じになる。根の始めの距離を変えると、その分だけずれる。
+#[test]
+fn reach_within_matches_astar_in_both_directions() {
+    let n = grid(6);
+    let g = Graph::build(&n, LaneMode::Sidewalk);
+    let links: Vec<LinkId> = n.links().filter(|l| l.mode == LaneMode::Sidewalk).collect();
+    let mut s = Scratch::default();
+    for root in links.iter().step_by(5) {
+        let base = g.link_cost(*root).unwrap();
+        let limit = base + 40_000;
+        for (toward, extra) in [(Toward::Forward, 0), (Toward::Backward, 700)] {
+            let got = reach_within(&g, &[(*root, base + extra)], toward, limit + extra, &mut s);
+            assert!(
+                got.windows(2).all(|w| w[0].0 < w[1].0),
+                "リンクの順に並ばない"
+            );
+            for other in &links {
+                let want = match toward {
+                    Toward::Forward => find(&n, *root, *other),
+                    Toward::Backward => find(&n, *other, *root),
+                }
+                .map(|r| r.cost + extra);
+                let found = got.iter().find(|(l, _)| l == other).map(|(_, d)| *d);
+                let entry = |w: u64| w - g.link_cost(*other).unwrap();
+                match want {
+                    Some(w) if other == root || entry(w) <= limit + extra => {
+                        assert_eq!(found, Some(w), "{other:?}")
+                    }
+                    _ => assert_eq!(found, None, "{other:?}"),
+                }
+            }
+        }
+    }
+}
+
+/// リンクごとに違う遅れを足した車の費用。
+fn uneven_delays(n: &Network) -> Delays {
+    let cars = n.links().filter(|l| l.mode == LaneMode::Car);
+    Delays::from_sorted(
+        cars.enumerate()
+            .map(|(i, l)| (l, (i as u64 * 7_919) % 9_000)),
+    )
+}
+
+#[test]
+fn landmarks_never_change_the_routes_and_never_exceed_the_cost() {
+    let mut far = grid(6);
+    // 離れた道路と、行き来の向きの限られる高速道路があっても、下限は費用を超えない。
+    road(&mut far, (300, 0), (330, 0), RoadKind::Small);
+    road(&mut far, (300, 0), (300, 20), RoadKind::Large);
+    for n in [far, highway_city(), detour_network()] {
+        let reqs = requests(&n, 600);
+        let mut plain = AstarRouter::new(&n).with_bundle_min(usize::MAX);
+        plain.set_delays(&uneven_delays(&n));
+        let mut guided = plain.clone();
+        guided.build_landmarks();
+        let mut tight = 0;
+        for r in &reqs {
+            // 1 件ずつなら、目印のないほうは表を作らずに探す。
+            plain.landmarks = Guides::default();
+            let want = plain.route_batch(core::slice::from_ref(r)).remove(0);
+            let got = guided.route_batch(core::slice::from_ref(r)).remove(0);
+            assert_eq!(got, want, "{r:?}");
+            let g = guided.graph(r.mode);
+            if let Some(route) = want.filter(|_| r.from != r.to) {
+                let bound = guided.cost_bound(r.mode, r.from, r.to).unwrap();
+                let ends = g.link_cost(r.from).unwrap() + g.link_cost(r.to).unwrap();
+                assert!(bound <= route.cost - ends, "{r:?}");
+                tight += usize::from(bound == route.cost - ends);
+            }
+        }
+        assert!(tight > 0, "下限が費用に届く組がない");
+    }
+}
+
+#[test]
+fn changed_costs_drop_the_landmarks_of_cars_only() {
+    let n = grid(4);
+    let mut router = AstarRouter::new(&n);
+    router.build_landmarks();
+    router.set_delays(&uneven_delays(&n));
+    assert!(router.landmarks.get(LaneMode::Car).is_none());
+    assert!(router.landmarks.get(LaneMode::Sidewalk).is_some());
+}
+
+#[test]
+fn landmarks_appear_only_after_enough_searches() {
+    let n = grid(8);
+    let mut router = AstarRouter::new(&n);
+    let reqs: Vec<RouteRequest> = requests(&n, 2_000)
+        .into_iter()
+        .filter(|r| r.mode == LaneMode::Car)
+        .collect();
+    router.route_batch(&reqs[..10]);
+    assert!(router.landmarks.get(LaneMode::Car).is_none());
+    router.route_batch(&reqs);
+    assert!(router.landmarks.get(LaneMode::Car).is_some());
+}
+
+#[test]
+fn goals_on_both_directions_of_a_segment_share_one_search() {
+    let n = grid(6);
+    let mut router = AstarRouter::new(&n);
+    router.build_landmarks();
+    let flip = |l: LinkId| LinkId {
+        dir: match l.dir {
+            Dir::Forward => Dir::Backward,
+            Dir::Backward => Dir::Forward,
+        },
+        ..l
+    };
+    for r in requests(&n, 200) {
+        let pair = [
+            r,
+            RouteRequest {
+                to: flip(r.to),
+                ..r
+            },
+        ];
+        let keys: Vec<Key> = pair.iter().map(RouteRequest::key).collect();
+        assert_eq!(router.plan(&keys).len(), 1);
+        let want: Vec<_> = pair
+            .iter()
+            .map(|r| {
+                AstarRouter::new(&n)
+                    .route_batch(core::slice::from_ref(r))
+                    .remove(0)
+            })
+            .collect();
+        assert_eq!(router.route_batch(&pair), want);
+    }
+}
+
+/// 街の外へ続く一本道の途中では、同じ区間の片方の向きにはすぐ着き、もう片方の向きには街を回らないと着けない。
+/// 街に入ると前の向きには戻れない。そこで 2 つの行き先をまとめて探しても、1 件ずつ探したときと同じ経路になる。
+#[test]
+fn near_goals_on_the_road_to_the_outside_keep_the_shortest_routes() {
+    let mut searched = 0;
+    for bends in 2..=4_i64 {
+        for seed in 0..600_u64 {
+            // 道路を引く順と向きを変え、区間の番号、目印になる頂点、行き先の 2 つの向きの順を変える。
+            let draw = |k: u64| crate::rng::mix64(seed * 1_000 + k);
+            let (w, h) = (1 + (draw(1) % 3) as i64, 1 + (draw(2) % 3) as i64);
+            let mut roads = Vec::new();
+            for (x, y) in (0..=w).flat_map(|x| (0..=h).map(move |y| (x * 4, y * 4))) {
+                roads.extend((x < w * 4).then_some(((x, y), (x + 4, y))));
+                roads.extend((y < h * 4).then_some(((x, y), (x, y + 4))));
+            }
+            // 街の角から西へ、折れ曲がりながら続く一本道。端に外の世界への高速道路が付く。
+            let mut at = (0, 0);
+            for k in 0..bends {
+                let next = (at.0 - 5, at.1 + if k % 2 == 0 { -5 } else { 5 });
+                roads.push((at, next));
+                at = next;
+            }
+            let mut order: Vec<usize> = (0..roads.len()).collect();
+            order.sort_by_key(|i| draw(100 + *i as u64));
+            let mut n = Network::new();
+            // 高速道路は内側の端に新しいノードを置くので、道路より先に引く。
+            n.add_highway(TilePos::new(at.0, at.1), TilePos::new(at.0 - 20, at.1));
+            for i in order {
+                let (a, b) = roads[i];
+                let turned = draw(200 + i as u64) % 2 == 0;
+                let (a, b) = if turned { (b, a) } else { (a, b) };
+                road(&mut n, a, b, RoadKind::Medium);
+            }
+            let cars: Vec<LinkId> = n.links().filter(|l| l.mode == LaneMode::Car).collect();
+            let most = [500, 5_000, 20_000, 60_000][(seed % 4) as usize];
+            let delay = |i: usize| draw(300 + i as u64) % most;
+            let delays = cars.iter().enumerate().map(|(i, l)| (*l, delay(i)));
+            let mut router = AstarRouter::new(&n).with_bundle_min(usize::MAX);
+            router.set_delays(&Delays::from_sorted(delays));
+            router.build_landmarks();
+            let g = router.graph(LaneMode::Car);
+            let marks = router.landmarks.get(LaneMode::Car);
+            let s = &mut Scratch::default();
+            // 一本道のリンクは、街の側と行き来できないので、反対の向きへ必ず着けるとは言えない。
+            let line: Vec<LinkId> = cars
+                .chunk_by(|a, b| a.segment == b.segment)
+                .filter(|p| p.len() == 2 && !g.surely_connected(p[0], p[1]))
+                .flatten()
+                .copied()
+                .collect();
+            for from in &line {
+                for pair in line.chunks(2) {
+                    let want: Vec<_> = pair
+                        .iter()
+                        .map(|to| astar_variants(g, *from, *to, s, 8))
+                        .collect();
+                    let got = astar_near(g, marks, *from, pair, s, 8);
+                    assert_eq!(got, want, "{from:?} {pair:?}");
+                    searched += usize::from(want.len() == 2 && want.iter().all(Option::is_some));
+                }
+            }
+        }
+    }
+    assert!(searched > 0);
 }

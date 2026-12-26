@@ -65,7 +65,7 @@ pub trait ArenaId: Copy {
 macro_rules! impl_arena_id {
     ($($t:ty),*) => {
         $(
-            impl ArenaId for $t {
+            impl $crate::network::ArenaId for $t {
                 fn from_parts(index: u32, generation: u16) -> Self {
                     Self { index, generation }
                 }
@@ -74,8 +74,8 @@ macro_rules! impl_arena_id {
                 }
             }
 
-            impl StateHash for $t {
-                fn write_state(&self, h: &mut StateHasher) {
+            impl $crate::state_hash::StateHash for $t {
+                fn write_state(&self, h: &mut $crate::state_hash::StateHasher) {
                     h.write(&self.index);
                     h.write(&self.generation);
                 }
@@ -84,18 +84,20 @@ macro_rules! impl_arena_id {
     };
 }
 
+pub(crate) use impl_arena_id;
+
 impl_arena_id!(NodeId, SegmentId, LaneId);
 
 /// 世代つきの添え字で引く表。空き番号は後入れ先出しで使い回す。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Arena<I, T> {
+pub(crate) struct Arena<I, T> {
     slots: Vec<(u16, Option<T>)>,
     free: Vec<u32>,
     _id: PhantomData<I>,
 }
 
 impl<I: ArenaId, T> Arena<I, T> {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Arena {
             slots: Vec::new(),
             free: Vec::new(),
@@ -103,7 +105,7 @@ impl<I: ArenaId, T> Arena<I, T> {
         }
     }
 
-    fn insert(&mut self, value: T) -> I {
+    pub(crate) fn insert(&mut self, value: T) -> I {
         if let Some(index) = self.free.pop() {
             let slot = &mut self.slots[index as usize];
             slot.1 = Some(value);
@@ -114,7 +116,18 @@ impl<I: ArenaId, T> Arena<I, T> {
         I::from_parts(index, 0)
     }
 
-    fn get(&self, id: I) -> Option<&T> {
+    /// 次の [`Arena::insert`] が返す ID。
+    pub(crate) fn next_id(&self) -> I {
+        match self.free.last() {
+            Some(index) => I::from_parts(*index, self.slots[*index as usize].0),
+            None => I::from_parts(
+                u32::try_from(self.slots.len()).expect("ID の添え字が u32 に収まらない"),
+                0,
+            ),
+        }
+    }
+
+    pub(crate) fn get(&self, id: I) -> Option<&T> {
         let (index, generation) = id.parts();
         match self.slots.get(index as usize) {
             Some((g, Some(v))) if *g == generation => Some(v),
@@ -122,7 +135,7 @@ impl<I: ArenaId, T> Arena<I, T> {
         }
     }
 
-    fn get_mut(&mut self, id: I) -> Option<&mut T> {
+    pub(crate) fn get_mut(&mut self, id: I) -> Option<&mut T> {
         let (index, generation) = id.parts();
         match self.slots.get_mut(index as usize) {
             Some((g, Some(v))) if *g == generation => Some(v),
@@ -130,7 +143,7 @@ impl<I: ArenaId, T> Arena<I, T> {
         }
     }
 
-    fn remove(&mut self, id: I) -> Option<T> {
+    pub(crate) fn remove(&mut self, id: I) -> Option<T> {
         self.get(id)?;
         let (index, _) = id.parts();
         let slot = &mut self.slots[index as usize];
@@ -140,7 +153,22 @@ impl<I: ArenaId, T> Arena<I, T> {
         slot.1.take()
     }
 
-    fn iter(&self) -> impl Iterator<Item = (I, &T)> {
+    /// 空き番号が、空いている行を 1 度ずつ指しているか。読み戻した状態を確かめるのに使う。
+    pub(crate) fn is_consistent(&self) -> bool {
+        let mut free = vec![false; self.slots.len()];
+        self.free.iter().all(|i| {
+            let slot = *i as usize;
+            self.slots.get(slot).is_some_and(|(_, v)| v.is_none())
+                && !std::mem::replace(&mut free[slot], true)
+        })
+    }
+
+    /// 一度も入れたことがないか。消した値の空き番号が残っていれば偽である。
+    pub(crate) fn is_unused(&self) -> bool {
+        self.slots.is_empty()
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (I, &T)> {
         self.slots.iter().enumerate().filter_map(|(i, (g, v))| {
             let index = u32::try_from(i).expect("ID の添え字が u32 に収まらない");
             v.as_ref().map(|v| (I::from_parts(index, *g), v))
@@ -267,6 +295,9 @@ pub struct Segment {
     pub kind: SegmentKind,
     /// 車の車線（`a` から `b` へ、`b` から `a` へ）、歩道（同じ順）の順に並べる。
     pub lanes: Vec<LaneId>,
+    /// 区間を足したときの網の版（[`Network::version`]）。区間を足した変更を終えると版が上がるので、
+    /// 版が `v` だったときにあった区間は、この値が `v` より小さい。
+    pub built: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -472,6 +503,12 @@ impl Network {
         self.nodes.get_mut(id)
     }
 
+    /// 区間 `id` から車線への参照だけを消す。食い違いを作るテストで使う。
+    #[cfg(test)]
+    pub(crate) fn forget_lanes(&mut self, id: SegmentId) {
+        self.segments[id].lanes.clear();
+    }
+
     /// 網の整合を崩すテストのために、区間から指されたままのノードを消す。
     #[cfg(any(test, feature = "test-util"))]
     pub(crate) fn remove_node_unchecked(&mut self, id: NodeId) {
@@ -513,6 +550,11 @@ impl Network {
     /// 車線を ID の順に返す。
     pub fn lanes(&self) -> impl Iterator<Item = (LaneId, &Lane)> {
         self.lanes.iter()
+    }
+
+    /// マス `t` を通る区間を、ID の順に返す。
+    pub(crate) fn segments_on(&self, t: TilePos) -> &[SegmentId] {
+        self.tiles.get(&t).map_or(&[], |s| s.as_slice())
     }
 
     /// チャンクのマスを通る区間。ID の順に並ぶ。
@@ -561,6 +603,11 @@ impl Network {
             })
     }
 
+    /// 道路が通っているマスの数。
+    pub fn road_tile_count(&self) -> usize {
+        self.tiles.len()
+    }
+
     /// マス `t` を道路が通っているか。
     pub fn is_road_tile(&self, t: TilePos) -> bool {
         !self.segments_through(t).is_empty()
@@ -579,6 +626,73 @@ impl Network {
                 .into_iter()
                 .find(|n| self.nodes.get(*n).is_some_and(|n| n.tile() == t))
         })
+    }
+
+    /// 読み戻した網の中の参照が食い違っていないか。区間の端のノード、区間の車線、ノードの区間があることは、
+    /// 先に [`crate::routing::check`] で確かめておく。
+    pub(crate) fn is_consistent(&self) -> bool {
+        let arenas = self.nodes.is_consistent()
+            && self.segments.is_consistent()
+            && self.lanes.is_consistent();
+        let mut lanes = 0;
+        let mut on_tiles = 0;
+        let mut in_chunks = 0;
+        let segments = self.segments().all(|(id, s)| {
+            let line = self.segment_line(id).expect("区間がない");
+            // 壊れた座標の長い線をたどらないよう、マスの索引より長い線は先に断る。
+            if line.len >= self.tiles.len() as u64 {
+                return false;
+            }
+            let Some(length) = line.checked_length() else {
+                return false;
+            };
+            if !line
+                .tiles()
+                .all(|t| self.tiles.get(&t).is_some_and(|l| l.contains(&id)))
+            {
+                return false;
+            }
+            let count = |mode, dir| {
+                let of = |l: &&LaneId| {
+                    self.lanes.get(**l).is_some_and(|l| {
+                        (l.segment, l.mode, l.dir, l.length) == (id, mode, dir, length)
+                    })
+                };
+                s.lanes.iter().filter(of).count()
+            };
+            let cars = usize::from(s.kind.car_lanes_per_side());
+            let walks = usize::from(s.kind.has_sidewalks());
+            lanes += s.lanes.len();
+            let chunks = chunks_of(&line);
+            in_chunks += chunks.len();
+            on_tiles += line.tiles().count();
+            s.a != s.b
+                && s.lanes.len() == 2 * (cars + walks)
+                && [Dir::Forward, Dir::Backward].into_iter().all(|dir| {
+                    count(LaneMode::Car, dir) == cars && count(LaneMode::Sidewalk, dir) == walks
+                })
+                && [s.a, s.b]
+                    .iter()
+                    .all(|n| self.nodes.get(*n).is_some_and(|n| n.segments.contains(&id)))
+                && chunks
+                    .iter()
+                    .all(|c| self.index.get(c).is_some_and(|l| l.contains(&id)))
+        });
+        // どの区間も載っていて数も合えば、余分な参照はない。
+        arenas
+            && segments
+            && lanes == self.lanes.iter().count()
+            && in_chunks == self.index.values().map(Vec::len).sum::<usize>()
+            && on_tiles == self.tiles.values().map(SmallVec::len).sum::<usize>()
+            && 2 * self.segments.iter().count()
+                == self
+                    .nodes
+                    .iter()
+                    .map(|(_, n)| n.segments.len())
+                    .sum::<usize>()
+            && self.nodes.iter().all(|(_, n)| {
+                !n.segments.is_empty() && n.segments.is_sorted() && n.pos == tile_center(n.tile())
+            })
     }
 
     fn add_node(&mut self, t: TilePos, outside: bool) -> NodeId {
@@ -601,6 +715,7 @@ impl Network {
             b,
             kind,
             lanes: Vec::new(),
+            built: self.version,
         });
         let mut lanes = Vec::new();
         let mut push = |mode, count| {
@@ -695,6 +810,23 @@ impl Network {
             })
     }
 
+    /// 隣り合うマス `p` と `q` のあいだの 1 歩を、どれかの区間が通るか。
+    fn shares_step(&self, p: TilePos, q: TilePos) -> bool {
+        self.segments_through(p).iter().any(|s| {
+            self.segment_line(*s)
+                .is_some_and(|l| l.position_of(q).is_some())
+        })
+    }
+
+    /// 斜めの直線 `line` が、どれかの斜めの区間とマスの角で交わるか。線路を引くときに道路と比べるのに使う。
+    pub(crate) fn crosses_corner(&self, line: &Line) -> bool {
+        line.is_diagonal()
+            && (0..line.len).any(|k| {
+                let (p, q) = (line.tile(k), line.tile(k + 1));
+                self.shares_step(TilePos::new(q.x, p.y), TilePos::new(p.x, q.y))
+            })
+    }
+
     /// 道路を引けるか確かめる。マスが建設できる土地かは呼ぶ側で確かめる。
     pub(crate) fn check_road(&self, line: &Line) -> Result<(), DenyReason> {
         for t in line.tiles() {
@@ -708,12 +840,7 @@ impl Network {
                 }
             }
         }
-        let shares_step = |p: TilePos, q: TilePos| {
-            self.segments_through(p).iter().any(|s| {
-                self.segment_line(*s)
-                    .is_some_and(|l| l.position_of(q).is_some())
-            })
-        };
+        let shares_step = |p: TilePos, q: TilePos| self.shares_step(p, q);
         for k in 0..line.len {
             let (p, q) = (line.tile(k), line.tile(k + 1));
             if shares_step(p, q) {
@@ -728,6 +855,14 @@ impl Network {
             }
         }
         Ok(())
+    }
+
+    /// 直線 `line` に道路を引くと 2 つに分かれて ID が変わる区間。網は変えない。
+    pub fn split_targets(&self, line: &Line) -> BTreeSet<SegmentId> {
+        line.tiles()
+            .filter(|t| self.node_at(*t).is_none())
+            .filter_map(|t| self.segments_through(t).first().copied())
+            .collect()
     }
 
     /// 道路を引く。途中で既存の区間やノードに当たったら、そこで区間を分けてつなぐ。
@@ -813,7 +948,7 @@ impl Network {
     /// 見積もった区間の種類を変え、変えた区間の新しい ID を古い ID の順に返す。区間はノードを変えずに
     /// 作り直すので、区間と車線の ID が変わる。走っている移動は、呼ぶ前に
     /// [`crate::movement::Trips::note_before_change`] で控え、呼んだあとに
-    /// [`crate::movement::Trips::reroute_noted`] でいまの位置から探し直す。
+    /// [`crate::movement::Trips::reroute`] でいまの位置から探し直す。
     pub fn change_road_kind(&mut self, change: &KindChange) -> Vec<SegmentId> {
         let ids = change
             .segments
@@ -832,7 +967,8 @@ impl Network {
     }
 
     /// 交差点 `node` に信号を置くか、外す。3 本以上の区間が集まるノードでなければ置けない。
-    /// 信号は経路探索に効かないので、網の版は上げない。
+    /// 信号は経路探索のグラフの形を変えないので、網の版は上げない。待ちの見込みは、経路探索の側が
+    /// `AstarRouter::set_signals` で費用に入れ直す。
     pub fn set_signal(&mut self, node: NodeId, on: bool) -> Result<(), DenyReason> {
         let n = self.nodes.get_mut(node).ok_or(DenyReason::NotJunction)?;
         if on && n.segments.len() < 3 {
@@ -908,9 +1044,8 @@ impl Network {
         Ok(())
     }
 
-    /// 長方形にかかる道路の区間を消し、つながりのなくなったノードも消す。消した区間の直線を返す。
-    /// 高速道路は消さない。消すものがなければ網を変えずにエラーを返す。
-    pub fn bulldoze(&mut self, area: TileRect) -> Result<Vec<Line>, DenyReason> {
+    /// 長方形にかかり、[`Network::bulldoze`] が消す区間。高速道路は含まない。網は変えない。
+    pub fn bulldoze_targets(&self, area: TileRect) -> BTreeSet<SegmentId> {
         let mut targets = BTreeSet::new();
         for (coord, list) in &self.index {
             if !chunk_overlaps(*coord, area) {
@@ -927,6 +1062,13 @@ impl Network {
                 }
             }
         }
+        targets
+    }
+
+    /// 長方形にかかる道路の区間を消し、つながりのなくなったノードも消す。消した区間の直線を返す。
+    /// 高速道路は消さない。消すものがなければ網を変えずにエラーを返す。
+    pub fn bulldoze(&mut self, area: TileRect) -> Result<Vec<Line>, DenyReason> {
+        let targets = self.bulldoze_targets(area);
         let mut removed = Vec::new();
         for s in &targets {
             removed.push(self.segment_line(*s).expect("区間がない"));
@@ -1015,6 +1157,7 @@ impl StateHash for Segment {
         h.write(&self.b);
         h.write(&self.kind.code());
         h.write(&self.lanes);
+        h.write(&self.built);
     }
 }
 

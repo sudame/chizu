@@ -3,9 +3,10 @@
 //! 中核と JSON を行き来する match は、どれも `_` や `..` を使わずにすべての種類と欄を書く。
 //! 中核にコマンドの種類や欄を足したとき、ここがコンパイルで止まって直し忘れに気づけるようにするためである。
 
+use chizu_core::policy::Policy;
 use chizu_core::{
-    ChunkCoord, Command, Heading, NodeId, RoadKind, ServiceKind, SimSpeed, TilePos, TileRect,
-    ZoneKind,
+    ChunkCoord, Command, Heading, LineId, MAX_PARKING_FEE, MAX_TAX_PERMILLE, NodeId, RoadKind,
+    ServiceKind, SimSpeed, StationId, TilePos, TileRect, Zone, ZoneKind,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -39,6 +40,15 @@ macro_rules! mirror_enum {
 }
 
 mirror_enum!(
+    PolicyJson,
+    Policy {
+        ParkCare,
+        QuietRoads,
+        CleanIndustry
+    }
+);
+
+mirror_enum!(
     RoadKindJson,
     RoadKind {
         Small,
@@ -53,6 +63,17 @@ mirror_enum!(
         Commercial,
         Industrial,
         Office
+    }
+);
+// 塗る区画。`Residential` は高密度の住宅で、低密度は `ResidentialLow` である。税率の区画（`ZoneJson`）には低密度はない。
+mirror_enum!(
+    PaintZoneJson,
+    Zone {
+        Residential,
+        Commercial,
+        Industrial,
+        Office,
+        ResidentialLow
     }
 );
 mirror_enum!(
@@ -72,15 +93,37 @@ mirror_enum!(
     ServiceJson,
     ServiceKind {
         PowerPlant,
-        WaterPump
+        WaterPump,
+        ParkingLot,
+        ParkingGarage,
+        Station,
+        SmallPark,
+        LargePark
     }
 );
 
+/// 世代つきの ID（ノード、駅、路線）。
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct NodeJson {
     index: u32,
     generation: u16,
+}
+
+fn station_id(NodeJson { index, generation }: NodeJson) -> StationId {
+    StationId { index, generation }
+}
+
+fn line_id(NodeJson { index, generation }: NodeJson) -> LineId {
+    LineId { index, generation }
+}
+
+fn station_json(StationId { index, generation }: StationId) -> NodeJson {
+    NodeJson { index, generation }
+}
+
+fn line_json(LineId { index, generation }: LineId) -> NodeJson {
+    NodeJson { index, generation }
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -98,7 +141,7 @@ enum CommandJson {
         area: [[i64; 2]; 2],
         // 省いたときに区画を消してしまわないよう、null と書かせる。
         #[serde(deserialize_with = "Option::deserialize")]
-        zone: Option<ZoneJson>,
+        zone: Option<PaintZoneJson>,
     },
     PlaceBuilding {
         kind: ServiceJson,
@@ -124,10 +167,48 @@ enum CommandJson {
     SetSimSpeed {
         speed: u16,
     },
+    SetParkingFee {
+        fee: u16,
+    },
     UpgradeRoad {
         from: [i64; 2],
         to: [i64; 2],
         kind: RoadKindJson,
+    },
+    BuildRail {
+        from: [i64; 2],
+        to: [i64; 2],
+    },
+    CreateLine {
+        from: NodeJson,
+        to: NodeJson,
+    },
+    ExtendLine {
+        line: NodeJson,
+        station: NodeJson,
+    },
+    InsertLineStation {
+        line: NodeJson,
+        after_index: u8,
+        station: NodeJson,
+    },
+    RemoveLine {
+        line: NodeJson,
+    },
+    SetLineTrains {
+        line: NodeJson,
+        trains: u8,
+    },
+    SetFare {
+        fare: u16,
+    },
+    UpgradeFacility {
+        at: [i64; 2],
+        level: u8,
+    },
+    SetPolicy {
+        policy: PolicyJson,
+        on: bool,
     },
 }
 
@@ -189,7 +270,7 @@ impl From<Command> for CommandJson {
             },
             Command::PaintZone { area, zone } => CommandJson::PaintZone {
                 area: rect_json(area),
-                zone: zone.map(ZoneJson::from),
+                zone: zone.map(PaintZoneJson::from),
             },
             Command::PlaceBuilding { kind, at, rotation } => CommandJson::PlaceBuilding {
                 kind: kind.into(),
@@ -222,10 +303,48 @@ impl From<Command> for CommandJson {
             Command::SetSimSpeed { speed } => CommandJson::SetSimSpeed {
                 speed: speed.multiplier(),
             },
+            Command::SetParkingFee { fee } => CommandJson::SetParkingFee { fee },
             Command::UpgradeRoad { from, to, kind } => CommandJson::UpgradeRoad {
                 from: tile_json(from),
                 to: tile_json(to),
                 kind: kind.into(),
+            },
+            Command::BuildRail { from, to } => CommandJson::BuildRail {
+                from: tile_json(from),
+                to: tile_json(to),
+            },
+            Command::CreateLine { from, to } => CommandJson::CreateLine {
+                from: station_json(from),
+                to: station_json(to),
+            },
+            Command::ExtendLine { line, station } => CommandJson::ExtendLine {
+                line: line_json(line),
+                station: station_json(station),
+            },
+            Command::InsertLineStation {
+                line,
+                after_index,
+                station,
+            } => CommandJson::InsertLineStation {
+                line: line_json(line),
+                after_index,
+                station: station_json(station),
+            },
+            Command::RemoveLine { line } => CommandJson::RemoveLine {
+                line: line_json(line),
+            },
+            Command::SetLineTrains { line, trains } => CommandJson::SetLineTrains {
+                line: line_json(line),
+                trains,
+            },
+            Command::SetFare { fare } => CommandJson::SetFare { fare },
+            Command::UpgradeFacility { at, level } => CommandJson::UpgradeFacility {
+                at: [at.x, at.y],
+                level,
+            },
+            Command::SetPolicy { policy, on } => CommandJson::SetPolicy {
+                policy: policy.into(),
+                on,
             },
         }
     }
@@ -243,7 +362,7 @@ impl CommandJson {
             CommandJson::Bulldoze { area } => Command::Bulldoze { area: rect(area) },
             CommandJson::PaintZone { area, zone } => Command::PaintZone {
                 area: rect(area),
-                zone: zone.map(ZoneKind::from),
+                zone: zone.map(Zone::from),
             },
             CommandJson::PlaceBuilding { kind, at, rotation } => Command::PlaceBuilding {
                 kind: kind.into(),
@@ -282,10 +401,48 @@ impl CommandJson {
                     )
                 })?,
             },
+            CommandJson::SetParkingFee { fee } => Command::SetParkingFee { fee },
             CommandJson::UpgradeRoad { from, to, kind } => Command::UpgradeRoad {
                 from: tile(from),
                 to: tile(to),
                 kind: kind.into(),
+            },
+            CommandJson::BuildRail { from, to } => Command::BuildRail {
+                from: tile(from),
+                to: tile(to),
+            },
+            CommandJson::CreateLine { from, to } => Command::CreateLine {
+                from: station_id(from),
+                to: station_id(to),
+            },
+            CommandJson::ExtendLine { line, station } => Command::ExtendLine {
+                line: line_id(line),
+                station: station_id(station),
+            },
+            CommandJson::InsertLineStation {
+                line,
+                after_index,
+                station,
+            } => Command::InsertLineStation {
+                line: line_id(line),
+                after_index,
+                station: station_id(station),
+            },
+            CommandJson::RemoveLine { line } => Command::RemoveLine {
+                line: line_id(line),
+            },
+            CommandJson::SetLineTrains { line, trains } => Command::SetLineTrains {
+                line: line_id(line),
+                trains,
+            },
+            CommandJson::SetFare { fare } => Command::SetFare { fare },
+            CommandJson::UpgradeFacility { at, level } => Command::UpgradeFacility {
+                at: TilePos::new(at[0], at[1]),
+                level,
+            },
+            CommandJson::SetPolicy { policy, on } => Command::SetPolicy {
+                policy: policy.into(),
+                on,
             },
         })
     }
@@ -294,9 +451,68 @@ impl CommandJson {
 /// JSON の値 1 つをコマンドに読む。形が違うか、値が範囲の外なら理由を返す。
 /// 範囲の検査は [`Command::validate`] でも行うので、ここでは中核の型に収まらない値だけを断る。
 pub fn parse(value: &serde_json::Value) -> Result<Command, String> {
+    if let Some(message) = explain_out_of_range(value) {
+        return Err(message);
+    }
     CommandJson::deserialize(value)
         .map_err(|e| e.to_string())?
         .into_command()
+}
+
+/// serde の生の文が出る前に、範囲の外の整数と、選べない区画の名前を日本語の文で断る。
+/// 中核の [`Command::validate`] の文（上限を超えた値）と同じ形にそろえる。
+fn explain_out_of_range(value: &Value) -> Option<String> {
+    let kind = value.get("type")?.as_str()?;
+    let int_field = |field: &str, label: &str, min: i128, max: i128| -> Option<String> {
+        let v = value.get(field)?;
+        let n = v
+            .as_i64()
+            .map(i128::from)
+            .or_else(|| v.as_u64().map(i128::from))?;
+        (n < min || n > max).then(|| format!("{label} {n} は {min} から {max} の外にある"))
+    };
+    match kind {
+        "SetTaxRate" => {
+            let zone = value.get("zone").and_then(Value::as_str);
+            if zone == Some("ResidentialLow") {
+                return Some(
+                    "税率の区画に ResidentialLow は選べない。住宅の税率は低密度と高密度で 1 つで、Residential で決める"
+                        .into(),
+                );
+            }
+            if let Some(zone) = zone
+                && !["Residential", "Commercial", "Industrial", "Office"].contains(&zone)
+            {
+                return Some(format!(
+                    "税率の区画 {zone} は選べない。Residential、Commercial、Industrial、Office のどれかを書く"
+                ));
+            }
+            int_field("permille", "税率", 0, MAX_TAX_PERMILLE.into())
+        }
+        "SetParkingFee" => int_field("fee", "駐車場の料金", 0, MAX_PARKING_FEE.into()),
+        "SetSimSpeed" => int_field(
+            "speed",
+            "速度",
+            SimSpeed::NORMAL.multiplier().into(),
+            SimSpeed::MAX.multiplier().into(),
+        ),
+        "PlaceBuilding" => int_field("rotation", "建物の向き", 0, 3),
+        "InsertLineStation" => int_field("after_index", "挿す位置", 0, 31),
+        "SetLineTrains" => int_field(
+            "trains",
+            "列車の本数",
+            0,
+            chizu_core::rail::line::MAX_LINE_TRAINS.into(),
+        ),
+        "SetFare" => int_field("fare", "運賃", 0, chizu_core::rail::MAX_FARE.into()),
+        "UpgradeFacility" => int_field(
+            "level",
+            "施設の段",
+            2,
+            chizu_core::service::MAX_FACILITY_LEVEL.into(),
+        ),
+        _ => None,
+    }
 }
 
 /// コマンドを [`parse`] で読める JSON にする。
@@ -315,14 +531,26 @@ mod tests {
             json!({"type":"BuildRoad","from":[0,1],"to":[5,1],"kind":"Medium"}),
             json!({"type":"Bulldoze","area":[[3,3],[1,1]]}),
             json!({"type":"PaintZone","area":[[0,0],[2,2]],"zone":"Office"}),
+            json!({"type":"PaintZone","area":[[0,0],[2,2]],"zone":"ResidentialLow"}),
             json!({"type":"PaintZone","area":[[0,0],[2,2]],"zone":null}),
             json!({"type":"PlaceBuilding","kind":"WaterPump","at":[4,4],"rotation":2}),
             json!({"type":"SetSignal","node":{"index":3,"generation":1},"on":true}),
             json!({"type":"BuyChunk","chunk":[2,-1]}),
             json!({"type":"SetTaxRate","zone":"Commercial","permille":120}),
             json!({"type":"SetSimSpeed","speed":4}),
+            json!({"type":"SetParkingFee","fee":30}),
             json!({"type":"UpgradeRoad","from":[0,1],"to":[5,1],"kind":"Large"}),
             json!({"type":"SetCrosswalk","node":{"index":3,"generation":1},"arm":"SW","on":false}),
+            json!({"type":"BuildRail","from":[0,1],"to":[5,6]}),
+            json!({"type":"PlaceBuilding","kind":"Station","at":[4,4],"rotation":2}),
+            json!({"type":"CreateLine","from":{"index":0,"generation":0},"to":{"index":1,"generation":0}}),
+            json!({"type":"ExtendLine","line":{"index":0,"generation":0},"station":{"index":2,"generation":1}}),
+            json!({"type":"InsertLineStation","line":{"index":0,"generation":0},"after_index":0,"station":{"index":2,"generation":1}}),
+            json!({"type":"RemoveLine","line":{"index":0,"generation":0}}),
+            json!({"type":"SetLineTrains","line":{"index":0,"generation":0},"trains":16}),
+            json!({"type":"SetFare","fare":20}),
+            json!({"type":"UpgradeFacility","at":[4,4],"level":2}),
+            json!({"type":"SetPolicy","policy":"QuietRoads","on":true}),
         ];
         for c in &cases {
             assert!(parse(c).is_ok(), "{c}");
@@ -383,7 +611,11 @@ mod tests {
             Command::Bulldoze { area },
             Command::PaintZone {
                 area,
-                zone: Some(ZoneKind::Industrial),
+                zone: Some(Zone::Industrial),
+            },
+            Command::PaintZone {
+                area,
+                zone: Some(Zone::ResidentialLow),
             },
             Command::PaintZone { area, zone: None },
             Command::PlaceBuilding {
@@ -421,6 +653,69 @@ mod tests {
                 arm: Heading::NW,
                 on: false,
             },
+            Command::SetParkingFee { fee: 50 },
+            Command::BuildRail {
+                from: t(-5, 1),
+                to: t(5, -9),
+            },
+            Command::PlaceBuilding {
+                kind: ServiceKind::Station,
+                at: t(7, -8),
+                rotation: 1,
+            },
+            Command::CreateLine {
+                from: StationId {
+                    index: 1,
+                    generation: 2,
+                },
+                to: StationId {
+                    index: 3,
+                    generation: 0,
+                },
+            },
+            Command::ExtendLine {
+                line: LineId {
+                    index: 4,
+                    generation: 1,
+                },
+                station: StationId {
+                    index: 5,
+                    generation: 6,
+                },
+            },
+            Command::InsertLineStation {
+                line: LineId {
+                    index: 2,
+                    generation: 3,
+                },
+                after_index: 1,
+                station: StationId {
+                    index: 8,
+                    generation: 9,
+                },
+            },
+            Command::RemoveLine {
+                line: LineId {
+                    index: 7,
+                    generation: 8,
+                },
+            },
+            Command::SetLineTrains {
+                line: LineId {
+                    index: 9,
+                    generation: 0,
+                },
+                trains: 16,
+            },
+            Command::SetFare { fare: 7 },
+            Command::UpgradeFacility {
+                at: TilePos::new(-3, 7),
+                level: 3,
+            },
+            Command::SetPolicy {
+                policy: Policy::ParkCare,
+                on: false,
+            },
         ];
         // 種類ごとに 1 つはあることを、ワイルドカードなしの match で確かめる。
         #[deny(clippy::wildcard_enum_match_arm)]
@@ -436,9 +731,19 @@ mod tests {
                 Command::SetSimSpeed { .. } => 7,
                 Command::UpgradeRoad { .. } => 8,
                 Command::SetCrosswalk { .. } => 9,
+                Command::SetParkingFee { .. } => 10,
+                Command::BuildRail { .. } => 11,
+                Command::CreateLine { .. } => 12,
+                Command::ExtendLine { .. } => 13,
+                Command::RemoveLine { .. } => 14,
+                Command::SetLineTrains { .. } => 15,
+                Command::InsertLineStation { .. } => 16,
+                Command::SetFare { .. } => 17,
+                Command::UpgradeFacility { .. } => 18,
+                Command::SetPolicy { .. } => 19,
             }
         }
-        let mut seen = [false; 10];
+        let mut seen = [false; 20];
         for c in commands {
             seen[kind(&c)] = true;
             let json = to_json(c);
@@ -448,15 +753,65 @@ mod tests {
         for z in ZoneKind::ALL {
             assert_eq!(ZoneKind::from(ZoneJson::from(z)), z);
         }
-        for k in ServiceKind::ALL {
+        for z in Zone::ALL {
+            assert_eq!(Zone::from(PaintZoneJson::from(z)), z);
+        }
+        for k in ServiceKind::ALL.into_iter().chain([ServiceKind::Station]) {
             assert_eq!(ServiceKind::from(ServiceJson::from(k)), k);
         }
         for r in [RoadKind::Small, RoadKind::Medium, RoadKind::Large] {
             assert_eq!(RoadKind::from(RoadKindJson::from(r)), r);
         }
+        for p in Policy::ALL {
+            assert_eq!(Policy::from(PolicyJson::from(p)), p);
+        }
         for h in Heading::ALL {
             assert_eq!(Heading::from(HeadingJson::from(h)), h);
         }
+    }
+
+    /// 範囲の外の値は、serde の生の文ではなく、日本語の分かる文で断る。
+    #[test]
+    fn explains_out_of_range_values() {
+        let cases = [
+            (
+                json!({"type":"SetParkingFee","fee":-1}),
+                "駐車場の料金 -1 は 0 から 50 の外にある",
+            ),
+            (
+                json!({"type":"SetParkingFee","fee":70000}),
+                "駐車場の料金 70000 は 0 から 50 の外にある",
+            ),
+            (
+                json!({"type":"SetTaxRate","zone":"Office","permille":-5}),
+                "税率 -5 は 0 から 300 の外にある",
+            ),
+            (
+                json!({"type":"SetSimSpeed","speed":-1}),
+                "速度 -1 は 1 から 288 の外にある",
+            ),
+            (
+                json!({"type":"PlaceBuilding","kind":"ParkingLot","at":[0,0],"rotation":-1}),
+                "建物の向き -1 は 0 から 3 の外にある",
+            ),
+            (
+                json!({"type":"SetFare","fare":21}),
+                "運賃 21 は 0 から 20 の外にある",
+            ),
+            (
+                json!({"type":"UpgradeFacility","at":[0,0],"level":4}),
+                "施設の段 4 は 2 から 3 の外にある",
+            ),
+        ];
+        for (c, expected) in &cases {
+            assert_eq!(parse(c).unwrap_err(), *expected, "{c}");
+        }
+        let low = parse(&json!({"type":"SetTaxRate","zone":"ResidentialLow","permille":100}))
+            .unwrap_err();
+        assert!(low.contains("ResidentialLow は選べない"), "{low}");
+        assert!(!low.contains("unknown variant"), "{low}");
+        let other = parse(&json!({"type":"SetTaxRate","zone":"Park","permille":100})).unwrap_err();
+        assert!(other.contains("Park は選べない"), "{other}");
     }
 
     #[test]
@@ -468,7 +823,18 @@ mod tests {
             json!({"type":"PaintZone","area":[[0,0],[2,2]]}),
             json!({"type":"SetSimSpeed","speed":0}),
             json!({"type":"SetTaxRate","zone":"Commercial","permille":-1}),
+            json!({"type":"SetTaxRate","zone":"ResidentialLow","permille":100}),
+            json!({"type":"SetParkingFee","fee":-1}),
+            json!({"type":"SetParkingFee","fee":51}),
+            json!({"type":"SetParkingFee"}),
             json!({"type":"SetCrosswalk","node":{"index":3,"generation":1},"arm":"Up","on":false}),
+            json!({"type":"BuildRail","from":[0,1]}),
+            json!({"type":"BuildRail","from":[0,1],"to":[5,1],"kind":"Small"}),
+            json!({"type":"CreateLine","from":{"index":0,"generation":0}}),
+            json!({"type":"SetLineTrains","line":{"index":0,"generation":0},"trains":-1}),
+            json!({"type":"SetLineTrains","line":{"index":0,"generation":0},"trains":256}),
+            json!({"type":"SetFare","fare":-1}),
+            json!({"type":"SetFare","fare":21}),
         ];
         for c in &cases {
             assert!(parse(c).is_err(), "{c}");

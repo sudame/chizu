@@ -7,26 +7,30 @@
 //! - 出ていく：幸福度の平均が境目より低い世帯は、1 時間ごとに、下回った点数に比例する確率で街を出ていく。
 //!   幸福度の平均は住宅の需要にも効く。
 //! - 職場：[`assign_jobs`] で割り当て、職場ができた住民に通勤の予定を立てる。
-//! - 予定：家にいる住民は朝に職場へ、職場にいる住民は夕方に家へ出発する。出発の tick は
+//! - 予定：家にいる住民は勤めの始まる前に職場へ、職場にいる住民は勤めが終わると家へ出発する。出発の tick は
 //!   出発の待ち行列に積み、時刻が来たら移動を始め（`world::commute`）、着いたら居場所を切り替える。
-//!   勤務の時間帯（[`Shift`]）は職場の区画で決まる。家を出る時刻は、その頂のまわりに山の形に散らす。
+//!   勤務の時間帯（[`Shift`]）は職場の区画で決まり、工場の住民は昼、夕方、夜の組に分かれる。家を出る時刻は、その頂のまわりに山の形に散らす。
 //!   帰りに出る時刻は、職場に着いた時刻に勤務の長さと残業を足して決める。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::World;
-use crate::building::{BASE_RESIDENTIAL_DEMAND, CityStats, happiness_pull, residential_tax_pull};
-use crate::citizens::HappinessParts;
+use crate::building::{
+    BASE_RESIDENTIAL_DEMAND, BuildingCounts, CityStats, happiness_pull, residential_tax_pull,
+};
 use crate::citizens::{Activity, MAX_HOUSEHOLD_SIZE, ScheduleState, WORKING_AGES, draw_household};
+use crate::citizens::{HAPPINESS_MAX, HappinessParts};
 use crate::clock::TICKS_PER_DAY;
 use crate::command::ZoneKind;
 use crate::happiness;
 use crate::id::{BuildingId, CitizenId, HouseholdId};
 use crate::jobs::{assign_jobs, workers_by_building};
-use crate::rng::{Pcg32, RngPurpose, rng};
+use crate::movement::map_many;
+use crate::rng::{Pcg32, RngPurpose, mix_words, rng};
 use crate::service::Components;
 use crate::units::Tick;
 use crate::world::economy::TICKS_PER_HOUR;
+use serde::{Deserialize, Serialize};
 
 /// 移住を見る間隔（tick）。60 tick（ゲーム内 12 分）ごとである。
 pub const MIGRATION_INTERVAL: u64 = 60;
@@ -41,7 +45,7 @@ pub const MIGRANTS_PER_DEMAND: u64 = 4;
 pub const MIGRANTS_PER_VACANCY: u64 = 8;
 
 /// 世帯の住民の幸福度の平均がこれより低いと、世帯は街を出ていくことがある。
-/// 標準の税率（10%）で暮らす住民の幸福度の平均（84 前後）より十分低い値にしてあり、標準の街の住民はほとんど出ていかない。
+/// 標準の税率（10%）で暮らす住民の幸福度の平均（65〜85 ほど）より十分低い値にしてあり、標準の街の住民はほとんど出ていかない。
 /// 税率を上げて幸福度が下がるか、職を失って暮らし向きが下がると、下がったぶんに応じて出ていく世帯が増える。
 pub const LEAVE_BELOW: u8 = 52;
 
@@ -50,6 +54,8 @@ pub const LEAVE_PERMILLE_PER_POINT: u32 = 2;
 
 /// 越してきた人の見込みの幸福度が [`LEAVE_BELOW`] をこの点数だけ上回れば、移住の数を減らさない。
 /// 上回る点数がこれより少なければ、その割合まで減らす。
+/// 標準の税率で、通勤が満点で、車を持てない世帯も騒音も汚染も公園もない街の見込み（86）では わずかに減り、
+/// 公園を置くと減らなくなる。
 pub const APPEAL_FULL_MARGIN: u64 = 36;
 
 /// 家のない世帯が街を出ていくまでの時間（tick）。ゲーム内の 1 日である。
@@ -57,6 +63,10 @@ pub const HOMELESS_LEAVE_TICKS: u64 = TICKS_PER_DAY;
 
 /// 職場の割り当てを見直す間隔（tick）。300 tick（ゲーム内 1 時間）ごとである。
 pub const JOB_INTERVAL: u64 = 300;
+
+/// 共同の駐車場の枠を決め直す、1 日の中の tick。職場の割り当て（[`JOB_INTERVAL`]）と移住
+/// （[`MIGRATION_INTERVAL`]）のどちらの tick とも重ならない。
+pub const SHARED_LOT_REVIEW_TICK: u64 = 3_630;
 
 /// 職場の区画ごとの勤務の時間帯。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,7 +90,65 @@ impl Shift {
         };
         Shift { leave_home, length }
     }
+
+    /// 住民 `id` が職場の区画 `zone` で働く時間帯。工場は昼夜を通して動き、住民の [`EVENING_SHIFT_PERCENT`]% は夕方から夜、
+    /// [`NIGHT_SHIFT_PERCENT`]% は夜から朝に働く。どの組で働くかは種と住民の ID だけで決まり、状態には持たない。
+    pub fn of_worker(zone: ZoneKind, seed: u64, id: CitizenId) -> Shift {
+        let day = Shift::of(zone);
+        if zone != ZoneKind::Industrial || daytime_only() {
+            return day;
+        }
+        let words = [u64::from(id.index), u64::from(id.generation)];
+        let roll = mix_words(seed, RngPurpose::WorkShift, &words) % 100;
+        let leave_home = if roll < NIGHT_SHIFT_PERCENT {
+            NIGHT_LEAVE_HOME
+        } else if roll < NIGHT_SHIFT_PERCENT + EVENING_SHIFT_PERCENT {
+            EVENING_LEAVE_HOME
+        } else {
+            day.leave_home
+        };
+        Shift { leave_home, ..day }
+    }
 }
+
+/// テストが、朝夕に車の集中する街を作るための口。このクレートのテストと、`test-util` を付けた他のクレートのテストだけで使える。
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing {
+    use std::cell::Cell;
+
+    thread_local! {
+        /// 立てると、工場の住民もみな昼に働き、夜の外出も物流のトラックもない。
+        pub(crate) static DAYTIME_ONLY: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// このスレッドで、夕方と夜の組、夜の外出、物流のトラックをなくすかを決める。街を作る前に呼ぶ。
+    pub fn set_daytime_only(on: bool) {
+        DAYTIME_ONLY.with(|d| d.set(on));
+    }
+}
+
+/// 夕方と夜の組、夜の外出、物流のトラックをなくすか。テストで車の集中する街を作るのに使い、ふつうは偽である。
+#[cfg(not(any(test, feature = "test-util")))]
+pub(super) fn daytime_only() -> bool {
+    false
+}
+
+#[cfg(any(test, feature = "test-util"))]
+pub(super) fn daytime_only() -> bool {
+    testing::DAYTIME_ONLY.with(std::cell::Cell::get)
+}
+
+/// 工場の住民のうち、夕方から夜に働く割合（%）。
+pub const EVENING_SHIFT_PERCENT: u64 = 20;
+
+/// 工場の住民のうち、夜から朝に働く割合（%）。
+pub const NIGHT_SHIFT_PERCENT: u64 = 20;
+
+/// 夕方から夜に働く住民が家を出る時刻の山の頂（1 日の中の tick）。14 時半で、23 時ごろに帰りに出る。
+pub const EVENING_LEAVE_HOME: u64 = 14 * TICKS_PER_HOUR + TICKS_PER_HOUR / 2;
+
+/// 夜から朝に働く住民が家を出る時刻の山の頂（1 日の中の tick）。22 時で、翌朝の 6 時半ごろに帰りに出る。
+pub const NIGHT_LEAVE_HOME: u64 = 22 * TICKS_PER_HOUR;
 
 /// 家を出る時刻のばらつきの全幅（tick）。3 時間で、山の頂の前後 1 時間半に散らばる。
 pub const DEPARTURE_SPREAD: u64 = 3 * TICKS_PER_HOUR;
@@ -126,9 +194,40 @@ pub struct MigrationOutlook {
     pub homeless_citizens: u64,
     /// 来ようとする世帯のうち、空き家が足りず入れない数。
     pub blocked_households: u64,
+    /// 越してくる人の見込みの幸福度（[`World::newcomer_happiness`]）。
+    pub newcomer_happiness: u8,
+    /// 越してくる人が見込む通勤の点数（[`World::newcomer_commute`]）。
+    pub newcomer_commute: u8,
+    /// 越してくる人が見込む駐車場の点数（[`World::newcomer_parking`]）。
+    pub newcomer_parking: u8,
+    /// 越してくる人が見込む環境の点数（[`World::newcomer_environment`]）。
+    pub newcomer_environment: u8,
+}
+
+/// 始まりからの転入と転出の積み上げ。読み取り用で、状態ハッシュには入れない。
+/// 日ごとの数は、2 つの時点の差で求める。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MigrationTotals {
+    /// 外から越してきた世帯の数。
+    pub arrived_households: u64,
+    /// 外から越してきた住民の数。
+    pub arrived_citizens: u64,
+    /// 幸福度が低くて街を出た世帯の数。
+    pub left_unhappy_households: u64,
+    /// 幸福度が低くて街を出た住民の数。
+    pub left_unhappy_citizens: u64,
+    /// 家のないまま長くたって街を出た世帯の数。
+    pub left_homeless_households: u64,
+    /// 家のないまま長くたって街を出た住民の数。
+    pub left_homeless_citizens: u64,
 }
 
 impl World {
+    /// 始まりからの転入と転出の積み上げ。
+    pub fn migration_totals(&self) -> MigrationTotals {
+        self.migration_totals
+    }
+
     /// 需要の式に使う、街の人口と働き口の数。
     ///
     /// 住める世帯の数は、家のある世帯の数に、移り住める空き家（[`World::vacant_homes`]）の数を足したものとする。
@@ -175,7 +274,7 @@ impl World {
             }
             if let Some(b) = row.workplace.and_then(|w| self.buildings.get(w)) {
                 s.employed += 1;
-                s.filled[b.zone.index()] += 1;
+                s.filled[b.zone.kind().index()] += 1;
             }
         }
         s.happiness = match housed {
@@ -185,12 +284,12 @@ impl World {
         s
     }
 
-    /// 家のある住民の幸福度の平均と、通勤・生活サービス・暮らし向きの点数の平均。端数は切り捨てる。
+    /// 家のある住民の幸福度の平均と、通勤・生活サービス・駐車場・暮らし向き・環境の点数の平均。端数は切り捨てる。
     /// 幸福度は [`CityStats::happiness`] と同じく、住民ごとに [`happiness::total`] を出してから平均する。
     /// 家のある住民がいなければ中立の値である。画面に出すだけで、状態には混ぜない。
     pub fn happiness_summary(&self) -> (u8, HappinessParts) {
         let p = &self.population;
-        let (mut sum, mut total, mut housed) = ([0_u64; 3], 0_u64, 0_u64);
+        let (mut sum, mut total, mut housed) = ([0_u64; 5], 0_u64, 0_u64);
         for id in p.citizen_ids() {
             let row = p.citizen(id).expect("いる住民の行がない");
             let home = p.home(row.household).flatten();
@@ -198,7 +297,9 @@ impl World {
                 let h = row.happiness;
                 sum[0] += u64::from(h.commute);
                 sum[1] += u64::from(h.services);
-                sum[2] += u64::from(h.wealth);
+                sum[2] += u64::from(h.parking);
+                sum[3] += u64::from(h.wealth);
+                sum[4] += u64::from(h.environment);
                 total += u64::from(happiness::total(h));
                 housed += 1;
             }
@@ -215,12 +316,98 @@ impl World {
             HappinessParts {
                 commute: avg(sum[0]),
                 services: avg(sum[1]),
-                wealth: avg(sum[2]),
+                parking: avg(sum[2]),
+                wealth: avg(sum[3]),
+                environment: avg(sum[4]),
             },
         )
     }
 
-    /// いま職場にいる住民の数。移動している住民と、帰りに寄った店にいる住民は数えない。
+    /// 越してくる人が見込む通勤の点数。家と職のある住民の通勤の点数（[`happiness::commute_score`]）を平均して端数を
+    /// 切り捨てる。[`Self::newcomer_parking`] と同じく、いまの状態から求める。そうした住民がいなければ満点にする。
+    pub fn newcomer_commute(&self) -> u8 {
+        let p = &self.population;
+        let (mut sum, mut commuters) = (0_u64, 0_u64);
+        for id in p.citizen_ids() {
+            let row = p.citizen(id).expect("いる住民の行がない");
+            let home = p.home(row.household).flatten();
+            let Some(home) = home.and_then(|b| self.buildings.get(b)) else {
+                continue;
+            };
+            let Some(work) = row.workplace.and_then(|b| self.buildings.get(b)) else {
+                continue;
+            };
+            let seconds = happiness::commute_time(&row, home, work);
+            sum += u64::from(happiness::commute_score(seconds));
+            commuters += 1;
+        }
+        match commuters {
+            0 => HAPPINESS_MAX,
+            n => (sum / n) as u8,
+        }
+    }
+
+    /// 越してくる人が見込む駐車場の点数。街の住宅に住む世帯の駐車場の点数（[`happiness::household_parking`]）を、
+    /// 世帯ごとに平均して端数を切り捨てる。自宅の枠がある、共同の駐車場を借りている、車を持てない、の分かれ方が
+    /// そのまま出る。点数は組ごとの更新で書いた値ではなく、いまの状態から求める。越してきたばかりの世帯は、まだ
+    /// 書かれていないためである。家のある世帯がいなければ満点にする。
+    pub fn newcomer_parking(&self) -> u8 {
+        let p = &self.population;
+        let ctx = happiness::CitizenContext {
+            seed: self.seed,
+            tick: self.tick,
+            population: p,
+            buildings: &self.buildings,
+            tax_permille: self.tax_permille,
+            car_places: &self.car_places,
+            facilities: &self.facilities,
+            parking_fee: self.parking_fee,
+            environment: &self.environment,
+        };
+        let (mut sum, mut housed) = (0_u64, 0_u64);
+        for h in p.household_ids() {
+            let Some(home) = p.home(h).flatten().and_then(|b| self.buildings.get(b)) else {
+                continue;
+            };
+            sum += u64::from(happiness::household_parking(&ctx, h, home));
+            housed += 1;
+        }
+        match housed {
+            0 => HAPPINESS_MAX,
+            n => (sum / n) as u8,
+        }
+    }
+
+    /// 越してくる人が見込む環境の点数。家のある世帯の、家の環境の点数を平均して端数を切り捨てる。
+    /// 家のある世帯がいなければ、何もない所の点数にする。
+    pub fn newcomer_environment(&self) -> u8 {
+        let p = &self.population;
+        let (mut sum, mut housed) = (0_u64, 0_u64);
+        for h in p.household_ids() {
+            if let Some(home) = p.home(h).flatten().and_then(|b| self.buildings.get(b)) {
+                sum += u64::from(self.environment.at(home.front).score());
+                housed += 1;
+            }
+        }
+        match housed {
+            0 => crate::environment::CLEAN_SCORE,
+            n => (sum / n) as u8,
+        }
+    }
+
+    /// 越してくる人の見込みの幸福度（[`happiness::newcomer_happiness`]）。住宅の税率と
+    /// [`Self::newcomer_commute`]、[`Self::newcomer_parking`]、[`Self::newcomer_environment`] で決まる。
+    pub fn newcomer_happiness(&self) -> u8 {
+        let tax = self.tax_permille[ZoneKind::Residential.index()];
+        happiness::newcomer_happiness(
+            tax,
+            self.newcomer_commute(),
+            self.newcomer_parking(),
+            self.newcomer_environment(),
+        )
+    }
+
+    /// いま職場にいる住民の数。移動している住民と、店にいる住民は数えない。
     pub fn citizens_at_work(&self) -> usize {
         let p = &self.population;
         p.citizen_ids()
@@ -228,7 +415,7 @@ impl World {
                 p.citizen(*id).is_some_and(|r| {
                     let here = match r.schedule.next {
                         Activity::Home => self.errands.at_shop(*id).is_none(),
-                        Activity::Shop => true,
+                        Activity::Shop => !self.errands.leaves_home(*id),
                         Activity::Work => false,
                     };
                     r.workplace.is_some() && here && r.trip.is_none()
@@ -244,6 +431,7 @@ impl World {
         let tick = self.tick.0;
         if tick.is_multiple_of(MIGRATION_INTERVAL) {
             self.migrate();
+            self.assign_car_places();
         }
         if tick.is_multiple_of(JOB_INTERVAL) {
             self.update_jobs();
@@ -251,6 +439,9 @@ impl World {
         }
         if tick.is_multiple_of(TICKS_PER_HOUR) {
             self.emigrate();
+        }
+        if tick % TICKS_PER_DAY == SHARED_LOT_REVIEW_TICK {
+            self.review_shared_lots();
         }
     }
 
@@ -265,37 +456,54 @@ impl World {
             population: p,
             buildings: &self.buildings,
             tax_permille: self.tax_permille,
+            car_places: &self.car_places,
+            facilities: &self.facilities,
+            parking_fee: self.parking_fee,
+            environment: &self.environment,
         };
-        let leaving: Vec<HouseholdId> = p
+        let leaves = |h: &HouseholdId| {
+            let members = p.members(*h).expect("世帯がない");
+            let n = members.len() as u64;
+            if n == 0 {
+                return false;
+            }
+            let sum: u64 = members
+                .iter()
+                .map(|id| {
+                    let row = p.citizen(*id).expect("住民がない");
+                    u64::from(happiness::total(happiness::parts_of(&ctx, &row)))
+                })
+                .sum();
+            let below = (u64::from(LEAVE_BELOW) * n).saturating_sub(sum).div_ceil(n);
+            let permille = (below * u64::from(LEAVE_PERMILLE_PER_POINT)).min(1_000) as u32;
+            permille > 0
+                && rng(
+                    self.seed,
+                    RngPurpose::Emigration,
+                    u64::from(h.index),
+                    self.tick,
+                )
+                .chance(permille, 1_000)
+        };
+        let housed: Vec<HouseholdId> = p
             .household_ids()
             .filter(|h| p.home(*h).flatten().is_some())
-            .filter(|h| {
-                let members = p.members(*h).expect("世帯がない");
-                let n = members.len() as u64;
-                if n == 0 {
-                    return false;
-                }
-                let sum: u64 = members
-                    .iter()
-                    .map(|id| {
-                        let row = p.citizen(*id).expect("住民がない");
-                        u64::from(happiness::total(happiness::parts_of(&ctx, &row)))
-                    })
-                    .sum();
-                let below = (u64::from(LEAVE_BELOW) * n).saturating_sub(sum).div_ceil(n);
-                let permille = (below * u64::from(LEAVE_PERMILLE_PER_POINT)).min(1_000) as u32;
-                permille > 0
-                    && rng(
-                        self.seed,
-                        RngPurpose::Emigration,
-                        u64::from(h.index),
-                        self.tick,
-                    )
-                    .chance(permille, 1_000)
-            })
             .collect();
+        let leaving: Vec<HouseholdId> = map_many(&housed, leaves)
+            .into_iter()
+            .zip(housed)
+            .filter_map(|(leaves, h)| leaves.then_some(h))
+            .collect();
+        let left = !leaving.is_empty();
         for h in leaving {
+            let members = self.population.members(h).map_or(0, |m| m.len() as u64);
+            self.migration_totals.left_unhappy_households += 1;
+            self.migration_totals.left_unhappy_citizens += members;
             self.remove_household(h);
+        }
+        // 出ていった世帯の枠が空いたので、枠のない世帯に配る。
+        if left {
+            self.assign_car_places();
         }
     }
 
@@ -308,15 +516,15 @@ impl World {
         )
     }
 
-    /// 職場 `workplace` の勤務の時間帯。職場の建物が見つからなければオフィスと同じにする。
-    fn shift_at(&self, workplace: BuildingId) -> Shift {
-        let zone = self.buildings.get(workplace).map(|b| b.zone);
-        Shift::of(zone.unwrap_or(ZoneKind::Office))
+    /// 住民 `id` が職場 `workplace` で働く時間帯。職場の建物が見つからなければオフィスと同じにする。
+    fn shift_at(&self, id: CitizenId, workplace: BuildingId) -> Shift {
+        let zone = self.buildings.get(workplace).map(|b| b.zone.kind());
+        Shift::of_worker(zone.unwrap_or(ZoneKind::Office), self.seed, id)
     }
 
     /// 職場 `workplace` で働く住民 `id` が、いまより後で次に家を出る tick。
-    fn next_leave_home(&self, id: CitizenId, workplace: BuildingId) -> Tick {
-        let at = leave_home_at(self.shift_at(workplace), &mut self.schedule_rng(id));
+    pub(super) fn next_leave_home(&self, id: CitizenId, workplace: BuildingId) -> Tick {
+        let at = leave_home_at(self.shift_at(id, workplace), &mut self.schedule_rng(id));
         next_time_of_day(self.tick, at)
     }
 
@@ -339,14 +547,14 @@ impl World {
                     let at = self
                         .tick
                         .0
-                        .checked_add(self.shift_at(w).length + overtime)
+                        .checked_add(self.shift_at(id, w).length + overtime)
                         .expect("tick があふれた");
                     ScheduleState {
                         next: Activity::Home,
                         depart_at: Some(Tick(at)),
                     }
                 }
-                // 家に着いた。職場があれば翌朝に職場へ向かう。
+                // 家に着いた。職場があれば次の勤めに向かう。
                 (_, Some(w)) => ScheduleState {
                     next: Activity::Work,
                     depart_at: Some(self.next_leave_home(id, w)),
@@ -368,25 +576,23 @@ impl World {
             .filter(|(_, n)| n.outside)
             .map(|(id, _)| comps.find(id.index as usize))
             .collect();
-        let mut occupied = BTreeMap::<BuildingId, u64>::new();
+        let mut occupied = BuildingCounts::new(&self.buildings);
         let p = &self.population;
         for h in p.household_ids() {
             if let Some(home) = p.home(h).flatten() {
-                *occupied.entry(home).or_insert(0) += 1;
+                occupied.add(home);
             }
         }
         self.buildings
             .iter()
-            .filter(|(_, b)| b.zone == ZoneKind::Residential)
+            .filter(|(_, b)| b.zone.kind() == ZoneKind::Residential)
             .filter(|(_, b)| {
                 comps
                     .of_link(&self.network, b.entrance)
                     .is_some_and(|c| outside.contains(&c))
             })
             .filter_map(|(id, b)| {
-                let free = b
-                    .households()
-                    .saturating_sub(occupied.get(&id).copied().unwrap_or(0));
+                let free = b.households().saturating_sub(occupied.get(id));
                 (free > 0).then_some((id, free))
             })
             .collect()
@@ -421,6 +627,7 @@ impl World {
             self.set_workplace(id, None);
             self.population.set_schedule(id, ScheduleState::default());
         }
+        self.assign_car_places();
     }
 
     /// 家のないまま長くたった世帯を街から出し、空き家に、家なしの世帯と外から来た世帯を入れる。
@@ -434,6 +641,9 @@ impl World {
         for h in homeless {
             match self.population.homeless_since(h).flatten() {
                 Some(since) if self.tick.since(since) >= HOMELESS_LEAVE_TICKS => {
+                    let members = self.population.members(h).map_or(0, |m| m.len() as u64);
+                    self.migration_totals.left_homeless_households += 1;
+                    self.migration_totals.left_homeless_citizens += members;
                     self.remove_household(h);
                 }
                 _ => {
@@ -447,13 +657,16 @@ impl World {
         let mut homes = vacant
             .into_iter()
             .flat_map(|(id, free)| (0..free).map(move |_| id));
+        // 外から来る数は、家を待っていた世帯を入れる前に求める。入れた直後の世帯はまだ車を置く枠を配られておらず、
+        // 見込みの駐車場の点（`newcomer_parking`）に車を持てない世帯として入ってしまうためである。
+        // observe の転入の様子（`migration_outlook`）とも、同じ状態から求めることになる。
+        let count = self.arrivals_per_interval(free);
         for h in staying {
             let Some(home) = homes.next() else {
                 return;
             };
             self.population.set_home(h, Some(home), self.tick);
         }
-        let count = self.arrivals_per_interval(free);
         for k in 0..count {
             let Some(home) = homes.next() else {
                 return;
@@ -462,10 +675,12 @@ impl World {
             let (money, ages) = draw_household(&mut r, MAX_HOUSEHOLD_SIZE);
             let h = self.population.add_household(money);
             self.population.set_home(h, Some(home), self.tick);
+            self.migration_totals.arrived_households += 1;
             for age in ages {
                 self.population
                     .add_citizen(h, age)
                     .expect("足したばかりの世帯がない");
+                self.migration_totals.arrived_citizens += 1;
             }
         }
     }
@@ -488,8 +703,7 @@ impl World {
         let pull = u64::try_from(want).expect("正の需要") / MIGRANTS_PER_DEMAND;
         let count = MIGRANTS_PER_INTERVAL + pull + free / MIGRANTS_PER_VACANCY;
         // 越してきた人の見込みの幸福度が、出ていく境目に近いほど来る数を減らす。
-        let tax = self.tax_permille[ZoneKind::Residential.index()];
-        let margin = u64::from(happiness::newcomer_happiness(tax).saturating_sub(LEAVE_BELOW));
+        let margin = u64::from(self.newcomer_happiness().saturating_sub(LEAVE_BELOW));
         count * margin.min(APPEAL_FULL_MARGIN) / APPEAL_FULL_MARGIN
     }
 
@@ -515,6 +729,10 @@ impl World {
             homeless_households,
             homeless_citizens,
             blocked_households: wanting.saturating_sub(room),
+            newcomer_happiness: self.newcomer_happiness(),
+            newcomer_commute: self.newcomer_commute(),
+            newcomer_parking: self.newcomer_parking(),
+            newcomer_environment: self.newcomer_environment(),
         }
     }
 
@@ -525,8 +743,8 @@ impl World {
             return;
         };
         if row.workplace != workplace {
-            let home = self.population.home(row.household).flatten();
-            self.trips.return_car(row.household, id, home);
+            let own = self.own_lot(row.household);
+            self.trips.return_car(row.household, id, own);
         }
         self.population.set_workplace(id, workplace);
     }
@@ -550,6 +768,8 @@ impl World {
                     // 勤め先を乗り換えた住民が、今日まだ来ていない出発の時刻を持っているとき。
                     // 勤務帯が同じなら、その時刻をそのまま残す。違うなら新しい勤務帯で引き直すが、
                     // 引き直した時刻が翌日になるなら、元の時刻を残す。そうしないと、その日の出勤を飛ばしてしまう。
+                    // ただし、夕方や夜の組から昼の勤めへ移るように時間帯が大きくずれるなら、引き直した時刻にする。
+                    // 元の時刻のまま夜に出ると、一晩働いて帰ったすぐあとに、また朝の出勤が来るためである。
                     let (old, kept) = match before {
                         Some((Some(old), s)) if s.next == Activity::Work => {
                             (Some(old), s.depart_at.filter(|t| *t > self.tick))
@@ -558,10 +778,14 @@ impl World {
                     };
                     let today = |t: Tick| t.0 / TICKS_PER_DAY == self.tick.0 / TICKS_PER_DAY;
                     let depart_at = match (old, kept) {
-                        (Some(old), Some(t)) if self.shift_at(old) == self.shift_at(w) => t,
-                        (Some(_), Some(t)) => {
+                        (Some(old), Some(t)) if self.shift_at(id, old) == self.shift_at(id, w) => t,
+                        (Some(old), Some(t)) => {
                             let redrawn = self.next_leave_home(id, w);
-                            if today(t) && !today(redrawn) {
+                            let gap = self
+                                .shift_at(id, old)
+                                .leave_home
+                                .abs_diff(self.shift_at(id, w).leave_home);
+                            if today(t) && !today(redrawn) && gap <= DEPARTURE_SPREAD {
                                 t
                             } else {
                                 redrawn
@@ -581,12 +805,12 @@ impl World {
     }
 
     /// 建物ごとの、住む世帯か働く住民の数。段階を上げるかの判定に使う。
-    pub(super) fn occupants(&self) -> BTreeMap<BuildingId, u64> {
+    pub(super) fn occupants(&self) -> BuildingCounts<'_> {
         let mut out = workers_by_building(&self.population, &self.buildings);
         let p = &self.population;
         for h in p.household_ids() {
             if let Some(home) = p.home(h).flatten() {
-                *out.entry(home).or_insert(0) += 1;
+                out.add(home);
             }
         }
         out
@@ -597,9 +821,10 @@ impl World {
 pub(crate) mod tests {
     use super::*;
     use crate::building::demand;
-    use crate::command::{Command, RoadKind, ServiceKind};
+    use crate::command::{Command, RoadKind, ServiceKind, Zone};
     use crate::tile::{TilePos, TileRect};
     use crate::world::ApplyOutcome;
+    use std::collections::BTreeMap;
 
     fn apply(w: &mut World, c: Command) {
         assert_eq!(w.apply(&c), ApplyOutcome::Applied, "{c:?}");
@@ -658,7 +883,13 @@ pub(crate) mod tests {
         for (i, (y0, y1)) in bands.into_iter().enumerate() {
             let area = TileRect::from_corners(TilePos::new(-59, y0), TilePos::new(19, y1));
             let zone = Some(zones[i % zones.len()]);
-            apply(&mut w, Command::PaintZone { area, zone });
+            apply(
+                &mut w,
+                Command::PaintZone {
+                    area,
+                    zone: zone.map(Zone::from),
+                },
+            );
         }
         w
     }
@@ -695,12 +926,13 @@ pub(crate) mod tests {
         let other = w
             .buildings()
             .iter()
-            .find(|(b, x)| *b != old && x.zone == ZoneKind::Industrial)
+            .find(|(b, x)| *b != old && x.zone.kind() == ZoneKind::Industrial)
             .map(|(b, _)| b)
             .expect("ほかの職場がない");
-        // update_jobs と同じく、職場を変えて予定を立て直す。
+        // update_jobs と同じく、職場を変えて予定を立て直す。新しい職場へ出る時刻が前の職場へ着くより先に来ると、
+        // その出発で前の移動がやめになり、着かずに終わる。歩いて向かう住民は着くのが遅いので、出発は翌日にずらす。
         w.set_workplace(id, Some(other));
-        let at = w.next_leave_home(id, other);
+        let at = Tick(w.next_leave_home(id, other).0 + TICKS_PER_DAY);
         w.population.set_schedule(
             id,
             ScheduleState {
@@ -735,8 +967,11 @@ pub(crate) mod tests {
             let p = w.population();
             p.household_ids()
                 .find_map(|h| match w.trips().household_car(h) {
-                    Some(HouseholdCar::Parked { lot, by }) if p.home(h).flatten() != Some(lot) => {
-                        Some((h, lot, by))
+                    Some(HouseholdCar::Parked { lot, by })
+                        if p.home(h).flatten().map(crate::movement::LotId::Building)
+                            != Some(lot) =>
+                    {
+                        Some((h, lot.building()?, by))
                     }
                     _ => None,
                 })
@@ -823,7 +1058,7 @@ pub(crate) mod tests {
         for h in p.household_ids() {
             let home = p.home(h).flatten().expect("家のない世帯がいる");
             let b = w.buildings().get(home).expect("消えた家に住んでいる");
-            assert_eq!(b.zone, ZoneKind::Residential);
+            assert_eq!(b.zone, Zone::Residential);
         }
         let stats = w.city_stats();
         assert!(stats.employed > 0, "誰も働いていない");
@@ -837,7 +1072,7 @@ pub(crate) mod tests {
             .filter(|id| p.citizen(*id).unwrap().trip.is_some())
             .count();
         assert_eq!(p.departures().len() + moving, workers);
-        // 正午には職場にいて、22 時には家にいる。工場の勤めの人が最も遅く家を出るのは 8 時半で、
+        // 昼の組は、正午には職場にいて、22 時には家にいる。工場の勤めの人が最も遅く家を出るのは 8 時半で、
         // 最も遅く帰りに出るのは 19 時半ごろである。移動は 1 tick に移動の 1 秒しか進まず、
         // この街の徒歩の通勤は数百 tick かかる。
         let day_start = w.tick().0 - w.tick().0 % TICKS_PER_DAY;
@@ -862,11 +1097,85 @@ pub(crate) mod tests {
         while w.tick().0 < day_start + TICKS_PER_DAY + 22 * TICKS_PER_HOUR {
             w.step();
         }
-        let workers = workers_now(&w);
+        let p = w.population();
+        let day = Shift::of(ZoneKind::Industrial);
+        let (mut workers, mut at_work) = (0, 0);
+        for id in p.citizen_ids() {
+            let r = p.citizen(id).unwrap();
+            if r.workplace.is_some_and(|b| w.shift_at(id, b) == day) {
+                workers += 1;
+                at_work += usize::from(
+                    r.trip.is_none()
+                        && r.schedule.next == Activity::Home
+                        && w.errands.at_shop(id).is_none(),
+                );
+            }
+        }
         assert!(
-            w.citizens_at_work() * 10 <= workers,
-            "夕方に家へ帰らない：{} / {workers}",
-            w.citizens_at_work()
+            at_work * 10 <= workers,
+            "夕方に家へ帰らない：{at_work} / {workers}"
+        );
+    }
+
+    /// 工場の住民は、決めた割合で昼、夕方、夜の組に分かれる。ほかの区画の住民は、みな昼に働く。
+    #[test]
+    fn factory_workers_split_into_three_shifts() {
+        let id = |index| CitizenId {
+            index,
+            generation: 0,
+        };
+        let count = |leave: u64| {
+            (0..20_000)
+                .filter(|i| Shift::of_worker(ZoneKind::Industrial, 1, id(*i)).leave_home == leave)
+                .count() as u64
+        };
+        let (evening, night) = (count(EVENING_LEAVE_HOME), count(NIGHT_LEAVE_HOME));
+        assert!(
+            (evening / 200).abs_diff(EVENING_SHIFT_PERCENT) <= 1,
+            "{evening}"
+        );
+        assert!((night / 200).abs_diff(NIGHT_SHIFT_PERCENT) <= 1, "{night}");
+        assert_eq!(
+            count(Shift::of(ZoneKind::Industrial).leave_home),
+            20_000 - evening - night
+        );
+        for zone in [ZoneKind::Commercial, ZoneKind::Office] {
+            assert!((0..100).all(|i| Shift::of_worker(zone, 1, id(i)) == Shift::of(zone)));
+        }
+    }
+
+    /// 真夜中の工場では、夕方の組が帰ったあとに夜の組が働いている。朝には家へ帰る。
+    #[test]
+    fn the_night_shift_works_through_the_night() {
+        let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        run_days(&mut w, 2);
+        while w.tick().0 < 2 * TICKS_PER_DAY + 3 * TICKS_PER_HOUR {
+            w.step();
+        }
+        let night = |w: &World| -> Vec<CitizenId> {
+            let p = w.population();
+            p.citizen_ids()
+                .filter(|id| {
+                    p.citizen(*id)
+                        .unwrap()
+                        .workplace
+                        .is_some_and(|b| w.shift_at(*id, b).leave_home == NIGHT_LEAVE_HOME)
+                })
+                .collect()
+        };
+        let at_work = w.citizens_at_work();
+        assert!(at_work > 0, "夜の 3 時に誰も働いていない");
+        assert!(at_work <= night(&w).len());
+        while w.tick().0 < 2 * TICKS_PER_DAY + 13 * TICKS_PER_HOUR {
+            w.step();
+        }
+        let p = w.population();
+        assert!(
+            night(&w).iter().all(|id| {
+                let r = p.citizen(*id).unwrap();
+                r.trip.is_some() || r.schedule.next == Activity::Work
+            }),
+            "昼になっても夜の組が職場にいる"
         );
     }
 
@@ -933,16 +1242,18 @@ pub(crate) mod tests {
         let mut w = city(&[ZoneKind::Residential, work]);
         run_days(&mut w, 2);
         let day_start = w.tick().0;
-        let works_here = |w: &World, r: &crate::citizens::CitizenRow| {
+        // 工場の夕方と夜の組は除く。
+        let works_here = |w: &World, id: CitizenId, r: &crate::citizens::CitizenRow| {
             let b = r.workplace.and_then(|b| w.buildings().get(b));
-            b.is_some_and(|b| b.zone == work)
+            b.is_some_and(|b| b.zone == Zone::from(work))
+                && Shift::of_worker(work, w.seed, id) == Shift::of(work)
         };
         let p = w.population();
         let morning: Vec<u64> = p
             .citizen_ids()
-            .map(|id| p.citizen(id).unwrap())
-            .filter(|r| works_here(&w, r) && r.schedule.next == Activity::Work)
-            .filter_map(|r| r.schedule.depart_at)
+            .map(|id| (id, p.citizen(id).unwrap()))
+            .filter(|(id, r)| works_here(&w, *id, r) && r.schedule.next == Activity::Work)
+            .filter_map(|(_, r)| r.schedule.depart_at)
             .map(|t| t.0 - day_start)
             .collect();
         let mut next: BTreeMap<CitizenId, Activity> = p
@@ -962,7 +1273,7 @@ pub(crate) mod tests {
             for id in p.citizen_ids() {
                 let r = p.citizen(id).unwrap();
                 let before = next.insert(id, r.schedule.next);
-                let Some(t) = r.schedule.depart_at.filter(|_| works_here(&w, &r)) else {
+                let Some(t) = r.schedule.depart_at.filter(|_| works_here(&w, id, &r)) else {
                     continue;
                 };
                 if before == Some(Activity::Work) && r.schedule.next != Activity::Work {
@@ -1297,7 +1608,9 @@ pub(crate) mod tests {
             let zero = HappinessParts {
                 commute: 0,
                 services: 0,
+                parking: 0,
                 wealth: 0,
+                environment: 0,
             };
             w.population_mut().apply_change(
                 id,
@@ -1310,6 +1623,126 @@ pub(crate) mod tests {
         let before = w.population().household_count();
         w.emigrate();
         assert_eq!(w.population().household_count(), before);
+    }
+
+    /// 転入と転出の積み上げは、いまの世帯と住民の数と食い違わず、状態ハッシュには入らない。
+    #[test]
+    fn migration_totals_account_for_every_household_and_citizen() {
+        let mut w = served_city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        run_days(&mut w, 3);
+        let t = w.migration_totals();
+        assert!(t.arrived_households > 0);
+        let left_h = t.left_unhappy_households + t.left_homeless_households;
+        let left_c = t.left_unhappy_citizens + t.left_homeless_citizens;
+        assert_eq!(
+            t.arrived_households - left_h,
+            w.population().household_count() as u64
+        );
+        assert_eq!(
+            t.arrived_citizens - left_c,
+            w.population().citizen_ids().count() as u64
+        );
+        let hash = crate::state_hash_of(&w);
+        w.migration_totals = MigrationTotals::default();
+        assert_eq!(crate::state_hash_of(&w), hash);
+    }
+
+    /// 幸福度が低くて出ていった世帯は、転出の積み上げに入る。
+    #[test]
+    fn unhappy_households_that_leave_are_counted() {
+        let mut w = served_city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        run_days(&mut w, 2);
+        let before = w.migration_totals();
+        // 税率を上限にして点数を下げ、1 時間ごとの判定を何度も回す。
+        w.tax_permille = [crate::command::MAX_TAX_PERMILLE; 4];
+        let households = w.population().household_count();
+        for _ in 0..200 {
+            w.emigrate();
+        }
+        let after = w.migration_totals();
+        let left = after.left_unhappy_households - before.left_unhappy_households;
+        assert!(left > 0, "出ていった世帯がない");
+        assert_eq!(
+            w.population().household_count() as u64,
+            households as u64 - left
+        );
+    }
+
+    /// 通勤が長くなると、幸福度が下がって世帯が出ていき、越してこようとする世帯も減る。短く戻せば戻る。
+    #[test]
+    fn long_commutes_drive_households_away_and_keep_newcomers_out() {
+        let mut w = served_city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        run_days(&mut w, 2);
+        // どの住民の通勤も `seconds` だったことにして、幸福度の組をひと回りさせる。
+        let mut with_commute = |seconds: u64| {
+            let ids: Vec<_> = w.population().citizen_ids().collect();
+            let from = w.migration_totals().left_unhappy_households;
+            for t in 0..TICKS_PER_DAY {
+                if t % MIGRATION_INTERVAL == 0 {
+                    for id in &ids {
+                        w.population.forget_commute(*id);
+                        w.population.record_commute(*id, seconds);
+                    }
+                }
+                w.step();
+            }
+            let left = w.migration_totals().left_unhappy_households - from;
+            (
+                w.newcomer_commute(),
+                w.newcomer_happiness(),
+                w.arrivals_per_interval(100),
+                left,
+            )
+        };
+        let short = with_commute(happiness::COMMUTE_FULL_SECONDS);
+        let long = with_commute(happiness::COMMUTE_ZERO_SECONDS);
+        let back = with_commute(happiness::COMMUTE_FULL_SECONDS);
+        assert!(
+            long.0 < 20 && short.0 > 90 && back.0 > 80,
+            "{short:?} {long:?} {back:?}"
+        );
+        assert!(long.1 + 15 < short.1, "{short:?} {long:?}");
+        assert!(long.2 < short.2, "{short:?} {long:?}");
+        assert!(long.3 > short.3 * 2 && long.3 > 0, "{short:?} {long:?}");
+        assert!(back.1 > long.1 + 10 && back.3 < long.3, "{long:?} {back:?}");
+    }
+
+    /// 越してくる人が見込む通勤の点は、家と職のある住民だけの平均である。まだ測っていない人は直線距離の見積もりを
+    /// 使い、職のない人は数えず、通勤する人がいなければ満点になる。
+    #[test]
+    fn newcomers_expect_the_commute_of_the_workers_in_town() {
+        let mut w = served_city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        assert_eq!(
+            w.newcomer_commute(),
+            HAPPINESS_MAX,
+            "住民のいない街で満点でない"
+        );
+        run_days(&mut w, 1);
+        let ids: Vec<_> = w.population().citizen_ids().collect();
+        let employed = |w: &World, id| w.population().citizen(id).unwrap().workplace.is_some();
+        assert!(ids.iter().any(|id| employed(&w, *id)));
+        assert!(ids.iter().any(|id| !employed(&w, *id)));
+        for id in &ids {
+            w.population.forget_commute(*id);
+        }
+        let scores: Vec<u64> = ids
+            .iter()
+            .filter_map(|id| {
+                let row = w.population().citizen(*id).unwrap();
+                let home = w.population().home(row.household).flatten()?;
+                let (home, work) = (w.buildings().get(home)?, w.buildings().get(row.workplace?)?);
+                let seconds = happiness::commute_seconds(home, work);
+                Some(u64::from(happiness::commute_score(seconds)))
+            })
+            .collect();
+        let want = scores.iter().sum::<u64>() / scores.len() as u64;
+        assert_eq!(u64::from(w.newcomer_commute()), want);
+        // 測った値があればそれを使う。職のない人は満点に数えない。
+        for id in &ids {
+            w.population
+                .record_commute(*id, happiness::COMMUTE_ZERO_SECONDS);
+        }
+        assert_eq!(w.newcomer_commute(), 0);
     }
 
     /// 画面に出す幸福度は、要素の平均を通すのでなく、住民ごとの幸福度の平均で、中核の値と一致する。
@@ -1326,13 +1759,17 @@ pub(crate) mod tests {
                 HappinessParts {
                     commute: hi,
                     services: lo,
+                    parking: hi,
                     wealth: hi,
+                    environment: hi,
                 }
             } else {
                 HappinessParts {
                     commute: lo,
                     services: hi,
+                    parking: lo,
                     wealth: lo,
+                    environment: lo,
                 }
             };
             w.population_mut().apply_change(
@@ -1418,9 +1855,7 @@ pub(crate) mod tests {
         let workers = crate::jobs::workers_by_building(p, b);
         let open: Vec<TilePos> = b
             .iter()
-            .filter(|(id, x)| {
-                x.workplaces_at(tax[x.zone.index()]) > workers.get(id).copied().unwrap_or(0)
-            })
+            .filter(|(id, x)| x.workplaces_at(tax[x.zone.kind().index()]) > workers.get(*id))
             .map(|(_, x)| x.front)
             .collect();
         assert!(!open.is_empty());
@@ -1471,7 +1906,13 @@ pub(crate) mod tests {
         for (y0, y1) in [(17, 21), (23, 27)] {
             let area = TileRect::from_corners(TilePos::new(-59, y0), TilePos::new(19, y1));
             let zone = Some(ZoneKind::Industrial);
-            apply(&mut w, Command::PaintZone { area, zone });
+            apply(
+                &mut w,
+                Command::PaintZone {
+                    area,
+                    zone: zone.map(Zone::from),
+                },
+            );
         }
         run_days(&mut w, 8);
         // 前から勤めていて、家も同じままの住民の通勤の距離の合計。
@@ -1486,6 +1927,11 @@ pub(crate) mod tests {
 
     /// 住宅の帯 3 つと、`work` の帯 1 つの街を 5 日回し、そのあとで近くに工場の区画を足す。
     fn city_with_late_factories(work: ZoneKind) -> World {
+        city_with_late_jobs(work, ZoneKind::Industrial)
+    }
+
+    /// [`city_with_late_factories`] と同じだが、あとから塗る区画を `late` にする。
+    fn city_with_late_jobs(work: ZoneKind, late: ZoneKind) -> World {
         let zones = [
             ZoneKind::Residential,
             ZoneKind::Residential,
@@ -1497,8 +1943,13 @@ pub(crate) mod tests {
         road(&mut w, (-60, 22), (20, 22));
         for (y0, y1) in [(17, 21), (23, 27)] {
             let area = TileRect::from_corners(TilePos::new(-59, y0), TilePos::new(19, y1));
-            let zone = Some(ZoneKind::Industrial);
-            apply(&mut w, Command::PaintZone { area, zone });
+            apply(
+                &mut w,
+                Command::PaintZone {
+                    area,
+                    zone: Some(Zone::from(late)),
+                },
+            );
         }
         w
     }
@@ -1596,14 +2047,18 @@ pub(crate) mod tests {
                     if from == to || was.trip.is_some() || was.schedule.next != Activity::Work {
                         continue;
                     }
+                    // 工場の夕方と夜の組から昼の勤めへ移る住民は、次の朝まで待つ。
+                    let leaves = |b: BuildingId| w.shift_at(*id, b).leave_home;
+                    if leaves(from) > leaves(to) + DEPARTURE_SPREAD {
+                        continue;
+                    }
                     switched += 1;
                     let new = is
                         .schedule
                         .depart_at
                         .expect("乗り換えた住民に出発の時刻がない");
                     assert!(new > now && day(new) == day(now), "その日の出勤を飛ばした");
-                    let shift = |b: BuildingId| Shift::of(w.buildings().get(b).unwrap().zone);
-                    if shift(from) == shift(to) {
+                    if leaves(from) == leaves(to) {
                         assert_eq!(new, t, "同じ勤務帯なのに出発の時刻が変わった");
                     } else if new != t {
                         redrawn += 1;
@@ -1617,5 +2072,34 @@ pub(crate) mod tests {
                 "{first:?}: 引き直した住民 {redrawn} 人"
             );
         }
+    }
+
+    /// 工場の夕方と夜の組からオフィスへ乗り換えた住民は、元の夜の時刻のまま出勤せず、次の朝に出る。
+    #[test]
+    fn night_workers_who_switch_to_an_office_wait_for_the_morning() {
+        let mut w = city_with_late_jobs(ZoneKind::Industrial, ZoneKind::Office);
+        let office = Shift::of(ZoneKind::Office).leave_home;
+        let mut switched = 0;
+        across_job_updates(&mut w, |w, _, before, after| {
+            let zone = |b: BuildingId| w.buildings().get(b).map(|b| b.zone.kind());
+            for (id, was) in before {
+                let late = Shift::of_worker(ZoneKind::Industrial, w.seed, *id)
+                    != Shift::of(ZoneKind::Industrial);
+                let Some(is) = after.get(id) else { continue };
+                if !late
+                    || was.workplace.and_then(zone) != Some(ZoneKind::Industrial)
+                    || is.workplace.and_then(zone) != Some(ZoneKind::Office)
+                {
+                    continue;
+                }
+                switched += 1;
+                let at = is.schedule.depart_at.expect("出発の時刻がない");
+                assert!(
+                    (at.0 % TICKS_PER_DAY).abs_diff(office) <= DEPARTURE_SPREAD / 2,
+                    "オフィスへ {at:?} に出る"
+                );
+            }
+        });
+        assert!(switched > 0, "夕方と夜の組から誰も乗り換えない");
     }
 }

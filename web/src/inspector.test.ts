@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   applyInspectReply,
   describeInspect,
@@ -7,6 +7,8 @@ import {
   parseInspect,
   sameQuery,
   setupInspector,
+  UPGRADE_REST_MS,
+  upgradeOffer,
 } from "./inspector.ts";
 import type { InspectQuery } from "./protocol/messages.ts";
 
@@ -19,7 +21,12 @@ describe("parseInspect", () => {
   });
 
   it("住宅を読む", () => {
-    expect(parseInspect([1, 1, 2, 1, 0, 8, 3, 9, 62, 80, 50, 55, 3960, 5, 2])).toEqual({
+    expect(
+      parseInspect([
+        1, 1, 2, 1, 0, 8, 3, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, 3, 1, 2, 0, 43, 50, 0, 1, 5,
+        2,
+      ]),
+    ).toEqual({
       kind: "building",
       target: [1, 5, 2],
       zone: "Residential",
@@ -33,16 +40,23 @@ describe("parseInspect", () => {
         happiness: 62,
         commute: 80,
         services: 50,
+        parking: 44,
         wealth: 55,
         commuteSeconds: 3960,
       },
+      carPlaces: { homeSpaces: 4, home: 1, shared: 0, none: 2 },
+      environment: { score: 43, noise: 50, pollution: 0, green: 1 },
+      lot: { surface: 3, indoor: 1, surfaceParked: 2, indoorParked: 0 },
     });
   });
 
   it("住民のいない住宅は住民の様子が null になり、職のない住民の通勤は null になる", () => {
     const empty = parseInspect(pad([1, 1, 1, 1, 1, 2, 0, 0]));
     expect(empty).toMatchObject({ kind: "building", residents: null });
-    const jobless = parseInspect([1, 1, 1, 1, 1, 2, 1, 2, 40, 100, 100, 0, -1, 6, 1]);
+    const jobless = parseInspect([
+      1, 1, 1, 1, 1, 2, 1, 2, 40, 100, 100, 0, -1, -1, -1, -1, -1, 100, -1, -1, -1, -1, -1, -1, -1,
+      -1, 6, 1,
+    ]);
     expect(jobless).toMatchObject({ residents: { commuteSeconds: null } });
   });
 
@@ -59,7 +73,39 @@ describe("parseInspect", () => {
       service: "WaterPump",
       capacity: 1000,
       upkeepPerDay: 600,
+      parking: null,
+      upgrade: null,
     });
+  });
+
+  it("発電所は段を題に出し、次の段の値と費用を添えて改良のボタンを出す", () => {
+    const facility = [2, 1, 5400, 2000, -1, -1, -1, -1, 2, 150_000, 7200, 3600, 40, 0];
+    const view = parseInspect([
+      ...facility,
+      ...Array<number>(INSPECT_LENGTH - facility.length - 2).fill(-1),
+      16,
+      -8,
+    ]);
+    expect(describeInspect(view as NonNullable<typeof view>).title).toBe("発電所（段 2）");
+    expect(upgradeOffer(view)).toEqual({
+      note: "段 3：供給量 7,200、維持費 3,600 / 日。騒音と汚染が 60% 減る",
+      button: "150,000 で段 3 に改良する",
+      command: { kind: "UpgradeFacility", x: 16, y: -8, level: 3 },
+    });
+  });
+
+  it("人口が足りないあいだは改良のボタンを押せず、上げきった施設と公園には出さない", () => {
+    const locked = parseInspect(
+      pad([2, 2, 3000, 600, -1, -1, -1, -1, 1, 19_000, 4500, 1000, 100, 600]),
+    );
+    expect(upgradeOffer(locked)).toEqual({
+      note: "段 2：供給量 4,500、維持費 1,000 / 日",
+      button: "人口 600 人で改良できる",
+      command: null,
+    });
+    expect(upgradeOffer(parseInspect(pad([2, 2, 6000, 1600, -1, -1, -1, -1, 3])))).toBeNull();
+    expect(upgradeOffer(parseInspect(pad([2, 6, 0, 150])))).toBeNull();
+    expect(upgradeOffer(null)).toBeNull();
   });
 
   it("知らない区画や施設は読まない", () => {
@@ -71,27 +117,83 @@ describe("parseInspect", () => {
 
 describe("describeInspect", () => {
   it("住宅の世帯、住民、幸福度とその要素、電気と水道、通勤を出す", () => {
-    const view = parseInspect([1, 1, 2, 1, 0, 8, 3, 9, 62, 80, 50, 55, 3960, 5, 2]);
+    const view = parseInspect([
+      1, 1, 2, 1, 0, 8, 3, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, 3, 1, 2, 0, 43, 50, 0, 1, 5, 2,
+    ]);
     expect(view).not.toBeNull();
     const text = describeInspect(view as NonNullable<typeof view>);
-    expect(text.title).toBe("住宅（段階 2）");
+    expect(text.title).toBe("住宅（高密度、段階 2）");
     expect(text.rows).toEqual([
       { label: "世帯", value: "3 / 8" },
       { label: "住民", value: "9 人" },
       { label: "幸福度", value: "62 / 100" },
       { label: "　通勤", value: "80" },
       { label: "　生活サービス", value: "50" },
+      { label: "　駐車場", value: "44" },
       { label: "　暮らし向き", value: "55" },
       { label: "電気", value: "届いている" },
       { label: "水道", value: "届いていない" },
       { label: "通勤の所要時間", value: "約 66 分" },
+      { label: "環境", value: "43 / 100" },
+      { label: "　騒音・汚染・緑", value: "50・0・1" },
+      { label: "駐車場（住民だけ）", value: "2 / 4 台" },
+      { label: "　平面", value: "2 / 3 台" },
+      { label: "　建物の中", value: "0 / 1 台" },
+      { label: "　自宅の枠の世帯", value: "1 世帯" },
+      { label: "　借りている世帯", value: "0 世帯" },
+      { label: "　車を持てない世帯", value: "2 世帯" },
     ]);
+  });
+
+  it("共同の駐車場は、供給量でなく、台数と貸した枠、停まっている台数、外来の車を出す", () => {
+    const view = parseInspect(pad([2, 3, 0, 96, 12, 5, 4, 2]));
+    expect(view).toMatchObject({
+      kind: "facility",
+      service: "ParkingLot",
+      capacity: 0,
+      parking: { spaces: 12, rented: 5, parked: 4, visitors: 2 },
+    });
+    expect(describeInspect(view as NonNullable<typeof view>)).toEqual({
+      title: "平面の駐車場",
+      rows: [
+        { label: "台数", value: "12 台" },
+        { label: "貸した枠", value: "5 / 12" },
+        { label: "停まっている", value: "4 台" },
+        { label: "外来の車", value: "2 台" },
+        { label: "維持費", value: "96 / 日" },
+      ],
+    });
+    const garage = parseInspect(pad([2, 4, 0, 2400, 240, 0, 0, 0]));
+    expect(describeInspect(garage as NonNullable<typeof garage>).title).toBe("駐車場ビル");
+    // 供給量の行は、発電所と浄水場だけに出す
+    const labels = describeInspect(garage as NonNullable<typeof garage>).rows.map((r) => r.label);
+    expect(labels).not.toContain("供給量");
+  });
+
+  it("低密度の住宅（区画の番号 5）は高密度と分けて読み、住宅の欄を出す", () => {
+    const view = parseInspect([
+      1, 5, 2, 1, 1, 3, 1, 3, 62, 80, 50, 55, 3960, 3, 1, 0, 0, 100, 3, 0, 1, 0, 60, 0, 0, 0, 5, 2,
+    ]);
+    expect(view).toMatchObject({ kind: "building", zone: "ResidentialLow" });
+    const text = describeInspect(view as NonNullable<typeof view>);
+    expect(text.title).toBe("住宅（低密度、段階 2）");
+    expect(text.rows.map((r) => r.label)).toContain("幸福度");
+    // 片方しかなければ、分けずに 1 行で出す
+    expect(text.rows).toContainEqual({ label: "駐車場（住民だけ）", value: "1 / 3 台（平面）" });
+    expect(text.rows[0]).toEqual({ label: "世帯", value: "1 / 3" });
   });
 
   it("住民のいない住宅は幸福度と通勤を出さない", () => {
     const view = parseInspect(pad([1, 1, 1, 0, 0, 2, 0, 0]));
     const text = describeInspect(view as NonNullable<typeof view>);
-    expect(text.rows.map((r) => r.label)).toEqual(["世帯", "住民", "電気", "水道"]);
+    expect(text.rows.map((r) => r.label)).toEqual([
+      "世帯",
+      "住民",
+      "電気",
+      "水道",
+      "環境",
+      "　騒音・汚染・緑",
+    ]);
     expect(text.rows[1]?.value).toBe("0 人");
   });
 
@@ -103,6 +205,7 @@ describe("describeInspect", () => {
       { label: "働く人", value: "1,100 / 1,200 人" },
       { label: "電気", value: "届いている" },
       { label: "水道", value: "届いている" },
+      { label: "駐車場", value: "なし" },
     ]);
   });
 
@@ -114,6 +217,17 @@ describe("describeInspect", () => {
       rows: [
         { label: "供給量", value: "1,200" },
         { label: "維持費", value: "1,200 / 日" },
+      ],
+    });
+  });
+
+  it("公園は供給量の代わりに緑の届く範囲を出す", () => {
+    const view = parseInspect(pad([2, 7, 0, 2000]));
+    expect(describeInspect(view as NonNullable<typeof view>)).toEqual({
+      title: "大きな公園",
+      rows: [
+        { label: "緑の届く範囲", value: "32 マス" },
+        { label: "維持費", value: "2,000 / 日" },
       ],
     });
   });
@@ -131,7 +245,7 @@ describe("formatDuration", () => {
 
 describe("applyInspectReply", () => {
   const tile: InspectQuery = { kind: "tile", x: 3, y: 4 };
-  const facility = [2, 1, 1200, 1200, ...Array(9).fill(-1), 8, 9];
+  const facility = [2, 1, 1200, 1200, ...Array(22).fill(-1), 8, 9];
 
   it("マスで押した最初の答えが届いたら、以後は識別子で引く", () => {
     const result = applyInspectReply(tile, tile, facility);
@@ -228,10 +342,28 @@ describe("setupInspector", () => {
     parts["[data-inspector-title]"] = title;
     parts["[data-inspector-rows]"] = list;
     parts["[data-inspector-close]"] = close;
+    const note = make();
+    let press = () => {};
+    const button = Object.assign(make(), {
+      disabled: false,
+      addEventListener: (_: string, f: () => void) => {
+        press = f;
+      },
+    });
+    const upgrade = Object.assign(make(), {
+      hidden: true,
+      querySelector: (s: string) => (s === "p" ? note : button),
+    });
+    parts["[data-inspector-upgrade]"] = upgrade;
     (globalThis as { document?: unknown }).document = { createElement: make };
-    const inspector = setupInspector(panel() as unknown as HTMLElement, () => {});
+    const sent: unknown[] = [];
+    const inspector = setupInspector(
+      panel() as unknown as HTMLElement,
+      () => {},
+      (c) => sent.push(c),
+    );
     const at = (n: number) =>
-      parseInspect([1, 3, 1, 1, 1, 10, n, -1, -1, -1, -1, -1, -1, 1, 1]) as NonNullable<
+      parseInspect([1, 3, 1, 1, 1, 10, n, ...Array(19).fill(-1), 1, 1]) as NonNullable<
         ReturnType<typeof parseInspect>
       >;
     inspector.show(at(1));
@@ -243,5 +375,131 @@ describe("setupInspector", () => {
     inspector.show(at(2));
     expect(list.children.every((c, i) => c === rows[i])).toBe(true);
     expect(rows[1]?.textContent).toBe("2 / 10 人");
+    expect(upgrade.hidden).toBe(true);
+    // 改良できる発電所を見ているあいだだけボタンが出て、押すとコマンドを送る
+    const plant = (population: number) =>
+      parseInspect(
+        pad([2, 1, 3600, 1200, -1, -1, -1, -1, 1, 45_000, 5400, 2000, 100, population]),
+      ) as NonNullable<ReturnType<typeof parseInspect>>;
+    inspector.show(plant(600));
+    expect([upgrade.hidden, button.disabled]).toEqual([false, true]);
+    press();
+    expect(sent).toEqual([]);
+    inspector.show(plant(0));
+    expect(button.disabled).toBe(false);
+    vi.useFakeTimers();
+    press();
+    // 続けて押しても、欄が次の段に替わっても、休ませているあいだは送らない
+    inspector.show(plant(0));
+    expect(button.disabled).toBe(true);
+    press();
+    expect(sent).toEqual([{ kind: "UpgradeFacility", x: -1, y: -1, level: 2 }]);
+    vi.advanceTimersByTime(UPGRADE_REST_MS);
+    inspector.show(plant(0));
+    expect(button.disabled).toBe(false);
+    press();
+    expect(sent).toHaveLength(2);
+    vi.useRealTimers();
+    inspector.show(null);
+    expect(upgrade.hidden).toBe(true);
+  });
+});
+
+describe("駅", () => {
+  // [3, 待っている人, 乗った, 降りた, 徒歩圏の世帯, 車を持てない世帯, 残ったか, 路線の数, 路線の添え字 × 10,
+  //  歩いて着いた人, 駅まで歩いた時間の平均（時計の秒）, 見積もりとのずれ（時計の秒）, 職場の住民, a, b]
+  const info = (over: Record<number, number> = {}) => {
+    const base = [
+      3, 12, 340, 310, 480, 60, 0, 2, 0, 1, -1, -1, -1, -1, -1, -1, -1, -1, 120, 1440, 180, 25, -1,
+      -1, -1, -1, 4, 0,
+    ];
+    return base.map((v, i) => over[i] ?? v);
+  };
+
+  it("駅を読む", () => {
+    expect(parseInspect(info())).toEqual({
+      kind: "station",
+      target: [3, 4, 0],
+      waiting: 12,
+      boarded: 340,
+      alighted: 310,
+      households: 480,
+      carless: 60,
+      workers: 25,
+      leftBehind: false,
+      lines: [0, 1],
+      walkedIn: 120,
+      walkSeconds: 1440,
+      walkGapSeconds: 180,
+    });
+    // 出入口がない駅は徒歩圏の世帯が -1 で届く
+    expect(parseInspect(info({ 4: -1, 5: -1 }))).toMatchObject({
+      households: null,
+      carless: 0,
+      workers: 25,
+    });
+    // 歩いて着いた人がいなければ、歩いた時間とずれは null
+    expect(parseInspect(info({ 18: 0, 19: -1, 20: 0 }))).toMatchObject({
+      walkedIn: 0,
+      walkSeconds: null,
+      walkGapSeconds: null,
+    });
+  });
+
+  it("待っている人、乗り降り、徒歩圏の世帯、止まる路線を出す", () => {
+    const view = parseInspect(info());
+    expect(view).not.toBeNull();
+    if (view === null) {
+      return;
+    }
+    const text = describeInspect(view, { boarded: 40, alighted: 35, fullDay: true });
+    expect(text.title).toBe("駅");
+    expect(text.rows).toEqual([
+      { label: "待っている人", value: "12 人" },
+      { label: "今日乗った人", value: "40 人" },
+      { label: "今日降りた人", value: "35 人" },
+      { label: "徒歩圏の世帯", value: "480 世帯（車を持てない 60）" },
+      { label: "徒歩圏の職場の住民", value: "25 人" },
+      { label: "駅まで歩いた時間", value: "約 24 分（見積もりより約 3 分長い）" },
+      { label: "止まる路線", value: "青線、緑線" },
+    ]);
+  });
+
+  it("駅まで歩いた時間を、見積もりとのずれの向きとともに出す", () => {
+    const walk = (over: Record<number, number>) => {
+      const view = parseInspect(info(over));
+      if (view === null) {
+        throw new Error("駅を読めない");
+      }
+      return describeInspect(view).rows.find((r) => r.label === "駅まで歩いた時間")?.value;
+    };
+    expect(walk({ 20: -120 })).toBe("約 24 分（見積もりより約 2 分短い）");
+    expect(walk({ 20: 20 })).toBe("約 24 分（見積もりとほぼ同じ）");
+    expect(walk({ 18: 0, 19: -1, 20: 0 })).toBe("まだ歩いて来た人がいない");
+  });
+
+  it("日の変わり目を見ていないあいだは、開いてからの数だと書く", () => {
+    const view = parseInspect(info());
+    if (view === null) {
+      throw new Error("駅を読めない");
+    }
+    const rows = describeInspect(view, { boarded: 5, alighted: 4, fullDay: false }).rows;
+    expect(rows[1]?.label).toBe("乗った人（開いてから）");
+    // その日の数がなければ、始まりからの数を出す
+    expect(describeInspect(view).rows[1]).toEqual({
+      label: "乗った人（これまで）",
+      value: "340 人",
+    });
+  });
+
+  it("乗りきれず残ったときは混雑の行を足し、道路に面していない駅はそう書く", () => {
+    const view = parseInspect(info({ 6: 1, 4: -1, 5: -1, 7: 0 }));
+    if (view === null) {
+      throw new Error("駅を読めない");
+    }
+    const rows = describeInspect(view).rows;
+    expect(rows.map((r) => r.label)).toContain("混雑");
+    expect(rows.find((r) => r.label === "徒歩圏の世帯")?.value).toContain("道路に面していない");
+    expect(rows.find((r) => r.label === "止まる路線")?.value).toBe("なし");
   });
 });

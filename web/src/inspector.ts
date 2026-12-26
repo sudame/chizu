@@ -1,10 +1,26 @@
 // 「見る」の道具で押した建物や施設の様子を出す小さなパネル。DOM に触るのは setupInspector だけで、
 // 数の読み方と文言は Vitest で確かめられる。
 
-import type { InspectQuery, InspectTarget, ServiceName, ZoneName } from "./protocol/messages.ts";
+import { lineName } from "./map/lines.ts";
+import { PARK_RADIUS } from "./map/tools.ts";
+import {
+  type InspectQuery,
+  type InspectTarget,
+  isPark,
+  isParking,
+  SERVICE_NAMES,
+  type ServiceName,
+  type ZoneName,
+} from "./protocol/messages.ts";
 
 /** chizu-wasm の inspect が返す数の個数。 */
-export const INSPECT_LENGTH = 15;
+export const INSPECT_LENGTH = 28;
+
+/** 駅の欄に並べる、止まる路線の数の上限。chizu-wasm の inspect::STATION_LINES と同じ。 */
+export const STATION_LINES = 10;
+
+/** 駅の欄の、歩いて着いた人の数の位置。止まる路線の並びのあとに、駅まで歩いた時間の平均と、見積もりとのずれ、徒歩圏に職場のある住民の数が続く。 */
+const WALK_AT = 8 + STATION_LINES;
 
 /** 幸福度とその要素の満点。chizu-core の HAPPINESS_MAX と同じ。 */
 export const HAPPINESS_MAX = 100;
@@ -15,15 +31,42 @@ export type ResidentsInfo = {
   happiness: number;
   commute: number;
   services: number;
+  parking: number;
   wealth: number;
   /** 通勤の所要時間の平均（時計の秒）。職場のある住民がいなければ null。 */
   commuteSeconds: number | null;
+};
+
+/** 建物の場所の環境。どれも 0〜100 で、`score` は騒音と汚染が下げ、緑が上げる。 */
+export type EnvironmentInfo = { score: number; noise: number; pollution: number; green: number };
+
+/** 住宅の車を置く枠の様子。 */
+export type CarPlacesInfo = {
+  /** 自宅の枠の数。建物の駐車場の台数である。 */
+  homeSpaces: number;
+  /** 自宅の枠を持つ世帯の数。 */
+  home: number;
+  /** 共同の駐車場の枠を借りている世帯の数。 */
+  shared: number;
+  /** 枠を持たない世帯の数。車を持てない。 */
+  none: number;
+};
+
+/** 建物の駐車場の台数と、いま停めてある台数。 */
+export type LotInfo = {
+  /** 平面の台数。 */
+  surface: number;
+  /** 建物の中の台数。 */
+  indoor: number;
+  surfaceParked: number;
+  indoorParked: number;
 };
 
 export type BuildingView = {
   kind: "building";
   /** 押したものの識別子。以後はマスでなくこれで引く。 */
   target: InspectTarget;
+  /** 区画の種類。低密度の住宅は ResidentialLow で、高密度の住宅（Residential）と分かれる。 */
   zone: Exclude<ZoneName, "Clear">;
   level: number;
   power: boolean;
@@ -34,25 +77,97 @@ export type BuildingView = {
   occupied: number;
   /** 住宅のときだけ。住民がいなければ null。 */
   residents: ResidentsInfo | null;
+  /** 住宅のときだけ。 */
+  carPlaces: CarPlacesInfo | null;
+  /** 建物の場所の環境。 */
+  environment: EnvironmentInfo;
+  lot: LotInfo;
+};
+
+/** 共同の駐車場の埋まり具合。 */
+export type ParkingView = {
+  /** 台数。 */
+  spaces: number;
+  /** 世帯に貸した枠の数。 */
+  rented: number;
+  /** 停まっている台数。借りた世帯の車と外来の車の和。 */
+  parked: number;
+  /** 外来の車が停まっているか、向かっていて押さえている台数。 */
+  visitors: number;
 };
 
 export type FacilityView = {
   kind: "facility";
   target: InspectTarget;
   service: ServiceName;
+  /** 電気か水道の供給量。共同の駐車場は 0。 */
   capacity: number;
   upkeepPerDay: number;
+  /** 共同の駐車場のときだけ。 */
+  parking: ParkingView | null;
+  /** 改良できる施設（発電所と浄水場）のときだけ。 */
+  upgrade: UpgradeView | null;
 };
 
-export type InspectView = BuildingView | FacilityView;
+/** 施設の段と、次の段。 */
+export type UpgradeView = {
+  level: number;
+  /** 上げきっていれば null。 */
+  next: {
+    cost: number;
+    capacity: number;
+    upkeepPerDay: number;
+    /** 騒音と汚染の、段 1 に対する割合（%）。 */
+    emissionPercent: number;
+    /** 上げられるようになる人口。もう上げられるなら 0。 */
+    population: number;
+  } | null;
+};
+
+/** 駅の様子。待っている人、乗り降りの数、徒歩圏の世帯、止まる路線。 */
+export type StationView = {
+  kind: "station";
+  target: InspectTarget;
+  waiting: number;
+  /** 始まりからの乗った人と降りた人。 */
+  boarded: number;
+  alighted: number;
+  /** 出入口の徒歩圏の世帯の数。出入口（道路に面した端）がなければ null。 */
+  households: number | null;
+  /** そのうち車を持てない世帯の数。 */
+  carless: number;
+  /** 職場が出入口の徒歩圏にある住民の数。降りる側の駅として使われる見込みの大きさ。出入口がなければ 0。 */
+  workers: number;
+  /** 直前の列車に乗りきれず人が残ったか。 */
+  leftBehind: boolean;
+  /** 駅に止まる路線の添え字。 */
+  lines: number[];
+  /** 始まりからこの駅まで歩いて着いた人。 */
+  walkedIn: number;
+  /** その人たちが駅まで歩いた時間の平均（時計の秒）。歩いて着いた人がいなければ null。 */
+  walkSeconds: number | null;
+  /** 歩いた時間の平均から、手段を選んだときの見積もりの平均を引いた値（時計の秒）。正なら見積もりより長く歩いた。 */
+  walkGapSeconds: number | null;
+};
+
+export type InspectView = BuildingView | FacilityView | StationView;
+
+/** 駅の欄に出す、その日の乗り降り。`fullDay` が偽なら、開いてからの数である。 */
+export type StationRides = { boarded: number; alighted: number; fullDay: boolean };
 
 const ZONES: Record<number, BuildingView["zone"]> = {
   1: "Residential",
   2: "Commercial",
   3: "Industrial",
   4: "Office",
+  5: "ResidentialLow",
 };
-const SERVICES: Record<number, ServiceName> = { 1: "PowerPlant", 2: "WaterPump" };
+
+/** 住宅（高密度でも低密度でも）か。 */
+const isHome = (zone: BuildingView["zone"]) => zone === "Residential" || zone === "ResidentialLow";
+const SERVICES: Record<number, ServiceName> = Object.fromEntries(
+  SERVICE_NAMES.map((name, i) => [i + 1, name]),
+);
 
 /** chizu-wasm の inspect の数を読む。何もなければ（空の配列なら）null。読めない形でも null。 */
 export function parseInspect(numbers: ArrayLike<number>): InspectView | null {
@@ -61,17 +176,59 @@ export function parseInspect(numbers: ArrayLike<number>): InspectView | null {
   }
   const at = (i: number) => numbers[i] ?? -1;
   const target: InspectTarget = [at(0), at(INSPECT_LENGTH - 2), at(INSPECT_LENGTH - 1)];
+  if (at(0) === 3) {
+    const count = Math.min(Math.max(at(7), 0), STATION_LINES);
+    return {
+      kind: "station",
+      target,
+      waiting: at(1),
+      boarded: at(2),
+      alighted: at(3),
+      households: at(4) >= 0 ? at(4) : null,
+      carless: Math.max(at(5), 0),
+      workers: Math.max(at(WALK_AT + 3), 0),
+      leftBehind: at(6) === 1,
+      lines: Array.from({ length: count }, (_, i) => at(8 + i)),
+      walkedIn: Math.max(at(WALK_AT), 0),
+      walkSeconds: at(WALK_AT) > 0 ? at(WALK_AT + 1) : null,
+      walkGapSeconds: at(WALK_AT) > 0 ? at(WALK_AT + 2) : null,
+    };
+  }
   if (at(0) === 2) {
     const service = SERVICES[at(1)];
-    return service === undefined
-      ? null
-      : { kind: "facility", target, service, capacity: at(2), upkeepPerDay: at(3) };
+    if (service === undefined) {
+      return null;
+    }
+    return {
+      kind: "facility",
+      target,
+      service,
+      capacity: at(2),
+      upkeepPerDay: at(3),
+      parking: at(4) >= 0 ? { spaces: at(4), rented: at(5), parked: at(6), visitors: at(7) } : null,
+      upgrade:
+        at(8) >= 1
+          ? {
+              level: at(8),
+              next:
+                at(9) >= 0
+                  ? {
+                      cost: at(9),
+                      capacity: at(10),
+                      upkeepPerDay: at(11),
+                      emissionPercent: at(12),
+                      population: at(13),
+                    }
+                  : null,
+            }
+          : null,
+    };
   }
   const zone = ZONES[at(1)];
   if (at(0) !== 1 || zone === undefined) {
     return null;
   }
-  const residents = zone === "Residential" && at(7) > 0;
+  const residents = isHome(zone) && at(7) > 0;
   return {
     kind: "building",
     target,
@@ -87,15 +244,28 @@ export function parseInspect(numbers: ArrayLike<number>): InspectView | null {
           happiness: at(8),
           commute: at(9),
           services: at(10),
+          parking: at(17),
           wealth: at(11),
           commuteSeconds: at(12) >= 0 ? at(12) : null,
         }
       : null,
+    carPlaces:
+      isHome(zone) && at(13) >= 0
+        ? { homeSpaces: at(13), home: at(14), shared: at(15), none: at(16) }
+        : null,
+    environment: { score: at(22), noise: at(23), pollution: at(24), green: at(25) },
+    lot: {
+      surface: Math.max(at(18), 0),
+      indoor: Math.max(at(19), 0),
+      surfaceParked: Math.max(at(20), 0),
+      indoorParked: Math.max(at(21), 0),
+    },
   };
 }
 
 const ZONE_LABEL: Record<BuildingView["zone"], string> = {
-  Residential: "住宅",
+  Residential: "住宅（高密度）",
+  ResidentialLow: "住宅（低密度）",
   Commercial: "商業",
   Industrial: "工業",
   Office: "オフィス",
@@ -103,6 +273,11 @@ const ZONE_LABEL: Record<BuildingView["zone"], string> = {
 const SERVICE_LABEL: Record<ServiceName, string> = {
   PowerPlant: "発電所",
   WaterPump: "浄水場",
+  ParkingLot: "平面の駐車場",
+  ParkingGarage: "駐車場ビル",
+  Station: "駅",
+  SmallPark: "小さな公園",
+  LargePark: "大きな公園",
 };
 
 const n = (v: number) => v.toLocaleString("ja-JP");
@@ -119,25 +294,123 @@ export type InspectText = { title: string; rows: InspectRow[] };
 
 const reach = (ok: boolean) => (ok ? "届いている" : "届いていない");
 
-/** パネルに出す題と行。 */
-export function describeInspect(view: InspectView): InspectText {
+/** 見積もりとのずれを「ほぼ同じ」とみなす幅（時計の秒）。 */
+const WALK_GAP_EVEN = 30;
+
+/**
+ * 駅まで歩いた時間の平均と、見積もりとのずれ。見積もりより大きく長いなら、駅の出入口から歩道の網へ出る道が
+ * 遠回りか、横断歩道や信号で待っている。
+ */
+function walkText(view: StationView): string {
+  if (view.walkSeconds === null || view.walkGapSeconds === null) {
+    return "まだ歩いて来た人がいない";
+  }
+  const gap = view.walkGapSeconds;
+  const note =
+    Math.abs(gap) < WALK_GAP_EVEN
+      ? "見積もりとほぼ同じ"
+      : `見積もりより${formatDuration(Math.abs(gap))}${gap > 0 ? "長い" : "短い"}`;
+  return `${formatDuration(view.walkSeconds)}（${note}）`;
+}
+
+/** 建物の駐車場の行。平面と建物の中は、両方あるときだけ分けて出す。 */
+function lotRows(label: string, lot: LotInfo): InspectRow[] {
+  const cars = (parked: number, spaces: number) => `${n(parked)} / ${n(spaces)} 台`;
+  const spaces = lot.surface + lot.indoor;
+  if (spaces === 0) {
+    return [{ label, value: "なし" }];
+  }
+  const total = cars(lot.surfaceParked + lot.indoorParked, spaces);
+  if (lot.surface === 0 || lot.indoor === 0) {
+    return [{ label, value: `${total}（${lot.indoor === 0 ? "平面" : "建物の中"}）` }];
+  }
+  return [
+    { label, value: total },
+    { label: "　平面", value: cars(lot.surfaceParked, lot.surface) },
+    { label: "　建物の中", value: cars(lot.indoorParked, lot.indoor) },
+  ];
+}
+
+/** パネルに出す題と行。駅には、その日の乗り降り（`rides`）を添えられる。 */
+export function describeInspect(view: InspectView, rides: StationRides | null = null): InspectText {
+  if (view.kind === "station") {
+    const today = rides === null ? null : rides;
+    const rows: InspectRow[] = [
+      { label: "待っている人", value: `${n(view.waiting)} 人` },
+      today === null
+        ? { label: "乗った人（これまで）", value: `${n(view.boarded)} 人` }
+        : {
+            label: today.fullDay ? "今日乗った人" : "乗った人（開いてから）",
+            value: `${n(today.boarded)} 人`,
+          },
+      today === null
+        ? { label: "降りた人（これまで）", value: `${n(view.alighted)} 人` }
+        : {
+            label: today.fullDay ? "今日降りた人" : "降りた人（開いてから）",
+            value: `${n(today.alighted)} 人`,
+          },
+      {
+        label: "徒歩圏の世帯",
+        value:
+          view.households === null
+            ? "道路に面していないので、歩いて来られない"
+            : `${n(view.households)} 世帯（車を持てない ${n(view.carless)}）`,
+      },
+      {
+        label: "徒歩圏の職場の住民",
+        value: view.households === null ? "道路に面していない" : `${n(view.workers)} 人`,
+      },
+      { label: "駅まで歩いた時間", value: walkText(view) },
+      {
+        label: "止まる路線",
+        value: view.lines.length === 0 ? "なし" : view.lines.map((l) => lineName(l)).join("、"),
+      },
+    ];
+    if (view.leftBehind) {
+      rows.push({ label: "混雑", value: "直前の列車に乗りきれず、人が残った" });
+    }
+    return { title: SERVICE_LABEL.Station, rows };
+  }
   if (view.kind === "facility") {
+    const upkeep = { label: "維持費", value: `${n(view.upkeepPerDay)} / 日` };
+    if (isParking(view.service) && view.parking !== null) {
+      const p = view.parking;
+      // 供給量は電気と水道の施設の欄で、駐車場には出さない
+      return {
+        title: SERVICE_LABEL[view.service],
+        rows: [
+          { label: "台数", value: `${n(p.spaces)} 台` },
+          { label: "貸した枠", value: `${n(p.rented)} / ${n(p.spaces)}` },
+          { label: "停まっている", value: `${n(p.parked)} 台` },
+          { label: "外来の車", value: `${n(p.visitors)} 台` },
+          upkeep,
+        ],
+      };
+    }
+    if (isPark(view.service)) {
+      return {
+        title: SERVICE_LABEL[view.service],
+        rows: [{ label: "緑の届く範囲", value: `${PARK_RADIUS[view.service]} マス` }, upkeep],
+      };
+    }
+    const level = view.upgrade === null ? "" : `（段 ${view.upgrade.level}）`;
     return {
-      title: SERVICE_LABEL[view.service],
-      rows: [
-        { label: "供給量", value: n(view.capacity) },
-        { label: "維持費", value: `${n(view.upkeepPerDay)} / 日` },
-      ],
+      title: `${SERVICE_LABEL[view.service]}${level}`,
+      rows: [{ label: "供給量", value: n(view.capacity) }, upkeep],
     };
   }
   const supply = [
     { label: "電気", value: reach(view.power) },
     { label: "水道", value: reach(view.water) },
   ];
-  if (view.zone !== "Residential") {
+  if (!isHome(view.zone)) {
     return {
       title: `${ZONE_LABEL[view.zone]}の職場（段階 ${view.level}）`,
-      rows: [{ label: "働く人", value: `${n(view.occupied)} / ${n(view.capacity)} 人` }, ...supply],
+      rows: [
+        { label: "働く人", value: `${n(view.occupied)} / ${n(view.capacity)} 人` },
+        ...supply,
+        ...lotRows("駐車場", view.lot),
+      ],
     };
   }
   const rows: InspectRow[] = [
@@ -150,6 +423,7 @@ export function describeInspect(view: InspectView): InspectText {
       { label: "幸福度", value: `${r.happiness} / ${HAPPINESS_MAX}` },
       { label: "　通勤", value: String(r.commute) },
       { label: "　生活サービス", value: String(r.services) },
+      { label: "　駐車場", value: String(r.parking) },
       { label: "　暮らし向き", value: String(r.wealth) },
     );
   }
@@ -157,8 +431,56 @@ export function describeInspect(view: InspectView): InspectText {
   if (r !== null && r.commuteSeconds !== null) {
     rows.push({ label: "通勤の所要時間", value: formatDuration(r.commuteSeconds) });
   }
-  return { title: `住宅（段階 ${view.level}）`, rows };
+  const e = view.environment;
+  rows.push(
+    { label: "環境", value: `${e.score} / ${HAPPINESS_MAX}` },
+    { label: "　騒音・汚染・緑", value: `${e.noise}・${e.pollution}・${e.green}` },
+  );
+  const c = view.carPlaces;
+  if (c !== null) {
+    rows.push(
+      ...lotRows("駐車場（住民だけ）", view.lot),
+      { label: "　自宅の枠の世帯", value: `${n(c.home)} 世帯` },
+      { label: "　借りている世帯", value: `${n(c.shared)} 世帯` },
+      { label: "　車を持てない世帯", value: `${n(c.none)} 世帯` },
+    );
+  }
+  const density = view.zone === "ResidentialLow" ? "低密度" : "高密度";
+  return { title: `住宅（${density}、段階 ${view.level}）`, rows };
 }
+
+/** 施設の欄の下に出す、改良の説明とボタン。command が null なら押せない。 */
+export type UpgradeOffer = {
+  note: string;
+  button: string;
+  command: { kind: "UpgradeFacility"; x: number; y: number; level: number } | null;
+};
+
+/** 改良できない種類の施設と、上げきった施設では null。 */
+export function upgradeOffer(view: InspectView | null): UpgradeOffer | null {
+  if (view?.kind !== "facility" || view.upgrade === null || view.upgrade.next === null) {
+    return null;
+  }
+  const { level, next } = view.upgrade;
+  const cleaner =
+    next.emissionPercent < 100 ? `。騒音と汚染が ${100 - next.emissionPercent}% 減る` : "";
+  const locked = next.population > 0;
+  return {
+    note: `段 ${level + 1}：供給量 ${n(next.capacity)}、維持費 ${n(next.upkeepPerDay)} / 日${cleaner}`,
+    button: locked
+      ? `人口 ${n(next.population)} 人で改良できる`
+      : `${n(next.cost)} で段 ${level + 1} に改良する`,
+    command: locked
+      ? null
+      : { kind: "UpgradeFacility", x: view.target[1], y: view.target[2], level: level + 1 },
+  };
+}
+
+/**
+ * 改良のボタンを押したあと、次に押せるまで休ませる時間（ミリ秒）。改良するとボタンはすぐ次の段のものに替わるので、
+ * 続けて押した 2 回目が、費用の高い次の段まで進めてしまわないようにする。
+ */
+export const UPGRADE_REST_MS = 1000;
 
 /** 2 つの問い合わせが同じか。 */
 export function sameQuery(a: InspectQuery, b: InspectQuery): boolean {
@@ -197,26 +519,61 @@ export function applyInspectReply(
 }
 
 export type Inspector = {
-  /** 届いた様子で書き直す。null ならパネルを閉じる。 */
-  show: (view: InspectView | null) => void;
+  /** 届いた様子で書き直す。null ならパネルを閉じる。駅には、その日の乗り降りを添えられる。 */
+  show: (view: InspectView | null, rides?: StationRides | null) => void;
   close: () => void;
 };
 
 /**
- * パネルの中身を作る。閉じるボタンを押したら onClose を呼ぶ。
+ * パネルの中身を作る。閉じるボタンを押したら onClose を、改良のボタンを押したら onUpgrade を呼ぶ。
  * 行の要素は題が変わるか行の並びが変わるときだけ作り直し、そのほかは値が変わった文だけ書き換える。
  * 読み上げ（aria-live）は題に付け、パネルを開いたときと題が変わったときだけ読まれるようにする。
  */
-export function setupInspector(panel: HTMLElement, onClose: () => void): Inspector {
+export function setupInspector(
+  panel: HTMLElement,
+  onClose: () => void,
+  onUpgrade: (command: NonNullable<UpgradeOffer["command"]>) => void,
+): Inspector {
   const title = panel.querySelector<HTMLElement>("[data-inspector-title]");
   const list = panel.querySelector<HTMLElement>("[data-inspector-rows]");
   const closeButton = panel.querySelector<HTMLButtonElement>("[data-inspector-close]");
-  if (title === null || list === null || closeButton === null) {
+  const upgrade = panel.querySelector<HTMLElement>("[data-inspector-upgrade]");
+  const upgradeNote = upgrade?.querySelector<HTMLElement>("p") ?? null;
+  const upgradeButton = upgrade?.querySelector<HTMLButtonElement>("button") ?? null;
+  if (
+    title === null ||
+    list === null ||
+    closeButton === null ||
+    upgrade === null ||
+    upgradeNote === null ||
+    upgradeButton === null
+  ) {
     throw new Error("建物のパネルの要素が足りない");
   }
   let labels: string[] = [];
   let values: HTMLElement[] = [];
+  let offer: UpgradeOffer | null = null;
+  let restUntil = 0;
+  const showOffer = (next: UpgradeOffer | null) => {
+    offer = next;
+    upgrade.hidden = next === null;
+    upgradeButton.disabled = next === null || next.command === null || Date.now() < restUntil;
+    if (next !== null && upgradeButton.textContent !== next.button) {
+      upgradeButton.textContent = next.button;
+    }
+    if (next !== null && upgradeNote.textContent !== next.note) {
+      upgradeNote.textContent = next.note;
+    }
+  };
+  upgradeButton.addEventListener("click", () => {
+    if (offer !== null && offer.command !== null && Date.now() >= restUntil) {
+      restUntil = Date.now() + UPGRADE_REST_MS;
+      upgradeButton.disabled = true;
+      onUpgrade(offer.command);
+    }
+  });
   const close = () => {
+    showOffer(null);
     panel.hidden = true;
     title.textContent = "";
     list.replaceChildren();
@@ -229,12 +586,12 @@ export function setupInspector(panel: HTMLElement, onClose: () => void): Inspect
   });
   return {
     close,
-    show(view) {
+    show(view, rides = null) {
       if (view === null) {
         close();
         return;
       }
-      const text = describeInspect(view);
+      const text = describeInspect(view, rides);
       if (title.textContent !== text.title) {
         title.textContent = text.title;
       }
@@ -258,6 +615,7 @@ export function setupInspector(panel: HTMLElement, onClose: () => void): Inspect
           dd.textContent = value;
         }
       });
+      showOffer(upgradeOffer(view));
       panel.hidden = false;
       // test:wasm が読む
       panel.dataset.title = text.title;

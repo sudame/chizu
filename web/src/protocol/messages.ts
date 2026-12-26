@@ -3,15 +3,52 @@
 import { validCityStats } from "./city-stats.ts";
 
 export type RoadKindName = "Small" | "Medium" | "Large";
-/** 施設の種類。 */
-export type ServiceName = "PowerPlant" | "WaterPump";
+/** 施設の種類。ServiceKind の値の順で、service_table の並びと同じである。 */
+export type ServiceName =
+  | "PowerPlant"
+  | "WaterPump"
+  | "ParkingLot"
+  | "ParkingGarage"
+  | "Station"
+  | "SmallPark"
+  | "LargePark";
+/** 施設の種類の順（ServiceKind の値は 1 から数える）。 */
+export const SERVICE_NAMES: readonly ServiceName[] = [
+  "PowerPlant",
+  "WaterPump",
+  "ParkingLot",
+  "ParkingGarage",
+  "Station",
+  "SmallPark",
+  "LargePark",
+];
+/** 共同の駐車場か。 */
+export const isParking = (service: ServiceName): boolean =>
+  service === "ParkingLot" || service === "ParkingGarage";
+/** 公園か。 */
+export const isPark = (service: ServiceName): service is "SmallPark" | "LargePark" =>
+  service === "SmallPark" || service === "LargePark";
+/** 施設の種類の値（ServiceKind の値）。 */
+export const serviceCode = (service: ServiceName): number => SERVICE_NAMES.indexOf(service) + 1;
+/** 街の政策。chizu-core の Policy の名前で、並びも同じである。 */
+export type PolicyName = "ParkCare" | "QuietRoads" | "CleanIndustry";
+
 /** chizu-wasm の finance の数の個数。 */
-export const FINANCE_LENGTH = 12;
+export const FINANCE_LENGTH = 30;
+
+/** chizu-wasm の carless の、固定の並びの個数。そのあとに世帯の多い区切りの `[x, y, 世帯の数]` が続く。 */
+export const CARLESS_FIXED = 6;
 
 /** chizu-wasm の overview の数の個数。 */
-export const OVERVIEW_LENGTH = 21;
-/** 区画の種類。Clear は区画を消す。 */
-export type ZoneName = "Residential" | "Commercial" | "Industrial" | "Office" | "Clear";
+export const OVERVIEW_LENGTH = 23;
+/** 区画の種類。Residential は高密度の住宅、Clear は区画を消す。 */
+export type ZoneName =
+  | "Residential"
+  | "ResidentialLow"
+  | "Commercial"
+  | "Industrial"
+  | "Office"
+  | "Clear";
 
 /** 画面から送るコマンド。chizu-wasm が Command に直し、検証する。座標はマスの座標。 */
 export type CommandMessage =
@@ -33,6 +70,8 @@ export type CommandMessage =
       toX: number;
       toY: number;
     }
+  /** 線路を (fromX, fromY) から (toX, toY) の直線に引く。駅の線路は駅を置くと同時にできる。 */
+  | { kind: "BuildRail"; fromX: number; fromY: number; toX: number; toY: number }
   | { kind: "Bulldoze"; minX: number; minY: number; maxX: number; maxY: number }
   | {
       kind: "PaintZone";
@@ -44,10 +83,34 @@ export type CommandMessage =
     }
   | { kind: "BuyChunk"; cx: number; cy: number }
   /** 区画の種類ごとの税率（‰）。上限は chizu-core の MAX_TAX_PERMILLE で、中核が検証する。 */
-  | { kind: "SetTaxRate"; zone: Exclude<ZoneName, "Clear">; permille: number }
+  | { kind: "SetTaxRate"; zone: Exclude<ZoneName, "Clear" | "ResidentialLow">; permille: number }
+  /** 共同の駐車場の料金（借りた枠 1 つあたりの 1 日の額）。上限は chizu-core の MAX_PARKING_FEE で、中核が検証する。 */
+  | { kind: "SetParkingFee"; fee: number }
+  /** 鉄道の運賃（1 回の乗車の額）。上限は chizu-core の MAX_FARE で、中核が検証する。 */
+  | { kind: "SetFare"; fare: number }
+  /** マス (x, y) を敷地に含む発電所か浄水場を、同じ敷地のまま段 level に上げる。level はいまの段の 1 つ上で指す。 */
+  | { kind: "UpgradeFacility"; x: number; y: number; level: number }
+  /** 街の政策を入れるか（on が true）、切る。 */
+  | { kind: "SetPolicy"; policy: PolicyName; on: boolean }
   | { kind: "PlaceBuilding"; service: ServiceName; atX: number; atY: number; rotation: number }
   /** マス (x, y) の交差点に信号を置くか（on が true）、外す。chizu-wasm がマスのノードを引く。 */
   | { kind: "SetSignal"; x: number; y: number; on: boolean }
+  /** 駅 (fromX, fromY) から駅 (toX, toY) への路線を作る。駅は敷地のどのマスでも指せる。 */
+  | { kind: "CreateLine"; fromX: number; fromY: number; toX: number; toY: number }
+  /** 路線の終点の先に駅 (atX, atY) を足す。最初の駅を指せば環状にする。路線は rail_lines が添える添え字と世代で指す。 */
+  | { kind: "ExtendLine"; lineIndex: number; lineGeneration: number; atX: number; atY: number }
+  /** 路線の afterIndex 番目（0 始まり）の駅の次に駅 (atX, atY) を挿す。環状の路線にも挿せる。 */
+  | {
+      kind: "InsertLineStation";
+      lineIndex: number;
+      lineGeneration: number;
+      afterIndex: number;
+      atX: number;
+      atY: number;
+    }
+  | { kind: "RemoveLine"; lineIndex: number; lineGeneration: number }
+  /** 路線を走らせる列車の本数（0〜16）。行き詰まりを防ぐ上限を超える分は、中核が上限に抑える。 */
+  | { kind: "SetLineTrains"; lineIndex: number; lineGeneration: number; trains: number }
   /**
    * マス (x, y) の交差点の、(dx, dy) の向きの腕の横断歩道を戻すか（on が true）、外す。
    * 向きは交差点から出ていく 1 歩で、chizu-wasm がマスのノードと腕の向きを引く。
@@ -59,15 +122,29 @@ export type Outcome = "Applied" | "AppliedPartly" | "Denied" | "Rejected" | "Not
 
 /** 区間 1 本の数の個数。chizu-wasm の road_segments と同じ。 */
 export const SEGMENT_STRIDE = 5;
+/** 線路 1 本の数の個数。chizu-wasm の rail_tracks と同じ。 */
+export const RAIL_TRACK_STRIDE = 5;
+/** 踏切 1 つの数の個数。chizu-wasm の rail_crossings と同じ。 */
+export const RAIL_CROSSING_STRIDE = 7;
+/** 駅 1 つの数の個数。chizu-wasm の rail_stations と同じ。 */
+export const RAIL_STATION_STRIDE = 6;
 /** 建物 1 つの数の個数。chizu-wasm の buildings と同じ。 */
 export const BUILDING_STRIDE = 7;
 
-/** 駐車場の形の 1 件の見出しの数（建物の min の x と y、平面の台数、建物の中の台数、長方形の数、枠の並びの数）。 */
-export const LOT_HEADER = 6;
-/** 駐車場の長方形 1 つの数の個数（x0、y0、x1、y1）。 */
+/**
+ * 駐車場の形の 1 件の見出しの数（建物の min の x と y、平面の台数、建物の中の台数、長方形の数、枠の並びの数、
+ * 私道の数、家の数）。
+ */
+export const LOT_HEADER = 8;
+/** 駐車場の長方形 1 つの数の個数（x0、y0、x1、y1）。私道と家の長方形も同じ個数である。 */
 export const LOT_FACE_STRIDE = 4;
 /** 駐車場の枠の並び 1 本の数の個数（x0、y0、x1、y1、車の入る側の向きの x と y、枠の数）。 */
 export const LOT_STRIP_STRIDE = 7;
+
+/** 駐車場の形の 1 件の長さ。見出しが崩れていれば NaN になる。 */
+export function lotRecordLength(faces: number, strips: number, lanes: number, houses: number) {
+  return LOT_HEADER + (faces + lanes + houses) * LOT_FACE_STRIDE + strips * LOT_STRIP_STRIDE;
+}
 
 /** 駐車場の形の並びが、見出しの数のとおりに過不足なく読めるか。 */
 export function lotsWellFormed(data: Float64Array): boolean {
@@ -76,16 +153,16 @@ export function lotsWellFormed(data: Float64Array): boolean {
     if (i + LOT_HEADER > data.length) {
       return false;
     }
-    const faces = data[i + 4] ?? -1;
-    const strips = data[i + 5] ?? -1;
-    if (!Number.isInteger(faces) || !Number.isInteger(strips) || faces < 0 || strips < 0) {
+    const counts = [4, 5, 6, 7].map((k) => data[i + k] ?? -1);
+    if (counts.some((c) => !Number.isInteger(c) || c < 0)) {
       return false;
     }
-    i += LOT_HEADER + faces * LOT_FACE_STRIDE + strips * LOT_STRIP_STRIDE;
+    const [faces = 0, strips = 0, lanes = 0, houses = 0] = counts;
+    i += lotRecordLength(faces, strips, lanes, houses);
   }
   return i === data.length;
 }
-/** 停めてある台数 1 件の数の個数（建物の min の x と y、停めてある台数、そのうち建物の中の台数）。chizu-wasm の parked と同じ。 */
+/** 停めてある台数 1 件の数の個数（建物か共同の駐車場の min の x と y、停めてある台数、そのうち建物の中の台数）。chizu-wasm の parked と同じ。 */
 export const PARKED_STRIDE = 4;
 /** 建物の供給の値のうち、電気が届いていることを表す値。水道は 2 を足す。 */
 export const SUPPLY_POWER = 1;
@@ -107,7 +184,7 @@ export const TILE_WATER = 1;
 export const TILE_ROAD = 1 << 1;
 /** 区画を塗れる。 */
 export const TILE_ZONABLE = 1 << 2;
-/** 区画の種類（1 住宅、2 商業、3 工業、4 オフィス、なければ 0）を置くビットの位置。3 ビットを使う。 */
+/** 区画の種類（1 住宅（高密度）、2 商業、3 工業、4 オフィス、5 住宅（低密度）、なければ 0）を置くビットの位置。3 ビットを使う。 */
 export const TILE_ZONE_SHIFT = 3;
 /** 区画に建った建物がある。施設のマスには立たない。 */
 export const TILE_BUILDING = 1 << 6;
@@ -163,6 +240,12 @@ export type MainToWorker =
   | { kind: "probe-service"; service: ServiceName; x: number; y: number }
   /** マス (x, y) にある建物か施設の様子を中核に問い合わせる。 */
   | { kind: "inspect"; query: InspectQuery }
+  /** 線路を (x0, y0) から (x1, y1) に引けるかと建設費を、状態を変えずに中核に問い合わせる。 */
+  | { kind: "probe-rail"; x0: number; y0: number; x1: number; y1: number }
+  /** 道路のコマンドを適用したときの踏切と路線の上限への響きを、状態を変えずに中核に問い合わせる。key は答えの写しで返る。 */
+  | { kind: "probe-road"; key: string; command: CommandMessage }
+  /** 長方形 (x0, y0)-(x1, y1) を取り壊したときに消えるものを、状態を変えずに中核に問い合わせる。 */
+  | { kind: "bulldoze-preview"; x0: number; y0: number; x1: number; y1: number }
   /** フィードバックに添える状態と記録を求める。 */
   | { kind: "feedback" }
   /**
@@ -215,9 +298,59 @@ export type WorkerToMain =
       x: number;
       y: number;
       results: (string | null)[];
+      /** 向き 0〜3 の順の、敷地の様子。並びは chizu-wasm の service_sites にあり、service-site.ts が読む。 */
+      sites: number[][];
+      /** 共同の駐車場の届く範囲の中の、車を持てない世帯の数。ほかの施設は 0。 */
+      carless: number;
+      /**
+       * 駅だけ。向き 0〜3 の順に、置けるなら `[出入口の x, y, 徒歩圏の世帯, 車を持てない世帯]`、置けないなら null。
+       * ほかの施設は空。
+       */
+      doors: (number[] | null)[];
+    }
+  /**
+   * 駅と路線の読み取り用の数（chizu-wasm の rail_stats）。主題図「公共交通」、駅の検査の欄、知らせが読む。
+   * 駅や路線があるあいだ、間引いて送る。
+   */
+  | { kind: "rail-stats"; tick: number; stats: Float64Array }
+  /**
+   * 日が変わった tick の、乗り降りの積み上げ（chizu-wasm の rail_tally）。「今日の乗り降り」の起点になる。
+   * rail-stats は約 1 秒ごとなので、その値を起点にすると日の頭の数秒が抜ける。tick は日の頭ちょうどである。
+   */
+  | { kind: "rail-day"; tick: number; tally: Float64Array }
+  /**
+   * probe-rail の答え。x0〜y1 は問い合わせの写しで、reason は引けない理由の文（引けるなら null）、
+   * cost は建設費（直線の形が正しくないときは 0）。
+   */
+  | {
+      kind: "rail-probe";
+      x0: number;
+      y0: number;
+      x1: number;
+      y1: number;
+      reason: string | null;
+      cost: number;
+    }
+  /** probe-road の答え。key は問い合わせの写し、info は chizu-wasm の road_probe の数の並び（road-probe.ts が読む）。 */
+  | { kind: "road-probe"; key: string; info: number[] }
+  /**
+   * 線路と駅の形。線路や駅が変わったときだけ、全体を送り直す。配列は移譲して送る。
+   * tracks は chizu-wasm の rail_tracks、stations は rail_stations、lines は rail_lines、crossings は rail_crossings である。
+   * 路線のコマンドも版を上げるので、路線の一覧も同じメッセージで送る。踏切の一覧は道路を引いても変わるので、
+   * 道路網の版が変わって踏切の一覧が前と違うときも送り直す。踏切が閉じているかは、三重バッファの枠で送る。
+   */
+  | {
+      kind: "rail";
+      revision: number;
+      tracks: Float64Array;
+      stations: Float64Array;
+      lines: Float64Array;
+      crossings: Float64Array;
     }
   /** inspect の答え。query は問い合わせの写しで、info は chizu-wasm の inspect の数。何もなければ空。 */
   | { kind: "inspect"; query: InspectQuery; info: number[] }
+  /** bulldoze-preview の答え。x0〜y1 は問い合わせの写しで、info は chizu-wasm の bulldoze_preview の数。 */
+  | { kind: "bulldoze-preview"; x0: number; y0: number; x1: number; y1: number; info: number[] }
   /** フィードバックの状態を返せなかった。 */
   | { kind: "feedback-error"; message: string }
   /**
@@ -237,7 +370,7 @@ export type WorkerToMain =
   /**
    * 建物と街の数字。建物の表か道路網が変わったときだけ送る。stats は chizu-wasm の city_stats で、
    * 建物の数、世帯の上限、職場の上限、住宅・商業・工業・オフィスの需要の順に並び、最後に需要の内訳が続く。
-   * lots は chizu-wasm の lots で、敷地を切り欠いた駐車場の形が、切り欠く建物の分だけ並ぶ（並びは map/lots.ts にある）。
+   * lots は chizu-wasm の lots で、敷地を切り欠いた駐車場の形が、切り欠く建物の分だけ並び、続けて共同の駐車場の枠の並びが並ぶ（並びは map/lots.ts にある）。
    * どちらの端に寄せるかが道路網で変わるので、道路網が変わったときにも送り直す。
    */
   | {
@@ -246,7 +379,7 @@ export type WorkerToMain =
       facilities: Float64Array;
       lots: Float64Array;
       stats: number[];
-      /** stats を求めた時点の Worker の tick。余りの減り方の控えに使う。 */
+      /** stats を求めた時点の Worker の tick。需要の控えに使う。 */
       tick: number;
     }
   /**
@@ -260,6 +393,7 @@ export type WorkerToMain =
    * stalls は chizu-wasm の growth_stalls で、新築が止まっている道路網ごとに [x, y, 足りない資源] が並ぶ。
    * isolated は chizu-wasm の isolated_facilities で、街の道路網につながっていない施設ごとに [x, y, 種類] が並ぶ。
    * parkingShortage は chizu-wasm の parking_shortage で、駐車場が足りない建物ごとに [x, y, 区画の種類, 満車で車をやめた数] が並ぶ。
+   * carless は chizu-wasm の carless で、車を持てない世帯の数、理由ごとの数、世帯の多い区切りの並びである（CARLESS_FIXED が固定の個数）。
    * lotShortage は chizu-wasm の lot_shortage で、住宅・商業・工業・オフィスの順に、需要が正なのに空き区画がなければ 1、そうでなければ 0 の 4 個。tick は overview を作った時点の Worker の tick で、空き区画がない状態の続いた長さを数える。
    */
   | {
@@ -269,16 +403,18 @@ export type WorkerToMain =
       isolated: number[];
       lotShortage: number[];
       parkingShortage: number[];
+      carless: number[];
       tick: number;
     }
   /**
    * id は画面が振ったコマンドの番号、seq は記録の通し番号。
    * 記録する前に受け付けなかったコマンドには seq がない。
+   * reason は、断った理由か、塗り残しの理由か、施設を置いて消えた建物の数の文。
    */
   | { kind: "outcome"; id: number; seq?: number; outcome: Outcome; reason?: string }
   /**
    * 収支の見込みと税率。chizu-wasm の finance で、Worker が一定の間隔で送る。
-   * 並びは税率の上限、区画の種類ごとの税率、税収、道路の維持費、発電所と浄水場の維持費。
+   * 並びは税率の上限、区画の種類ごとの税率、税収、道路の維持費、発電所と浄水場の維持費、共同の駐車場の維持費。
    */
   | { kind: "finance"; values: number[] }
   /**
@@ -391,6 +527,10 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
         Array.isArray(v.parkingShortage) &&
         v.parkingShortage.length % 4 === 0 &&
         v.parkingShortage.every((x) => typeof x === "number") &&
+        Array.isArray(v.carless) &&
+        v.carless.length >= CARLESS_FIXED &&
+        (v.carless.length - CARLESS_FIXED) % 3 === 0 &&
+        v.carless.every((x) => typeof x === "number") &&
         typeof v.tick === "number"
       );
     case "outcome":
@@ -417,11 +557,55 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
         Number.isInteger(v.y) &&
         Array.isArray(v.results) &&
         v.results.length === 4 &&
-        v.results.every((r) => r === null || typeof r === "string")
+        v.results.every((r) => r === null || typeof r === "string") &&
+        Array.isArray(v.sites) &&
+        v.sites.length === 4 &&
+        v.sites.every((s) => Array.isArray(s) && s.every((n) => typeof n === "number")) &&
+        typeof v.carless === "number" &&
+        Array.isArray(v.doors)
       );
+    case "rail-stats":
+      return Number.isInteger(v.tick) && v.stats instanceof Float64Array;
+    case "rail-day":
+      return Number.isInteger(v.tick) && v.tally instanceof Float64Array;
     case "inspect":
       return (
         isInspectQuery(v.query) &&
+        Array.isArray(v.info) &&
+        v.info.every((n) => typeof n === "number")
+      );
+    case "rail":
+      return (
+        typeof v.revision === "number" &&
+        v.tracks instanceof Float64Array &&
+        v.tracks.length % RAIL_TRACK_STRIDE === 0 &&
+        v.stations instanceof Float64Array &&
+        v.stations.length % RAIL_STATION_STRIDE === 0 &&
+        v.lines instanceof Float64Array &&
+        v.crossings instanceof Float64Array &&
+        v.crossings.length % RAIL_CROSSING_STRIDE === 0
+      );
+    case "rail-probe":
+      return (
+        Number.isInteger(v.x0) &&
+        Number.isInteger(v.y0) &&
+        Number.isInteger(v.x1) &&
+        Number.isInteger(v.y1) &&
+        (v.reason === null || typeof v.reason === "string") &&
+        typeof v.cost === "number"
+      );
+    case "road-probe":
+      return (
+        typeof v.key === "string" &&
+        Array.isArray(v.info) &&
+        v.info.every((n) => typeof n === "number")
+      );
+    case "bulldoze-preview":
+      return (
+        Number.isInteger(v.x0) &&
+        Number.isInteger(v.y0) &&
+        Number.isInteger(v.x1) &&
+        Number.isInteger(v.y1) &&
         Array.isArray(v.info) &&
         v.info.every((n) => typeof n === "number")
       );

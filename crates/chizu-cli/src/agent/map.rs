@@ -4,11 +4,13 @@
 //! 書き込みはせず、中核の公開の読み出し口だけを使う。
 
 use chizu_core::chunk::Layer;
-use chizu_core::movement::lot_tiles;
+use chizu_core::movement::{lane_tiles, lot_tiles};
 use chizu_core::network::{NodeControl, SegmentKind};
+use chizu_core::rail::choice::{STATION_WALK_RADIUS, in_walk_range};
 use chizu_core::tile::local_index;
 use chizu_core::{
-    CHUNK_SIDE, Congestion, ServiceKind, TilePos, TileRect, World, ZoneKind, is_water,
+    CHUNK_SIDE, Congestion, Reading, ServiceKind, TilePos, TileRect, World, Zone, ZoneKind,
+    is_water,
 };
 
 /// 1 回の出力に載せる文字（セル）の数の上限。始めに買ってある 192×192 マスが、縮尺 2 でちょうど収まる。
@@ -23,21 +25,59 @@ const HIGHWAY: u8 = 4;
 
 pub const LEGEND: &str = "\
 凡例（重なったときは上のものを出す）
-  P W      公共施設（P 発電所、W 浄水場）
+  P W L G  公共施設（P 発電所、W 浄水場、L 平面の共同の駐車場、G 駐車場ビル）
+  g V      公園（g 小さな公園、V 大きな公園）
+  E        駅（駅の中の線路のマスも E にする）
+  F        踏切（道路と線路が交わるマス。交差点と道路より先に出す）
   S s      信号のある交差点（s は横断歩道を外した腕がある。--layer traffic では混み具合の文字を先に出す）
   Z Y      信号のない交差点。Z は高速道路でないどの腕にも横断歩道があり、Y は横断歩道を外した腕がある
            （--layer traffic では混み具合の文字を先に出す）
   H 1 2 3  道路（H 高速道路、1 2 3 は Small Medium Large）
+  T        線路（複線。駅の外のマス）
+  =        私道の通るマス（私道の敷地の住宅の、端の列。私道の脇の枠もこの列にある。駐車場と建物より先に出す）
   p        建物の駐車場に切り欠いたマス（建物より先に出す。前面の帯のように 1 マスの一部だけの切り欠きも p にする）
-  * ^ %    電気か水が届いていない建物（* 電気だけ、^ 水だけ、% 両方。R C I O の代わりに出す）
-  R C I O  建物（住宅、商業、工業、オフィスの区画に建っている。電気も水も届いている）
-  r c i o  建物のない区画（同じ並び）
+  * ^ %    電気か水が届いていない建物（* 電気だけ、^ 水だけ、% 両方。R D C I O の代わりに出す）
+  R D C I O  建物（住宅（高密度）、住宅（低密度）、商業、工業、オフィスの区画に建っている。電気も水も届いている）
+  r d c i o  建物のない区画（同じ並び）
   ~        水辺（海か川）
   ,        買っていない土地
   .        買った土地の空きマス（標高はいまどこも 0 の平らな地図なので出さない）";
 
+/// 凡例の「P W L G」の行の代わりに出す、駐車場の層の凡例。
+const PARKING_FACILITY_LEGEND_LINE: &str =
+    "  P W      公共施設（P 発電所、W 浄水場）。共同の駐車場は埋まり具合の文字で出す";
+
+/// 駐車場の層で、凡例の先頭に足す行。
+const PARKING_LEGEND_LINES: &str = "\
+  ! 車を持てない世帯のいる住宅（R と D の代わりに出す。電気か水が届いていない印より先に出す）
+  - + # X  共同の駐車場の埋まり具合（- 借りられた枠と外来の車が台数の半分に満たない、+ 半分以上、# 8 割以上、X 満車。L G の代わりに出す）";
+
 /// 凡例の「H 1 2 3」の行の代わりに出す、交通の層の道路の凡例。
 const TRAFFIC_LEGEND_LINE: &str = "  - + # X  道路の混み具合（- 空いている、+ やや混んでいる、# 混んでいる、X 詰まっている。H 高速道路は混み具合を数えない）";
+
+/// 乗りきれず人が残った駅とみなす、待っている人の数。画面の「公共交通」の主題図（`web/src/map/transit.ts` の
+/// `WAITING_ALERT`）と同じである。
+const CROWDED_WAITING: usize = 100;
+
+/// 路線の色の番号 0〜7 に当てる文字。道路、施設、建物、区画の文字と重ならない文字を選んだ。
+const LINE_GLYPHS: [char; 8] = ['A', 'B', 'J', 'K', 'M', 'N', 'Q', 'U'];
+
+/// 路線の色の呼び名。画面の `LINE_COLOR_NAMES` と同じ並びである。
+const LINE_COLOR_NAMES: [&str; 8] = ["青", "緑", "橙", "紫", "桃", "水", "茶", "黄緑"];
+
+/// 凡例の「T」の行の代わりに出す、鉄道の層の線路と駅の凡例。
+const RAIL_LEGEND_LINES: &str = "  A B J K M N Q U  路線の通る線路のマス（路線の色の番号 0〜7 の順。青 緑 橙 紫 桃 水 茶 黄緑。同じ線路を通る路線は、止まっていない路線の若い番号を出す）
+  x        止まっている路線の線路のマス（線路がつながっていない）
+  T        どの路線も通らない線路のマス
+  !        乗りきれず人が残った駅か、待っている人が 100 人以上の駅（E の代わりに出す）
+  :        駅の出入口から駅まで歩く範囲（64 マス）の中の、ほかに何も載らない空きマス";
+
+/// 騒音、汚染、公園の層で、凡例の終わりに足す行。
+fn environment_legend(name: &str) -> String {
+    format!(
+        "  - + # X  {name}の強さ（0〜100 のうち - 10 以上、+ 30 以上、# 50 以上、X 70 以上。建物、区画、水辺、空きマスの文字の代わりに出す。10 未満のマスは元の文字のまま）"
+    )
+}
 
 /// 地図に重ねる層。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -47,13 +87,30 @@ pub enum MapLayer {
     Terrain,
     /// 道路を混み具合の段階で出す。
     Traffic,
+    /// 車を持てない世帯のいる住宅と、共同の駐車場の埋まり具合を出す。
+    Parking,
+    /// 線路を路線の色の番号で出し、駅まで歩く範囲と、乗りきれず人が残った駅を出す。
+    Rail,
+    /// 建物や空きマスを、騒音の強さの段階で出す。
+    Noise,
+    /// 建物や空きマスを、汚染の強さの段階で出す。
+    Pollution,
+    /// 建物や空きマスを、公園の緑の強さの段階で出す。
+    Park,
 }
 
 impl MapLayer {
     pub fn parse(name: &str) -> Result<MapLayer, String> {
         match name {
             "traffic" => Ok(MapLayer::Traffic),
-            _ => Err(format!("--layer {name:?} は知らない層。traffic だけ使える")),
+            "parking" => Ok(MapLayer::Parking),
+            "rail" => Ok(MapLayer::Rail),
+            "noise" => Ok(MapLayer::Noise),
+            "pollution" => Ok(MapLayer::Pollution),
+            "park" => Ok(MapLayer::Park),
+            _ => Err(format!(
+                "--layer {name:?} は知らない層。traffic、parking、rail、noise、pollution、park のどれかを使う"
+            )),
         }
     }
 }
@@ -67,12 +124,52 @@ fn congestion_glyph(level: Congestion) -> char {
     }
 }
 
+/// 騒音、汚染、緑の強さ（0〜100）の段階。10 に満たなければ `None`。画面のレイヤーと同じ境目である。
+fn environment_level(value: u8) -> Option<u8> {
+    match value {
+        0..10 => None,
+        10..30 => Some(0),
+        30..50 => Some(1),
+        50..70 => Some(2),
+        _ => Some(3),
+    }
+}
+
+/// 共同の駐車場の埋まり具合、騒音、汚染、緑の段階（0〜3）の文字。
+fn fill_glyph(level: u8) -> char {
+    match level {
+        0 => '-',
+        1 => '+',
+        2 => '#',
+        _ => 'X',
+    }
+}
+
 /// セルにまとめたマスの数え上げ。
 #[derive(Clone, Default)]
 struct Cell {
     /// 通る区間の混み具合の最大。交通の層でだけ入れる。
     congestion: Option<Congestion>,
-    facility: [u32; 2],
+    facility: [u32; ServiceKind::ALL.len()],
+    /// 駅のマスの数。
+    station: u32,
+    /// 線路が通るマスの数（駅の中を除く）。
+    rail: u32,
+    /// 踏切のマスの数。
+    crossing: u32,
+    /// 線路のマスを通る路線のうち、止まっていない路線の若い番号（なければ止まっている路線の若い番号）と、止まっているか。
+    /// 鉄道の層でだけ入れる。
+    line: Option<(bool, u32)>,
+    /// 乗りきれず人が残った駅があるか。鉄道の層でだけ入れる。
+    crowded: bool,
+    /// セルの真ん中のマスが、駅の徒歩圏にあるか。鉄道の層でだけ入れる。
+    walk: bool,
+    /// 共同の駐車場の埋まり具合の段階（0〜3）の最大。駐車場の層でだけ入れる。
+    lot_fill: Option<u8>,
+    /// 車を持てない世帯のいる住宅のマスの数。駐車場の層でだけ入れる。
+    carless: u32,
+    /// 騒音、汚染、緑の強さの最大。それぞれの層でだけ入れる。
+    environment: u8,
     /// 信号のある交差点があるか。
     signal: bool,
     /// 横断歩道のある交差点（3 本以上の区間が集まるノード）があるか。
@@ -83,14 +180,16 @@ struct Cell {
     removed: bool,
     /// 道路の最大の種類。0 は道路なし。
     road: u8,
-    building: [u32; 4],
+    building: [u32; Zone::ALL.len()],
     /// 駐車場に切り欠いたマスの数（1 マスの一部だけの帯も 1 と数える）。
     lot: u32,
+    /// 私道の通るマスの数。
+    lane: u32,
     /// 電気が届いていない建物のマスの数。
     unpowered: u32,
     /// 水が届いていない建物のマスの数。
     dry: u32,
-    zone: [u32; 4],
+    zone: [u32; Zone::ALL.len()],
     /// 水辺と買った土地は、全部のマスではなく見本のマスで数える。
     samples: u32,
     wet: u32,
@@ -107,28 +206,53 @@ fn argmax<const N: usize>(counts: &[u32; N]) -> Option<usize> {
     best
 }
 
-fn zone_letter(z: ZoneKind) -> char {
+fn zone_letter(z: Zone) -> char {
     match z {
-        ZoneKind::Residential => 'R',
-        ZoneKind::Commercial => 'C',
-        ZoneKind::Industrial => 'I',
-        ZoneKind::Office => 'O',
+        Zone::Residential => 'R',
+        Zone::ResidentialLow => 'D',
+        Zone::Commercial => 'C',
+        Zone::Industrial => 'I',
+        Zone::Office => 'O',
     }
+}
+
+/// [`Zone::ALL`] の中での位置。
+fn zone_slot(z: Zone) -> usize {
+    usize::from(z as u8 - 1)
 }
 
 fn facility_letter(k: ServiceKind) -> char {
     match k {
         ServiceKind::PowerPlant => 'P',
         ServiceKind::WaterPump => 'W',
+        ServiceKind::ParkingLot => 'L',
+        ServiceKind::ParkingGarage => 'G',
+        ServiceKind::Station => 'E',
+        ServiceKind::SmallPark => 'g',
+        ServiceKind::LargePark => 'V',
     }
 }
 
 impl Cell {
-    /// 載せる文字。公共施設、信号、横断歩道のある交差点（この 2 つは交通の層では道路のあと）、道路、駐車場、建物、区画、水辺、買っていない土地、空きマスの順に選び、
+    /// 載せる文字。公共施設、駅、踏切、信号、横断歩道のある交差点（この 2 つは交通の層では道路のあと）、道路、線路、私道、駐車場、建物、区画、水辺、買っていない土地、空きマスの順に選び、
     /// 同じ種類の中では数の多いものを選ぶ（道路は種類の大きいもの）。
     fn glyph(&self) -> char {
         if let Some(i) = argmax(&self.facility) {
-            return facility_letter(ServiceKind::ALL[i]);
+            let kind = ServiceKind::ALL[i];
+            return match self.lot_fill {
+                Some(level) if kind.is_parking() => fill_glyph(level),
+                _ => facility_letter(kind),
+            };
+        }
+        if self.station > 0 {
+            return if self.crowded {
+                '!'
+            } else {
+                facility_letter(ServiceKind::Station)
+            };
+        }
+        if self.crossing > 0 {
+            return 'F';
         }
         // 交通の層では、道路の混み具合を信号より先に出す。
         if self.signal && self.congestion.is_none() {
@@ -146,29 +270,59 @@ impl Cell {
                     .map_or(char::from(b'0' + k), congestion_glyph);
             }
         }
-        // 駐車場に切り欠いたマスは、建物より先に出す。セルの中で建物のマスより少なければ、建物を出す。
+        if self.rail > 0 {
+            return match self.line {
+                Some((true, _)) => 'x',
+                Some((false, i)) => LINE_GLYPHS[(i % 8) as usize],
+                None => 'T',
+            };
+        }
+        if let Some(level) = environment_level(self.environment) {
+            return fill_glyph(level);
+        }
+        // 私道と駐車場に切り欠いたマスは、建物より先に出す。セルの中で建物のマスより少なければ、建物を出す。
+        if self.lane > 0 && self.lane + self.lot >= self.building.iter().sum::<u32>() {
+            return '=';
+        }
         if self.lot > 0 && self.lot >= self.building.iter().sum::<u32>() {
             return 'p';
         }
         if let Some(i) = argmax(&self.building) {
             // 電気か水が届いていない建物は、区画の種類より先にそれを出す。
+            if Zone::ALL[i].kind() == ZoneKind::Residential && self.carless > 0 {
+                return '!';
+            }
             return match (self.unpowered > 0, self.dry > 0) {
                 (true, true) => '%',
                 (true, false) => '*',
                 (false, true) => '^',
-                (false, false) => zone_letter(ZoneKind::ALL[i]),
+                (false, false) => zone_letter(Zone::ALL[i]),
             };
         }
         if let Some(i) = argmax(&self.zone) {
-            return zone_letter(ZoneKind::ALL[i]).to_ascii_lowercase();
+            return zone_letter(Zone::ALL[i]).to_ascii_lowercase();
         }
         if self.wet * 2 >= self.samples {
             '~'
         } else if self.owned * 2 < self.samples {
             ','
+        } else if self.walk {
+            ':'
         } else {
             '.'
         }
+    }
+}
+
+/// 台数 `spaces` の共同の駐車場の、借りられた枠と外来の車の和 `taken` の段階（0〜3）。
+/// 画面の「駐車場」のレイヤーの段階と同じ割り方である。
+fn fill_level(spaces: u32, taken: u32) -> u8 {
+    if taken >= spaces {
+        3
+    } else if u64::from(taken) * 10 >= u64::from(spaces) * 8 {
+        2
+    } else {
+        u8::from(u64::from(taken) * 2 >= u64::from(spaces))
     }
 }
 
@@ -179,6 +333,8 @@ struct Grid {
     cols: usize,
     rows: usize,
     cells: Vec<Cell>,
+    /// 凡例のあとに足す行。鉄道の層の路線ごとの数である。
+    notes: Vec<String>,
 }
 
 impl Grid {
@@ -276,6 +432,7 @@ pub fn render(
         cols: cols as usize,
         rows: rows as usize,
         cells: vec![Cell::default(); (cols * rows) as usize],
+        notes: Vec::new(),
     };
 
     // 水辺と買った土地は、セルごとに見本のマスで調べる。
@@ -314,26 +471,104 @@ pub fn render(
         grid.each_tile_in(area, |cell, t| {
             let (lx, ly) = t.local();
             if let Some(z) = tiles.zone[local_index(lx, ly)] {
-                cell.zone[z.index()] += 1;
+                cell.zone[zone_slot(z)] += 1;
             }
         });
     }
     for (_, b) in world.buildings().iter() {
         grid.each_tile_in(b.area, |cell, _| {
-            cell.building[b.zone.index()] += 1;
+            cell.building[zone_slot(b.zone)] += 1;
             cell.unpowered += u32::from(!b.supply.power);
             cell.dry += u32::from(!b.supply.water);
         });
     }
     for (_, b) in world.buildings().iter() {
-        for t in lot_tiles(world.network(), b) {
+        for t in lot_tiles(world.network(), b, world.seed()) {
             if let Some(cell) = grid.cell_mut(t) {
                 cell.lot += 1;
+            }
+        }
+        for t in lane_tiles(world.network(), b) {
+            if let Some(cell) = grid.cell_mut(t) {
+                cell.lane += 1;
             }
         }
     }
     for f in world.facilities() {
         grid.each_tile_in(f.area, |cell, _| cell.facility[f.kind.index()] += 1);
+    }
+    let rail = world.rail();
+    for (_, s) in rail.stations() {
+        grid.each_tile_in(s.area, |cell, _| cell.station += 1);
+    }
+    for (id, track) in rail.tracks() {
+        if track.station.is_some() {
+            continue;
+        }
+        for t in rail
+            .track_line(id)
+            .into_iter()
+            .flat_map(|l| l.tiles().collect::<Vec<_>>())
+        {
+            // 駅の端のノードのマスは駅の中なので、駅の外の線路にも数えない。
+            if rail.station_at(t).is_none()
+                && let Some(cell) = grid.cell_mut(t)
+            {
+                cell.rail += 1;
+            }
+        }
+    }
+    for t in rail.crossings() {
+        if let Some(cell) = grid.cell_mut(t) {
+            cell.crossing += 1;
+        }
+    }
+    if layer == MapLayer::Rail {
+        mark_rail_layer(world, &mut grid);
+    }
+    let pick: Option<fn(&Reading) -> u8> = match layer {
+        MapLayer::Noise => Some(|r| r.noise),
+        MapLayer::Pollution => Some(|r| r.pollution),
+        MapLayer::Park => Some(|r| r.green),
+        MapLayer::Terrain | MapLayer::Traffic | MapLayer::Parking | MapLayer::Rail => None,
+    };
+    if let Some(pick) = pick {
+        for chunk in world.chunks().filter(|c| c.owned()) {
+            let Some(readings) = world.environment().chunk_readings(chunk.coord()) else {
+                continue;
+            };
+            let origin = chunk.coord().origin();
+            let last = CHUNK_SIDE as i64 - 1;
+            let area = TileRect {
+                min: origin,
+                max: TilePos::new(origin.x + last, origin.y + last),
+            };
+            grid.each_tile_in(area, |cell, t| {
+                let (lx, ly) = t.local();
+                cell.environment = cell.environment.max(pick(&readings[local_index(lx, ly)]));
+            });
+        }
+    }
+    if layer == MapLayer::Parking {
+        // 画面の「駐車場」のレイヤー（chizu-wasm の layers）と同じ割合の段階にする
+        for f in world.facilities().iter().filter(|f| f.kind.is_parking()) {
+            let lot = world.trips().shared_lot(f.area.min);
+            let taken = lot.rented + lot.visitors.parked + lot.visitors.reserved;
+            let level = fill_level(f.kind.parking_spaces(), taken);
+            grid.each_tile_in(f.area, |cell, _| {
+                cell.lot_fill = cell.lot_fill.max(Some(level));
+            });
+        }
+        let homes: std::collections::BTreeSet<_> = world
+            .carless_households()
+            .into_iter()
+            .map(|c| c.home)
+            .collect();
+        for id in homes {
+            if let Some(b) = world.buildings().get(id) {
+                grid.each_tile_in(b.area, |cell, _| cell.carless += 1);
+            }
+        }
     }
     // 混み具合は画面の交通のレイヤーと同じ計算で、車のいない区間は載らない（空いている）
     let congestion = (layer == MapLayer::Traffic).then(|| world.road_congestion());
@@ -378,6 +613,92 @@ pub fn render(
     Ok(text(&grid, layer))
 }
 
+/// 鉄道の層の中身を入れる。線路は通る路線で、駅は混み具合で、空きマスは駅まで歩く範囲で見分ける。
+/// 駅まで歩く範囲は、中核が駅を探す物差し（家の正面のマスから駅の出入口のマスまで、直線で 64 マス以内）と同じで、
+/// セルの真ん中のマスで測る。
+fn mark_rail_layer(world: &World, grid: &mut Grid) {
+    let rail = world.rail();
+    let net = world.network();
+    for (id, line) in rail.lines() {
+        let key = (line.stopped, id.index);
+        let mut seen = std::collections::BTreeSet::new();
+        for step in &line.path {
+            if !seen.insert(step.track) {
+                continue;
+            }
+            let Some(l) = rail.track_line(step.track) else {
+                continue;
+            };
+            for t in l.tiles() {
+                if rail.station_at(t).is_some() {
+                    continue;
+                }
+                if let Some(cell) = grid.cell_mut(t) {
+                    cell.line = Some(cell.line.map_or(key, |old| old.min(key)));
+                }
+            }
+        }
+    }
+    for (id, s) in rail.stations() {
+        let left_behind = rail.left_behind().iter().any(|(st, _, _)| *st == id);
+        if left_behind || rail.waiting_at(id) >= CROWDED_WAITING {
+            grid.each_tile_in(s.area, |cell, _| cell.crowded = true);
+        }
+    }
+    let doors: Vec<TilePos> = rail
+        .stations()
+        .filter_map(|(_, s)| chizu_core::movement::facility_spot(net, &s.site()).map(|p| p.tile))
+        .collect();
+    let reach = STATION_WALK_RADIUS / grid.scale + 2;
+    for door in doors {
+        let (col0, row0) = (
+            (door.x - grid.rect.min.x).div_euclid(grid.scale),
+            (door.y - grid.rect.min.y).div_euclid(grid.scale),
+        );
+        for row in (row0 - reach).max(0)..=(row0 + reach).min(grid.rows as i64 - 1) {
+            for col in (col0 - reach).max(0)..=(col0 + reach).min(grid.cols as i64 - 1) {
+                let at = TilePos::new(
+                    grid.rect.min.x + col * grid.scale + grid.scale / 2,
+                    grid.rect.min.y + row * grid.scale + grid.scale / 2,
+                );
+                if in_walk_range(at, door) {
+                    grid.cells[row as usize * grid.cols + col as usize].walk = true;
+                }
+            }
+        }
+    }
+    for (id, line) in rail.lines() {
+        let name = format!(
+            "{}線",
+            LINE_COLOR_NAMES[(id.index % LINE_GLYPHS.len() as u32) as usize]
+        );
+        let waiting: usize = rail
+            .queues()
+            .filter(|((_, l, _), _)| *l == id)
+            .map(|(_, q)| q.len())
+            .sum();
+        let running = rail.trains().filter(|(_, t)| t.line == id).count();
+        let state = if line.stopped {
+            "、止まっている（線路がつながっていない）"
+        } else if line.cap() == 0 {
+            "、走れない（本数の上限が 0）"
+        } else {
+            ""
+        };
+        grid.notes.push(format!(
+            "  {} {}（路線 {}）：本数 {}、走っている {}、いちばん混んだ列車 {}%、待っている人 {}{}",
+            LINE_GLYPHS[(id.index % LINE_GLYPHS.len() as u32) as usize],
+            name,
+            id.index,
+            line.trains,
+            running,
+            rail.line_load_permille(id) / 10,
+            waiting,
+            state
+        ));
+    }
+}
+
 /// 上の目盛りの基準にする数。縮尺 1 のときは x、そうでなければ列の番号で、絶対値の下 1 桁が 0 の列に x を書く。
 fn key(grid: &Grid, col: usize) -> i64 {
     if grid.scale == 1 {
@@ -401,6 +722,30 @@ fn text(grid: &Grid, layer: MapLayer) -> String {
     );
     match layer {
         MapLayer::Terrain => out.push_str(LEGEND),
+        MapLayer::Noise | MapLayer::Pollution | MapLayer::Park => {
+            out.push_str(LEGEND);
+            out.push('\n');
+            out.push_str(&environment_legend(match layer {
+                MapLayer::Noise => "騒音",
+                MapLayer::Pollution => "汚染",
+                _ => "公園の緑",
+            }));
+        }
+        MapLayer::Parking => {
+            let lines: Vec<&str> = LEGEND
+                .lines()
+                .map(|l| {
+                    if l.trim_start().starts_with("P W L G") {
+                        PARKING_FACILITY_LEGEND_LINE
+                    } else {
+                        l
+                    }
+                })
+                .collect();
+            out.push_str(&lines.join("\n"));
+            out.push('\n');
+            out.push_str(PARKING_LEGEND_LINES);
+        }
         MapLayer::Traffic => {
             let lines: Vec<&str> = LEGEND
                 .lines()
@@ -413,6 +758,23 @@ fn text(grid: &Grid, layer: MapLayer) -> String {
                 })
                 .collect();
             out.push_str(&lines.join("\n"));
+        }
+        MapLayer::Rail => {
+            let lines: Vec<&str> = LEGEND
+                .lines()
+                .map(|l| {
+                    if l.trim_start().starts_with("T ") {
+                        RAIL_LEGEND_LINES
+                    } else {
+                        l
+                    }
+                })
+                .collect();
+            out.push_str(&lines.join("\n"));
+            if !grid.notes.is_empty() {
+                out.push_str("\n路線（文字は線路のマスの文字）\n");
+                out.push_str(&grid.notes.join("\n"));
+            }
         }
     }
     out.push('\n');
@@ -471,15 +833,50 @@ fn text(grid: &Grid, layer: MapLayer) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chizu_core::{CommandLog, TICKS_PER_DAY, replay};
+    use chizu_core::{Command, CommandLog, TICKS_PER_DAY, replay};
 
     /// 詰まりが起きる街（`chizu-core/tests/gridlock/city.rec`）の、車が混み合う朝を再生した世界。
+    /// 詰まる道ができる tick は、育ち方の小さな違いで前後するので、67 日目の朝のうち、詰まった道が
+    /// できた最初の tick まで進める。
     fn jammed_city() -> World {
+        let log = city_log(Zone::Residential);
+        let mut world = World::new(0);
+        replay(&mut world, &log, 66 * TICKS_PER_DAY + 1_500);
+        for _ in 0..150 {
+            if world
+                .road_congestion()
+                .values()
+                .any(|c| *c == Congestion::Jammed)
+            {
+                break;
+            }
+            replay(&mut world, &log, 10);
+        }
+        world
+    }
+
+    /// 人が遊んだ街（種 0）の記録の高密度の住宅の塗りを、`home` の塗りに書き換えた記録。
+    fn city_log(home: Zone) -> CommandLog {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../chizu-core/tests/gridlock/city.rec");
-        let log = CommandLog::decode(&std::fs::read(path).unwrap()).unwrap();
+        let src = CommandLog::decode(&std::fs::read(path).unwrap()).unwrap();
+        let mut log = CommandLog::new();
+        for e in src.entries() {
+            let mut e = *e;
+            if let Command::PaintZone { zone, .. } = &mut e.command
+                && *zone == Some(Zone::Residential)
+            {
+                *zone = Some(home);
+            }
+            log.push(e).unwrap();
+        }
+        log
+    }
+
+    /// [`city_log`] を `ticks` まで再生した街。
+    fn city_with_homes(ticks: u64, home: Zone) -> World {
         let mut world = World::new(0);
-        replay(&mut world, &log, 66 * TICKS_PER_DAY + 2_000);
+        replay(&mut world, &city_log(home), ticks);
         world
     }
 
@@ -541,7 +938,7 @@ mod tests {
         let mut lots = 0;
         let mut bodies = 0;
         for (_, b) in world.buildings().iter().take(60) {
-            let cut = lot_tiles(net, b);
+            let cut = lot_tiles(net, b, world.seed());
             let rect = b.area;
             let text = render(&world, rect, 1, MapLayer::Terrain).unwrap();
             let rows: Vec<&str> = text
@@ -574,9 +971,256 @@ mod tests {
         assert!(text.contains("  p "), "{text}");
     }
 
+    /// 私道の通るマスは =、私道の敷地の残りのマスは区画の文字になる。凡例にも = がある。
+    #[test]
+    fn private_lanes_are_drawn_before_buildings() {
+        // 私道の敷地は低密度にだけ建つので、住宅の塗りを低密度に書き換えた街で見る
+        let world = city_with_homes(8 * TICKS_PER_DAY, Zone::ResidentialLow);
+        let net = world.network();
+        let (mut lanes, mut rest) = (0, 0);
+        for (_, b) in world.buildings().iter() {
+            let lane = lane_tiles(net, b);
+            if lane.is_empty() {
+                continue;
+            }
+            let rect = b.area;
+            let text = render(&world, rect, 1, MapLayer::Terrain).unwrap();
+            let rows: Vec<&str> = text
+                .lines()
+                .rev()
+                .take(rect.max.y.abs_diff(rect.min.y) as usize + 1)
+                .collect();
+            for (r, row) in rows.iter().rev().enumerate() {
+                let glyphs: Vec<char> = row.chars().skip_while(|c| *c != ' ').skip(1).collect();
+                for (c, g) in glyphs.iter().enumerate() {
+                    let t = TilePos::new(rect.min.x + c as i64, rect.min.y + r as i64);
+                    if lane.contains(&t) {
+                        assert_eq!(*g, '=', "{t:?} は私道");
+                        lanes += 1;
+                    } else {
+                        assert_ne!(*g, '=', "{t:?} は私道でない");
+                        rest += 1;
+                    }
+                }
+            }
+        }
+        assert!(lanes > 0 && rest > 0, "{lanes} {rest}");
+        assert!(LEGEND.contains("  =  "), "{LEGEND}");
+    }
+
+    /// 線路は T、駅は E で出す。駅の端のノードのマスは駅の中なので E である。凡例にも載る。
+    #[test]
+    fn rails_and_stations_are_drawn() {
+        use chizu_core::{ApplyOutcome, Command, RoadKind};
+        let t = TilePos::new;
+        let mut w = World::new(0);
+        for c in [
+            Command::BuildRoad {
+                from: t(0, 10),
+                to: t(40, 10),
+                kind: RoadKind::Small,
+            },
+            Command::PlaceBuilding {
+                kind: ServiceKind::Station,
+                at: t(12, 9),
+                rotation: 2,
+            },
+            Command::BuildRail {
+                from: t(12, 8),
+                to: t(16, 8),
+            },
+        ] {
+            assert_eq!(w.apply(&c), ApplyOutcome::Applied, "{c:?}");
+        }
+        let row = TileRect::from_corners(t(2, 8), t(17, 8));
+        let glyphs: String = glyphs_of(&w, row, MapLayer::Terrain).into_iter().collect();
+        assert_eq!(glyphs, ".EEEEEEEEEETTTT.");
+        assert!(
+            LEGEND.contains("  E  ") && LEGEND.contains("  T  "),
+            "{LEGEND}"
+        );
+    }
+
+    /// 駅 2 つを線路で結び、路線を作った街。駅の線路は y = 8 で、x 3〜12 と x 16〜25 にある。
+    fn rail_world() -> World {
+        use chizu_core::{ApplyOutcome, Command, RoadKind};
+        let t = TilePos::new;
+        let mut w = World::new(0);
+        for c in [
+            Command::BuildRoad {
+                from: t(0, 10),
+                to: t(40, 10),
+                kind: RoadKind::Small,
+            },
+            Command::PlaceBuilding {
+                kind: ServiceKind::Station,
+                at: t(12, 9),
+                rotation: 2,
+            },
+            Command::PlaceBuilding {
+                kind: ServiceKind::Station,
+                at: t(25, 9),
+                rotation: 2,
+            },
+            // 線路は 2 本に分けて引く。片方だけ取り壊しても、もう片方が残る
+            Command::BuildRail {
+                from: t(12, 8),
+                to: t(14, 8),
+            },
+            Command::BuildRail {
+                from: t(14, 8),
+                to: t(16, 8),
+            },
+        ] {
+            assert_eq!(w.apply(&c), ApplyOutcome::Applied, "{c:?}");
+        }
+        let ids: Vec<_> = w.rail().stations().map(|(id, _)| id).collect();
+        let c = Command::CreateLine {
+            from: ids[0],
+            to: ids[1],
+        };
+        assert_eq!(w.apply(&c), ApplyOutcome::Applied, "{c:?}");
+        w
+    }
+
+    /// 鉄道の層は、線路を路線の色の番号の文字（路線 0 は A）にし、止まっている路線は x にする。
+    /// 層を付けなければ T のまま。凡例の下に路線ごとの行が付く。
+    #[test]
+    fn rail_layer_draws_lines_and_stopped_lines() {
+        use chizu_core::{ApplyOutcome, Command};
+        let t = TilePos::new;
+        let mut w = rail_world();
+        let row = TileRect::from_corners(t(12, 8), t(16, 8));
+        let glyphs = |w: &World, layer| glyphs_of(w, row, layer).into_iter().collect::<String>();
+        assert_eq!(glyphs(&w, MapLayer::Terrain), "ETTTE");
+        assert_eq!(glyphs(&w, MapLayer::Rail), "EAAAE");
+        let text = render(&w, row, 1, MapLayer::Rail).unwrap();
+        assert!(
+            text.contains("A 青線（路線 0）：本数 0、走っている 0"),
+            "{text}"
+        );
+        assert!(text.contains("A B J K M N Q U"), "{text}");
+        assert!(text.contains("  x  "), "{text}");
+        // 線路を 1 本取り壊すと路線が止まり、残った線路は x になる
+        let cut = Command::Bulldoze {
+            area: TileRect::from_corners(t(15, 8), t(15, 8)),
+        };
+        assert_eq!(w.apply(&cut), ApplyOutcome::Applied);
+        let after = glyphs(&w, MapLayer::Rail);
+        assert!(after.contains('x') && !after.contains('A'), "{after}");
+        assert!(
+            render(&w, row, 1, MapLayer::Rail)
+                .unwrap()
+                .contains("止まっている")
+        );
+    }
+
+    /// 駅まで歩く範囲は、駅の出入口から 64 マス以内の空きマスを : にする。範囲の外は . のまま。
+    /// ほかのものが載るマス（道路など）は隠さない。
+    #[test]
+    fn rail_layer_marks_the_walk_range_of_the_stations() {
+        let t = TilePos::new;
+        let w = rail_world();
+        let near = TileRect::from_corners(t(2, 20), t(26, 20));
+        let far = TileRect::from_corners(t(2, 100), t(26, 100));
+        let all = |rect, layer| glyphs_of(&w, rect, layer).into_iter().collect::<String>();
+        assert_eq!(all(near, MapLayer::Terrain), ".".repeat(25));
+        assert_eq!(all(near, MapLayer::Rail), ":".repeat(25));
+        assert_eq!(all(far, MapLayer::Rail), ".".repeat(25));
+        // 道路の上（y = 10）は道路のまま
+        let road = TileRect::from_corners(t(2, 10), t(6, 10));
+        assert_eq!(all(road, MapLayer::Rail), "22222".replace('2', "1"));
+        // まとめた文字（縮尺 8）でも、セルの真ん中が範囲に入れば :
+        let text = render(
+            &w,
+            TileRect::from_corners(t(0, 64), t(63, 71)),
+            8,
+            MapLayer::Rail,
+        )
+        .unwrap();
+        assert!(text.lines().last().unwrap().contains(':'), "{text}");
+    }
+
     #[test]
     fn unknown_layer_is_refused() {
+        assert!(MapLayer::parse("rail").is_ok());
         assert!(MapLayer::parse("traffic").is_ok());
+        assert!(MapLayer::parse("parking").is_ok());
         assert!(MapLayer::parse("power").is_err());
+    }
+
+    fn glyphs_of(world: &World, rect: TileRect, layer: MapLayer) -> Vec<char> {
+        let text = render(world, rect, 1, layer).unwrap();
+        let rows = rect.max.y.abs_diff(rect.min.y) as usize + 1;
+        text.lines()
+            .rev()
+            .take(rows)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .flat_map(|row| {
+                row.chars()
+                    .skip_while(|c| *c != ' ')
+                    .skip(1)
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    /// 駐車場の層は、車を持てない世帯のいる住宅を !、共同の駐車場を埋まり具合の文字にする。
+    /// 層を付けなければ、住宅は区画の文字、駐車場は L のまま。
+    #[test]
+    fn parking_layer_marks_carless_homes_and_the_fill_of_lots() {
+        use crate::agent::test_world::{carless_world, place, run};
+        let (mut w, _guard) = carless_world(2);
+        let homes: Vec<_> = w
+            .carless_households()
+            .iter()
+            .map(|c| c.home)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        assert!(!homes.is_empty());
+        let rect_of = |w: &World, id| w.buildings().get(id).unwrap().area;
+        for id in &homes {
+            let rect = rect_of(&w, *id);
+            let glyphs = glyphs_of(&w, rect, MapLayer::Parking);
+            // 駐車場に切り欠いたマス（p）と私道（=）は、建物より先に出す
+            assert!(glyphs.contains(&'!'), "{rect:?} {glyphs:?}");
+            assert!(
+                glyphs.iter().all(|g| matches!(*g, '!' | 'p' | '=')),
+                "{glyphs:?}"
+            );
+            let plain = glyphs_of(&w, rect, MapLayer::Terrain);
+            assert!(!plain.contains(&'!'), "{plain:?}");
+        }
+        let text = render(&w, rect_of(&w, homes[0]), 1, MapLayer::Parking).unwrap();
+        assert!(text.contains("! 車を持てない世帯のいる住宅"), "{text}");
+        assert!(!text.contains("P W L G"), "{text}");
+        let terrain = render(&w, rect_of(&w, homes[0]), 1, MapLayer::Terrain).unwrap();
+        assert!(!terrain.contains("車を持てない世帯"), "{terrain}");
+
+        // 置いたばかり（借りる前）は半分に満たず、借りられると満車になる
+        place(&mut w, ServiceKind::ParkingLot, 24);
+        let lot = w.facilities().last().unwrap().area;
+        let glyphs = glyphs_of(&w, lot, MapLayer::Parking);
+        assert!(glyphs.iter().all(|g| *g == '-'), "{glyphs:?}");
+        assert!(
+            glyphs_of(&w, lot, MapLayer::Terrain)
+                .iter()
+                .all(|g| *g == 'L')
+        );
+        run(&mut w, 120);
+        let glyphs = glyphs_of(&w, lot, MapLayer::Parking);
+        assert!(glyphs.iter().all(|g| *g == 'X'), "{glyphs:?}");
+    }
+
+    #[test]
+    fn fill_levels_step_with_the_share_taken() {
+        let levels: Vec<u8> = [0, 4, 5, 7, 8, 9, 10, 11]
+            .iter()
+            .map(|t| fill_level(10, *t))
+            .collect();
+        assert_eq!(levels, [0, 0, 1, 1, 2, 2, 3, 3]);
     }
 }

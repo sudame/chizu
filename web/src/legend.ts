@@ -4,6 +4,7 @@ import { GLYPH_PATHS, GLYPH_SCALE } from "./map/facility-symbols.ts";
 import { HIGHWAY_CODE } from "./map/lanes.ts";
 import { CAR_COLORS, WALKER_COLOR } from "./map/mover-colors.ts";
 import { type FacilityGlyph, facilityStyle } from "./map/palette.ts";
+import { RAIL_FAR_COLOR, RAIL_MID_COLOR } from "./map/rail.ts";
 import {
   BOLT_SHAPE,
   buildingColor,
@@ -36,17 +37,27 @@ export function cssColor(c: readonly number[]): string {
   return `rgb(${ch(0)} ${ch(1)} ${ch(2)})`;
 }
 
+// 建物の凡例。住宅は密度で 2 つに分かれる
 const ZONES: [number, string][] = [
-  [1, "住宅"],
+  [5, "住宅（低密度）"],
+  [1, "住宅（高密度）"],
   [2, "商業"],
   [3, "工業"],
   [4, "オフィス"],
 ];
 
+// 区画の地面の色の凡例。建物と同じ並びである
+const GROUND_ZONES: [number, string][] = ZONES;
+
 // 施設の種類（ServiceKind の値）と凡例の名前
 const FACILITIES: [number, string][] = [
   [1, "発電所"],
   [2, "浄水場"],
+  [3, "平面の駐車場"],
+  [4, "駐車場ビル"],
+  [5, "駅"],
+  [6, "小さな公園"],
+  [7, "大きな公園"],
 ];
 
 const ROADS: [number, string][] = [
@@ -60,7 +71,7 @@ export function legendSections(): LegendSection[] {
   return [
     {
       title: "区画（地面の色）",
-      items: ZONES.map(([zone, label]) => ({
+      items: GROUND_ZONES.map(([zone, label]) => ({
         label,
         color: cssColor(zoneGroundColor(zone)),
         border: cssColor(buildingEdgeColor(zone)),
@@ -103,6 +114,10 @@ export function legendSections(): LegendSection[] {
         const style = roadStyle(kind);
         return { label, color: cssColor(style.asphalt), border: cssColor(style.edge) };
       }),
+    },
+    {
+      title: "鉄道（駅は公共施設の丸い記号）",
+      items: [{ label: "線路", color: cssColor(RAIL_MID_COLOR), border: cssColor(RAIL_FAR_COLOR) }],
     },
     {
       title: "移動体",

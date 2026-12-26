@@ -2,6 +2,7 @@ use super::signal::{self, ALL_RED, Demand, GREEN, Light, PHASE, YELLOW};
 use super::*;
 use crate::command::{NodeId, RoadKind};
 use crate::network::Line;
+use crate::routing::Delays;
 
 fn road(n: &mut Network, from: (i64, i64), to: (i64, i64), kind: RoadKind) {
     let line = Line::between(TilePos::new(from.0, from.1), TilePos::new(to.0, to.1)).unwrap();
@@ -155,7 +156,8 @@ fn eastbound_against(stream: usize) -> (Tick, bool, u64) {
         let Some(t) = c.trips.get(id) else {
             break;
         };
-        if t.link() == first {
+        // 交差点に入るのは、停止線を越えたときである。
+        if t.link() == first && t.bound.is_none() {
             stopped |= t.speed() == MmPerTick::ZERO;
         } else if crossed.is_none() {
             let light = c.lit(node).light_for(0);
@@ -208,7 +210,13 @@ fn signalled_crossroads_lets_cars_in_only_on_green_or_yellow() {
     let mut arrived = 0;
     let mut entered = [0_usize; 4];
     for _ in 0..1_500 {
-        let before: Vec<(TripId, LinkId)> = c.trips.iter().map(|(id, t)| (id, t.link())).collect();
+        // 交差点に入るのは、停止線を越えたときである。
+        let before: Vec<(TripId, LinkId)> = c
+            .trips
+            .iter()
+            .filter(|(_, t)| t.bound.is_none())
+            .map(|(id, t)| (id, t.link()))
+            .collect();
         let now = c.now;
         arrived += c.step().len();
         let st = c.lit(node);
@@ -216,7 +224,10 @@ fn signalled_crossroads_lets_cars_in_only_on_green_or_yellow() {
             let Some(arm) = incoming.iter().position(|(l, _)| *l == link) else {
                 continue;
             };
-            if c.trips.get(id).is_none_or(|t| t.link() != link) {
+            if c.trips
+                .get(id)
+                .is_none_or(|t| t.link() != link || t.bound.is_some())
+            {
                 entered[arm] += 1;
                 let light = st.light_for(incoming[arm].1);
                 assert_ne!(light, Light::Red, "赤で入った {now:?}");
@@ -286,17 +297,23 @@ fn every_movement(n: Network, node: NodeId, per: usize, ticks: usize) -> usize {
     assert!(ids.iter().all(Option::is_some));
     let (mut arrived, mut entered) = (0, 0);
     for _ in 0..ticks {
+        // 交差点に入るのは、停止線を越えたときである。
         let before: Vec<(TripId, LinkId)> = c
             .trips
             .iter()
-            .filter(|(_, t)| car::on_road(t) && end_node(&c.net, t.link()) == node)
+            .filter(|(_, t)| {
+                car::on_road(t) && t.bound.is_none() && end_node(&c.net, t.link()) == node
+            })
             .map(|(id, t)| (id, t.link()))
             .collect();
         let now = c.now;
         arrived += c.step().len();
         let st = c.lit(node);
         for (id, link) in before {
-            if c.trips.get(id).is_some_and(|t| t.link() != link) {
+            if c.trips
+                .get(id)
+                .is_some_and(|t| t.link() != link || t.bound.is_some())
+            {
                 entered += 1;
                 let axis = signal::axis(c.net.segment_line(link.segment).unwrap().step);
                 assert_ne!(
@@ -399,11 +416,19 @@ fn the_green_goes_where_the_cars_are() {
     let committed = signal::AxisDemand {
         cars: true,
         committed: true,
-        walkers: false,
+        ..none
+    };
+    let walkers = signal::AxisDemand {
+        walkers: true,
+        ..none
     };
     let cars_and_walkers = signal::AxisDemand {
         walkers: true,
         ..cars
+    };
+    let cars_and_patient = signal::AxisDemand {
+        patient: true,
+        ..cars_and_walkers
     };
     // y の向きの段階の、青の始めと黄の始め。
     let g = green_start(&n, node, 2);
@@ -416,8 +441,14 @@ fn the_green_goes_where_the_cars_are() {
     assert_eq!(lit(&n, node, g, cars, none), [Green, Red]);
     // 青の向きにも車がいれば、渡さない。
     assert_eq!(lit(&n, node, g, cars, cars), [Red, Green]);
-    // x の向きの腕を渡ろうと待つ人がいれば、y の向きの青のあいだに渡れるよう、渡さない。
-    assert_eq!(lit(&n, node, g, cars_and_walkers, none), [Red, Green]);
+    // x の向きの腕を渡ろうと待つ人は、信号のない交差点と同じく、来た車を先に通す。
+    assert_eq!(lit(&n, node, g, cars_and_walkers, none), [Green, Red]);
+    // 長く待った人がいれば、y の向きの青のあいだに渡れるよう、渡さない。
+    assert_eq!(lit(&n, node, g, cars_and_patient, none), [Red, Green]);
+    // どの向きにも車がなく、青の向き（y）の腕を渡ろうと待つ人だけがいれば、x の向きを青にして渡らせる。
+    assert_eq!(lit(&n, node, g, none, walkers), [Green, Red]);
+    // x の向きの腕を渡ろうと待つ人もいれば、その人が渡れる y の向きの青のままにする。
+    assert_eq!(lit(&n, node, g, walkers, walkers), [Red, Green]);
     // 青を戻すときに、渡していた向きに止まりきれない車がいれば、その tick は黄にする。
     assert_eq!(lit(&n, node, g, committed, cars), [Yellow, Red]);
     // 段階の向きにも止まりきれない車がいれば、どちらも黄にする。どちらの車も赤では入らない。
@@ -427,6 +458,35 @@ fn the_green_goes_where_the_cars_are() {
     assert_eq!(lit(&n, node, yellow, cars, cars), [Green, Red]);
     assert_eq!(lit(&n, node, yellow + YELLOW, cars, none), [Green, Red]);
     assert_eq!(lit(&n, node, yellow + YELLOW, none, none), [Red, Red]);
+    // ほかの向きに車が来ていなければ、黄と赤の段階でも、段階の向きの車と、ほかの向きの腕を渡る人のために
+    // 青のままにする。
+    assert_eq!(lit(&n, node, yellow, none, cars), [Red, Green]);
+    assert_eq!(lit(&n, node, yellow + YELLOW, none, cars), [Red, Green]);
+    assert_eq!(lit(&n, node, yellow + YELLOW, walkers, none), [Red, Green]);
+}
+
+#[test]
+fn walkers_may_start_late_in_the_green_when_their_arm_has_no_cars() {
+    let (n, node) = crossroads(true);
+    // y の向きの段階の、青の終わり際。x の向きの腕を渡る人は、骨組みの青の終わる WALK_CLEAR tick 前からは
+    // 渡り始めない。ただし、x の向きに車が来ていなければ渡り始める。
+    let late = green_start(&n, node, 2) + GREEN - 1;
+    let walk = |x_cars: bool| {
+        let mut d = Demand::default();
+        d.note(node, 0, |a| {
+            a.cars = x_cars;
+            a.walkers = true;
+        });
+        d.note(node, 2, |a| a.cars = true);
+        signal::state(&n, node, Tick(late), &d).unwrap()
+    };
+    let st = walk(true);
+    assert_eq!(st.light_for(0), Light::Red);
+    assert_eq!(st.light_for(2), Light::Green);
+    assert!(!st.walk(0), "車の来る腕を青の終わり際に渡り始めた");
+    let st = walk(false);
+    assert_eq!(st.light_for(2), Light::Green);
+    assert!(st.walk(0), "車の来ない腕を渡り始めない");
 }
 
 #[test]
@@ -451,4 +511,188 @@ fn an_axis_with_a_car_that_cannot_stop_is_never_red() {
             "tick {t}"
         );
     }
+}
+
+/// 西の (-8, 4) から東の (48, 4) へ、北の y=0 と南の y=10 の 2 本の並行する道のどちらかを通って抜ける網。
+/// 北の道を通るほうが 4 マス短い。どちらの道にも 8 マスおきに横道が付き、T 字の交差点が 4 つずつある。
+/// 北の道の交差点を返す。
+fn parallel_roads() -> (Network, Vec<NodeId>) {
+    let mut n = Network::new();
+    road(&mut n, (-8, 4), (0, 4), RoadKind::Small);
+    road(&mut n, (40, 4), (48, 4), RoadKind::Small);
+    for y in [0, 10] {
+        road(&mut n, (0, y), (40, y), RoadKind::Small);
+    }
+    road(&mut n, (0, 0), (0, 10), RoadKind::Small);
+    road(&mut n, (40, 0), (40, 10), RoadKind::Small);
+    let mut north = Vec::new();
+    for x in [8, 16, 24, 32] {
+        road(&mut n, (x, 0), (x, -4), RoadKind::Small);
+        road(&mut n, (x, 10), (x, 14), RoadKind::Small);
+        north.push(n.node_at(TilePos::new(x, 0)).unwrap());
+    }
+    (n, north)
+}
+
+/// 西の道の上の 7 か所から東の道の上の 7 か所へ車を出し、北の道を通る車の数と、出した車の数を返す。
+fn drives_north(c: &mut Cars) -> (usize, usize) {
+    let (a, b) = (
+        c.net.node_at(TilePos::new(16, 0)).unwrap(),
+        c.net.node_at(TilePos::new(24, 0)).unwrap(),
+    );
+    let north = c
+        .net
+        .segments()
+        .find(|(_, s)| (s.a, s.b) == (a, b) || (s.a, s.b) == (b, a))
+        .expect("北の道がない")
+        .0;
+    let pairs: Vec<_> = (-7..0)
+        .flat_map(|x| (41..48).map(move |y| (at(x, 4, (1, 0), 0), at(y, 4, (1, 0), 0))))
+        .collect();
+    let ids = c.trips.spawn_drives(&c.net, &mut c.router, &pairs, c.now);
+    let routes: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            c.trips
+                .get(id.expect("車を出せない"))
+                .unwrap()
+                .route()
+                .clone()
+        })
+        .collect();
+    let via_north = routes
+        .iter()
+        .filter(|r| r.links.iter().any(|l| l.segment == north))
+        .count();
+    (via_north, routes.len())
+}
+
+/// 交差点 `node` へ、北へ `len` マス伸びる横道から入るリンク。
+fn side_link(n: &Network, node: NodeId, len: i64) -> LinkId {
+    let tile = n.node(node).unwrap().tile();
+    let top = n.node_at(TilePos::new(tile.x, tile.y - len)).unwrap();
+    let (segment, s) = n
+        .segments()
+        .find(|(_, s)| (s.a, s.b) == (top, node) || (s.a, s.b) == (node, top))
+        .expect("横道がない");
+    LinkId {
+        segment,
+        dir: if s.b == node {
+            crate::network::Dir::Forward
+        } else {
+            crate::network::Dir::Backward
+        },
+        mode: LaneMode::Car,
+    }
+}
+
+#[test]
+fn cars_avoid_the_parallel_road_lined_with_busy_signals() {
+    let (n, north) = parallel_roads();
+    // 信号がなければ、どの車も短い北の道を選ぶ。
+    let mut c = Cars::new(n.clone(), 0);
+    let (via, all) = drives_north(&mut c);
+    assert_eq!(via, all);
+    // 北の道の交差点に信号を並べても、横道に車が来なければ、感応式の信号はほとんど待たせないので、北の道を選ぶ。
+    let version = c.net.version();
+    for node in &north {
+        c.net.set_signal(*node, true).unwrap();
+    }
+    assert_eq!(c.net.version(), version);
+    c.router.set_signals(&c.net);
+    assert_eq!(c.router.version(), version);
+    assert_eq!(drives_north(&mut c).0, all);
+    // 横道が忙しく、交わる軸が青を使い切ると、網を作り直さずに、どの車も南の道を選ぶ。
+    let mut side: Vec<LinkId> = north.iter().map(|x| side_link(&c.net, *x, 4)).collect();
+    side.sort_unstable();
+    let busy = Delays::default().with_busy(side.iter().map(|l| (*l, 1_000)));
+    c.router.set_delays(&busy);
+    assert_eq!(drives_north(&mut c).0, 0);
+    // 信号の費用は、網から作り直したグラフに同じ忙しさを入れたものと同じである。
+    let mut fresh = AstarRouter::new(&c.net);
+    fresh.set_delays(&busy);
+    assert_eq!(c.router.graph(LaneMode::Car), fresh.graph(LaneMode::Car));
+    // 信号を外せば、横道が忙しくても北の道に戻る。
+    for node in &north {
+        c.net.set_signal(*node, false).unwrap();
+    }
+    c.router.set_signals(&c.net);
+    let mut plain = Cars::new(n, 0).router;
+    plain.set_delays(&busy);
+    assert_eq!(c.router.graph(LaneMode::Car), plain.graph(LaneMode::Car));
+    assert_eq!(drives_north(&mut c), (all, all));
+}
+
+#[test]
+fn the_expected_wait_follows_how_busy_the_other_axes_are() {
+    let (x, y) = (0_u8, 2_u8);
+    let cross = [true, false, true, false];
+    // 十字路の交わる軸が青を使い切ると、周期 70 tick のうち 40 tick が赤である。40 × 40 ÷ (2 × 70) tick。
+    let full = [1_000, 0, 1_000, 0];
+    assert_eq!(
+        signal::expected_wait_ms(cross, x, full),
+        40 * 40 * 1_000 / 140
+    );
+    // 自分の軸がどれだけ忙しくても、見込みは変わらない。
+    assert_eq!(
+        signal::expected_wait_ms(cross, x, [0, 0, 1_000, 0]),
+        40 * 40 * 1_000 / 140
+    );
+    // 交わる軸に車が来なければ、待つのは自分の軸の黄と全方向の赤のあいだだけである。5 × 5 ÷ (2 × 35) tick。
+    assert_eq!(
+        signal::expected_wait_ms(cross, x, [1_000, 0, 0, 0]),
+        5 * 5 * 1_000 / 70
+    );
+    // 交わる軸が周期の 1/7（10 tick）を要るなら、その段階は 1/3 に縮む。赤は 5 + 35 / 3 tick。
+    let some = signal::expected_wait_ms(cross, y, [143, 0, 0, 0]);
+    let red = 5_000 + 143 * 70 * 35 / 30;
+    assert_eq!(some, red * red / (2 * (red + 30_000)));
+    assert!(5 * 5 * 1_000 / 70 < some && some < 40 * 40 * 1_000 / 140);
+    // 軸 3 つで、ほかの 2 つの軸が青を使い切ると、周期 105 tick のうち 75 tick が赤である。
+    let three = [true, true, true, false];
+    assert_eq!(
+        signal::expected_wait_ms(three, x, [0, 1_000, 1_000, 0]),
+        75 * 75 * 1_000 / 210
+    );
+}
+
+#[test]
+fn only_cars_that_reach_the_end_of_a_link_expect_the_signal_wait() {
+    let mut n = Network::new();
+    road(&mut n, (0, 0), (20, 0), RoadKind::Small);
+    road(&mut n, (20, 0), (40, 0), RoadKind::Small);
+    road(&mut n, (20, -10), (20, 0), RoadKind::Small);
+    let node = n.node_at(TilePos::new(20, 0)).unwrap();
+    let spot = |n: &Network, x: i64| {
+        at(x, 0, (1, 0), 0)
+            .resolve_on(n, LaneMode::Car)
+            .expect("車のリンクがない")
+    };
+    let (from, near, past) = (spot(&n, 2), spot(&n, 18), spot(&n, 30));
+    let route = |links: Vec<LinkId>| Route { links, cost: 0 };
+    let ms =
+        |c: &Cars, r: &Route, a, b| driven_ms(c.router.graph(LaneMode::Car), r, (a, b)).unwrap();
+    let short = route(vec![from.0]);
+    let through = route(vec![from.0, past.0]);
+    let mut c = Cars::new(n, 0);
+    let before = [
+        ms(&c, &short, from, near),
+        ms(&c, &through, from, past),
+        ms(&c, &through, near, past),
+    ];
+    c.net.set_signal(node, true).unwrap();
+    c.router.set_signals(&c.net);
+    let side = side_link(&c.net, node, 10);
+    c.router
+        .set_delays(&Delays::default().with_busy([(side, 1_000)]));
+    let wait = c
+        .router
+        .graph(LaneMode::Car)
+        .signal_wait(from.0)
+        .expect("リンクがない");
+    assert!(wait > 10_000);
+    // 信号の手前で着く車は待たない。信号を抜ける車は、どこから出ても見込みの全部を待つ。
+    assert_eq!(ms(&c, &short, from, near), before[0]);
+    assert_eq!(ms(&c, &through, from, past), before[1] + wait);
+    assert_eq!(ms(&c, &through, near, past), before[2] + wait);
 }

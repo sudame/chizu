@@ -819,19 +819,19 @@ fn stalled_cars_stay_stalled_when_the_road_is_split() {
     for _ in 0..150 {
         step_with_lead_pinned(&mut c, lead);
     }
-    let before = CarSample::of(&c.trips);
+    let before = CarSample::of(&c.trips, &c.net);
     assert_eq!(before.len(), 4);
     // 先頭の車に追いついて止まっている。動いている車は 1 台もない。
     for _ in 0..20 {
         step_with_lead_pinned(&mut c, lead);
     }
-    let still = CarSample::of(&c.trips);
+    let still = CarSample::of(&c.trips, &c.net);
     assert_eq!(still.unmoved_since(&before), 4, "詰まった車が動いている");
     // 道路の始まりに 2 台を同時に出すと、後の 1 台は車線に出られず路肩で待つ。止まっている車とは別に数える。
     c.drive(at(0, 0, (1, 0), 0), at(59, 0, (1, 0), 0));
     let late = c.drive(at(0, 0, (1, 0), 0), at(59, 0, (1, 0), 0));
     assert!(c.trips.get(late).unwrap().waiting_to_depart());
-    let curb = CarSample::of(&c.trips);
+    let curb = CarSample::of(&c.trips, &c.net);
     assert_eq!(curb.waiting_at_curb(), 1);
     assert_eq!(curb.stopped_on_road_since(&still), 4);
 
@@ -852,7 +852,7 @@ fn stalled_cars_stay_stalled_when_the_road_is_split() {
         .map(|id| c.trips.get(*id).unwrap().lane())
         .collect();
     assert_ne!(lanes, after, "区間が分けられても車線が変わらない");
-    let later = CarSample::of(&c.trips);
+    let later = CarSample::of(&c.trips, &c.net);
     assert_eq!(
         later.unmoved_since(&before),
         4,
@@ -957,4 +957,63 @@ fn short_segments_jam_when_filled() {
     let levels = c.trips.congestion(&c.net);
     let seg = c.net.segments_through(TilePos::new(1, 0))[0];
     assert_eq!(levels.get(&seg), Some(&Congestion::Jammed));
+}
+
+#[test]
+fn links_count_the_cars_that_left_them_until_delays_are_estimated() {
+    let mut n = Network::new();
+    road(&mut n, (0, 0), (10, 0), RoadKind::Small);
+    road(&mut n, (10, 0), (20, 0), RoadKind::Small);
+    let mut c = Cars::new(n);
+    // 数え始める前からある区間だけを、忙しさに数える。
+    estimate(&mut c, 0);
+    let id = c.drive(at(2, 0, (1, 0), 0), at(15, 0, (1, 0), 0));
+    let first = c.trips.get(id).unwrap().link();
+    let mut last = first;
+    let mut arrived = false;
+    for _ in 0..200 {
+        if c.step().contains(&id) {
+            arrived = true;
+            break;
+        }
+        last = c.trips.get(id).unwrap().link();
+    }
+    assert!(arrived);
+    assert_ne!(first, last);
+    // 次のリンクへ移った車は、いたリンクを抜けた車に数える。行き先に着いた車は、リンクの終わりを抜けないので数えない。
+    assert_eq!(
+        c.trips.exits,
+        BTreeMap::from([(first, 1)]),
+        "抜けた台数がずれた"
+    );
+    let d = estimate(&mut c, crate::routing::BAND_TICKS);
+    assert!(c.trips.exits.is_empty());
+    // 抜けた 1 台は、1 車線のリンクで、数えた時間帯のうち 4 秒を使った。
+    let window = crate::routing::BAND_TICKS * congestion::MS_PER_TICK;
+    assert_eq!(
+        d.busy().collect::<Vec<_>>(),
+        [(first, congestion::QUEUE_MS_PER_CAR * 1_000 / window)]
+    );
+}
+
+#[test]
+fn a_car_leaving_a_dead_end_that_others_drove_into_adds_only_the_floor() {
+    let mut n = Network::new();
+    road(&mut n, (0, 0), (10, 0), RoadKind::Small);
+    let mut c = Cars::new(n);
+    estimate(&mut c, crate::routing::BAND_TICKS);
+    // 行き止まりの道に着いた車は、リンクの終わりを抜けないので抜けた台数に入らない。
+    let id = c.drive(at(1, 0, (1, 0), 0), at(9, 0, (1, 0), 0));
+    let link = c.trips.get(id).unwrap().link();
+    assert!((0..50).any(|_| c.step().contains(&id)), "着かなかった");
+    assert_eq!(c.trips.exits.get(&link), None);
+    // そこから出発したばかりの車が 1 台止まっていても、1 台が抜けるのに時間帯まるごとかかったとはみなさない。
+    c.drive(at(2, 0, (1, 0), 0), at(9, 0, (1, 0), 0));
+    let d = estimate(&mut c, 2 * crate::routing::BAND_TICKS);
+    assert_eq!(d.get(link), congestion::QUEUE_MS_PER_CAR);
+}
+
+/// 遅れを見積もる。`now` は見積もる tick である。
+fn estimate(c: &mut Cars, now: u64) -> crate::routing::Delays {
+    c.trips.queue_delays(&c.net, Tick(now))
 }
