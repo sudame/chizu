@@ -54,10 +54,17 @@ export class Game {
     });
   }
 
-  /** 保存の枠に、街の状態のない保存データを書く。 */
-  async putSave(slot: string, save: CitySave): Promise<void> {
+  /**
+   * 保存の枠に、街の状態のない保存データを書く。view は開いたときに見せる所で、始まりのチャンクの真ん中にする。
+   * null なら、見ていた所を覚えていない保存データになる。
+   */
+  async putSave(
+    slot: string,
+    save: CitySave,
+    view: { x: number; y: number; zoom: number } | null = { x: 32, y: 32, zoom: 4 },
+  ): Promise<void> {
     await this.page.evaluate(
-      ({ slot, meta, commands }) =>
+      ({ slot, meta, commands, view }) =>
         new Promise<void>((resolve, reject) => {
           const open = indexedDB.open("chizu");
           open.onerror = () => reject(open.error);
@@ -68,12 +75,13 @@ export class Game {
               savedAt: Date.now(),
               meta,
               commands: new Uint8Array(commands).buffer,
+              ...(view === null ? {} : { view }),
             });
             tx.oncomplete = () => resolve();
             tx.onerror = () => reject(tx.error);
           };
         }),
-      { slot, ...save },
+      { slot, view, ...save },
     );
   }
 

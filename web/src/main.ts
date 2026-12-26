@@ -403,6 +403,19 @@ const firstMarker = element<HTMLElement>("#first-marker");
 const coach = setupCoach(document.querySelector<SVGSVGElement>("#coach") as SVGSVGElement);
 // 新しく始めた街では、道路網が届いたら、高速道路の端が見える所へ地図を動かす
 let frameStart = false;
+// 見ていた所を覚えていない保存データを開いたら、道路と建物が届くのを待って、街全体が収まる所へ地図を動かす
+let frameCityAfter = new Set<"roads" | "buildings">();
+function frameCity(arrived: "roads" | "buildings"): void {
+  if (!frameCityAfter.delete(arrived) || frameCityAfter.size > 0) {
+    return;
+  }
+  const box = cityBox(cityBuildings, cityFacilities, roadSegments, cityTracks);
+  if (box !== null) {
+    camera.fit(box, viewport(), CITY_INSET);
+  }
+}
+/** 街全体を見せるときに空ける、画面の端の幅。上の帯、下の道具、右のボタンの分である。 */
+const CITY_INSET = { left: 32, right: 64, top: 110, bottom: 112 };
 const store = new ChunkStore();
 // Worker から届いた、車を描く道筋
 const moverPaths = new MoverPaths();
@@ -445,9 +458,16 @@ let railStats: RailStats | null = null;
 const gaveUpWindow = new GaveUpWindow();
 const recentRides = new RecentRides();
 // 別の街になるので、駅の乗った人と歩いた人の控えは前の街のものを捨てる
-setupSaves(worker, element<HTMLElement>("#controls"), (isNew) => {
+const currentView = () => ({ x: camera.x, y: camera.y, zoom: camera.zoom });
+setupSaves(worker, element<HTMLElement>("#controls"), currentView, (isNew, view) => {
   firstSteps.begin(isNew);
   frameStart = isNew;
+  frameCityAfter = new Set(isNew || view !== null ? [] : (["roads", "buildings"] as const));
+  if (view !== null) {
+    camera.x = view.x;
+    camera.y = view.y;
+    camera.zoom = Math.min(Math.max(view.zoom, MIN_ZOOM), MAX_ZOOM);
+  }
   gaveUpWindow.reset();
   recentRides.reset();
   railStats = null;
@@ -2487,6 +2507,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
         camera.y = at.y;
       }
     }
+    frameCity("roads");
     // test:wasm が読む
     mapCanvas.dataset.removedCrosswalks = String(crosswalks.filter((arm) => arm.removed).length);
     updatePreview();
@@ -2581,6 +2602,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     buildings = buildingMeshes(message.buildings, message.facilities, message.lots);
     cityBuildings = message.buildings;
     cityFacilities = message.facilities;
+    frameCity("buildings");
     if (tool.kind === "none" && cursor !== null) {
       updatePreview();
     }

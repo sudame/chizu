@@ -172,3 +172,28 @@ test("2 つ目のタブでは、自動保存しないと示し、閉じるまで
   await alert.locator("button").click();
   await expect(alert).toBeHidden();
 });
+
+test("保存したときに見ていた所で開く", async ({ page, game }) => {
+  await game.open(WITHOUT_UTILITIES, 9, UNTIL_HOMES);
+  await game.panTo(60, 10);
+  const before = await game.camera();
+  await openHudDetails(page);
+  await game.saveOpen.click();
+  await page.locator('#save-dialog button[data-save="manual-2"]').click();
+  await expect(game.saveOpen).toHaveAttribute("data-last-slot", "manual-2");
+  await game.openSlot("manual-2");
+  await expect(game.saveOpen).toHaveAttribute("data-loaded-hash", /./);
+  await expect.poll(() => game.camera()).toEqual(before);
+});
+
+test("見ていた所を覚えていない保存データは、街全体が収まる所で開く", async ({ page, game }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await game.start();
+  // 端から端までが、始まりの倍率（4）では画面の幅に入らない道路
+  const road = { type: "BuildRoad", from: [2, 30], to: [120, 30], kind: "Small" };
+  await game.putSave("manual-1", buildCity([road], 1), null);
+  await game.openSlot("manual-1");
+  await expect.poll(async () => (await game.camera()).zoom).toBeLessThan(4);
+  expect((await game.screenOf(2, 30)).x).toBeGreaterThan(0);
+  expect((await game.screenOf(121, 30)).x).toBeLessThan(390);
+});

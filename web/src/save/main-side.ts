@@ -5,12 +5,14 @@ import { resetUtilityTrends } from "../city-panel.ts";
 import {
   describeSave,
   isSaveFromWorker,
+  type SavedView,
   type SaveFromWorker,
   type SaveRecord,
   type SaveToWorker,
   SLOT_NAMES,
   SLOTS,
   type SlotId,
+  savedView,
   unreadableReason,
 } from "./protocol.ts";
 import { SaveStore } from "./store.ts";
@@ -55,7 +57,9 @@ type NoticeKind = "transient" | "sticky";
 export function setupSaves(
   worker: Worker,
   controls: HTMLElement,
-  onNewCity: (isNew: boolean) => void = () => {},
+  currentView: () => SavedView,
+  /** 街が変わったとき。view は保存したときに見ていた所で、新しい街と、覚えていない保存データでは null。 */
+  onNewCity: (isNew: boolean, view: SavedView | null) => void,
 ): void {
   const send = (message: SaveToWorker, transfer: Transferable[] = []) =>
     worker.postMessage(message, transfer);
@@ -304,6 +308,7 @@ export function setupSaves(
       meta: message.meta,
       commands: message.commands,
       state: message.state,
+      view: currentView(),
     };
     try {
       await (await storePromise).put(record);
@@ -357,7 +362,10 @@ export function setupSaves(
         startDialog.close();
         // 別の街になるので、余りの減り方の控えは捨てる
         resetUtilityTrends();
-        onNewCity(message.loaded === null);
+        onNewCity(
+          message.loaded === null,
+          message.loaded === null ? null : savedView(loading?.view),
+        );
         saveButton.disabled = !storage;
         const loaded = message.loaded;
         if (loaded !== null && loading !== null) {
