@@ -95,8 +95,21 @@ test("道路に面していない場所には、置けないと示す", async ({
   await expect(page.locator("#tool-info")).toContainText("置けない");
 });
 
+test("道路から離れた所を押しても、施設は道路沿いに寄って置かれる", async ({ page, game }) => {
+  await game.open(WITH_ROAD, 1);
+  await hoverService(page, game, "PowerPlant", [54, 35], true);
+  await expect(game.map).toHaveAttribute("data-service-rotation", "0");
+  // R で回すと、道路の反対側へ寄る
+  await page.keyboard.press("r");
+  await expect(game.map).toHaveAttribute("data-service-rotation", "2");
+  await expect(game.map).toHaveAttribute("data-service-placeable", "true");
+  expect((await game.outcomeOf(() => game.clickTile(54, 35))).outcome).toBe("Applied");
+});
+
 test("施設が道路に重なると、重なったものと当たったマスを示す", async ({ page, game }) => {
   await game.open(WITH_ROAD, 1);
+  // Alt を押しているあいだは、道路沿いへ寄せない
+  await page.keyboard.down("Alt");
   await hoverService(page, game, "WaterPump", [56, 32], false);
   await expect(page.locator("#tool-info")).toContainText("道路と重なる");
   await expect(game.map).toHaveAttribute("data-service-blocked", /^[1-9]/);
