@@ -959,8 +959,7 @@ fn plan(
             .collect();
         let found = plan_exact(router, mode, &flat);
         let g = router.graph(mode);
-        let found: Vec<((usize, usize), Option<Arc<Route>>)> =
-            wanted.into_iter().zip(found).collect();
+        let found: Vec<_> = wanted.into_iter().zip(found).collect();
         let rated = map_many(&found, |((i, k), r)| {
             rate(g, mode, ends[*i], candidates[*i][*k], r.clone()?)
         });
