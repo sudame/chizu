@@ -85,6 +85,7 @@ import {
   HINT_EDGE_COLOR,
   HINT_FILL_COLOR,
   hex,
+  PRESS_FILL_COLOR,
   PREVIEW_BAD_COLOR,
   PREVIEW_BAD_EDGE_COLOR,
   PREVIEW_LINE_COLOR,
@@ -94,6 +95,7 @@ import {
 } from "./map/palette.ts";
 import { ParkedCache, parseIndoorParked, parseParked } from "./map/parked.ts";
 import { Fingers } from "./map/pinch.ts";
+import { pressableAt, type TileBox } from "./map/pressable.ts";
 import {
   type CrossingMeshes,
   closedCrossingMeshes,
@@ -1526,6 +1528,24 @@ function updatePreview(): void {
       }
     }
   }
+  let pressable: TileBox | null = null;
+  if (tool.kind === "none" && cursor !== null && pointer?.mode !== "pan") {
+    pressable = pressableAt(cursor, {
+      buildings: cityBuildings,
+      facilities: cityFacilities,
+      stations: railStations,
+    });
+    if (pressable !== null) {
+      // 押せるものを薄く縁取り、押しているあいだは濃くする
+      const { min, max } = pressable;
+      const pressed = pointer?.mode === "click";
+      geometry = new Geometry(min);
+      geometry.rect(min, max, pressed ? PRESS_FILL_COLOR : HINT_FILL_COLOR);
+      geometry.outline(min.x, min.y, max.x + 1, max.y + 1, HINT_EDGE_COLOR, AREA_EDGE_PX);
+    }
+  }
+  mapCanvas.toggleAttribute("data-pressable", pressable !== null);
+  mapCanvas.toggleAttribute("data-panning", pointer?.mode === "pan");
   renderer?.roads.setPreview(geometry);
   toolInfo.textContent = infoText || info || toolHint(tool);
   cursorTag.show(tag);
@@ -2111,6 +2131,7 @@ mapCanvas.addEventListener("pointermove", (event) => {
   const dy = event.clientY - pointer.y;
   if (pointer.mode === "click" && Math.hypot(dx, dy) > CLICK_SLOP_PX) {
     pointer.mode = "pan";
+    updatePreview();
   }
   if (pointer.mode === "pan") {
     camera.pan(dx, dy);
@@ -2143,6 +2164,11 @@ mapCanvas.addEventListener("pointerleave", (event) => {
   // 指は離すと地図から出る。仮の表示と同じく、触った所に残す
   if (event.pointerType !== "touch") {
     cursorTag.move(null);
+  }
+  // 押せるものの縁取りは、指しているあいだだけ出す
+  if (tool.kind === "none") {
+    cursor = null;
+    updatePreview();
   }
 });
 mapCanvas.addEventListener("pointercancel", (event) => {
@@ -2490,6 +2516,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     buildings = buildingMeshes(message.buildings, message.facilities, message.lots);
     cityBuildings = message.buildings;
     cityFacilities = message.facilities;
+    if (tool.kind === "none" && cursor !== null) {
+      updatePreview();
+    }
     firstSteps.facilities(message.facilities);
     facilitySites = [];
     for (let i = 0; i + FACILITY_STRIDE <= message.facilities.length; i += FACILITY_STRIDE) {
