@@ -24,7 +24,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::World;
 use crate::citizens::{Activity, CitizenRow, ScheduleState};
 use crate::clock::TICKS_PER_DAY;
-use crate::command::ZoneKind;
 use crate::id::{BuildingId, CitizenId};
 use crate::rng::{Pcg32, RngPurpose, rng};
 use crate::state_hash::{StateHash, StateHasher};
@@ -157,10 +156,14 @@ fn dist_sq(a: TilePos, b: TilePos) -> i128 {
 
 /// `shops` のうち `from` に近い [`SHOP_CANDIDATES`] 件から、近いほど選ばれやすく 1 件を選ぶ。
 /// 近い順に [`SHOP_CANDIDATES`]、…、1 の重みを付ける。距離が同じなら建物の ID の小さいほうを近いとする。
-fn pick_shop(shops: &[(BuildingId, TilePos)], from: TilePos, r: &mut Pcg32) -> Option<BuildingId> {
+fn pick_shop(
+    shops: impl IntoIterator<Item = (BuildingId, TilePos)>,
+    from: TilePos,
+    r: &mut Pcg32,
+) -> Option<BuildingId> {
     let mut near: Vec<(i128, BuildingId)> = Vec::with_capacity(SHOP_CANDIDATES + 1);
     for (id, at) in shops {
-        let key = (dist_sq(from, *at), *id);
+        let key = (dist_sq(from, at), id);
         let pos = near.partition_point(|k| *k < key);
         if pos < SHOP_CANDIDATES {
             near.insert(pos, key);
@@ -200,16 +203,9 @@ impl World {
                 Some(TilePos::new(x, y))
             };
             let area = TileRect::from_corners(corner(-1)?, corner(1)?);
-            let shops: Vec<(BuildingId, TilePos)> = self
-                .buildings
-                .fronts_in(area)
-                .filter_map(|id| {
-                    let b = self.buildings.get(id)?;
-                    (b.zone.kind() == ZoneKind::Commercial).then_some((id, b.front))
-                })
-                .collect();
-            if !shops.is_empty() {
-                return pick_shop(&shops, at, r);
+            let mut shops = self.buildings.shops_in(area).peekable();
+            if shops.peek().is_some() {
+                return pick_shop(shops, at, r);
             }
         }
         None
@@ -488,7 +484,7 @@ mod tests {
         let mut count = [0_u32; 20];
         for k in 0..4_000 {
             let mut r = rng(1, RngPurpose::Errand, k, Tick(0));
-            let id = pick_shop(&shops, TilePos::new(0, 0), &mut r).unwrap();
+            let id = pick_shop(shops.iter().copied(), TilePos::new(0, 0), &mut r).unwrap();
             count[id.index as usize] += 1;
         }
         assert!(
@@ -502,15 +498,19 @@ mod tests {
     #[test]
     fn no_shop_no_errand() {
         let mut r = rng(1, RngPurpose::Errand, 0, Tick(0));
-        assert_eq!(pick_shop(&[], TilePos::new(0, 0), &mut r), None);
+        assert_eq!(pick_shop([], TilePos::new(0, 0), &mut r), None);
         let one = shops(1);
-        assert_eq!(pick_shop(&one, TilePos::new(5, 5), &mut r), Some(one[0].0));
+        assert_eq!(
+            pick_shop(one.iter().copied(), TilePos::new(5, 5), &mut r),
+            Some(one[0].0)
+        );
     }
 }
 
 #[cfg(test)]
 mod evening_tests {
     use super::*;
+    use crate::command::ZoneKind;
     use crate::world::people::tests::{city, run_days};
 
     const HOUR: u64 = TICKS_PER_DAY / 24;
@@ -557,6 +557,41 @@ mod evening_tests {
                 );
             }
         }
+    }
+
+    /// 商業の建物の索引は、建物が増えても減っても、保存から読み戻しても、全部の建物から選び出したものと同じである。
+    #[test]
+    fn the_shop_index_matches_the_buildings() {
+        let mut w = city(&[ZoneKind::Residential, ZoneKind::Commercial]);
+        let check = |w: &World, at: TilePos| {
+            for reach in SHOP_SEARCH_TILES {
+                let area = TileRect::from_corners(
+                    TilePos::new(at.x - reach, at.y - reach),
+                    TilePos::new(at.x + reach, at.y + reach),
+                );
+                let mut shops: Vec<_> = w.buildings.shops_in(area).collect();
+                shops.sort_unstable();
+                let mut all: Vec<_> = w
+                    .buildings
+                    .fronts_in(area)
+                    .map(|id| (id, w.buildings.get(id).unwrap()))
+                    .filter(|(_, b)| b.zone.kind() == ZoneKind::Commercial)
+                    .map(|(id, b)| (id, b.front))
+                    .collect();
+                all.sort_unstable();
+                assert_eq!(shops, all);
+            }
+        };
+        run_days(&mut w, 1);
+        let fronts: Vec<_> = w.buildings.iter().map(|(_, b)| b.front).collect();
+        let shops: Vec<_> = w.buildings.iter().map(|(id, _)| id).step_by(3).collect();
+        fronts.iter().for_each(|at| check(&w, *at));
+        let loaded = World::from_snapshot(&w.to_snapshot()).unwrap();
+        assert_eq!(loaded.buildings, w.buildings);
+        for id in shops {
+            w.buildings.remove(id);
+        }
+        fronts.iter().for_each(|at| check(&w, *at));
     }
 
     /// 夜の外出を待っているあいだに店が消えたら、家にいるまま、次の仕事へ出る予定に戻る。

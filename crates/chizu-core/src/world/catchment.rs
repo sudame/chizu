@@ -61,7 +61,7 @@ impl World {
             else {
                 continue;
             };
-            let carless = self.car_places.get(h).is_none();
+            let carless = self.car_places.get(h).is_none() && self.owns_car(h);
             let (cx, cy) = cell(front);
             let mut hits: Vec<usize> = Vec::new();
             for x in cx - 1..=cx + 1 {

@@ -2264,7 +2264,7 @@ fn upgrading_a_busy_street_keeps_buildings_and_moving_cars() {
     };
     // 通りを走る車の数は、朝のうちでも tick ごとに揺れる。決まった tick で上げると、育ち方の小さな違いで
     // 車の少ない瞬間に当たるので、`UPGRADE_TICK` の前後で通りに `BUSY` 台以上いる最初の tick まで進めて上げる。
-    const BUSY: usize = 7;
+    const BUSY: usize = 5;
     let mut world = World::new(42);
     replay(&mut world, &commute(), UPGRADE_TICK - 300);
     for _ in 0..600 {

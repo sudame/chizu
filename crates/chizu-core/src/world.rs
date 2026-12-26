@@ -819,6 +819,7 @@ impl World {
     /// 書き出しに入れない、種から写した値と、状態から作り直せる値を作り直す。書き出しから読み戻したあとに呼ぶ。
     pub(crate) fn restore_derived(&mut self) {
         self.buildings.set_seed(self.seed);
+        self.buildings.restore_shops();
         self.rail.restore_plans();
         self.trips.restore_due();
         self.car_places.restore();

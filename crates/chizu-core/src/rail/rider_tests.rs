@@ -147,7 +147,7 @@ fn catchment_counts_households_by_the_door_tile() {
         for (i, d) in doors.iter().enumerate() {
             if choice::in_walk_range(front, *d) {
                 want[i].0 += 1;
-                want[i].1 += u32::from(w.car_places().get(h).is_none());
+                want[i].1 += u32::from(w.car_places().get(h).is_none() && w.owns_car(h));
             }
         }
     }
