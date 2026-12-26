@@ -329,6 +329,40 @@ const CITIZENS_PER_SHOP_JOB: u64 = 4;
 /// 商業を除く働き口のうち、工業の割合（‰）。残りがオフィスになる。
 const INDUSTRIAL_SHARE_PERMILLE: u64 = 600;
 
+/// 工業とオフィスの割合を決まった割合へ寄せる分の、働き手に対する割合（分母）。
+const REBALANCE_DIVISOR: u64 = 20;
+
+/// 割合を寄せる分の下限と上限。上限は画面の需要の棒が端まで届く値である。大きな街でも、片方を塗った直後に
+/// 需要が跳ねず、偏りは街が育つあいだに少しずつ直る。
+const REBALANCE_RANGE: (u64, u64) = (10, 100);
+
+/// 工業とオフィスに要る職場の数（税を引く前）。
+///
+/// 働き手 `workers` に足りない職場（多すぎれば負）を決まった割合で 2 つに分け、割合の偏りを直す分を片方から引いて
+/// もう片方に足す。偏りを直す分には上限があり、釣り合いに近ければ、どちらも働き手を割合で分けた数になる。
+///
+/// 片方だけが塗られていれば、塗った区画が足りない職場をすべて受ける。塗っていないほうにも、塗ったときに出る需要と
+/// 同じ値を出す。塗る前から要ることが分かり、塗った直後に値が跳ねない。
+fn industry_and_office_jobs(s: &CityStats, workers: u64) -> [i64; 2] {
+    let n = |v: u64| i64::try_from(v).expect("街の数があふれた");
+    let (i, o) = (ZoneKind::Industrial.index(), ZoneKind::Office.index());
+    let (industry, office) = (n(s.workplaces[i]), n(s.workplaces[o]));
+    let share = n(INDUSTRIAL_SHARE_PERMILLE);
+    let missing = n(workers) - industry - office;
+    let missing_industry = crate::round::div_floor(missing * share, 1_000);
+    let missing_office = missing - missing_industry;
+    // 正なら工業へ、負ならオフィスへ寄せる。
+    let limit = n((workers / REBALANCE_DIVISOR).clamp(REBALANCE_RANGE.0, REBALANCE_RANGE.1));
+    let shift = crate::round::div_floor(office * share - industry * (1_000 - share), 1_000)
+        .clamp(-limit, limit);
+    let wanted = match (s.zoned[i], s.zoned[o]) {
+        (true, false) => [missing, missing_office.max(0) - shift],
+        (false, true) => [missing_industry.max(0) + shift, missing],
+        _ => [missing_industry + shift, missing_office - shift],
+    };
+    [(industry + wanted[0]).max(0), (office + wanted[1]).max(0)]
+}
+
 /// 需要の式に使う、街の人口と働き口の数。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CityStats {
@@ -399,9 +433,9 @@ impl CityStats {
 ///   （[`residential_tax_pull`]）を足し、空き家の 2 倍と職のない住民の 1/4 を引く。
 /// - 商業：住民の数の 1/[`CITIZENS_PER_SHOP_JOB`] が買い物に要る職場で、いまの商業の職場との差。
 /// - 商業・工業・オフィスは、必要な職場の数に税率の分（[`jobs_kept_permille`]）をかける。
-/// - 工業とオフィス：働く年齢の住民のうち、商業で働かない人に要る職場を、塗られている区画の間で分けたものと、
-///   いまの職場との差。両方が塗られていれば決まった割合で、片方だけならその区画にすべてを割り当てる。
-///   商業が塗られていなければ、買い物の職場の分も工業とオフィスに回す。
+/// - 工業とオフィス：働く年齢の住民のうち、商業で働かない人に要る職場を 2 つの間で分けたもの
+///   （[`industry_and_office_jobs`]）と、いまの職場との差。商業が塗られていなければ、買い物の職場の分も
+///   工業とオフィスに回す。
 pub fn demand(s: &CityStats) -> [i64; 4] {
     demand_factors(s).totals()
 }
@@ -522,13 +556,7 @@ pub fn demand_factors(s: &CityStats) -> DemandBreakdown {
         0
     };
     let other_jobs = s.working_age.saturating_sub(shop_workers);
-    let share = match (zoned(ZoneKind::Industrial), zoned(ZoneKind::Office)) {
-        (true, false) => 1_000,
-        (false, true) => 0,
-        _ => INDUSTRIAL_SHARE_PERMILLE,
-    };
-    let industry = other_jobs * share / 1_000;
-    let office = other_jobs - industry;
+    let [industry, office] = industry_and_office_jobs(s, other_jobs).map(|v| v.unsigned_abs());
     let w = |z: ZoneKind| n(s.workplaces[z.index()]);
     let f = |kind, value| DemandFactor { kind, value };
     // 職場の区画の税の分。必要な職場の数が `raw` から `scaled` に減った差である。
@@ -669,8 +697,8 @@ mod tests {
         f.iter().find(|f| f.kind == kind).expect("要因がない").value
     }
 
-    /// 内訳を足す前の `demand` の式。内訳に直したあとも値が変わっていないことを見るために写してある。
-    fn demand_before_factors(s: &CityStats) -> [i64; 4] {
+    /// 要因に分けずに求めた需要。内訳の合計がこれと同じになることを見る。
+    fn demand_without_factors(s: &CityStats) -> [i64; 4] {
         let n = |v: u64| i64::try_from(v).unwrap();
         let zoned = |z: ZoneKind| s.zoned[z.index()];
         let jobs: u64 = s.job_slots.iter().sum();
@@ -687,13 +715,8 @@ mod tests {
             0
         };
         let other_jobs = s.working_age.saturating_sub(shop_workers);
-        let share = match (zoned(ZoneKind::Industrial), zoned(ZoneKind::Office)) {
-            (true, false) => 1_000,
-            (false, true) => 0,
-            _ => INDUSTRIAL_SHARE_PERMILLE,
-        };
-        let industry = other_jobs * share / 1_000;
-        let office = other_jobs - industry;
+        let [industry, office] =
+            industry_and_office_jobs(s, other_jobs).map(|v| u64::try_from(v).unwrap());
         let w = |z: ZoneKind| n(s.workplaces[z.index()]);
         [
             BASE_RESIDENTIAL_DEMAND
@@ -711,9 +734,9 @@ mod tests {
         ]
     }
 
-    /// 乱数で作った街で、新しい `demand` が元の式と一致し、内訳の合計も同じ値になる。種類ごとの並びは変わらない。
+    /// 乱数で作った街で、`demand` と内訳の合計が、要因に分けずに求めた値と同じになる。種類ごとの並びは変わらない。
     #[test]
-    fn demand_matches_the_formula_from_before_the_factors() {
+    fn demand_is_the_sum_of_the_factors() {
         use DemandFactorKind as K;
         let kinds = |f: &[DemandFactor]| f.iter().map(|f| f.kind).collect::<Vec<_>>();
         let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
@@ -738,7 +761,7 @@ mod tests {
                 zoned: std::array::from_fn(|_| next(2) == 0),
                 happiness: next(101) as u8,
             };
-            let before = demand_before_factors(&s);
+            let before = demand_without_factors(&s);
             assert_eq!(demand(&s), before, "{s:?}");
             let f = demand_factors(&s);
             assert_eq!(f.totals(), before, "{s:?}");
@@ -770,14 +793,15 @@ mod tests {
             homes: 150,
             employed: 600,
             tax_permille: [150; 4],
-            workplaces: [0, 0, 0, 200],
-            job_slots: [0, 0, 0, 200],
-            filled: [0, 0, 0, 200],
+            workplaces: [0, 0, 210, 200],
+            job_slots: [0, 0, 210, 200],
+            filled: [0, 0, 210, 200],
             ..stats([true; 4])
         };
         let f = demand_factors(&s);
         // 職場が働き手の分より多ければ、いまの職場が負に効いて需要も負になる。
-        assert_eq!(factor(f.zone(office), K::Workers), 140);
+        let wanted = factor(f.zone(office), K::Workers);
+        assert!((1..200).contains(&wanted), "{wanted}");
         assert_eq!(factor(f.zone(office), K::Existing), -200);
         assert!(factor(f.zone(office), K::Tax) < 0);
         assert!(demand(&s)[office] < 0);
@@ -792,7 +816,7 @@ mod tests {
         assert_eq!(factor(f.zone(res), K::VacantJobs), 80);
         assert_eq!(factor(f.zone(res), K::Jobless), -75);
         // 職の有無ではなく、働く年齢の住民の数が、オフィスの働き手の寄与を決める。
-        assert_eq!(factor(f.zone(office), K::Workers), 260);
+        assert!(factor(f.zone(office), K::Workers) > wanted + 50);
     }
 
     #[test]
@@ -800,10 +824,66 @@ mod tests {
         let all = demand(&stats([true; 4]));
         assert_eq!(all[1..], [250, 10 + 210, 140]);
         // 工業だけなら、商業の分も含めて工業がすべて受ける。
+        // 塗っていないオフィスにも、塗ったときと同じ需要が出る。
         let industry = demand(&stats([true, false, true, false]));
-        assert_eq!(industry[2..], [10 + 600, 0]);
+        assert_eq!(industry[2..], [10 + 600, 240]);
         // オフィスだけでも同じである。
         let office = demand(&stats([true, true, false, true]));
-        assert_eq!(office[2..], [10, 350]);
+        assert_eq!(office[2..], [10 + 210, 350]);
+    }
+
+    /// 工業だけで釣り合った街でも、オフィスの需要が見える。塗っても、どちらの需要も大きくは動かない。
+    #[test]
+    fn painting_the_first_office_does_not_make_demand_jump() {
+        let (industry, office) = (ZoneKind::Industrial.index(), ZoneKind::Office.index());
+        for size in [1, 10, 100, 1_000] {
+            let workers = 350 * size;
+            let mut s = CityStats {
+                citizens: 1_000 * size,
+                working_age: 600 * size,
+                workplaces: [0, 250 * size, workers, 0],
+                ..stats([true, true, true, false])
+            };
+            let before = demand(&s);
+            assert_eq!(before[industry], 10);
+            assert!(
+                (10..=100).contains(&before[office]),
+                "{size}：{}",
+                before[office]
+            );
+            s.zoned[office] = true;
+            let after = demand(&s);
+            assert_eq!(after[office], before[office], "{size}");
+            assert!(before[industry] - after[industry] <= 100, "{size}");
+            // 逆に、オフィスだけの街に工業を塗っても跳ねない。
+            s.workplaces = [0, 250 * size, 0, workers];
+            s.zoned[industry] = false;
+            let before = demand(&s);
+            assert!((20..=110).contains(&before[industry]), "{size}");
+            s.zoned[industry] = true;
+            assert_eq!(demand(&s)[industry], before[industry], "{size}");
+        }
+    }
+
+    /// 需要に従って職場を足していくと、偏った街も決まった割合へ近づく。
+    #[test]
+    fn a_growing_city_drifts_to_the_fixed_share() {
+        let mut s = CityStats {
+            citizens: 1_000,
+            working_age: 600,
+            workplaces: [0, 250, 350, 0],
+            ..stats([true; 4])
+        };
+        for _ in 0..200 {
+            s.citizens += 100;
+            s.working_age += 60;
+            let d = demand(&s);
+            for (z, wanted) in d.iter().enumerate().skip(1) {
+                s.workplaces[z] += wanted.max(&0).unsigned_abs().min(60);
+            }
+        }
+        let (i, o) = (s.workplaces[2], s.workplaces[3]);
+        let share = i * 1_000 / (i + o);
+        assert!((580..=620).contains(&share), "{share}‰");
     }
 }
