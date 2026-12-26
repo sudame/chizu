@@ -8,13 +8,11 @@
 //!   所持金は負になってもよい。
 //! - マイルストーン：家のある住民の数が段階に届くと、買えるチャンクの枠と使えるもの（[`unlocks`]）が増える。一度届いた段階は人口が減っても戻らない。
 
-use std::collections::BTreeMap;
-
 use super::{ApplyOutcome, DenyReason, World};
 use crate::car_place::CarPlace;
 use crate::clock::TICKS_PER_DAY;
 use crate::command::{ServiceKind, ZoneKind};
-use crate::id::BuildingId;
+use crate::jobs::workers_by_building;
 use crate::network::{SegmentKind, TILE_MM, road_cost_per_tile};
 use crate::policy::Policy;
 use crate::public_service::PublicService;
@@ -190,26 +188,15 @@ impl World {
         let p = &self.population;
         // 区画の種類ごとの、税をかける前の額（住宅は賃金、ほかは利益）。
         let mut base = [0_i64; 4];
-        let mut hired = BTreeMap::<BuildingId, u64>::new();
-        for id in p.citizen_ids() {
-            let row = p.citizen(id).expect("いる住民の行がない");
-            let Some((at, b)) = row
-                .workplace
-                .and_then(|w| Some((w, self.buildings.get(w)?)))
-            else {
-                continue;
-            };
-            let left = hired
-                .entry(at)
-                .or_insert_with(|| b.workplaces_at(self.tax_permille[b.zone.kind().index()]));
-            if *left == 0 {
-                continue;
-            }
-            *left -= 1;
-            let r = ZoneKind::Residential.index();
-            base[r] = add(base[r], wage_per_day(b.level));
+        // 雇える数を超えて勤めている住民の分は、賃金も利益も出ない。
+        let workers = workers_by_building(p, &self.buildings);
+        for (id, b) in self.buildings.iter() {
             let z = b.zone.kind().index();
-            base[z] = add(base[z], PROFIT_PER_WORKER_PER_DAY[z]);
+            let hired = workers.get(id).min(b.workplaces_at(self.tax_permille[z]));
+            let hired = i64::try_from(hired).expect("働く住民の数があふれた");
+            let r = ZoneKind::Residential.index();
+            base[r] = add(base[r], mul(hired, wage_per_day(b.level)));
+            base[z] = add(base[z], mul(hired, PROFIT_PER_WORKER_PER_DAY[z]));
         }
         let mut f = Finances::default();
         for zone in ZoneKind::ALL {
