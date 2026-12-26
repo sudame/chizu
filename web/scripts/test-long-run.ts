@@ -5,12 +5,12 @@
 // この記録には、通勤、日をまたぐ処理、建物の段階の上がり、家のない世帯が出ていく処理、電気と水道、取り壊しが入る。
 // Chrome は mise の tools で入れた chrome-headless-shell を PATH から探す。
 
-import { execFileSync } from "node:child_process";
 import { accessSync, constants, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { preview } from "vite";
+import { chizuCli } from "./cli.ts";
 
 // 読み込みは街を 6 日ぶん再生するので、ほかの確かめより長く待つ
 const TIMEOUT_MS = 120_000;
@@ -45,15 +45,7 @@ const rec = readFileSync(recPath);
 // 記録の先頭は b"CHIZUREC"、版 u32、件数 u64 である（crates/chizu-core/src/record.rs）
 const formatVersion = rec.readUInt32LE(8);
 const commandCount = Number(rec.readBigUInt64LE(12));
-const stateHash = execFileSync(
-  "cargo",
-  ["run", "--quiet", "-p", "chizu-cli", "--", recPath, SEED, String(TICK)],
-  {
-    cwd: repo,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "inherit"],
-  },
-).trim();
+const stateHash = chizuCli([recPath, SEED, String(TICK)]).trim();
 
 const server = await preview({
   root: fileURLToPath(new URL("..", import.meta.url)),
