@@ -24,7 +24,7 @@ use chizu_core::service::{
     HeadroomTrend, MIN_TREND_TICKS, demand_trend, facility_people, headroom_people,
     interpolate_demand, supply_balance,
 };
-use chizu_core::world::economy::Finances;
+use chizu_core::world::economy::{Finances, Unlock, milestone_population, unlocks};
 use chizu_core::world::growth::{GrowthBlock, StalledNetwork};
 use chizu_core::world::highway_line;
 use chizu_core::{
@@ -76,6 +76,11 @@ observe の zoneTiles: 塗る区画（Residential は高密度、ResidentialLow 
   empty そのうち建物の建っていないマスの数。低密度は間口 1 の深い敷地を作らないので、塗った間口の端数が 1 マスの列の奥は空きのまま残る。
 observe の shortages: 主の網の余りが 0 以下で、街の成長が止まっている種類（"power"、"water"）の一覧。余りがあるときは空。lowHeadroom は余りが負だと偽になるので、止まっていることはここか main.shortage で読む。
   余りが供給量の 1 割を切る（lowHeadroom）と、新築と段階の上昇が、余りが減るほど間を空けて鈍る。余りを使い切ると止まる。余りが 24 未満なら、入る大きさの建物がなくて止まることもある。
+observe の facilityLevels: 発電所と浄水場の 1 つずつの、kind、at（敷地の隅のマス。UpgradeFacility の at に書ける）、level（段）、capacity、upkeep、
+  next（次の段の level、cost、capacity、upkeep、emissionPercent（騒音と汚染の、段 1 に対する割合）、
+  milestone（要る人口の段階）、unlocked（もう上げられるか。所持金は見ない）。上げきっていれば null）。
+observe の unlocks: 人口のマイルストーンで使えるようになるものの一覧。milestone（段階）、population（その段階の人口）、what、unlocked。
+  what の FacilityLevel は、発電所と浄水場をその level に上げられることを表す。いまの段階は land.milestone にある。
 observe の utilities（power と water）:
   capacity と demand 道路網をまたいだ供給量と需要の合計。この合計から余りは出さない。つながっていない施設の分まで足されて、
   主の網が足りないのに余っているように見えるからである。余りは次の 2 つに分けて読む。
@@ -582,6 +587,11 @@ observe の removedCrosswalks:
   {"type":"SetFare","fare":0..20}
       鉄道の運賃（1 回の乗車の額）を、街で 1 つ決める。始めは 5。範囲の外は Invalid。運賃 1 は、手段を選ぶ費用の
       4〜16 秒にあたる（蓄えの少ない世帯ほど重い）。いまの運賃は observe の rail.fare にある。
+  {"type":"UpgradeFacility","at":[x,y],"level":2|3}
+      マス at を敷地に含む発電所か浄水場を、同じ敷地のまま段 level に上げる。level はいまの段の 1 つ上で書く。
+      供給量が増え、維持費も上がる。発電所の段 3 は騒音と汚染も減る。施設を足すより供給量あたりの費用は高いが、土地も汚染の出どころも増えない。
+      段ごとの値と、いま上げられるかは observe の facilityLevels の next にある。人口のマイルストーンに届いていなければ Denied（NotUnlocked）、
+      改良できる施設がないか段が 1 つ上でなければ Denied（NoFacilityToUpgrade）。
   {"type":"SetSimSpeed","speed":1..288}
       画面での速さの倍率。1 倍は実時間の 1 秒に 5 tick で、288 倍は 1 日を 5 秒で回す。advance の進み方は変わらない。
 
@@ -2081,6 +2091,52 @@ fn growth_json(
     out
 }
 
+/// 発電所と浄水場の 1 つずつの段と、次の段の値。
+fn facility_levels(world: &World) -> Vec<Value> {
+    world
+        .facilities()
+        .iter()
+        .filter(|f| f.kind.level(2).is_some())
+        .map(|f| {
+            let now = f.stats();
+            json!({
+                "kind": format!("{:?}", f.kind),
+                "at": [f.area.min.x, f.area.min.y],
+                "level": f.level,
+                "capacity": now.capacity,
+                "upkeep": now.upkeep.0,
+                "next": f.next_level().map(|(level, next)| json!({
+                    "level": level,
+                    "cost": next.cost.0,
+                    "capacity": next.capacity,
+                    "upkeep": next.upkeep.0,
+                    "emissionPercent": next.emission_percent,
+                    "milestone": next.milestone,
+                    "unlocked": world.milestone() >= next.milestone,
+                })),
+            })
+        })
+        .collect()
+}
+
+/// 人口のマイルストーンで使えるようになるものの一覧。
+fn unlocks_json(world: &World) -> Vec<Value> {
+    unlocks()
+        .into_iter()
+        .map(|(milestone, unlock)| {
+            let what = match unlock {
+                Unlock::FacilityLevel(level) => json!({"type": "FacilityLevel", "level": level}),
+            };
+            json!({
+                "milestone": milestone,
+                "population": milestone_population(milestone),
+                "what": what,
+                "unlocked": world.milestone() >= milestone,
+            })
+        })
+        .collect()
+}
+
 /// 街の様子。`World` の公開の読み出し口から取れるものをそのまま並べる。
 /// `before` は、止まっている車を見分けるための、少し前の車の位置である。
 fn observe(world: &World, before: &CarSample) -> Value {
@@ -2319,6 +2375,8 @@ fn observe(world: &World, before: &CarSample) -> Value {
             },
         },
         "facilities": facilities,
+        "facilityLevels": facility_levels(world),
+        "unlocks": unlocks_json(world),
         "utilities": utilities,
         "shortages": shortages,
         // 需要があるのに建たないとき、新築の候補の間口のうち、電気か水道の余裕がなくて建たないものの数。

@@ -1,5 +1,7 @@
 // 人口、幸福度、人口のマイルストーンの表示。左上のパネルに出し、届いたときは数秒で消える知らせを出す。
 
+import { unlocksBetween } from "./unlocks.ts";
+
 /** chizu-wasm の overview を読んだもの。 */
 export type Overview = {
   /** 家のある住民の数。 */
@@ -57,10 +59,14 @@ export function formatRemaining(o: Overview): string {
   return `次の段階まであと ${n(Math.max(0, o.nextPopulation - o.population))} 人`;
 }
 
-/** 次の段階に届く人口と、そこで増える土地の枠。 */
+/** 次の段階に届く人口と、そこで増える土地の枠と、使えるようになるもの。 */
 export function formatNextMilestone(o: Overview): string {
   const gain = Math.max(0, o.nextSlots - o.slots);
-  return `${n(o.nextPopulation)} 人に届くと、買える土地の枠が ${n(gain)} 増える`;
+  const unlocks = unlocksBetween(o.milestone, o.milestone + 1);
+  return [
+    `${n(o.nextPopulation)} 人に届くと、買える土地の枠が ${n(gain)} 増える`,
+    ...unlocks.map((u) => `${u}ようになる`),
+  ].join("。");
 }
 
 /** 幸福度の内訳の行。 */
@@ -78,6 +84,7 @@ export function happinessParts(o: Overview): { label: string; value: number; tex
 export type MilestoneNotice = { headline: string; detail: string };
 
 export function milestoneNoticeText(
+  milestoneBefore: number,
   milestone: number,
   slotsBefore: number,
   slotsNow: number,
@@ -85,7 +92,10 @@ export function milestoneNoticeText(
   const gain = Math.max(0, slotsNow - slotsBefore);
   return {
     headline: `人口が段階 ${n(milestone)} に届いた`,
-    detail: `買える土地の枠が ${n(gain)} 増えて ${n(slotsNow)} になった`,
+    detail: [
+      `買える土地の枠が ${n(gain)} 増えて ${n(slotsNow)} になった`,
+      ...unlocksBetween(milestoneBefore, milestone).map((u) => `${u}ようになった`),
+    ].join("。"),
   };
 }
 
@@ -103,7 +113,7 @@ export class MilestoneTracker {
     if (prev === null || o.milestone <= prev.milestone) {
       return null;
     }
-    return milestoneNoticeText(o.milestone, prev.slots, o.slots);
+    return milestoneNoticeText(prev.milestone, o.milestone, prev.slots, o.slots);
   }
 }
 
