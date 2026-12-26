@@ -7,13 +7,14 @@ const FADE_MS = 400;
 export interface LoadingScreen {
   /** 地図が見えたので、読み込み画面を消す。2 回目からは何もしない。 */
   finish: () => void;
-  /** 始められなかったことを示す。もう消したあとなら何もしない。 */
+  /** 始められなかったことを示す。もう消したあとと、2 回目からは何もしない。 */
   fail: (message: string) => void;
 }
 
 export function setupLoading(root: HTMLElement): LoadingScreen {
   const detail = root.querySelector<HTMLElement>("#loading-error-detail");
   let open = true;
+  let failed = false;
   return {
     finish: () => {
       if (!open) {
@@ -24,9 +25,10 @@ export function setupLoading(root: HTMLElement): LoadingScreen {
       setTimeout(() => root.remove(), FADE_MS);
     },
     fail: (message) => {
-      if (!open) {
+      if (!open || failed) {
         return;
       }
+      failed = true;
       root.dataset.state = "error";
       if (detail !== null) {
         detail.textContent = message;

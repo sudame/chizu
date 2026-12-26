@@ -71,3 +71,18 @@ test("街を選んでいるあいだは、回る輪を出さない", async ({ pa
   await page.locator("#save-new").click();
   await expect(page.locator("#loading")).toHaveCount(0);
 });
+
+test("WebGL2 を使えないと、無地の地図を見せずに失敗の印を出す", async ({ page, previewUrl }) => {
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (
+      this: HTMLCanvasElement,
+      ...args: unknown[]
+    ) {
+      return args[0] === "webgl2" ? null : Reflect.apply(getContext, this, args);
+    } as typeof getContext;
+  });
+  await page.goto(previewUrl);
+  await expect(page.locator("#loading")).toHaveAttribute("data-state", "error");
+  await expect(page.locator("#loading-error-detail")).toContainText("地図を描けない");
+});

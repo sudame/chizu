@@ -364,7 +364,7 @@ let frameStart = false;
 const store = new ChunkStore();
 // Worker から届いた、車を描く道筋
 const moverPaths = new MoverPaths();
-// WebGL2 を使えなくても、時計と操作は動かす
+// WebGL2 を使えないと、読み込み画面が失敗の印を出す
 let mapError: string | null = null;
 function createRenderer(): MapRenderer | null {
   try {
@@ -801,9 +801,12 @@ function startDrawing(reader: SnapshotReader): void {
       draw(header);
     }
     drawMap(reader, header);
-    // 地形が届く前の枠は何も描いていない。WebGL2 を使えないときは、待っても描けない
-    if (renderer === null || Number(mapCanvas.dataset.drawnChunks) > 0) {
+    // 地形が届く前の枠は何も描いていない
+    if (Number(mapCanvas.dataset.drawnChunks) > 0) {
       loadingScreen.finish();
+    } else if (mapError !== null) {
+      // 覆いを消すと、無地の画面が残る
+      loadingScreen.fail(mapError);
     }
     requestAnimationFrame(frame);
   };
@@ -2441,5 +2444,6 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
 });
 
 worker.addEventListener("error", (event) => {
-  fail(`Worker を起こせなかった：${event.message}`);
+  // スクリプトを取れなかったときの知らせには、message がない
+  fail(["Worker を起こせなかった", event.message].filter(Boolean).join("："));
 });
