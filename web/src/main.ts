@@ -52,6 +52,7 @@ import {
 import { ChunkStore } from "./map/chunk-sync.ts";
 import { DetailCache, roofBody } from "./map/detail.ts";
 import { LabelLayer } from "./map/label-layer.ts";
+import { landOffer } from "./map/land.ts";
 import {
   abandonPending,
   adoptCreated,
@@ -186,7 +187,13 @@ import {
   transitTexts,
 } from "./map/transit.ts";
 import { setupNoticeCenter } from "./notice-center.ts";
-import { parseOverview, renderHappinessCauses, renderOverview, watchOverview } from "./overview.ts";
+import {
+  type Overview,
+  parseOverview,
+  renderHappinessCauses,
+  renderOverview,
+  watchOverview,
+} from "./overview.ts";
 import { createPopovers } from "./popover.ts";
 import {
   CHUNK_SIDE,
@@ -319,7 +326,10 @@ function draw(header: SnapshotHeader): void {
   hud.dataset.day = String(header.day);
   hud.dataset.secondOfDay = String(header.secondOfDay);
   hud.dataset.money = String(header.money);
-  money = header.money;
+  if (money !== header.money) {
+    money = header.money;
+    refreshLandOffer();
+  }
 }
 
 // 手元に置くチャンクの数の上限。超えたら見えていないものから捨てる
@@ -445,6 +455,7 @@ const noticePopover = popovers.add(
   element<HTMLElement>("#notice-bell"),
   element<HTMLElement>("#notice-panel"),
 );
+let overview: Overview | null = null;
 // overview で届いた、人口のマイルストーンの段階
 let milestone = 0;
 // 知らせの覚えに使う、overview で届いた最後のゲームの tick
@@ -1260,22 +1271,38 @@ function updatePreview(): void {
     const c = buyChunkCommand(cursor);
     if (c.kind === "BuyChunk") {
       const min = { x: c.cx * CHUNK_SIDE, y: c.cy * CHUNK_SIDE };
-      geometry = new Geometry(min);
-      geometry.rect(min, { x: min.x + CHUNK_SIDE - 1, y: min.y + CHUNK_SIDE - 1 }, HINT_FILL_COLOR);
-      geometry.outline(
-        min.x,
-        min.y,
-        min.x + CHUNK_SIDE,
-        min.y + CHUNK_SIDE,
-        HINT_EDGE_COLOR,
-        BUY_EDGE_PX,
-        DASH_PX,
-      );
-      info = `チャンク (${c.cx}, ${c.cy})`;
+      const offer = landOffer((cx, cy) => store.get(cx, cy)?.owned ?? null, c, overview, money);
+      // 買ってある土地は、断る印も買う印も付けない
+      if (offer.state !== "owned") {
+        const ok = offer.state === "ok";
+        geometry = new Geometry(min);
+        geometry.rect(
+          min,
+          { x: min.x + CHUNK_SIDE - 1, y: min.y + CHUNK_SIDE - 1 },
+          ok ? HINT_FILL_COLOR : PREVIEW_BAD_COLOR,
+        );
+        geometry.outline(
+          min.x,
+          min.y,
+          min.x + CHUNK_SIDE,
+          min.y + CHUNK_SIDE,
+          ok ? HINT_EDGE_COLOR : PREVIEW_BAD_EDGE_COLOR,
+          BUY_EDGE_PX,
+          DASH_PX,
+        );
+      }
+      info = offer.text;
     }
   }
   renderer?.roads.setPreview(geometry);
   toolInfo.textContent = infoText || info || toolHint(tool);
+}
+
+/** 買った土地や値段、所持金が変わったら、土地の道具の文と枠を書き直す。 */
+function refreshLandOffer(): void {
+  if (tool.kind === "buy") {
+    updatePreview();
+  }
 }
 
 /**
@@ -2011,6 +2038,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
       labels.setChunkTiles(chunk.cx, chunk.cy, chunk.tiles);
     }
     firstSteps.chunks(store.all());
+    refreshLandOffer();
     return;
   }
   if (message.kind === "layer-chunks") {
@@ -2202,9 +2230,10 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "overview") {
-    const overview = parseOverview(message.overview);
+    overview = parseOverview(message.overview);
     milestone = overview.milestone;
     renderOverview(overview);
+    refreshLandOffer();
     firstSteps.population(overview.population);
     lotShortageSince = trackLotShortage(lotShortageSince, message.lotShortage, message.tick);
     latestTick = message.tick;

@@ -18,7 +18,9 @@ const at = (population: number, milestone: number, slots: number) =>
 
 describe("overview", () => {
   test("overview の並びを読む", () => {
-    expect(parseOverview([300, 64, 80, 90, 41, 1, 600, 9, 13, ...blocks, 70, 55])).toEqual({
+    expect(
+      parseOverview([300, 64, 80, 90, 41, 1, 600, 9, 13, ...blocks, 70, 55, 75_000, 1]),
+    ).toEqual({
       population: 300,
       happiness: 64,
       commute: 80,
@@ -30,6 +32,8 @@ describe("overview", () => {
       nextPopulation: 600,
       slots: 9,
       nextSlots: 13,
+      chunkPrice: 75_000,
+      bought: 1,
     });
   });
 

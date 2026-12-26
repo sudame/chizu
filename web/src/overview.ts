@@ -22,6 +22,9 @@ export type Overview = {
   /** いまの段階までで買える土地の枠の数と、次の段階で買える枠の数。 */
   slots: number;
   nextSlots: number;
+  /** 次に買うチャンクの値段と、いままでに買ったチャンクの数。 */
+  chunkPrice: number;
+  bought: number;
 };
 
 export function parseOverview(values: number[]): Overview {
@@ -32,13 +35,15 @@ export function parseOverview(values: number[]): Overview {
     commute: at(2),
     services: at(3),
     wealth: at(4),
-    // 駐車場と環境はあとから足した要素で、区画ごとの数のあと（固定の並びの最後）にある
+    // 駐車場と環境はあとから足した要素で、区画ごとの数のあとにある
     parking: at(21),
     environment: at(22),
     milestone: at(5),
     nextPopulation: at(6),
     slots: at(7),
     nextSlots: at(8),
+    chunkPrice: at(23),
+    bought: at(24),
   };
 }
 

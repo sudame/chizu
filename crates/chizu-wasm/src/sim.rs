@@ -21,11 +21,11 @@ use crate::snapshot::{Header, Mover, TripleBuffer};
 use crate::undo::{History, Moved, Step};
 
 /// [`Sim::overview`] が返す数のうち、固定の並びの個数。そのあとに止まっている道路網の並びが続く。画面の側の `OVERVIEW_LENGTH` と合わせる。
-pub const OVERVIEW_LENGTH: usize = 23;
+pub const OVERVIEW_LENGTH: usize = 25;
 
-/// [`Sim::overview`] のうち、駐車場の点数の平均の位置。固定の並びの最後の 1 つ手前で、最後は環境の点数である。
+/// [`Sim::overview`] のうち、駐車場の点数の平均の位置。次が環境の点数で、そのあとに土地の値段と買ったチャンクの数が続く。
 #[cfg(test)]
-const PARKING_AT: usize = OVERVIEW_LENGTH - 2;
+const PARKING_AT: usize = OVERVIEW_LENGTH - 4;
 
 /// [`Sim::carless`] が返す数のうち、固定の並びの個数。そのあとに世帯の多い区切りの並びが続く。画面の側の `CARLESS_FIXED` と合わせる。
 pub const CARLESS_FIXED: usize = 6;
@@ -1356,7 +1356,8 @@ impl Sim {
     /// 次の段階に届く人口、いまの段階までで買える枠の数、次の段階で買える枠の数。
     /// そのあとに、住宅・商業・工業・オフィスの順で、区画ごとに
     /// 電気か水道の余裕がなくて新築が止まっている間口の数、そのうち電気、水道の余裕がない間口の数を並べる。
-    /// 最後に、駐車場の点数の平均と環境の点数の平均を置く（あとから足した要素なので、ほかの要素の位置を変えないよう末尾にした）。
+    /// 最後に、駐車場の点数の平均、環境の点数の平均、次に買うチャンクの値段、買ったチャンクの数を置く
+    /// （あとから足した要素なので、ほかの要素の位置を変えないよう末尾にした）。
     /// 建物の表が変わらなくても動く値なので、街の数字（[`Sim::city_stats`]）とは別に返す。
     pub fn overview(&self) -> Vec<f64> {
         let (happiness, parts) = self.world.happiness_summary();
@@ -1377,6 +1378,8 @@ impl Sim {
             out.extend([b.blocked, b.no_power, b.no_water].map(|v| v as f64));
         }
         out.extend([parts.parking, parts.environment].map(f64::from));
+        out.push(self.world.next_chunk_price().0 as f64);
+        out.push(f64::from(self.world.chunks_bought()));
         // 最初の [`OVERVIEW_LENGTH`] 個のあとに、新築が止まっている道路網ごとの `[x, y, 足りない資源]` を並べる。
         // `x, y` は網の中で止まっている間口のうち座標が最小のマス、足りない資源は電気が 1、水道が 2 の和である。
         // 網は中核が決めた順に並ぶ。
@@ -2011,7 +2014,7 @@ mod tests {
         assert_eq!(o[8], 9.0);
         assert!(o[9..PARKING_AT].iter().all(|v| *v == 0.0));
         // 駐車場と環境の点数は、ほかの要素と同じく中立の値から始まる
-        assert_eq!(o[PARKING_AT..OVERVIEW_LENGTH], [50.0, 50.0]);
+        assert_eq!(o[PARKING_AT..OVERVIEW_LENGTH], [50.0, 50.0, 50_000.0, 0.0]);
         assert!(o[OVERVIEW_LENGTH..].is_empty());
     }
 
