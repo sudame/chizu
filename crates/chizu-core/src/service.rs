@@ -426,24 +426,35 @@ struct OnSegment {
 
 /// 区間ごとの、両端のノードの添え字と長さ（mm）。
 struct Roads {
-    ends: BTreeMap<SegmentId, (usize, usize, u64)>,
+    /// 区間の添え字で引く。
+    ends: Vec<Option<(SegmentId, usize, usize, u64)>>,
     /// ノードの添え字ごとの、隣のノードの添え字と区間の長さ。
     adjacent: Vec<Vec<(usize, u64)>>,
 }
 
 impl Roads {
     fn of(network: &Network, nodes: usize) -> Roads {
-        let mut ends = BTreeMap::new();
+        let mut ends = Vec::new();
         let mut adjacent = vec![Vec::new(); nodes];
         for (id, s) in network.segments() {
             let line = network.segment_line(id).expect("区間の線がない");
             let len = u64::try_from(line.length().0).expect("区間の長さが負");
             let (a, b) = (s.a.index as usize, s.b.index as usize);
-            ends.insert(id, (a, b, len));
+            let slot = id.index as usize;
+            if ends.len() <= slot {
+                ends.resize(slot + 1, None);
+            }
+            ends[slot] = Some((id, a, b, len));
             adjacent[a].push((b, len));
             adjacent[b].push((a, len));
         }
         Roads { ends, adjacent }
+    }
+
+    /// 区間の両端のノードの添え字と長さ。
+    fn segment(&self, id: SegmentId) -> Option<(usize, usize, u64)> {
+        let (found, a, b, len) = (*self.ends.get(id.index as usize)?)?;
+        (found == id).then_some((a, b, len))
     }
 
     /// 始点の集まりから各ノードまでの最短の道のり。届かないノードは `None`。
@@ -462,7 +473,7 @@ impl Roads {
             }
         }
         for p in sources {
-            let Some(&(a, b, len)) = self.ends.get(&p.segment) else {
+            let Some((a, b, len)) = self.segment(p.segment) else {
                 continue;
             };
             reach(&mut dist, &mut heap, a, p.from_a);
@@ -482,7 +493,7 @@ impl Roads {
 
     /// 点 `p` までの最短の道のり。`dist` は [`Roads::distances`] の結果で、`same` は `p` と同じ区間にある始点である。
     fn distance_to(&self, dist: &[Option<u64>], same: &[u64], p: OnSegment) -> Option<u64> {
-        let &(a, b, len) = self.ends.get(&p.segment)?;
+        let (a, b, len) = self.segment(p.segment)?;
         let via_a = dist[a].map(|d| d.checked_add(p.from_a).expect("道のりがあふれた"));
         let via_b = dist[b].map(|d| d.checked_add(len - p.from_a).expect("道のりがあふれた"));
         let direct = same.iter().map(|s| s.abs_diff(p.from_a)).min();
@@ -530,6 +541,15 @@ pub fn evaluate_supply(
         .iter()
         .map(|(id, _)| (*id, Supply::default()))
         .collect();
+    // 電気と水道で同じなので、先に 1 回だけ求める。
+    let points: Vec<(Option<OnSegment>, u64)> = t
+        .placed
+        .iter()
+        .map(|(id, _)| {
+            let b = buildings.get(*id).expect("建物がない");
+            (building_point(network, b), building_demand(b))
+        })
+        .collect();
     for (slot, kind) in ServiceKind::UTILITIES.into_iter().enumerate() {
         let sources: Vec<OnSegment> = facilities
             .iter()
@@ -546,15 +566,15 @@ pub fn evaluate_supply(
             .placed
             .iter()
             .enumerate()
-            .filter_map(|(i, (id, c))| {
-                let b = buildings.get(*id).expect("建物がない");
-                let d = building_point(network, b)
+            .zip(&points)
+            .filter_map(|((i, (_, c)), (point, demand))| {
+                let d = point
                     .and_then(|p| {
                         let same = on_segment.get(&p.segment).map_or(&[][..], Vec::as_slice);
                         roads.distance_to(&dist, same, p)
                     })
                     .unwrap_or(u64::MAX);
-                Some(((*c)?, d, i, building_demand(b)))
+                Some(((*c)?, d, i, *demand))
             })
             .collect();
         order.sort_unstable();
