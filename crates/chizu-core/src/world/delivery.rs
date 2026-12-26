@@ -36,6 +36,9 @@ pub const HOURS: std::ops::Range<u64> = 8..19;
 /// 1 台が回る家の、最初の家からの縦と横の距離の上限（マス）。
 const AREA_TILES: u64 = 40;
 
+/// 拠点の工場を決めるときに引く数。
+const BASE_CHOICES: usize = 8;
+
 /// 停まる時間の下限（tick）。2 分である。
 pub const STOP_MIN: u64 = 10;
 
@@ -152,11 +155,11 @@ impl World {
         if households == 0 {
             return;
         }
-        let factories: Vec<BuildingId> = self
+        let factories: Vec<(BuildingId, TilePos)> = self
             .buildings
             .iter()
             .filter(|(_, b)| b.zone.kind() == ZoneKind::Industrial)
-            .map(|(id, _)| id)
+            .map(|(id, b)| (id, b.front))
             .collect();
         let mut r = rng(self.seed, RngPurpose::Delivery, 0, self.tick);
         let per = HOUSEHOLDS_PER_ROUND * (HOURS.end - HOURS.start);
@@ -186,11 +189,12 @@ impl World {
                 at = front;
             }
             stops.reverse();
-            let base = if factories.is_empty() {
-                Depot::Outside
-            } else {
-                Depot::Building(factories[r.below(factories.len() as u32) as usize])
-            };
+            // いくつか引いて、回る家にいちばん近い工場を拠点にする。街を横切る車を減らすためである。
+            let base = (0..BASE_CHOICES)
+                .filter(|_| !factories.is_empty())
+                .map(|_| factories[r.below(factories.len() as u32) as usize])
+                .min_by_key(|(id, front)| (apart(*front, first.1), *id))
+                .map_or(Depot::Outside, |(id, _)| Depot::Building(id));
             let spread = u32::try_from(TICKS_PER_HOUR).expect("1 時間があふれた");
             let at = self.tick + u64::from(r.below(spread));
             let round = Round {
