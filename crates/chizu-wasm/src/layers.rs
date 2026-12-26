@@ -394,7 +394,8 @@ pub fn utility_gaps(world: &World) -> [u64; 4] {
 /// [`utility_totals`]、[`utility_main`]、[`utility_gaps`] を、供給の釣り合いを 1 回だけ作って求める。
 /// 釣り合いは全道路と全建物をたどるので、3 つ続けて求めるときはこちらを使う。
 /// 4 つ目は、主の網（電気の側）を見分ける印（[`SupplyBalance::network_mark`]）。主の網がないときは 0。
-pub fn utility_summary(world: &World) -> ([u64; 4], [u64; 5], [u64; 4], u64) {
+/// 5 つ目は、主の網以外で、余りが少ないか尽きて成長が鈍っている施設のある網の数（電気、水道）。
+pub fn utility_summary(world: &World) -> ([u64; 4], [u64; 5], [u64; 4], u64, [u64; 2]) {
     let balance = supply_balance(world.network(), world.facilities(), world.buildings());
     let mark = balance
         .main_network(0)
@@ -405,7 +406,24 @@ pub fn utility_summary(world: &World) -> ([u64; 4], [u64; 5], [u64; 4], u64) {
         main_of(&balance),
         gaps_of(&balance.components),
         mark,
+        tight_others(&balance),
     )
+}
+
+/// 主の網以外で、需要が供給量以下でも余りが 1 割を切っている網の数（電気、水道）。
+/// 需要が供給量を超えた網は、不足量（[`utility_gaps`]）で知らせるので数えない。
+fn tight_others(balance: &SupplyBalance) -> [u64; 2] {
+    [0, 1].map(|slot| {
+        let main = balance.main_network(slot);
+        balance
+            .components
+            .iter()
+            .enumerate()
+            .filter(|(i, c)| {
+                Some(*i) != main && c[slot].demand <= c[slot].capacity && c[slot].is_tight()
+            })
+            .count() as u64
+    })
 }
 
 fn gaps_of(components: &[[Balance; 2]]) -> [u64; 4] {

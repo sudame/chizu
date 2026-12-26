@@ -6,7 +6,16 @@
 
 import { BUILDING_STRIDE, SEGMENT_STRIDE, SIGNAL_STRIDE } from "../protocol/messages.ts";
 import { carriagewayHalfWidth, HIGHWAY_CODE, hasSidewalks, SIDEWALK_WIDTH } from "./lanes.ts";
-import { bodyShape, homeCount, type Lot, largestPiece, lotKey, parseLots, siteOf } from "./lots.ts";
+import {
+  bodyShape,
+  homeCount,
+  type Lot,
+  largestPiece,
+  lotKey,
+  parseLots,
+  siteOf,
+  tileHash,
+} from "./lots.ts";
 import { type Color, hex } from "./palette.ts";
 import {
   asphaltHalfWidth,
@@ -52,14 +61,6 @@ export const ROOF_STRIPE_HALF_PX = 0.5;
 export const ROOF_STRIPE_SPACING = 0.25;
 /** 商業とオフィスの屋上の設備の、半分の大きさ（マス）。0.25 マス角である。 */
 export const EQUIPMENT_HALF = 0.125;
-
-/** 建物の左上のマスから決める 32 ビットの値。屋上の設備の数と位置に使う。 */
-export function tileHash(x: number, y: number): number {
-  let h = Math.imul(x | 0, 0x27d4eb2d) ^ Math.imul(y | 0, 0x165667b1);
-  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
-  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
-  return (h ^ (h >>> 16)) >>> 0;
-}
 
 /** 屋上の設備の中心（マス）。数は 1〜2 個で、建物の長い辺を等分した区切りごとに 1 個ずつ置く。 */
 export function equipmentCenters(

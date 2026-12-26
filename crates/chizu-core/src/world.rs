@@ -1113,6 +1113,8 @@ impl World {
         if tick.0 % REFRESH_TICKS == DELAY_PHASE {
             self.refresh_environment();
         }
+        let router = &mut self.router.router;
+        self.trips.divert(&self.network, router, &self.delays, tick);
         self.update_people();
         let crossings = self.crossings_at_tick_start();
         let (net, router) = (&self.network, &mut self.router.router);

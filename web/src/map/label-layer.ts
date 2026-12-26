@@ -37,6 +37,7 @@ import {
   type TextStyle,
   type Viewport,
 } from "./labels.ts";
+import type { Lot } from "./lots.ts";
 import { chunkOf } from "./names.ts";
 import type { Tile } from "./roads.ts";
 import type { TransitText } from "./transit.ts";
@@ -89,6 +90,7 @@ export class LabelLayer {
   #seed: string | null = null;
   #segments: ArrayLike<number> = [];
   #buildings: ArrayLike<number> = [];
+  #lots: ReadonlyMap<string, Lot> = new Map();
   #facilities: ArrayLike<number> = [];
   #runs: RoadRun[] = [];
   #districts: DistrictLabel[] = [];
@@ -166,8 +168,13 @@ export class LabelLayer {
     this.#roadsDirty = true;
   }
 
-  setBuildings(buildings: ArrayLike<number>, facilities: ArrayLike<number>): void {
+  setBuildings(
+    buildings: ArrayLike<number>,
+    facilities: ArrayLike<number>,
+    lots: ReadonlyMap<string, Lot>,
+  ): void {
     this.#buildings = buildings;
+    this.#lots = lots;
     this.#facilities = facilities;
     this.#placesDirty = true;
     this.#parkingDirty = true;
@@ -239,7 +246,7 @@ export class LabelLayer {
       changed = true;
     }
     if (this.#parkingDirty) {
-      this.#parking = parkingLabels(this.#buildings, this.#indoor);
+      this.#parking = parkingLabels(this.#buildings, this.#indoor, this.#lots);
       this.#parkingDirty = false;
       changed = true;
     }

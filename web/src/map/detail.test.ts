@@ -18,9 +18,9 @@ import {
   STREET_TREE_COLOR,
   streetGeometry,
   type TileRect,
-  tileHash,
 } from "./detail.ts";
 import { carriagewayHalfWidth } from "./lanes.ts";
+import { tileHash } from "./lots.ts";
 import {
   CAR_FRONT_WINDOW,
   CAR_REAR_WINDOW,

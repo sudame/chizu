@@ -26,6 +26,7 @@ import {
   STAGE_NEAR,
   STAGE_STANDARD,
 } from "./labels.ts";
+import { detachedBody, siteOf } from "./lots.ts";
 import { districtName, roadName } from "./names.ts";
 
 // 1 字を字の大きさの正方形とみなす測り方
@@ -403,6 +404,25 @@ describe("建物の中の駐車場の台数", () => {
     expect(labels).toEqual([{ key: "10,20", x: 11, y: 21, count: 12 }]);
     expect(parkingLabels(buildings, new Map())).toEqual([]);
     expect(parkingLabels(buildings, new Map([["99,99", 3]]))).toEqual([]);
+  });
+
+  test("駐車場を分けて置く建物では、本体の中心に置く", () => {
+    let detached = 0;
+    for (let x = 0; x < 50; x++) {
+      const face = { x0: x, y0: 0, x1: x + 1, y1: 1.875 };
+      const lot = { surface: 6, indoor: 4, faces: [face], strips: [], lanes: [], houses: [] };
+      const key = `${x},0`;
+      const [label] = parkingLabels(
+        [x, 0, x + 3, 3, 1, 5, 3],
+        new Map([[key, 2]]),
+        new Map([[key, lot]]),
+      );
+      const body = detachedBody(siteOf(x, 0, x + 3, 3), lot);
+      detached += body === null ? 0 : 1;
+      expect(label?.x).toBe(body === null ? x + 2 : x + 2.5);
+      expect(label?.y).toBe(2);
+    }
+    expect(detached).toBeGreaterThan(0);
   });
 
   test("世帯ごとに 2 棟へ割った低密度の家では、隙間ではなく最初の棟の中心に置く", () => {

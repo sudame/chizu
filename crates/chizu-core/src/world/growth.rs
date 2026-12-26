@@ -26,7 +26,7 @@ use crate::rail::STATION_TRACK_ROW;
 use crate::rng::{RngPurpose, rng};
 use crate::round;
 use crate::service::{
-    Facility, Headroom, IsolatedFacility, Supply, evaluate_supply, isolated_facilities,
+    Facility, GrowthTurn, Headroom, IsolatedFacility, Supply, evaluate_supply, isolated_facilities,
 };
 use crate::tile::{CHUNK_SIDE, ChunkCoord, TilePos, TileRect, local_index};
 use crate::units::LaneOffset;
@@ -515,6 +515,8 @@ impl World {
         let mut stats = self.city_stats();
         let ids: Vec<BuildingId> = self.buildings.iter().map(|(id, _)| id).collect();
         // 段階を上げると需要が増えるので、その網の電気と水道に増分の余りがあるときだけ上げる。
+        // 余りの少ない網では、この回が段階を上げる番か新築の番かを `Headroom::open` で見て、成長を間引く。
+        let growth_step = tick.0 / GROWTH_INTERVAL;
         let mut level_room = Headroom::of(&self.network, &self.facilities, &self.buildings);
         let mut homes_grew = false;
         for id in ids {
@@ -527,6 +529,7 @@ impl World {
                 && wanted
                 && b.level < b.zone.max_level()
                 && tick.since(b.leveled_at) >= LEVEL_UP_TICKS
+                && level_room.open(&self.network, b.entrance, growth_step, GrowthTurn::LevelUp)
                 && level_room.take(&self.network, b.entrance, b.tile_count())
             {
                 let up = Building {
@@ -546,8 +549,14 @@ impl World {
             self.assign_car_places();
         }
         // 新しい建物は、その道路網の電気と水道に余りがあるときだけ建つ。施設のない網には数軒しか建たない。
+        // 余りの少ない網では 1 回に少しの建物しか建たないので、そうした網があれば需要の大きい区画から試す。
         let mut headroom = Headroom::of(&self.network, &self.facilities, &self.buildings);
-        for zone in ZoneKind::ALL {
+        let mut zones = ZoneKind::ALL;
+        if headroom.any_tight() {
+            let wants = demand(&stats);
+            zones.sort_by_key(|z| std::cmp::Reverse(wants[z.index()]));
+        }
+        for zone in zones {
             let pull = round::div_floor(demand(&stats)[zone.index()].max(0), SPAWN_PER_DEMAND);
             let spawns = u32::try_from(pull)
                 .unwrap_or(u32::MAX)
@@ -591,7 +600,9 @@ impl World {
                 // 建ったときは段階 1 なので、需要は占めるマスの数である。
                 // 余裕に収まらない大きさは飛ばし、収まる中でいちばん大きな敷地に建てる。
                 let link = self.frontage(front, toward_road).map(|(l, _)| l);
-                let room = link.and_then(|l| headroom.room(&self.network, l));
+                let room = link
+                    .filter(|l| headroom.open(&self.network, *l, growth_step, GrowthTurn::Build))
+                    .and_then(|l| headroom.room(&self.network, l));
                 let fit = room.and_then(|room| {
                     sizes
                         .into_iter()
@@ -2450,6 +2461,42 @@ mod tests {
         let after = w.growth_blocks()[0];
         assert!(after.fronts > 0);
         assert_eq!(after.blocked, after.fronts, "{after:?}");
+    }
+
+    /// 余りが 1 割を切った網では、成長が残りに応じて遅くなり、供給量を超えずに尽きる。
+    #[test]
+    fn growth_slows_down_before_the_supply_runs_out() {
+        let mut w = served_street();
+        run(&mut w, 40 * GROWTH_INTERVAL);
+        let id = w.buildings().iter().next().expect("建物がない").0;
+        let link = w.buildings().get(id).unwrap().entrance;
+        let mut room = Headroom::of(&w.network, &w.facilities, &w.buildings);
+        // 余りが十分なあいだは、どの回もどちらの番も通す。
+        assert!(
+            (0..10).all(|k| room.open(&w.network, link, k, GrowthTurn::LevelUp)
+                && room.open(&w.network, link, k, GrowthTurn::Build))
+        );
+        let total = room.room(&w.network, link).expect("余りがない");
+        let capacity = ServiceKind::WaterPump.capacity();
+        assert!(room.take(&w.network, link, total - (capacity / 10 - 1)));
+        // 1 日ぶん（240 回）ずつ、6 マスの建物を建てられるだけ建てる。
+        let mut left = Vec::new();
+        for day in 0..12_u64 {
+            for step in day * 240..(day + 1) * 240 {
+                for turn in [GrowthTurn::LevelUp, GrowthTurn::Build] {
+                    room.grown.fill(0);
+                    if room.open(&w.network, link, step, turn) && room.take(&w.network, link, 6) {
+                        // 1 回に通るのは 1 つだけである。
+                        assert!(!room.open(&w.network, link, step, turn));
+                    }
+                }
+            }
+            left.push(room.room(&w.network, link).unwrap_or(0));
+        }
+        let used: Vec<u64> = left.windows(2).map(|p| p[0] - p[1]).collect();
+        assert!(left[0] > 100, "1 日で使いすぎる {left:?}");
+        assert!(used[0] > *used.last().unwrap(), "遅くなっていない {used:?}");
+        assert!(used.windows(2).all(|p| p[0] + 6 >= p[1]), "{used:?}");
     }
 
     /// 施設のない網に建てられる需要の合計は、ちょうど [`UNSUPPLIED_ALLOWANCE`] までである。

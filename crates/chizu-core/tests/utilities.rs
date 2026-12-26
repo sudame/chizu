@@ -122,12 +122,20 @@ fn one_plant_and_one_pump_serve_a_small_town() {
     add_facility(&mut w, ServiceKind::WaterPump);
     run_day(&mut w);
     assert!(served(&w) >= 40, "{} 棟にしか届かない", served(&w));
-    // 段階が上がって需要が伸びると、1 基ずつでは足りなくなる。足りない分は、
-    // 施設を置かない限り届かないまま残る。
-    for _ in 0..5 {
+    // 段階が上がって需要が伸びると、1 基ずつでは余りが尽きて、施設を足すまで街は育たない。
+    // 供給量を超えては建たないので、建った建物にはすべて届いている。
+    for _ in 0..8 {
         run_day(&mut w);
     }
-    assert!(served(&w) < w.buildings().len());
+    let supply = ServiceKind::WaterPump.capacity();
+    let before = demand(&w);
+    assert!(before <= supply, "{before}");
+    assert!(before * 10 > supply * 9, "余りを使い切らない {before}");
+    assert_eq!(served(&w), w.buildings().len());
+    add_facility(&mut w, ServiceKind::PowerPlant);
+    add_facility(&mut w, ServiceKind::WaterPump);
+    run_day(&mut w);
+    assert!(demand(&w) > supply + 100, "施設を足しても育たない");
 }
 
 /// 最初の発電所と浄水場の維持費は、街が育った日の収入の 2 割に収まる。
