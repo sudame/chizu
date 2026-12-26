@@ -788,6 +788,8 @@ let probe: {
   doors: (number[] | null)[];
 } | null = null;
 let probeSent = "";
+// 答えを待つあいだは次を送らない。大きな街でカーソルを走らせても、問い合わせが Worker に溜まらないようにする
+let probeWaiting = false;
 // 取り壊しで消えるものの、中核の答え。範囲が変わるたびに Worker に問い合わせ、答えを待つあいだは次を送らない
 let bulldozeShown: { key: string; preview: BulldozePreview | null } | null = null;
 let bulldozeSent = "";
@@ -1246,8 +1248,9 @@ function requestRailProbe(from: Tile, to: Tile): string {
 
 function requestProbe(service: ServiceName, at: Tile): void {
   const key = `${service},${at.x},${at.y}`;
-  if (key !== probeSent) {
+  if (key !== probeSent && !probeWaiting) {
     probeSent = key;
+    probeWaiting = true;
     probeAskedTick = latestProbeTick;
     send({ kind: "probe-service", service, x: at.x, y: at.y });
   }
@@ -1944,6 +1947,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "service-probe") {
+    probeWaiting = false;
     probe = message;
     updatePreview();
     return;

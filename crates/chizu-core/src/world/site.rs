@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use super::bulldoze::overlaps;
 use super::growth::{DIRS, lot_tiles};
 use super::{DenyReason, World};
 use crate::chunk::TileUse;
@@ -40,15 +41,16 @@ impl World {
     pub fn site_preview(&self, kind: ServiceKind, at: TilePos, rotation: u8) -> SitePreview {
         let (w, k) = kind.size();
         let mut blocked = Vec::new();
-        let mut covered = BTreeSet::new();
-        for (_, _, t) in lot_tiles(at, DIRS[usize::from(rotation)], w, k) {
+        let mut covers_building = false;
+        let toward_road = DIRS[usize::from(rotation)];
+        for (_, _, t) in lot_tiles(at, toward_road, w, k) {
             let block = match self.check_buildable(t) {
                 Err(DenyReason::Water) => Some(SiteBlock::Water),
                 Err(_) => Some(SiteBlock::NotOwned),
                 Ok(()) => match self.tile_state(t).map(|(_, u)| u) {
                     None | Some(TileUse::Empty) => None,
                     Some(TileUse::Building) => {
-                        covered.insert(t);
+                        covers_building = true;
                         None
                     }
                     Some(TileUse::Road) => Some(SiteBlock::Road),
@@ -60,16 +62,19 @@ impl World {
             };
             blocked.extend(block.map(|b| (t, b)));
         }
-        if covered.is_empty() {
+        if !covers_building {
             return SitePreview {
                 blocked,
                 ..SitePreview::default()
             };
         }
+        // 敷地も建物も長方形なので、重なれば必ず共通のマスがある。
+        let far = lot_tiles(at, toward_road, w, k).last().map_or(at, |(_, _, t)| t);
+        let site = TileRect::from_corners(at, far);
         let (gone, buildings): (BTreeSet<_>, Vec<_>) = self
             .buildings()
             .iter()
-            .filter(|(_, b)| crate::zone::tiles_of(b.area).any(|t| covered.contains(&t)))
+            .filter(|(_, b)| overlaps(b.area, site))
             .map(|(id, b)| (id, b.area))
             .unzip();
         let people = self.population();

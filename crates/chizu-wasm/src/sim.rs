@@ -583,7 +583,11 @@ impl Sim {
     pub fn service_deny_texts(&self, kind: ServiceKind, at: TilePos) -> [Option<String>; 4] {
         [0, 1, 2, 3].map(|r| {
             let reason = self.world.check_service(kind, at, r).err()?;
-            Some(deny_text_on(reason, &self.world.site_preview(kind, at, r)))
+            // 何と重なるかを書くときだけ、敷地を調べる。
+            let site = (reason == DenyReason::Occupied)
+                .then(|| self.world.site_preview(kind, at, r))
+                .unwrap_or_default();
+            Some(deny_text_on(reason, &site))
         })
     }
 
