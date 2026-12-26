@@ -15,6 +15,8 @@ export const BLOCK_BAND: Band = [3, 5];
  * 空き地の模様が現れる幅。
  */
 export const DETAIL_BAND: Band = [10, 14];
+/** 低い段階の住宅の、屋根の棟の線が現れる幅。 */
+export const RIDGE_BAND: Band = [16, 20];
 /** 車と人が現れる幅。 */
 export const MOVER_BAND: Band = [12, 16];
 /**
@@ -51,6 +53,10 @@ export type StageWeights = {
   clusters: number;
   /** 寄りの描き方（車線、歩道、路面の線、横断歩道、信号、1 軒ずつの建物の縁と影、空き地の模様）の濃さ。 */
   detail: number;
+  /** 大きい道路の街路樹の濃さ。寄りの描き方と一緒に現れ、細部がそろうと細部の街路樹に替わって 0 になる。 */
+  nearTrees: number;
+  /** 低い段階の住宅の、棟の線の濃さ。16 から現れ、細部がそろうと寄棟の屋根の線に替わって 0 になる。 */
+  ridges: number;
   /** 車と人の濃さ。 */
   movers: number;
   /** 電気や水道が届いていない印の濃さ。引きでは描かない。 */
@@ -73,6 +79,8 @@ export function stageWeights(zoom: number): StageWeights {
     blocks: 1 - block,
     clusters: block * (1 - detail),
     detail,
+    nearTrees: showsNear(zoom) ? detail : 0,
+    ridges: showsNear(zoom) ? weight(RIDGE_BAND, zoom) : 0,
     movers: showsMovers(zoom) ? weight(MOVER_BAND, zoom) : 0,
     marks: block,
     trafficFree: weight(TRAFFIC_FREE_BAND, zoom),
@@ -90,4 +98,12 @@ export function showsMovers(zoom: number): boolean {
 /** 細部を描く倍率か。これより引いたら、細部の頂点を作らない。 */
 export function showsFine(zoom: number): boolean {
   return zoom > FINE_BAND[0];
+}
+
+/**
+ * 寄りの段だけの描き足し（大きい道路の街路樹、低い段階の住宅の棟の線）を描く倍率か。細部は寄りの描き足しと同じ位置に
+ * 重ねて濃くなるので、細部がそろうまで残す。そろったあとは細部の下に隠れるので描かない。
+ */
+export function showsNear(zoom: number): boolean {
+  return zoom > DETAIL_BAND[0] && zoom < FINE_BAND[1];
 }
