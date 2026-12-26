@@ -7,7 +7,7 @@
 import { accessSync, constants } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { chromium } from "@playwright/test";
 import { preview } from "vite";
 import { openHudDetails, pickSpeed, pickTool } from "./ui.ts";
 

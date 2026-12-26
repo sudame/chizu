@@ -105,7 +105,7 @@ description = "ビルドしたページをヘッドレスの Chrome で開き、
 # 1 つでも CPU を使い切り、並べると待ちが時間切れになりうるので、1 つずつ回す。
 # CI では、ビルドを別のジョブで済ませ、1 つずつ別のジョブで回す。ここに足したら ci.yml の test-wasm にも足す
 depends = ["build:web-test", "build:cli-test"]
-run = "mise run --skip-deps --jobs 1 test:wasm:city ::: test:wasm:screen ::: test:wasm:trains ::: test:wasm:save"
+run = "mise run --skip-deps --jobs 1 test:wasm:city ::: test:wasm:screen ::: test:wasm:save ::: test:wasm:e2e"
 
 [tasks."test:wasm:city"]
 description = "test:wasm のうち、起動、道路、区画、施設、主題図、フィードバックの再生を確かめる"
@@ -119,11 +119,11 @@ depends = ["build:web-test"]
 dir = "web"
 run = "node scripts/test-wasm.ts screen"
 
-[tasks."test:wasm:trains"]
-description = "test:wasm のうち、列車と踏切を確かめる"
-depends = ["build:web-test"]
+[tasks."test:wasm:e2e"]
+description = "test:wasm のうち、web/e2e の Playwright Test を回す。ファイルの名前や -g を後ろに付けると、そのテストだけを回す"
+depends = ["build:web-test", "build:cli-test"]
 dir = "web"
-run = "node scripts/test-wasm.ts trains"
+run = "pnpm exec playwright test"
 
 [tasks."test:wasm:save"]
 description = "test:wasm のうち、保存と読み込み、通勤と買い物の描画、何日も回した街がネイティブと一致するか、交通の線の間引きを確かめる"
