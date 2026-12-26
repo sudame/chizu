@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use super::{ApplyOutcome, DenyReason, World};
-use crate::car_place::{CarPlace, fee_cap};
+use crate::car_place::CarPlace;
 use crate::clock::TICKS_PER_DAY;
 use crate::command::{ServiceKind, ZoneKind};
 use crate::id::BuildingId;
@@ -211,17 +211,16 @@ impl World {
             f.taxes[i] = Money(round::div_floor(taxed, 1_000));
         }
         // 料金が払える上限を超えた世帯は、次の見直しで枠を返すまで料金を払わない。
-        let fee = i64::from(self.parking_fee);
-        let rented = self
-            .car_places
-            .iter()
-            .filter(|(h, place)| {
-                matches!(place, CarPlace::Shared(_))
-                    && fee <= fee_cap(p.household_money(*h).unwrap_or(Money::ZERO))
-            })
-            .count();
-        let rented = i64::try_from(rented).expect("借りられた枠の数があふれた");
-        f.parking_fees = Money(mul(rented, i64::from(self.parking_fee)));
+        f.parking_fees = Money(
+            self.car_places
+                .iter()
+                .filter_map(|(h, place)| match place {
+                    CarPlace::Shared(c) => Some((h, c)),
+                    CarPlace::Home => None,
+                })
+                .filter(|(h, c)| self.affords_lot(*c, p.household_money(*h).unwrap_or(Money::ZERO)))
+                .fold(0, |sum, (_, c)| add(sum, i64::from(self.lot_fees.of(c)))),
+        );
         // 1 マスあたりの建設費 × 長さ（mm）を足してから割り、端数を区間ごとに落とさない。
         let mut road = 0_i64;
         for (id, s) in self.network.segments() {
