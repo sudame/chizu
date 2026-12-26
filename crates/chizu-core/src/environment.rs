@@ -634,6 +634,24 @@ mod tests {
         assert!(large.at(TilePos::new(4 + r - 6, 4)).green > 0);
     }
 
+    /// 植物園の緑は、隣のチャンクの先まで届く。
+    #[test]
+    fn the_garden_reaches_beyond_the_next_chunk() {
+        let mut e = Environment::default();
+        e.refresh(
+            &Buildings::with_seed(1),
+            &[facility(ServiceKind::BotanicalGarden, 54, 1)],
+            Policies::default(),
+            (0..=2).map(|cx| ChunkCoord::new(cx, 0)),
+        );
+        let (_, depth) = ServiceKind::BotanicalGarden.size();
+        let at = |x| e.at(TilePos::new(x, 1 + depth as i64 / 2)).green;
+        // 敷地の真ん中から、半分の 40 マスまではそのまま、80 マスで 0 になる。
+        assert_eq!(at(59 + 32), ENV_MAX);
+        assert!(at(59 + 72) > 0);
+        assert_eq!(at(59 + 88), 0);
+    }
+
     #[test]
     fn the_edge_of_the_owned_land_is_not_diluted() {
         // 買った土地の角の発電所。隣を買っていてもいなくても、発電所の脇の値は同じである
