@@ -270,6 +270,11 @@ impl Population {
         })
     }
 
+    /// 世帯の表の長さ。いなくなった世帯の行も含む。
+    pub(crate) fn household_slots(&self) -> usize {
+        self.households.slots.len()
+    }
+
     /// いる世帯の ID を ID の順に返す。
     pub fn household_ids(&self) -> impl Iterator<Item = HouseholdId> + '_ {
         let slots = &self.households.slots;

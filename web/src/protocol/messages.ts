@@ -30,8 +30,11 @@ export const isPark = (service: ServiceName): service is "SmallPark" | "LargePar
   service === "SmallPark" || service === "LargePark";
 /** 施設の種類の値（ServiceKind の値）。 */
 export const serviceCode = (service: ServiceName): number => SERVICE_NAMES.indexOf(service) + 1;
+/** 街の政策。chizu-core の Policy の名前で、並びも同じである。 */
+export type PolicyName = "ParkCare" | "QuietRoads" | "CleanIndustry";
+
 /** chizu-wasm の finance の数の個数。 */
-export const FINANCE_LENGTH = 21;
+export const FINANCE_LENGTH = 30;
 
 /** chizu-wasm の carless の、固定の並びの個数。そのあとに世帯の多い区切りの `[x, y, 世帯の数]` が続く。 */
 export const CARLESS_FIXED = 6;
@@ -87,6 +90,8 @@ export type CommandMessage =
   | { kind: "SetFare"; fare: number }
   /** マス (x, y) を敷地に含む発電所か浄水場を、同じ敷地のまま段 level に上げる。level はいまの段の 1 つ上で指す。 */
   | { kind: "UpgradeFacility"; x: number; y: number; level: number }
+  /** 街の政策を入れるか（on が true）、切る。 */
+  | { kind: "SetPolicy"; policy: PolicyName; on: boolean }
   | { kind: "PlaceBuilding"; service: ServiceName; atX: number; atY: number; rotation: number }
   /** マス (x, y) の交差点に信号を置くか（on が true）、外す。chizu-wasm がマスのノードを引く。 */
   | { kind: "SetSignal"; x: number; y: number; on: boolean }

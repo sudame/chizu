@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
           install_args: rumdl
@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
           install_args: arbitre shellcheck
@@ -54,7 +54,7 @@ jobs:
       - id: cargo-cache
         uses: ./.github/actions/cargo-cache-restore
       # rust の版は mise.toml の設定で rust-toolchain.toml から読む
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
           install_args: rust ripgrep
@@ -93,7 +93,7 @@ jobs:
         with:
           part: ${{ matrix.part }}
       # rust の版は mise.toml の設定で rust-toolchain.toml から読む
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' && matrix.part == 'unit' }}
           install_args: rust aqua:nextest-rs/nextest/cargo-nextest
@@ -139,7 +139,7 @@ jobs:
         uses: ./.github/actions/cargo-cache-restore
         with:
           registry: wasm
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
           install_args: rust
@@ -159,7 +159,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
           install_args: node pnpm biome
@@ -181,7 +181,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
           install_args: node pnpm
@@ -203,7 +203,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' && matrix.part == '1/4' }}
           install_args: node pnpm http:chrome-headless-shell
@@ -242,7 +242,7 @@ jobs:
         with:
           persist-credentials: false
       # bash と git だけで回るので、ツールは入れない
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           install: false
       - run: mise run test:play
@@ -258,7 +258,7 @@ jobs:
         uses: ./.github/actions/cargo-cache-restore
         with:
           registry: wasm
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
           install_args: rust github:wasm-bindgen/wasm-bindgen node pnpm
@@ -294,7 +294,7 @@ jobs:
           persist-credentials: false
       - id: cargo-cache
         uses: ./.github/actions/cargo-cache-restore
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
           install_args: rust
@@ -318,7 +318,7 @@ jobs:
           persist-credentials: false
       - id: cargo-cache
         uses: ./.github/actions/cargo-cache-restore
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
           install_args: rust

@@ -102,7 +102,81 @@ impl StateHash for CarPlace {
 /// 世帯ごとの枠。枠のない世帯は持たない。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CarPlaces {
-    by_household: BTreeMap<HouseholdId, CarPlace>,
+    by_household: Table,
+}
+
+/// 世帯の添え字で引く、枠の表。住民の更新で 1 人ごとに引くので、木にしない。書き出しは、世帯の ID の順に並べた
+/// `BTreeMap` と同じ形にする。
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(
+    from = "BTreeMap<HouseholdId, CarPlace>",
+    into = "BTreeMap<HouseholdId, CarPlace>"
+)]
+struct Table {
+    /// 世帯の添え字ごとの、世代の順に並べた枠。いなくなった世帯の枠は、次に配り直すまで残るので、同じ添え字の
+    /// 世帯が 2 つ並ぶことがある。
+    slots: Vec<SmallVec<[(HouseholdId, CarPlace); 1]>>,
+    len: usize,
+    /// 読み込んだばかりで、まだ表に移していない枠。崩れた保存データの大きな添え字に合わせて表を取らないよう、
+    /// 添え字を確かめるまでここに置く（[`CarPlaces::restore`]）。ほかのときは空である。
+    loaded: BTreeMap<HouseholdId, CarPlace>,
+}
+
+impl Table {
+    fn get(&self, h: HouseholdId) -> Option<CarPlace> {
+        let slot = self.slots.get(h.slot())?;
+        slot.iter().find(|(id, _)| *id == h).map(|(_, p)| *p)
+    }
+
+    fn insert(&mut self, h: HouseholdId, place: CarPlace) {
+        if self.slots.len() <= h.slot() {
+            self.slots.resize_with(h.slot() + 1, SmallVec::new);
+        }
+        let slot = &mut self.slots[h.slot()];
+        match slot.binary_search_by_key(&h, |(id, _)| *id) {
+            Ok(i) => slot[i].1 = place,
+            Err(i) => {
+                slot.insert(i, (h, place));
+                self.len += 1;
+            }
+        }
+    }
+
+    fn remove(&mut self, h: HouseholdId) -> Option<CarPlace> {
+        let slot = self.slots.get_mut(h.slot())?;
+        let i = slot.iter().position(|(id, _)| *id == h)?;
+        self.len -= 1;
+        Some(slot.remove(i).1)
+    }
+
+    /// 世帯の ID の順に返す。
+    fn iter(&self) -> impl Iterator<Item = (HouseholdId, CarPlace)> + '_ {
+        self.slots.iter().flatten().copied()
+    }
+}
+
+/// 表の長さは、入れて消した順で変わるので比べない。
+impl PartialEq for Table {
+    fn eq(&self, other: &Table) -> bool {
+        self.len == other.len && self.iter().eq(other.iter())
+    }
+}
+
+impl Eq for Table {}
+
+impl From<BTreeMap<HouseholdId, CarPlace>> for Table {
+    fn from(map: BTreeMap<HouseholdId, CarPlace>) -> Table {
+        Table {
+            loaded: map,
+            ..Table::default()
+        }
+    }
+}
+
+impl From<Table> for BTreeMap<HouseholdId, CarPlace> {
+    fn from(table: Table) -> BTreeMap<HouseholdId, CarPlace> {
+        table.iter().collect()
+    }
 }
 
 /// 枠を配り直して、枠の変わった世帯。どちらも ID の順に並ぶ。
@@ -146,19 +220,32 @@ impl Rooms {
 }
 
 impl CarPlaces {
+    /// 読み込んだ枠の世帯の添え字が、どれも世帯の表の長さ `households` より小さいか。
+    pub(crate) fn is_consistent(&self, households: usize) -> bool {
+        let last = self.by_household.loaded.last_key_value();
+        last.is_none_or(|(h, _)| h.slot() < households)
+    }
+
+    /// 読み込んだ枠を、引くための表に移す。[`Self::is_consistent`] を確かめてから呼ぶ。
+    pub(crate) fn restore(&mut self) {
+        for (h, place) in std::mem::take(&mut self.by_household.loaded) {
+            self.by_household.insert(h, place);
+        }
+    }
+
     /// 世帯 `h` の枠。
     pub fn get(&self, h: HouseholdId) -> Option<CarPlace> {
-        self.by_household.get(&h).copied()
+        self.by_household.get(h)
     }
 
     /// 枠を持つ世帯を ID の順に返す。
     pub fn iter(&self) -> impl Iterator<Item = (HouseholdId, CarPlace)> + '_ {
-        self.by_household.iter().map(|(h, p)| (*h, *p))
+        self.by_household.iter()
     }
 
     /// 世帯 `h` の枠を返させ、持っていた枠を返す。
     pub(crate) fn remove(&mut self, h: HouseholdId) -> Option<CarPlace> {
-        self.by_household.remove(&h)
+        self.by_household.remove(h)
     }
 
     /// 世帯 `h` に共同の駐車場 `corner` の枠を貸す。
@@ -169,9 +256,9 @@ impl CarPlaces {
     /// 共同の駐車場ごとの、貸した枠の数。角のマスの順に並ぶ。
     pub fn rented_counts(&self) -> BTreeMap<TilePos, u32> {
         let mut out: BTreeMap<TilePos, u32> = BTreeMap::new();
-        for place in self.by_household.values() {
+        for (_, place) in self.by_household.iter() {
             if let CarPlace::Shared(c) = place {
-                let n = out.entry(*c).or_insert(0);
+                let n = out.entry(c).or_insert(0);
                 *n = n.checked_add(1).expect("貸した枠の数があふれた");
             }
         }
@@ -198,10 +285,10 @@ impl CarPlaces {
         let mut old = self.by_household.iter().peekable();
         let mut rows: Vec<Row> = Vec::with_capacity(homes.len());
         for (h, home) in homes {
-            while let Some((gone, _)) = old.next_if(|(o, _)| **o < h) {
-                lost.push(*gone);
+            while let Some((gone, _)) = old.next_if(|(o, _)| *o < h) {
+                lost.push(gone);
             }
-            let held = old.next_if(|(o, _)| **o == h).map(|(_, p)| *p);
+            let held = old.next_if(|(o, _)| *o == h).map(|(_, p)| p);
             rows.push(Row {
                 h,
                 home,
@@ -209,7 +296,7 @@ impl CarPlaces {
                 next: None,
             });
         }
-        lost.extend(old.map(|(h, _)| *h));
+        lost.extend(old.map(|(h, _)| h));
         // 自宅の枠を持つ世帯、枠を持たない世帯、共同の駐車場の枠を借りている世帯の順に、それぞれ ID の順に配る。
         let mut rooms = Rooms::default();
         for turn in 0..3 {
@@ -240,7 +327,7 @@ impl CarPlaces {
         }
         lost.sort_unstable();
         for h in &lost {
-            self.by_household.remove(h);
+            self.by_household.remove(*h);
         }
         for r in rows.iter().filter(|r| r.next != r.held) {
             if let Some(p) = r.next {
@@ -253,7 +340,11 @@ impl CarPlaces {
 
 impl StateHash for CarPlaces {
     fn write_state(&self, h: &mut StateHasher) {
-        h.write(&self.by_household);
+        h.write_len(self.by_household.len);
+        for (id, place) in self.by_household.iter() {
+            h.write(&id);
+            h.write(&place);
+        }
     }
 }
 
@@ -277,6 +368,33 @@ mod tests {
 
     fn homes(places: &CarPlaces) -> Vec<u32> {
         places.iter().map(|(h, _)| h.index).collect()
+    }
+
+    #[test]
+    fn places_are_written_as_a_map_and_a_huge_index_is_refused_before_the_table_is_made() {
+        let gen2 = HouseholdId {
+            index: 1,
+            generation: 2,
+        };
+        let far = h(u32::MAX - 1);
+        let mut p = CarPlaces::default();
+        p.rent(gen2, TilePos::new(3, 4));
+        p.rent(h(7), TilePos::new(5, 6));
+        p.rent(h(1), TilePos::new(3, 4));
+        let mut map: BTreeMap<_, _> = p.iter().collect();
+        assert_eq!(map.len(), 3);
+        let bytes = postcard::to_allocvec(&p).unwrap();
+        assert_eq!(bytes, postcard::to_allocvec(&map).unwrap());
+
+        let mut read: CarPlaces = postcard::from_bytes(&bytes).unwrap();
+        assert!(read.is_consistent(8) && !read.is_consistent(7));
+        read.restore();
+        assert_eq!(read, p);
+
+        map.insert(far, CarPlace::Home);
+        let bytes = postcard::to_allocvec(&map).unwrap();
+        let read: CarPlaces = postcard::from_bytes(&bytes).unwrap();
+        assert!(!read.is_consistent(8));
     }
 
     #[test]

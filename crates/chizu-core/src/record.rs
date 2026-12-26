@@ -51,17 +51,19 @@
 //! | 17 | `InsertLineStation` | line の index `u32`、generation `u16`、after_index `u8`、station の index `u32`、generation `u16` |
 //! | 18 | `SetFare` | fare `u16`（0〜20） |
 //! | 19 | `UpgradeFacility` | at `TilePos`、level `u8`（上げた先の段。2〜3） |
+//! | 20 | `SetPolicy` | policy `u8`（`Policy` の値）、on `u8`（0 か 1） |
 //!
 //! 形式を変えるときは版を上げる。種類の番号は使い回さない。種類を足すだけなら、古い記録はそのまま
 //! 読めるので版は上げない。`PaintZone` の区画に低密度の住宅（5）を足したときも、同じ理由で版を上げていない。
 //! 1 は前から住宅で、いまは高密度の住宅と読む。`BuildRail`（12）と、`PlaceBuilding` の駅（施設の種類 5）を足したときも
-//! 同じ理由で版を上げていない。路線のコマンド（13〜17）、運賃（18）、施設の改良（19）も同じである。
+//! 同じ理由で版を上げていない。路線のコマンド（13〜17）、運賃（18）、施設の改良（19）、政策（20）も同じである。
 
 use core::fmt;
 
 use crate::command::{
     Command, Heading, InvalidCommand, NodeId, RoadKind, ServiceKind, SimSpeed, Zone, ZoneKind,
 };
+use crate::policy::Policy;
 use crate::rail::{LineId, StationId};
 use crate::tile::{ChunkCoord, TilePos, TileRect};
 use crate::units::Tick;
@@ -508,6 +510,11 @@ fn encode_command(w: &mut Writer, c: &Command) {
             w.tile(at);
             w.u8(level);
         }
+        Command::SetPolicy { policy, on } => {
+            w.u8(20);
+            w.u8(policy as u8);
+            w.u8(u8::from(on));
+        }
     }
 }
 
@@ -623,6 +630,12 @@ fn decode_command(r: &mut Reader<'_>) -> Result<Command, DecodeError> {
             at: r.tile()?,
             level: r.u8()?,
         },
+        20 => {
+            let policy = r.code("Policy", Policy::from_code)?;
+            let on = r.u8()?;
+            let on = r.check(on <= 1, "SetPolicy の on", on == 1)?;
+            Command::SetPolicy { policy, on }
+        }
         other => return Err(DecodeError::UnknownCommand(other)),
     };
     Ok(c)
@@ -811,6 +824,10 @@ mod tests {
                 at: TilePos::new(-3, 7),
                 level: 2,
             },
+            Command::SetPolicy {
+                policy: Policy::CleanIndustry,
+                on: true,
+            },
         ]
     }
 
@@ -922,8 +939,8 @@ mod tests {
         assert!(invalid_command(&[18, 21, 0])); // 運賃 21
         assert!(CommandLog::decode(&single(0, 0, &[18, 20, 0])).is_ok());
         assert_eq!(
-            CommandLog::decode(&single(0, 0, &[20])),
-            Err(DecodeError::UnknownCommand(20))
+            CommandLog::decode(&single(0, 0, &[21])),
+            Err(DecodeError::UnknownCommand(21))
         );
         // 施設の段は 2〜3 だけを読む。
         let level = |n: u8| {
@@ -1191,10 +1208,11 @@ mod tests {
                 applied: 9,
                 not_implemented: 0,
                 rejected: 0,
-                denied: 12,
+                denied: 13,
                 denied_by: {
                     let mut by = [0; DenyReason::ALL.len()];
                     by[DenyReason::NoFacilityToUpgrade.index()] = 1;
+                    by[DenyReason::NotUnlocked.index()] = 1;
                     by[DenyReason::NotJunction.index()] = 2;
                     by[DenyReason::NoRoadAccess.index()] = 2;
                     by[DenyReason::NothingToBulldoze.index()] = 1;
@@ -1339,6 +1357,10 @@ mod tests {
                     at: TilePos::new(x, y),
                     level,
                 }
+            }),
+            (0..Policy::ALL.len(), any::<bool>()).prop_map(|(i, on)| Command::SetPolicy {
+                policy: Policy::ALL[i],
+                on,
             }),
         ]
     }

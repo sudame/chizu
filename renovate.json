@@ -18,6 +18,11 @@
       "matchDepNames": ["wasm-bindgen", "wasm-bindgen/wasm-bindgen", "github:wasm-bindgen/wasm-bindgen"],
       "groupName": "wasm-bindgen",
       "groupSlug": "wasm-bindgen"
+    },
+    {
+      "description": "smallvec 2.0.0 は、歩く人の計算（walk_tick_10k）が 1.16.7 より約 25% 遅い（0.80 ms が 1.00 ms になる）ので飛ばす。次の版が出たら PR ができるので、同じベンチマークで測ってから入れる",
+      "matchDepNames": ["smallvec"],
+      "allowedVersions": "!/^2\\.0\\.0$/"
     }
   ]
 }

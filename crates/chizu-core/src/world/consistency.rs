@@ -29,6 +29,10 @@ impl World {
             ("土地", &|| self.land_is_consistent()),
             ("建物と施設", &|| self.buildings_are_consistent()),
             ("住民", &|| self.population.is_consistent()),
+            ("車の枠", &|| {
+                self.car_places
+                    .is_consistent(self.population.household_slots())
+            }),
             ("移動", &|| {
                 self.trips.is_consistent(&self.network, synced)
             }),
@@ -151,7 +155,7 @@ mod tests {
         let rider = w.rail.riders().next().unwrap().1.trip;
         let truck = w.truck_trips().next().expect("トラックが走っていない").0;
         let segment = w.network.segments().next().unwrap().0;
-        let cases: [Case; 10] = [
+        let cases: [Case; 11] = [
             ("土地", &|w| {
                 drop(
                     w.chunks
@@ -174,6 +178,14 @@ mod tests {
                 (area.min.x, area.max.x) = (1 << 20, (1 << 20) + 1);
             }),
             ("建物と施設", &|w| w.facilities[0].level = 9),
+            ("車の枠", &|w| {
+                let index = w.population.household_slots() as u32;
+                let gone = crate::id::HouseholdId {
+                    index,
+                    generation: 0,
+                };
+                w.car_places.rent(gone, TilePos::new(0, 0));
+            }),
             ("住民の行き先と移動", &|w| {
                 _ = w.buildings.remove(home)
             }),

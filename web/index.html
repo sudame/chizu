@@ -133,7 +133,8 @@
         align-items: flex-start;
         gap: var(--gap);
         max-width: calc(100vw - 68px);
-        max-height: calc(100vh - 2 * var(--edge));
+        /* 左下の部品（縮尺など）に重ならない高さまでにする */
+        max-height: calc(100vh - 2 * var(--edge) - var(--meta-h, 66px) - var(--gap));
         box-sizing: border-box;
       }
       /* 欄が縦に積まれて足りなくなるときは、収支の欄だけが縮んでスクロールする */
@@ -1065,6 +1066,25 @@
       }
       #finance .finance-row button:hover {
         background: var(--hover);
+      }
+      #finance .finance-effect {
+        margin: 0 0 2px;
+      }
+      #finance .finance-policy button {
+        width: auto;
+        min-width: 32px;
+      }
+      #finance .finance-policy button[aria-pressed="true"] {
+        font-weight: 600;
+        color: var(--accent);
+        background: var(--accent-bg);
+      }
+      #finance .finance-policy button:disabled {
+        color: var(--ink-sub);
+        cursor: default;
+      }
+      #finance .finance-policy.off .finance-amount {
+        color: var(--ink-sub);
       }
 
       #inspector-close {

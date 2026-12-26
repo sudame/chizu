@@ -5,6 +5,7 @@
 
 use core::fmt;
 
+use chizu_core::policy::Policy;
 use chizu_core::rail::{LineId, StationId};
 use chizu_core::{
     ChunkCoord, Command, Heading, NodeId, RoadKind, ServiceKind, SimSpeed, TilePos, TileRect, Zone,
@@ -35,6 +36,7 @@ pub enum InputError {
     /// 税率をかける区画の種類でない（消す指定の Clear は取れない）。
     BadTaxZone,
     BadService,
+    BadPolicy,
     /// 真偽値で読めないフィールド。
     BadBool(&'static str),
     /// 信号や横断歩道を変えるマスにノードがない。
@@ -59,6 +61,7 @@ impl fmt::Display for InputError {
             ),
             InputError::BadInteger(name) => write!(f, "{name} が範囲の中の整数でない"),
             InputError::BadRoadKind => write!(f, "road は Small、Medium、Large のどれかで指定する"),
+            InputError::BadPolicy => write!(f, "知らない政策"),
             InputError::BadService => write!(
                 f,
                 "service は PowerPlant、WaterPump、ParkingLot、ParkingGarage、Station、SmallPark、LargePark のどれかで指定する"
@@ -184,6 +187,22 @@ pub fn parse(
                 at: tile(&field, "x", "y")?,
                 level,
             })
+        }
+        "SetPolicy" => {
+            let policy = match field("policy") {
+                Field::Text(t) => match t.as_str() {
+                    "ParkCare" => Policy::ParkCare,
+                    "QuietRoads" => Policy::QuietRoads,
+                    "CleanIndustry" => Policy::CleanIndustry,
+                    _ => return Err(InputError::BadPolicy),
+                },
+                _ => return Err(InputError::BadPolicy),
+            };
+            let on = match field("on") {
+                Field::Bool(b) => b,
+                _ => return Err(InputError::BadBool("on")),
+            };
+            Ok(Command::SetPolicy { policy, on })
         }
         "Bulldoze" => Ok(Command::Bulldoze {
             area: TileRect {
@@ -791,6 +810,28 @@ mod tests {
         for bad in [Field::Missing, Field::Number(-1.0), Field::Number(256.0)] {
             assert_eq!(up(bad), Err(InputError::BadInteger("level")));
         }
+    }
+
+    #[test]
+    fn accepts_set_policy() {
+        let set = |policy: Field, on: Field| {
+            object(&[
+                ("kind", Field::Text("SetPolicy".into())),
+                ("policy", policy),
+                ("on", on),
+            ])
+        };
+        // 画面が使う名前は、中核の種類の名前と同じである。
+        for policy in Policy::ALL {
+            assert_eq!(
+                set(Field::Text(format!("{policy:?}")), Field::Bool(true)),
+                Ok(Command::SetPolicy { policy, on: true })
+            );
+        }
+        let name = Field::Text("ParkCare".into());
+        assert_eq!(set(name, Field::Missing), Err(InputError::BadBool("on")));
+        let other = Field::Text("Fly".into());
+        assert_eq!(set(other, Field::Bool(true)), Err(InputError::BadPolicy));
     }
 
     #[test]

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clock::TICKS_PER_SECOND_AT_NORMAL_SPEED;
 use crate::network::{Line, MAX_ROAD_TILES};
+use crate::policy::Policy;
 use crate::rail::line::MAX_LINE_TRAINS;
 use crate::rail::{LineId, MAX_FARE, StationId};
 use crate::service::MAX_FACILITY_LEVEL;
@@ -394,6 +395,11 @@ pub enum Command {
         at: TilePos,
         level: u8,
     },
+    /// 街の政策を入れるか（`on` が真）、切る。
+    SetPolicy {
+        policy: Policy,
+        on: bool,
+    },
 }
 
 /// コマンドの値が受け付ける範囲の外にある。
@@ -504,7 +510,8 @@ impl Command {
             | Command::InsertLineStation { .. }
             | Command::RemoveLine { .. }
             | Command::SetLineTrains { .. }
-            | Command::SetFare { .. } => true,
+            | Command::SetFare { .. }
+            | Command::SetPolicy { .. } => true,
         }
     }
 
@@ -583,7 +590,8 @@ impl Command {
             | Command::CreateLine { .. }
             | Command::ExtendLine { .. }
             | Command::InsertLineStation { .. }
-            | Command::RemoveLine { .. } => Ok(()),
+            | Command::RemoveLine { .. }
+            | Command::SetPolicy { .. } => Ok(()),
         }
     }
 }

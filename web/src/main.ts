@@ -1709,6 +1709,7 @@ const DONE: Record<CommandMessage["kind"], string> = {
   SetParkingFee: "駐車場の料金を変えた",
   SetFare: "運賃を変えた",
   UpgradeFacility: "施設を改良した",
+  SetPolicy: "政策を変えた",
 };
 function showOutcome(command: CommandMessage["kind"], outcome: Outcome, reason?: string): void {
   const text: Record<Outcome, string> = {
@@ -1966,7 +1967,10 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
       updatePreview();
     }
     if (
-      (command === "SetTaxRate" || command === "SetParkingFee" || command === "SetFare") &&
+      (command === "SetTaxRate" ||
+        command === "SetParkingFee" ||
+        command === "SetFare" ||
+        command === "SetPolicy") &&
       message.outcome !== "Applied"
     ) {
       financePanel.rejected();
