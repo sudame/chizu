@@ -191,6 +191,7 @@ import {
   CHUNK_SIDE,
   type CommandMessage,
   FACILITY_STRIDE,
+  type HistoryMove,
   type InspectQuery,
   isPark,
   isParking,
@@ -211,7 +212,9 @@ import { parseRoadProbe, RoadProbeGate, roadProbeText } from "./road-probe.ts";
 import { setupSaves } from "./save/main-side.ts";
 import { setupScaleBar } from "./scale-bar.ts";
 import { BAR_SPEEDS, describeSpeed, isCoarseSpeed, nearestSpeed } from "./speed.ts";
+import { movedText, setupUndo } from "./undo.ts";
 import { canUpgradeAt } from "./unlocks.ts";
+import { TICKS_PER_DAY } from "./utility-trend.ts";
 
 function element<T extends Element>(selector: string): T {
   const found = document.querySelector<T>(selector);
@@ -1378,6 +1381,19 @@ function requestProbe(service: ServiceName, at: Tile): void {
   }
 }
 
+/** 街が変わったので、施設を置けるか、取り壊しで消えるもの、線路や道路を引けるかの古い答えを捨てて問い合わせ直す。 */
+function forgetProbes(): void {
+  probeSent = "";
+  bulldozeSent = "";
+  bulldozeShown = null;
+  railSent = "";
+  railShown = null;
+  roadProbe.reset();
+  if (tool.kind === "service" || tool.kind === "bulldoze" || tool.kind === "rail") {
+    updatePreview();
+  }
+}
+
 /** 置く向き。中核の答えがまだ届いていないマスでは、置けないものとして扱う。 */
 function serviceChoice(service: ServiceName, at: Tile) {
   const fresh = probe?.service === service && probe.x === at.x && probe.y === at.y;
@@ -1625,6 +1641,9 @@ window.addEventListener("keydown", (event) => {
     target instanceof HTMLTextAreaElement ||
     (target instanceof HTMLElement && target.isContentEditable)
   ) {
+    return;
+  }
+  if (document.querySelector("dialog[open]") === null && undoHistory.handleKey(event)) {
     return;
   }
   if (event.key === "Escape") {
@@ -1912,6 +1931,33 @@ function showOutcome(command: CommandMessage["kind"], outcome: Outcome, reason?:
   toolMessage.dataset.count = String(Number(toolMessage.dataset.count ?? 0) + 1);
 }
 
+const undoHistory = setupUndo({
+  undo: element<HTMLButtonElement>("#undo"),
+  redo: element<HTMLButtonElement>("#redo"),
+  send: (action) => send({ kind: action }),
+  done: DONE,
+  now: () => Number(hud.dataset.tick ?? 0),
+});
+
+/** 取り消しかやり直しで街が移った。引きかけの操作は、なくなった道路や駅を指しうるので捨てる。 */
+function showMoved(move: HistoryMove): void {
+  cancelTool();
+  // 日をまたいで移ると、日の変わり目の積み上げが届かないので、今日の乗り降りは移った時点から数え直す
+  if (Math.floor(move.from / TICKS_PER_DAY) !== Math.floor(move.to / TICKS_PER_DAY)) {
+    rideDays.reset();
+  }
+  // tick が戻ると、前に問い合わせた tick からの間が空かなくなるので、すぐ問い合わせ直せるようにする
+  probeAskedTick = Number.NEGATIVE_INFINITY;
+  bulldozeAskedTick = Number.NEGATIVE_INFINITY;
+  railAskedTick = Number.NEGATIVE_INFINITY;
+  forgetProbes();
+  toolMessage.textContent = movedText(move, DONE[move.command]);
+  // test:wasm が読む
+  toolMessage.dataset.command = move.action;
+  toolMessage.dataset.outcome = "Applied";
+  toolMessage.dataset.count = String(Number(toolMessage.dataset.count ?? 0) + 1);
+}
+
 const ZOOM_BUTTON_FACTOR = 1.5;
 function zoomByButton(factor: number): void {
   const vp = viewport();
@@ -2177,18 +2223,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
         updatePreview();
       }
     }
-    // 街が変わったので、施設を置けるかを問い合わせ直す
-    probeSent = "";
-    // 取り壊しで消えるものも、街が変わったので古い見積もりを捨てて問い合わせ直す
-    bulldozeSent = "";
-    bulldozeShown = null;
-    // 引けるかも、街が変わったので古い答えを捨てて問い合わせ直す
-    railSent = "";
-    railShown = null;
-    roadProbe.reset();
-    if (tool.kind === "service" || tool.kind === "bulldoze" || tool.kind === "rail") {
-      updatePreview();
-    }
+    forgetProbes();
     // 路線を作れなかったら、最初の駅を選んだ状態に戻す
     if (command === "CreateLine" && message.outcome !== "Applied") {
       lineDraft = abandonPending(lineDraft);
@@ -2206,6 +2241,13 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     }
     if (command !== undefined && command !== "SetSimSpeed") {
       showOutcome(command, message.outcome, message.reason);
+    }
+    return;
+  }
+  if (message.kind === "history") {
+    undoHistory.update(message);
+    if (message.moved !== null) {
+      showMoved(message.moved);
     }
     return;
   }

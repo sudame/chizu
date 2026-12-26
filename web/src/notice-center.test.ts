@@ -56,11 +56,17 @@ describe("reconcile", () => {
     expect(reconcile(later.memory, [a], 10 + RESOLVED_MEMORY_TICKS + 1).fresh).toEqual([a]);
   });
 
-  test("tick が戻ったら（読み込み）、覚えを捨てる", () => {
+  test("取り消しで tick が戻っても、閉じた印と出した覚えを残す", () => {
     const a = notice("stall");
     const shown = reconcile(emptyMemory(), [a], 5000);
     const solved = reconcile(shown.memory, [], 5010);
-    expect(reconcile(solved.memory, [a], 100).fresh).toEqual([a]);
+    expect(reconcile(solved.memory, [a], 100).fresh).toEqual([]);
+    const closed = dismiss(shown.memory, a, 5010);
+    const back = reconcile(closed, [a], 100);
+    expect(back.visible).toEqual([]);
+    // 覚えは戻った時点から数え、いつまでも残さない
+    const gone = reconcile(back.memory, [], 100 + RESOLVED_MEMORY_TICKS);
+    expect(reconcile(gone.memory, [a], 100 + RESOLVED_MEMORY_TICKS).fresh).toEqual([a]);
   });
 
   test("key が変わると、新しい知らせとして出る", () => {

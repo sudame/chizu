@@ -92,18 +92,19 @@ const SAMPLE_GAP_TICKS = TICKS_PER_DAY / 4;
  * 控えを足す。同じ 6 時間の区切りの中では、最初の 1 つだけを残すので、1 日前の値は 24〜30 時間前のものになる。
  * 住民のいない街の値は、どれも 0 で比べる意味がないので、控えも捨てて数え直す。
  * 1 日前より古い控えは、1 日前以前でいちばん新しい 1 つだけ残して捨てる。
- * tick が戻ったとき（読み込みや新しい街）は、そこから数え直す。
+ * 取り消しで tick が戻ったときは、先の時点の控えだけを捨てる。
  */
 export function pushCauseSample(
-  series: readonly CauseSample[],
+  samples: readonly CauseSample[],
   tick: number,
   value: HappinessCauses,
 ): CauseSample[] {
   if (value.housed === 0) {
     return [];
   }
+  const series = samples.filter((s) => s.tick <= tick);
   const last = series[series.length - 1];
-  if (last === undefined || tick < last.tick) {
+  if (last === undefined) {
     return [{ tick, value }];
   }
   const slot = (t: number) => Math.floor(t / SAMPLE_GAP_TICKS);
