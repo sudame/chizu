@@ -1437,7 +1437,7 @@ impl Trips {
             .flatten()
     }
 
-    /// 区間 `segment` の、時間帯ごとのふだんの車の交通量。状態は変えない。
+    /// 区間 `segment` の、直近 24 時間の車の交通量。状態は変えない。
     pub fn road_hours(&self, segment: SegmentId) -> RoadHours {
         self.stats.road_hours(segment)
     }

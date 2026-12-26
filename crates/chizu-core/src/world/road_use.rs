@@ -1,6 +1,6 @@
 //! 道路の区間ひとつの使われ方。時間帯ごとの交通量と、いま通る移動の手段、行き先、道筋を求める。
 //!
-//! 時間帯ごとの交通量は、移動がいつも数えている値（`movement::link_stats`）を読む。手段と行き先は、いま移動している
+//! 時間帯ごとの交通量は、移動がいつも数えている直近 24 時間の値（`movement::link_stats`）を読む。手段と行き先は、いま移動している
 //! 主体のうち、経路がその区間を通るものから集める。どちらも状態は変えず、状態ハッシュにも入れない。
 
 use std::collections::BTreeMap;
@@ -52,7 +52,9 @@ pub enum RoadEnd {
     Building(BuildingId),
     /// 街の外。値は、街の外へ出る高速道路の、街の側の端のマスである。
     Outside(TilePos),
-    /// 宅配の車が次に停まる所など、建物の分からない道端のマス。
+    /// 宅配の車が次に回る家の前のマス。
+    Delivery(TilePos),
+    /// 行き先の建物が分からない（取り壊されたなど）移動の、経路の終わりのマス。
     Roadside(TilePos),
 }
 
@@ -121,54 +123,44 @@ impl World {
 
     /// 移動のうち、行き先の建物が分かるもの。駅まで歩く人の行き先は、駅ではなく、その先の家か職場か店にする。
     fn named_ends(&self, passing: &BTreeMap<TripId, &Trip>) -> BTreeMap<TripId, RoadEnd> {
-        let mut out = BTreeMap::new();
-        if passing.is_empty() {
-            return out;
-        }
         let p = &self.population;
         let mut shoppers = BTreeMap::new();
-        for id in p.citizen_ids() {
-            let Some(row) = p.citizen(id) else { continue };
-            let Some(trip) = row.trip.filter(|t| passing.contains_key(t)) else {
+        let mut found = Vec::new();
+        for trip in passing.keys() {
+            let Some(c) = self.trips.commuter(*trip) else {
                 continue;
             };
-            let to = match row.schedule.next {
-                Activity::Home => p.home(row.household).flatten(),
-                Activity::Work => row.workplace,
+            let to = match c.to {
+                Activity::Home => p.home(c.household).flatten(),
+                Activity::Work => p.citizen(c.citizen).and_then(|row| row.workplace),
                 Activity::Shop => {
-                    shoppers.insert(id, trip);
+                    shoppers.insert(c.citizen, *trip);
                     None
                 }
             };
-            if let Some(b) = to.filter(|b| self.buildings.get(*b).is_some()) {
-                out.insert(trip, RoadEnd::Building(b));
-            }
+            found.extend(to.map(|b| (*trip, b)));
         }
-        for (id, shop) in self.errands() {
-            if let Some(trip) = shoppers.get(&id)
-                && self.buildings.get(shop).is_some()
-            {
-                out.insert(*trip, RoadEnd::Building(shop));
-            }
+        if !shoppers.is_empty() {
+            let shops = self.errands();
+            found.extend(shops.filter_map(|(c, shop)| Some((*shoppers.get(&c)?, shop))));
         }
-        for (trip, haul) in self.truck_trips() {
-            if let Depot::Building(b) = haul.to
-                && passing.contains_key(&trip)
-                && self.buildings.get(b).is_some()
-            {
-                out.insert(trip, RoadEnd::Building(b));
-            }
-        }
-        for (trip, round) in self.van_rounds() {
-            if let Depot::Building(b) = round.base
-                && round.returning
-                && passing.contains_key(&trip)
-                && self.buildings.get(b).is_some()
-            {
-                out.insert(trip, RoadEnd::Building(b));
-            }
-        }
-        out
+        found.extend(self.truck_trips().filter_map(|(trip, haul)| match haul.to {
+            Depot::Building(b) => Some((trip, b)),
+            Depot::Outside => None,
+        }));
+        found.extend(
+            self.van_rounds()
+                .filter(|(_, r)| r.returning)
+                .filter_map(|(trip, r)| match r.base {
+                    Depot::Building(b) => Some((trip, b)),
+                    Depot::Outside => None,
+                }),
+        );
+        found
+            .into_iter()
+            .filter(|(trip, b)| passing.contains_key(trip) && self.buildings.get(*b).is_some())
+            .map(|(trip, b)| (trip, RoadEnd::Building(b)))
+            .collect()
     }
 
     /// 経路の終わりから決めた行き先。
@@ -182,10 +174,12 @@ impl World {
                 _ => None,
             }
         });
-        gate.map_or_else(
-            || RoadEnd::Roadside(trip.destination().tile),
-            RoadEnd::Outside,
-        )
+        let at = trip.destination().tile;
+        match gate {
+            Some(gate) => RoadEnd::Outside(gate),
+            None if trip.is_van() => RoadEnd::Delivery(at),
+            None => RoadEnd::Roadside(at),
+        }
     }
 }
 

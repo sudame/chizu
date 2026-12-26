@@ -56,20 +56,22 @@ describe("roadCard", () => {
     expect(html.match(/class="hour /g)).toHaveLength(24);
     expect(html).toContain('class="hour bad now" title="7 時台：60 台、詰まる"');
     expect(html).toContain('class="hour mid" title="17 時台：30 台、混む"');
+    expect(html).toContain("いちばん多いのは 7 時台の 60 台。混むのは 7 時台、17 時台");
+    expect(html).toContain('aria-label="直近 24 時間に通った車 90/24h"');
   });
 
   it("行き先を区画ごとにまとめ、通らない手段は出さない", () => {
     const html = card(DATA);
-    expect(html).toContain('aria-label="工場へ行く 4 人"');
-    expect(html).toContain('aria-label="街の外へ行く 1 人"');
-    expect(html).toContain("いま通る歩く人");
-    expect(html).not.toContain("いま通るトラック");
+    expect(html).toContain('aria-label="工場へ行く 4"');
+    expect(html).toContain('aria-label="街の外へ行く 1"');
+    expect(html).toContain("移動中の歩く人");
+    expect(html).not.toContain("移動中のトラック");
   });
 
   it("車も人も通らない道路では、棒だけを出す", () => {
     const quiet = [...HEADER.slice(0, 9), ...Array(48 + 5 + 3).fill(0), 0, 5, 10, 6];
     const html = card(quiet);
-    expect(html).toContain("車はまだ通っていない");
+    expect(html).toContain("車は通っていない");
     expect(html).not.toContain("data-inspect-fit");
   });
 });

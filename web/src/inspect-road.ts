@@ -1,6 +1,6 @@
 // 押した道路の、時間帯ごとの交通量と、いま通る人と車の手段、行き先、道筋。chizu-wasm の inspect_road の数を読み、欄の絵にする。
 
-import { chip, head, icon, n, stat } from "./inspect-card.ts";
+import { chip, head, icon, n, stat, zoneName } from "./inspect-card.ts";
 import {
   type InspectLink,
   LINK_LENGTH,
@@ -37,10 +37,10 @@ export type RoadDetail = {
   line: Line;
   /** いまの時間帯。 */
   hour: number;
-  /** 時間帯ごとのふだんの車の台数と、流せる台数に対する割合（千分率）。 */
+  /** 時間帯ごとの直近 24 時間の車の台数と、流せる台数に対する割合（千分率）。 */
   cars: number[];
   busy: number[];
-  /** いま通る主体の数。並びは MOVERS と同じ。 */
+  /** いま移動していて、この道路を通る主体の数。並びは MOVERS と同じ。 */
   movers: number[];
   paths: RoadPath[];
   /** 行き先。zone が 0 なら街の外。 */
@@ -102,10 +102,11 @@ function hourBars(d: RoadDetail): string {
   });
   const ticks = [0, 6, 12, 18].map((h) => `<small>${h}</small>`);
   const peak = peakHour(d.cars);
+  const heavy = d.busy.flatMap((b, h) => (toneOfBusy(b) === "free" ? [] : [`${h} 時台`]));
   const label =
     peak === null
-      ? "車はまだ通っていない"
-      : `時間帯ごとの車の数。いちばん多いのは ${peak} 時台の ${n(d.cars[peak] ?? 0)} 台`;
+      ? "直近 24 時間に車は通っていない"
+      : `直近 24 時間の車の数。いちばん多いのは ${peak} 時台の ${n(d.cars[peak] ?? 0)} 台。${heavy.length === 0 ? "混む時間帯はない" : `混むのは ${heavy.join("、")}`}`;
   return `<div class="hours" role="img" aria-label="${label}"><div class="bars">${bars.join("")}</div><div class="ticks">${ticks.join("")}</div></div>`;
 }
 
@@ -124,22 +125,16 @@ export function roadCard(view: RoadView, d: RoadDetail): string {
   const total = d.cars.reduce((a, b) => a + b, 0);
   const movers = MOVERS.map(([name, title], i) => ({ name, title, count: d.movers[i] ?? 0 }))
     .filter((m) => m.count > 0)
-    .map((m) => stat(m.name, n(m.count), `いま通る${m.title}`));
+    .map((m) => stat(m.name, n(m.count), `この道路を通って移動中の${m.title}`));
   const ends = zonesByCount(d.ends).map(([zone, count]) =>
-    chip(
-      zone,
-      count,
-      zone === 0
-        ? "街の外へ行く"
-        : `${zone === 1 || zone === 5 ? "家" : zone === 2 ? "店" : zone === 3 ? "工場" : "オフィス"}へ行く`,
-    ),
+    chip(zone, count, `${zoneName(zone)}へ行く`, ""),
   );
   return [
     head(lanes, now),
     hourBars(d),
     peak === null
       ? ""
-      : `<div class="places">${stat("clock", `${peak}<small>時</small>`, "車のいちばん多い時間帯", toneOfBusy(d.busy[peak] ?? 0))}${stat("car", `${n(total)}<small>/日</small>`, "1 日に通る車")}</div>`,
+      : `<div class="places">${stat("clock", String(peak), "車のいちばん多い時間帯", toneOfBusy(d.busy[peak] ?? 0), "時")}${stat("car", n(total), "直近 24 時間に通った車", "", "/24h")}</div>`,
     movers.length === 0 ? "" : `<div class="places">${movers.join("")}</div>`,
     ends.length === 0
       ? ""

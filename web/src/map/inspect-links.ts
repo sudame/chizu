@@ -10,6 +10,7 @@ import type { Camera, Viewport } from "./camera.ts";
 /** 区画の番号ごとの線の色。地図の区画の色を、道路の上でも見える濃さにしたもの。 */
 const LINK_COLORS: Record<number, string> = {
   0: "#5f6368",
+  255: "#5f6368",
   1: "#4d8a2f",
   2: "#3565c0",
   3: "#a27a16",

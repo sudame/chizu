@@ -30,12 +30,14 @@ export const toneOf = (score: number): Tone => (score >= 65 ? "good" : score >= 
 /** 区画の番号ごとの絵と名前。 */
 const ZONES: Record<number, { icon: string; name: string }> = {
   0: { icon: "gate", name: "街の外" },
+  255: { icon: "flag", name: "道端" },
   1: { icon: "home", name: "住宅" },
   2: { icon: "shop", name: "店" },
   3: { icon: "factory", name: "工場" },
   4: { icon: "office", name: "オフィス" },
   5: { icon: "home", name: "住宅" },
 };
+export const zoneName = (zone: number) => ZONES[zone]?.name ?? "";
 export const zoneIcon = (zone: number) => ZONES[zone]?.icon ?? "home";
 
 const ZONE_CODES: Record<BuildingView["zone"], number> = {
@@ -53,8 +55,8 @@ const STAGE_NAMES: Record<LifeStage, string> = {
 };
 
 /** 絵と数の小さな組。 */
-export const stat = (name: string, value: string, title: string, extra = "") =>
-  `<span class="stat ${extra}" title="${title}" role="img" aria-label="${title} ${value}">${icon(name)}<b>${value}</b></span>`;
+export const stat = (name: string, value: string, title: string, extra = "", unit = "") =>
+  `<span class="stat ${extra}" title="${title}" role="img" aria-label="${title} ${value}${unit}">${icon(name)}<b>${value}${unit === "" ? "" : `<small>${unit}</small>`}</b></span>`;
 
 /** 枠つきの棒。 */
 const gauge = (name: string, value: number, max: number, title: string, tone = "") =>
@@ -155,8 +157,8 @@ function commuteBand(d: InspectDetail, left: string, right: string): string {
   );
 }
 
-export const chip = (zone: number, count: number, title: string) =>
-  `<span class="chip-end zone-${zone}" title="${title}" role="img" aria-label="${title} ${n(count)} 人">${icon(zoneIcon(zone))}<b>${n(count)}</b></span>`;
+export const chip = (zone: number, count: number, title: string, unit = " 人") =>
+  `<span class="chip-end zone-${zone}" title="${title}" role="img" aria-label="${title} ${n(count)}${unit}">${icon(zoneIcon(zone))}<b>${n(count)}</b></span>`;
 
 /** 行き先の職場を、区画の種類ごとにまとめた札。 */
 function workChips(links: readonly InspectLink[]): string {

@@ -13,6 +13,9 @@ pub const HEADER: usize = 69;
 /// 道筋の区間 1 つの数の個数。
 pub const PATH: usize = 6;
 
+/// 行き先の建物が分からないときに、区画の代わりに送る番号。[`chizu_core::Zone`] の値と重ならない。
+const ROADSIDE: u8 = 255;
+
 /// マスの中心。
 fn middle(t: TilePos) -> [f64; 2] {
     [t.x as f64 + 0.5, t.y as f64 + 0.5]
@@ -26,11 +29,11 @@ fn ends_of(line: Line) -> [f64; 4] {
 /// 画面に渡す数の並び。区間がなければ空。
 ///
 /// 見出し（[`HEADER`] 個）：`[区間のマスを囲む長方形の min の x, y, max の x, y（max のマスの右下の角）, 区間の両端の x, y, x, y,
-/// いまの時間帯, 時間帯ごとのふだんの車の台数 × 24, 混んでいるほうの向きの、流せる台数に対する割合（千分率）× 24,
+/// いまの時間帯, 時間帯ごとの、直近 24 時間の車の台数 × 24, 混んでいるほうの向きの、流せる台数に対する割合（千分率）× 24,
 /// 歩く人, 駅へ行き来する人, 車, トラック, 宅配の車の数, 送る道筋の数, 送る行き先の数, 削る前の行き先の数,
 /// 区間と道筋と行き先をすべて囲む長方形の min の x, y, max の x, y]`。
-/// 長い高速道路は、囲む長方形に入れない。続いて道筋ごとに `[両端の x, y, x, y, この区間に着くまでに通る数, 抜けてから通る数]`（[`PATH`] 個）、
-/// 行き先ごとに `[x, y, 区画（街の外は 0）, 役割, 数]`（[`LINK`] 個）が並ぶ。
+/// 街の外へ延びる長い高速道路は、囲む長方形に街の側の端だけを入れる。続いて道筋ごとに `[両端の x, y, x, y, この区間に着くまでに通る数, 抜けてから通る数]`（[`PATH`] 個）、
+/// 行き先ごとに `[x, y, 区画（街の外は 0、建物が分からなければ 255）, 役割, 数]`（[`LINK`] 個）が並ぶ。
 pub fn encode(world: &World, id: SegmentId) -> Vec<f64> {
     let net = world.network();
     let (Some(line), Some(found)) = (net.segment_line(id), world.road_use(id)) else {
@@ -53,7 +56,7 @@ pub fn encode(world: &World, id: SegmentId) -> Vec<f64> {
 
     let (paths, path_bounds) = paths(world, &found);
     let ends = ends(world, &found);
-    let mut bounds = area;
+    let mut bounds = town_end(world, id).map_or(area, |[x, y]| [x, y, x, y]);
     for at in path_bounds
         .into_iter()
         .chain(ends.iter().map(|e| [e[0], e[1]]))
@@ -67,6 +70,15 @@ pub fn encode(world: &World, id: SegmentId) -> Vec<f64> {
     out.extend(paths.iter().flatten());
     out.extend(shown.iter().flatten());
     out
+}
+
+/// 高速道路の、街の側の端。ほかの道路では `None`。
+fn town_end(world: &World, id: SegmentId) -> Option<[f64; 2]> {
+    let net = world.network();
+    let s = net.segment(id).filter(|s| s.kind == SegmentKind::Highway)?;
+    let ends = [s.a, s.b].into_iter().filter_map(|n| net.node(n));
+    let inner = ends.into_iter().find(|n| !n.outside)?;
+    Some(middle(inner.tile()))
 }
 
 /// 道筋の区間と、高速道路を除いた区間すべての両端。
@@ -101,8 +113,8 @@ fn ends(world: &World, found: &RoadUse) -> Vec<[f64; LINK]> {
                     (center(b.area), b.zone as u8)
                 }
                 RoadEnd::Outside(t) => (middle(t), 0),
-                // 建物の分からない行き先は、宅配の車が次に回る家である
-                RoadEnd::Roadside(t) => (middle(t), chizu_core::Zone::Residential as u8),
+                RoadEnd::Delivery(t) => (middle(t), chizu_core::Zone::Residential as u8),
+                RoadEnd::Roadside(t) => (middle(t), ROADSIDE),
             };
             Some([
                 x,
@@ -117,7 +129,7 @@ fn ends(world: &World, found: &RoadUse) -> Vec<[f64; LINK]> {
     ends
 }
 
-/// マス `at` を通る区間のうち、ふだんの車がいちばん多いもの。道路でなければ `None`。
+/// マス `at` を通る区間のうち、直近 24 時間に通った車がいちばん多いもの。道路でなければ `None`。
 pub fn road_at(world: &World, at: TilePos) -> Option<SegmentId> {
     let cars = |id: &SegmentId| {
         world

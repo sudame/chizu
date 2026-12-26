@@ -37,9 +37,10 @@ const LANE_CAPACITY: u64 = HOUR_TICKS / 4;
 /// 一度も測っていないリンクで、終わりのノードを抜けるのに足す時間（ms）。
 const UNMEASURED_WAIT_MS: u64 = 4_000;
 
-/// 区間の、時間帯ごとのふだんの車の交通量。添え字は 0 時台からの時間である。
+/// 区間の、直近 24 時間の車の交通量。添え字は 0 時台からの時間である。
 ///
-/// 1 日ごとに均した値なので、日付が変わっても 0 に戻らない。まだ 1 度も閉じていない時間帯は 0 である。
+/// どの時間帯も、いちばん新しく終わったときの台数を持つ。日付が変わっても 0 に戻らず、和は直近の 24 時間に通った台数になる。
+/// できてから 24 時間たっていない道路では、まだ来ていない時間帯は 0 である。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RoadHours {
     /// 両方の向きを合わせた、1 時間に通り抜ける車の台数。
@@ -68,6 +69,9 @@ struct Row {
     last: u32,
     /// 時間帯ごとの、ふだんの交通量。細かい計算でも一括の計算でも数え、1 日ごとに混ぜる。
     usual: [u32; HOURS],
+    /// 時間帯ごとの、いちばん新しく終わったときの交通量。`usual` は均すときに切り上げるので、車が来なくなっても
+    /// 数台が残る。画面に出すのはこちらである。計算には使わず、状態ハッシュには入れない。歩道では空にして、保存を小さくする。
+    day: Vec<u32>,
     /// 直前の時間帯の交通量から求めた、測った時間に掛ける補正（千分率）。
     scale: u64,
 }
@@ -97,6 +101,7 @@ impl Row {
             entering: [0; HOURS],
             last: 0,
             usual: [0; HOURS],
+            day: vec![0; if lanes == 0 { 0 } else { HOURS }],
             scale: 1_000,
         })
     }
@@ -138,6 +143,9 @@ impl Row {
     /// 時間帯 `hour` が終わった。`measured` なら、測った値を 1 日ぶんとして混ぜる。
     fn close(&mut self, hour: usize, measured: bool) {
         self.last = core::mem::take(&mut self.entering[hour]);
+        if let Some(n) = self.day.get_mut(hour) {
+            *n = self.last;
+        }
         let n = u64::from(self.last);
         let sum = core::mem::take(&mut self.sum);
         let to_u32 = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
@@ -335,7 +343,7 @@ impl LinkStats {
         Delays::from_sorted(delays).with_busy(busy)
     }
 
-    /// 区間 `segment` の、時間帯ごとのふだんの車の交通量。
+    /// 区間 `segment` の、直近 24 時間の車の交通量。
     pub(super) fn road_hours(&self, segment: SegmentId) -> RoadHours {
         let mut out = RoadHours::default();
         for dir in [Dir::Forward, Dir::Backward] {
@@ -345,7 +353,7 @@ impl LinkStats {
                 mode: LaneMode::Car,
             };
             let Some(r) = self.row(link) else { continue };
-            for (hour, n) in r.usual.iter().enumerate() {
+            for (hour, n) in r.day.iter().take(HOURS).enumerate() {
                 let n = u64::from(*n);
                 out.cars[hour] += n;
                 out.busy[hour] = out.busy[hour].max(n * 1_000 / r.capacity.max(1));
@@ -431,11 +439,13 @@ mod tests {
         assert_eq!(h.cars[0], 45);
         assert_eq!(h.busy[0], 30 * 1_000 / LANE_CAPACITY);
         assert!(h.cars[1..].iter().all(|n| *n == 0));
-        // 日付が変わっても、次に同じ時間帯が閉じるまで値が残る。
-        for hour in 2..=25 {
+        // 日付が変わっても、次に同じ時間帯が終わるまで値が残り、終わると新しい台数に入れ替わる。
+        for hour in 2..=24 {
             s.close_hour(Tick(hour * HOUR_TICKS), true);
         }
-        assert!(s.road_hours(link.segment).cars[0] > 0);
+        assert_eq!(s.road_hours(link.segment).cars[0], 45);
+        s.close_hour(Tick(25 * HOUR_TICKS), true);
+        assert_eq!(s.road_hours(link.segment).cars[0], 0);
     }
 
     #[test]
