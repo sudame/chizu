@@ -957,7 +957,7 @@ fn stop_speed(net: &Network, t: &Trip) -> i64 {
 }
 
 /// 車 `t` が、待つ位置の手前で止まりきれないか。
-fn committed(net: &Network, t: &Trip) -> bool {
+pub(super) fn committed(net: &Network, t: &Trip) -> bool {
     stop_speed(net, t) < i64::from(t.speed.0) - i64::from(CAR_DECEL)
 }
 

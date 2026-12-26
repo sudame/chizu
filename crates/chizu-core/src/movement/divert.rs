@@ -56,6 +56,8 @@ impl Trips {
     ///
     /// 通ってきたリンクと、いまの位置、速さ、車線、行き先は変えない。いまの車線から次のリンクへ進めない経路には
     /// 変えない。列の途中で車線をまたいで曲がらないようにするためである。
+    /// 停止線で止まりきれない車も、次のリンクは変えない。ほかの車や歩く人が前の向きを見て決めたあとに、譲り合いを
+    /// 確かめていない向きへ入らないようにするためである。
     pub fn divert(&mut self, net: &Network, router: &mut AstarRouter, delays: &Delays, now: Tick) {
         if delays.is_empty() {
             return;
@@ -95,8 +97,9 @@ impl Trips {
                 continue;
             };
             let node = car::end_node(net, t.link());
-            let reachable =
-                next == rest[1] || car::leads_to(net, router.connectors(), t.lane, node, next);
+            let reachable = next == rest[1]
+                || (!car::committed(net, t)
+                    && car::leads_to(net, router.connectors(), t.lane, node, next));
             if !reachable || !worth_it(was, will) {
                 continue;
             }
