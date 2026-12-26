@@ -274,6 +274,18 @@ impl World {
         }
     }
 
+    /// `until` より前に出る予定の便の、出発と行き先の位置。経路を先に探すための見込みで、台数がもう上限なら、
+    /// 必ず出る帰りの便だけにする。
+    pub(super) fn hauls_before(&self, until: Tick) -> Vec<(SidewalkPos, SidewalkPos)> {
+        let full = self.freight.driving.len() >= MAX_DRIVING;
+        let waiting = self.freight.waiting.iter();
+        waiting
+            .take_while(|(at, _, _)| *at < until)
+            .filter(|(_, h, _)| h.returning || !full)
+            .filter_map(|(_, h, _)| Some((self.depot_spot(h.from)?, self.depot_spot(h.to)?)))
+            .collect()
+    }
+
     /// 出発の時刻が来た便を走らせる。経路がない便はやめる。
     fn start_hauls(&mut self) {
         let due = self.freight.pop_due(self.tick, MAX_DRIVING);
