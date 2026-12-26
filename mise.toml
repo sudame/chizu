@@ -111,7 +111,9 @@ description = "scripts/play.sh の小さな関数を確かめる"
 run = "bash scripts/play-test.sh"
 
 [tasks.test]
-depends = ["test:rust", "test:web", "test:wasm", "test:play"]
+# test:wasm は、ほかのテストが終わってから回す。並べると、Rust のビルドとテストが CPU を使い切るあいだにページの読み込みが
+# 時間切れになり、mise が残りのタスクを止めるので、回っていた Rust のテストまで SIGTERM で落ちたように見える
+run = [{ tasks = ["test:rust", "test:web", "test:play"] }, { task = "test:wasm" }]
 
 [tasks.bench]
 description = "ネイティブのベンチマークを criterion で回す。CI では回さない"
