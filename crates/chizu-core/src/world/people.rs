@@ -1536,7 +1536,7 @@ pub(crate) mod tests {
     /// 税率を数 % 上げると、収入が増える代わりに職場が減る。上げすぎると雇える職場が減り、人が出ていって、
     /// 日がたつほど収入も標準の税率を下回る。
     #[test]
-    fn a_high_tax_pays_at_first_but_stunts_the_city() {
+    fn a_high_tax_pays_at_first_but_costs_jobs_then_people() {
         let grown = grown_city();
         let standard = run_with_taxes(&grown, crate::world::INITIAL_TAX_PERMILLE, 8);
         let (pop, net, _) = standard;
@@ -1553,6 +1553,10 @@ pub(crate) mod tests {
         // 20% からは人が大きく減って収入も標準を下回る。
         for (permille, percent, pays) in [(150, 105, true), (200, 60, false), (300, 30, false)] {
             let high = run_with_taxes(&grown, permille, 8);
+            assert!(
+                permille > 150 || high.0 * 100 > pop * 95,
+                "{high:?}、標準 {standard:?}"
+            );
             assert!(
                 high.0 * 100 < pop * percent,
                 "{permille}‰：{high:?}、標準 {standard:?}"
