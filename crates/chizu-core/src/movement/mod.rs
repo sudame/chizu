@@ -774,8 +774,8 @@ pub struct Trips {
     coarse: bool,
     /// 進めている tick。一括の計算で、位置と予定を求めるのに使う。
     clock: Tick,
-    /// 細かい計算に切り替えた tick。時間帯の途中で切り替えたら、その時間帯の測った値は使わない。
-    fine_since: Tick,
+    /// 計算を切り替えた tick。時間帯の途中で切り替えたら、その時間帯に数えた値は使わない。
+    switched_at: Tick,
     /// 一括の計算の主体の、着く tick と行。主体の予定から作り直せるので、書き出さない。
     #[serde(skip)]
     due: BTreeSet<(Tick, u32)>,
@@ -1896,7 +1896,7 @@ impl StateHash for Trips {
         h.write(&self.stats);
         h.write(&self.coarse);
         h.write(&self.clock);
-        h.write(&self.fine_since);
+        h.write(&self.switched_at);
         // 控えがあるのは、網を変えてから次に進めるまでのあいだだけである。
         if !self.noted.is_empty() {
             h.write_len(self.noted.len());

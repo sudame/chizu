@@ -130,30 +130,25 @@ impl Row {
         let n = u64::from(self.last);
         let sum = core::mem::take(&mut self.sum);
         let to_u32 = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
-        let usual = u64::from(self.usual[hour]);
-        self.usual[hour] = to_u32(if usual == 0 {
-            n
-        } else {
-            (usual * (BLEND - 1) + n).div_ceil(BLEND)
-        });
+        let blend = |old: u32, n: u64| to_u32((u64::from(old) * (BLEND - 1) + n).div_ceil(BLEND));
+        self.usual[hour] = match self.usual[hour] {
+            0 => self.last,
+            old => blend(old, n),
+        };
         if measured {
-            let old = u64::from(self.took[hour]);
-            let first = self.took.iter().all(|t| *t == 0);
+            // 初めて測る時間帯の交通量は、所要時間と同じく、混ぜずにそのまま入れる。
+            self.volume[hour] = match self.took[hour] {
+                0 => self.last,
+                _ => blend(self.volume[hour], n),
+            };
             if let Some(mean) = (sum * MS_PER_TICK).checked_div(n) {
-                let mean = mean.max(1);
-                let new = if old == 0 {
-                    mean
-                } else {
-                    (old * (BLEND - 1) + mean) / BLEND
+                let old = u64::from(self.took[hour]);
+                let new = match old {
+                    0 => mean.max(1),
+                    _ => (old * (BLEND - 1) + mean.max(1)) / BLEND,
                 };
                 self.took[hour] = to_u32(new);
             }
-            let old = u64::from(self.volume[hour]);
-            self.volume[hour] = to_u32(if first {
-                n
-            } else {
-                (old * (BLEND - 1) + n).div_ceil(BLEND)
-            });
         }
         self.scale = self.scale_at(hour, n);
     }
@@ -238,6 +233,14 @@ impl LinkStats {
         }
     }
 
+    /// [`LinkStats::expect`] の見込みを取り消す。
+    pub(super) fn unexpect(&mut self, link: LinkId, at: Tick) {
+        if let Some(r) = self.row_mut(link) {
+            let n = &mut r.entering[hour_of(at)];
+            *n = n.saturating_sub(1);
+        }
+    }
+
     /// リンク `link` を時刻 `at` に通るときの、自由に進む時間と、余計にかかる時間（ms）。
     pub(super) fn estimate(&self, link: LinkId, at: Tick) -> Option<(u64, u64)> {
         let r = self.row(link)?;
@@ -274,6 +277,16 @@ impl LinkStats {
         let hour = (hour_of(now) + HOURS - 1) % HOURS;
         for r in self.rows.iter_mut().flatten() {
             r.close(hour, measured);
+        }
+    }
+
+    /// `now` に始まる時間帯の、直前の時間帯に数えた値を捨てる。途中で計算を切り替えた時間帯は、一部の台数しか
+    /// 数えていないので、交通量には前の値を使い続ける。
+    pub(super) fn drop_hour(&mut self, now: Tick) {
+        let hour = (hour_of(now) + HOURS - 1) % HOURS;
+        for r in self.rows.iter_mut().flatten() {
+            r.sum = 0;
+            r.entering[hour] = 0;
         }
     }
 
@@ -387,6 +400,37 @@ mod tests {
         // 次の日の値は 1/4 だけ混ぜる。
         hour(&mut s, link, 60, 50, true);
         assert_eq!(total(&s, link), 35_000);
+    }
+
+    #[test]
+    fn every_hour_keeps_its_first_measured_traffic() {
+        let (mut s, link) = one_road();
+        // 1 日ぶんの時間帯を、`at` から始まる日に、同じ 120 台で閉じる。
+        let day = |s: &mut LinkStats, at: u64, measured| {
+            for h in 0..HOURS as u64 {
+                let start = at + h * HOUR_TICKS;
+                for _ in 0..120 {
+                    s.passed(link, 30, Tick(start));
+                }
+                s.close_hour(Tick(start + HOUR_TICKS), measured);
+                let (free, delay) = s.estimate(link, Tick(start)).unwrap();
+                assert_eq!(free + delay, 30_000, "{h} 時台");
+            }
+        };
+        day(&mut s, 0, true);
+        day(&mut s, TICKS_PER_DAY, false);
+    }
+
+    #[test]
+    fn a_dropped_hour_keeps_the_usual_traffic() {
+        let (mut s, link) = one_road();
+        hour(&mut s, link, 120, 30, true);
+        for _ in 0..10 {
+            s.passed(link, 30, Tick(TICKS_PER_DAY));
+        }
+        s.drop_hour(Tick(TICKS_PER_DAY + HOUR_TICKS));
+        assert_eq!(total(&s, link), 30_000);
+        assert!(s.volumes(Tick(0)).is_empty());
     }
 
     #[test]

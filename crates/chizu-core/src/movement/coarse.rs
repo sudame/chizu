@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::link_stats::{HOUR_TICKS, MS_PER_TICK};
-use super::{Trip, Trips, crossing, pos};
+use super::{SidewalkPos, Trip, Trips, crossing, pos};
 use crate::network::{LaneMode, LinkId, Network};
 use crate::routing::{AstarRouter, Delays, WALK_SPEED};
 use crate::state_hash::{StateHash, StateHasher};
@@ -47,7 +47,24 @@ impl Schedule {
     }
 }
 
+/// 台数の見込みを数える先の長さの上限。1 日ぶんの時間帯を使い回しているので、1 周する手前までにする。
+const EXPECT_TICKS: u64 = 23 * HOUR_TICKS;
+
 impl Trip {
+    /// 予定のうち、台数の見込みに数えるリンクと抜ける tick。細かい計算で測るのと同じく、途中から入ったリンクと
+    /// 着くリンクは数えない。歩く人は数えない。
+    fn counted(&self) -> impl Iterator<Item = (LinkId, Tick)> + '_ {
+        let car = self.schedule.iter().filter(|_| self.mode == LaneMode::Car);
+        car.flat_map(|s| {
+            let links = self.route.links[self.leg as usize..].iter().copied();
+            links
+                .zip(s.ends.iter().copied())
+                .take(s.ends.len() - 1)
+                .skip(usize::from(self.entered.is_none()))
+                .filter(|(_, at)| at.0 < s.since.0 + EXPECT_TICKS)
+        })
+    }
+
     /// tick `now` にいるリンクの、経路の中での番号と、その始まりからの距離。リンクの長さが分からなければ `None`。
     fn spot_at(&self, net: &Network, now: Tick) -> Option<(usize, LaneOffset)> {
         let Some(s) = &self.schedule else {
@@ -128,14 +145,16 @@ impl Trips {
         self.stats.sync(net);
         let new_hour = now.0.is_multiple_of(HOUR_TICKS) && now > Tick::ZERO;
         if new_hour {
-            let hour_start = now.0 - HOUR_TICKS;
-            let measured = !self.coarse && self.fine_since.0 <= hour_start;
-            self.stats.close_hour(now, measured);
+            if self.switched_at.0 <= now.0 - HOUR_TICKS {
+                self.stats.close_hour(now, !self.coarse);
+            } else {
+                self.stats.drop_hour(now);
+            }
         }
         let switched = coarse != self.coarse;
         if switched {
             self.stats.forget_counts();
-            self.clock = now;
+            (self.clock, self.switched_at) = (now, now);
             if coarse {
                 self.enter_coarse(net);
             } else {
@@ -165,7 +184,6 @@ impl Trips {
     /// 空いた車線に順に入れる。
     fn leave_coarse(&mut self, net: &Network) {
         self.coarse = false;
-        self.fine_since = self.clock;
         self.due.clear();
         self.exits.clear();
         (self.counted_since, self.counted_version) = (self.clock, net.version());
@@ -218,15 +236,6 @@ impl Trips {
             ms += free * part / u64::from(len.max(1)) + if last { 0 } else { delay };
             far += part;
             ends.push(Tick(ms.div_ceil(MS_PER_TICK).max(now.0 + 1)));
-            // 途中から入ったリンクは、細かい計算でも測らず、数えない。
-            let whole = k > t.leg as usize || t.entered.is_some();
-            if t.mode == LaneMode::Car
-                && whole
-                && !last
-                && ms / MS_PER_TICK < now.0 + 23 * HOUR_TICKS
-            {
-                self.stats.expect(link, Tick(ms / MS_PER_TICK));
-            }
         }
         let s = Schedule { since: now, ends };
         let arrival = s.arrival();
@@ -234,13 +243,22 @@ impl Trips {
         t.speed = MmPerTick(i32::try_from(speed).expect("速さがあふれた"));
         t.blend = None;
         t.schedule = Some(s);
+        for (link, at) in t.counted() {
+            self.stats.expect(link, at);
+        }
         self.due.insert((arrival, row_id(i)));
     }
 
-    /// 行 `i` の主体の、着く tick を外す。
+    /// 行 `i` の主体の、着く tick を外す。これから抜けるはずだったリンクの台数の見込みも取り消す。
     pub(super) fn unschedule(&mut self, i: usize) {
-        if let Some(s) = self.rows[i].as_ref().and_then(|t| t.schedule.as_ref()) {
+        let Some(t) = &self.rows[i] else {
+            return;
+        };
+        if let Some(s) = &t.schedule {
             self.due.remove(&(s.arrival(), row_id(i)));
+        }
+        for (link, at) in t.counted().filter(|(_, at)| *at > self.clock) {
+            self.stats.unexpect(link, at);
         }
     }
 
@@ -305,12 +323,12 @@ impl Trips {
     }
 
     /// 主体 `t` の、いまの位置。
-    pub(crate) fn position_of(&self, net: &Network, t: &Trip) -> super::SidewalkPos {
+    pub(crate) fn position_of(&self, net: &Network, t: &Trip) -> SidewalkPos {
         let placed = || {
             t.schedule.as_ref()?;
             let (leg, offset) = t.spot_at(net, self.clock)?;
             let (start, step, _) = pos::link_geometry(net, t.route.links[leg])?;
-            Some(super::SidewalkPos::along(start, step, offset))
+            Some(SidewalkPos::along(start, step, offset))
         };
         placed().unwrap_or_else(|| t.position())
     }
@@ -332,4 +350,41 @@ impl Trips {
 
 fn row_id(i: usize) -> u32 {
     u32::try_from(i).expect("行の番号が u32 に収まらない")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command::RoadKind;
+    use crate::network::Line;
+    use crate::tile::TilePos;
+
+    /// 取りやめた車の見込みは残らず、探し直した車は 2 回数えない。
+    #[test]
+    fn cancelled_cars_leave_no_expected_traffic() {
+        let mut net = Network::new();
+        for x in [0, 20, 40] {
+            let line = Line::between(TilePos::new(x, 0), TilePos::new(x + 20, 0)).unwrap();
+            net.build_road(&line, RoadKind::Small).unwrap();
+            let side = Line::between(TilePos::new(x + 20, 0), TilePos::new(x + 20, 5)).unwrap();
+            net.build_road(&side, RoadKind::Small).unwrap();
+        }
+        let mut router = AstarRouter::new(&net);
+        let mut trips = Trips::default();
+        let at = |x| SidewalkPos {
+            tile: TilePos::new(x, 0),
+            step: (1, 0),
+            along: LaneOffset(1),
+        };
+        trips.begin_tick(&net, Tick(0), true);
+        let id = trips.spawn_drives(&net, &mut router, &[(at(2), at(58))], Tick(0))[0].unwrap();
+        let total = |t: &Trips| t.link_volumes().iter().map(|v| v.1).sum::<u32>();
+        // 途中から入った最初のリンクと、着くリンクは数えない。
+        assert_eq!(total(&trips), 1);
+        trips.schedule(&net, id.slot());
+        assert_eq!(total(&trips), 1);
+        trips.remove(id);
+        assert_eq!(total(&trips), 0);
+        assert!(trips.due.is_empty());
+    }
 }
