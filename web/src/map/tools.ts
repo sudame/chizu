@@ -103,9 +103,9 @@ export function toolHint(tool: Tool): string {
     case "none":
       return "";
     case "road":
-      return "始点を押し、次に終点を押す。続けて引ける";
+      return "始点、終点の順に押して引く";
     case "rail":
-      return "始点を押し、次に終点を押す。縦横と 45 度に引ける";
+      return "始点、終点の順に押して引く。縦横と 45 度";
     case "upgrade":
       return "変えたい道路の端を押し、なぞってもう一度押す";
     case "line":

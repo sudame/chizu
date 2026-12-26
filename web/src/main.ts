@@ -13,6 +13,7 @@ import { closeEscapePanels, closeWithEscape, escapeStep, handlesEscape } from ".
 import { setupFeedback } from "./feedback.ts";
 import {
   balanceNote,
+  compactMoney,
   deficitNote,
   type Finance,
   type FinancePanel,
@@ -262,9 +263,12 @@ function fail(message: string): void {
   loadingScreen.fail(message);
 }
 const hud = element<HTMLElement>("#hud");
-const hudClock = element<HTMLElement>("#hud-clock");
+const hudDay = element<HTMLElement>("#hud-day");
+const hudTime = element<HTMLElement>("#hud-time");
 const financeToggle = element<HTMLButtonElement>("#finance-toggle");
 const hudMoney = element<HTMLElement>("#hud-money");
+/** 上の帯を 2 行に決める幅。index.html の @media とそろえる。 */
+const narrowScreen = window.matchMedia("(max-width: 480px)");
 const hudDeficit = element<HTMLElement>("#hud-deficit");
 const speedButtons = [...document.querySelectorAll<HTMLButtonElement>("button[data-speed]")];
 const hudSpeed = element<HTMLElement>("#hud-speed");
@@ -303,10 +307,10 @@ const financePanel: FinancePanel = setupFinance(
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-function describeClock(header: SnapshotHeader): string {
+function describeTime(header: SnapshotHeader): string {
   const hour = Math.floor(header.secondOfDay / 3600);
   const minute = Math.floor(header.secondOfDay / 60) % 60;
-  return `${header.day + 1} 日目 ${pad(hour)}:${pad(minute)}`;
+  return ` ${pad(hour)}:${pad(minute)}`;
 }
 
 // 同じ文字なら書き換えない（毎フレーム呼ぶので、レイアウトをやり直させない）
@@ -332,12 +336,16 @@ function alignSpeed(speed: number): void {
 
 function draw(header: SnapshotHeader): void {
   alignSpeed(header.speed);
-  setText(hudClock, describeClock(header));
-  setText(hudMoney, header.money.toLocaleString("ja-JP"));
+  setText(hudTime, describeTime(header));
+  // 狭い幅では桁を縮める。全部の桁は、ボタンの名前と収支の欄にある
+  const compact = narrowScreen.matches;
+  setText(hudDay, compact ? `${header.day + 1}日` : `${header.day + 1} 日目`);
+  setText(hudMoney, compact ? compactMoney(header.money) : header.money.toLocaleString("ja-JP"));
   // 収支が赤字のあいだは、所持金の横に知らせる
   const note = deficitNote(finance);
   const balance = balanceNote(finance);
-  setText(hudDeficit, finance === null ? "" : formatSigned(finance.net));
+  const net = finance?.net ?? 0;
+  setText(hudDeficit, compact ? compactMoney(Math.abs(net), 1e4) : formatSigned(net));
   const moneyLabel = `お金 ${header.money.toLocaleString("ja-JP")}${balance === "" ? "" : `、${balance}`}`;
   if (financeToggle.title !== moneyLabel) {
     financeToggle.title = moneyLabel;
@@ -1924,6 +1932,8 @@ function selectTool(next: Tool, button: HTMLButtonElement): void {
 }
 
 function clickTile(at: Tile): void {
+  // 前に押した結果が、次にすることの案内と混ざらないようにする
+  clearToolMessage();
   if (tool.kind === "road" || tool.kind === "upgrade") {
     if (roadStart === null) {
       roadStart = roadAt(at).from;
