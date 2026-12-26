@@ -1,4 +1,5 @@
 import { chooseLayer } from "../scripts/ui.ts";
+import { WITHOUT_UTILITIES } from "./cities.ts";
 import { expect, test } from "./fixtures.ts";
 
 test("帯は見え、たためる欄と収支の欄は閉じて始まり、画面の 6% も覆わない", async ({
@@ -95,3 +96,35 @@ test("収支の欄は、お金をもう一度押すか、地図を押すか、Es
     await expect(finance).toBeHidden();
   }
 });
+
+// 幅 720 では、文字が伸びると帯が折り返す
+for (const width of [1280, 720]) {
+  test(`幅 ${width} で、お金や収支の文字が伸びても、帯のボタンは動かない`, async ({
+    page,
+    game,
+  }) => {
+    await page.setViewportSize({ width, height: 720 });
+    const buttons = page.locator("#speeds button, #hud-toggle");
+    const places = () =>
+      buttons.evaluateAll((all) =>
+        all.map((b) => b.getBoundingClientRect()).map((r) => [r.x, r.y]),
+      );
+    const barSize = async () => {
+      const box = await page.locator("#hudbar").boundingBox();
+      return (box?.width ?? 0) + (box?.height ?? 0);
+    };
+    await game.start();
+    const before = await places();
+    expect(before).toHaveLength(5);
+    const size = await barSize();
+    // 赤字の額と「一時停止中」が出て、帯が伸びる
+    await game.open(WITHOUT_UTILITIES, 1);
+    await expect(page.locator("#hud-deficit")).toBeVisible();
+    await expect(page.locator("#hud-speed")).toBeVisible();
+    expect(await barSize()).toBeGreaterThan(size);
+    for (const [i, [x = 0, y = 0]] of (await places()).entries()) {
+      expect(Math.abs(x - (before[i]?.[0] ?? 0))).toBeLessThan(0.5);
+      expect(Math.abs(y - (before[i]?.[1] ?? 0))).toBeLessThan(0.5);
+    }
+  });
+}
