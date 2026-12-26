@@ -73,11 +73,6 @@ export function formatRemaining(o: Overview): string {
   return `次の段階まであと ${n(Math.max(0, o.nextPopulation - o.population))} 人`;
 }
 
-/** 上の帯で、人口の横に出す次の目標。 */
-export function formatGoal(o: Overview): string {
-  return `/ ${n(o.nextPopulation)}`;
-}
-
 /** 次の段階に届く人口と、そこで増える土地の枠と、使えるようになるもの。 */
 export function formatNextMilestone(o: Overview): string {
   const gain = Math.max(0, o.nextSlots - o.slots);
@@ -306,11 +301,14 @@ export function renderOverview(o: Overview): void {
     }
   };
   set("#overview-population", n(o.population));
-  set("#hud-population", formatPopulation(o));
-  const goal = document.querySelector<HTMLElement>("#hud-goal");
-  if (goal !== null) {
-    goal.textContent = formatGoal(o);
-    goal.title = formatNextMilestone(o);
+  set("#hud-population", n(o.population));
+  set("#hud-target", n(o.nextPopulation));
+  const progress = Math.min(1, o.population / Math.max(1, o.nextPopulation)).toFixed(3);
+  const people = document.querySelector<HTMLElement>("#hud-people");
+  if (people !== null) {
+    people.title = `${formatPopulation(o)}。${formatNextMilestone(o)}`;
+    people.setAttribute("aria-label", people.title);
+    people.style.setProperty("--v", progress);
   }
   set("#overview-target", n(o.nextPopulation));
   set("#overview-next", formatNextMilestone(o));
@@ -319,10 +317,7 @@ export function renderOverview(o: Overview): void {
     const text = `${formatPopulation(o)}。${formatRemaining(o)}`;
     summary.title = text;
     summary.setAttribute("aria-label", text);
-    summary.style.setProperty(
-      "--v",
-      Math.min(1, o.population / Math.max(1, o.nextPopulation)).toFixed(3),
-    );
+    summary.style.setProperty("--v", progress);
   }
   shownOverview = o;
   renderScores();

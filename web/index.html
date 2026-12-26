@@ -212,8 +212,8 @@
       }
       #finance-toggle {
         display: flex;
-        gap: 8px;
-        align-items: baseline;
+        gap: 5px;
+        align-items: center;
         padding: 4px 8px;
         margin: 0 -8px;
         font-size: 14px;
@@ -229,12 +229,52 @@
       #hud-money {
         font-weight: 600;
       }
+      /* 1 日の収支。増えているあいだは緑の上向き、減っているあいだは赤い札の下向きの三角 */
       #hud-deficit {
+        display: flex;
+        gap: 4px;
+        align-items: center;
+        padding: 0 6px;
         font-size: 12px;
+        line-height: 18px;
         color: var(--good);
+        border-radius: 9px;
+      }
+      #hud-deficit[hidden] {
+        display: none;
+      }
+      #hud-deficit::before {
+        width: 8px;
+        height: 7px;
+        background: currentcolor;
+        clip-path: polygon(50% 0, 100% 100%, 0 100%);
+        content: "";
       }
       #hud-deficit[data-deficit="true"] {
         color: var(--bad);
+        background: #fae3e1;
+      }
+      #hud-deficit[data-deficit="true"]::before {
+        clip-path: polygon(0 0, 100% 0, 50% 100%);
+      }
+      #hud-people {
+        display: flex;
+        gap: 5px;
+        align-items: center;
+      }
+      svg.hud-icon {
+        width: 18px;
+        height: 18px;
+        color: var(--ink-sub);
+      }
+      svg.hud-icon.coin {
+        color: #a8740a;
+        background: #fdf0cf;
+        border-radius: 50%;
+      }
+      svg.hud-icon.small {
+        width: 14px;
+        height: 14px;
       }
       #speeds,
       #history {
@@ -255,10 +295,14 @@
         border-radius: 14px;
         cursor: pointer;
       }
-      /* 選ぶと太字になるので、文字の幅でボタンが動かないように幅を決めておく */
       #speeds button[data-speed] {
-        width: 54px;
+        width: 36px;
         padding: 0;
+      }
+      .speed-mark {
+        height: 14px;
+        vertical-align: middle;
+        fill: currentcolor;
       }
       #speeds button:hover,
       #history button:hover:not(:disabled),
@@ -270,6 +314,11 @@
         font-weight: 600;
         color: var(--accent);
         background: var(--accent-bg);
+      }
+      /* 止めているあいだは、ほかの速さより強く目立たせる */
+      #speeds #pause[aria-pressed="true"] {
+        color: #fff;
+        background: var(--accent);
       }
       /* 需要の棒。真ん中の線が需要 0 で、足りない区画は上へ、余っている区画は下へ伸びる。押すと詳細の欄が開く */
       #hud-demand {
@@ -290,15 +339,26 @@
       }
       .mini-bars {
         display: flex;
-        gap: 3px;
-        height: 22px;
-        background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+        gap: 8px;
       }
       .mini-bars > span {
-        position: relative;
-        width: 6px;
+        display: flex;
+        gap: 2px;
+        align-items: center;
       }
-      .mini-bars > span::before {
+      svg.demand-icon {
+        width: 16px;
+        height: 16px;
+        color: var(--c);
+      }
+      .mini-bars i {
+        position: relative;
+        width: 7px;
+        height: 24px;
+        background: linear-gradient(var(--ink-sub), var(--ink-sub)) center / 100% 1px no-repeat
+          var(--hover);
+      }
+      .mini-bars i::before {
         position: absolute;
         top: calc(50% - max(0, var(--v, 0)) * 50%);
         bottom: calc(50% + min(0, var(--v, 0)) * 50%);
@@ -308,6 +368,9 @@
         content: "";
       }
       #hud-goal {
+        display: flex;
+        gap: 5px;
+        align-items: center;
         font-size: 12px;
         color: var(--ink-sub);
       }
@@ -713,6 +776,12 @@
       }
       #overview-parts button[aria-pressed="true"] {
         background: var(--accent-bg);
+      }
+      /* 次の目標（旗）までの進み具合 */
+      #hud-goal .meter {
+        flex: none;
+        width: 44px;
+        height: 8px;
       }
       #overview-parts .meter {
         width: calc(100% - 8px);
@@ -2176,7 +2245,7 @@
           column-gap: 6px;
         }
         #speeds button[data-speed] {
-          width: 42px;
+          width: 38px;
         }
         #hud-toggle {
           padding: 0;
@@ -2200,8 +2269,7 @@
           padding: 0;
         }
         .vsep,
-        #hud-goal,
-        .demand-word {
+        #hud-goal {
           display: none;
         }
         /* 路線の一覧が右下のボタンに届くので、開いているあいだは隠す */
@@ -2867,26 +2935,27 @@
         <!-- お金や日数の文字が伸びてもボタンが動かないように、ボタンを先に置く。押すあいだに動くと、押したことにならない -->
         <div id="speeds" role="toolbar" aria-label="速度">
           <button type="button" id="pause" aria-label="一時停止" title="一時停止（Space）" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-pause" /></svg></button>
-          <button type="button" data-speed="1" title="1 倍（1）" aria-pressed="false">1 倍</button>
-          <button type="button" data-speed="6" title="6 倍（2）" aria-pressed="false">6 倍</button>
-          <button type="button" data-speed="48" title="48 倍（3）" aria-pressed="false">48 倍</button>
+          <button type="button" data-speed="1" aria-label="1 倍" title="1 倍（1）" aria-pressed="false"><svg class="speed-mark" viewBox="0 0 16 20" aria-hidden="true"><path d="M4 4.5v11l8-5.5z" /></svg></button>
+          <button type="button" data-speed="6" aria-label="6 倍" title="6 倍（2）" aria-pressed="false"><svg class="speed-mark" viewBox="0 0 25 20" aria-hidden="true"><path d="M4 4.5v11l8-5.5z" /><path d="M13 4.5v11l8-5.5z" /></svg></button>
+          <button type="button" data-speed="48" aria-label="48 倍" title="48 倍（3）" aria-pressed="false"><svg class="speed-mark" viewBox="0 0 34 20" aria-hidden="true"><path d="M4 4.5v11l8-5.5z" /><path d="M13 4.5v11l8-5.5z" /><path d="M22 4.5v11l8-5.5z" /></svg></button>
         </div>
         <div id="history" role="toolbar" aria-label="操作の取り消し">
           <button type="button" id="undo" aria-label="取り消す" disabled><svg class="icon" aria-hidden="true"><use href="#i-undo" /></svg></button>
           <button type="button" id="redo" aria-label="やり直す" disabled><svg class="icon" aria-hidden="true"><use href="#i-redo" /></svg></button>
         </div>
         <button type="button" id="hud-toggle" aria-label="詳細" aria-controls="hud-details" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-more" /></svg></button>
-        <button type="button" id="hud-demand" aria-label="需要" aria-controls="hud-details" aria-expanded="false"><span class="demand-word">需要</span><span class="mini-bars" aria-hidden="true"><span style="--c: #a7c18e"></span><span style="--c: #91a9d4"></span><span style="--c: #c0a462"></span><span style="--c: #84bbc1"></span></span></button>
+        <button type="button" id="hud-demand" aria-label="需要" aria-controls="hud-details" aria-expanded="false"><span class="mini-bars" aria-hidden="true"><span style="--c: #5b7f3a"><svg class="icon demand-icon" aria-hidden="true"><use href="#i-home" /></svg><i></i></span><span style="--c: #4a69a8"><svg class="icon demand-icon" aria-hidden="true"><use href="#i-shop" /></svg><i></i></span><span style="--c: #8a6d24"><svg class="icon demand-icon" aria-hidden="true"><use href="#i-factory" /></svg><i></i></span><span style="--c: #33808a"><svg class="icon demand-icon" aria-hidden="true"><use href="#i-office" /></svg><i></i></span></span></button>
         <span class="vsep" aria-hidden="true"></span>
         <p id="hud">
           <span id="hud-clock">1 日目 00:00</span>
           <span class="vsep" aria-hidden="true"></span>
           <button type="button" id="finance-toggle" aria-controls="finance" aria-expanded="false">
-            <span id="hud-money">お金 0</span>
+            <svg class="icon hud-icon coin" aria-hidden="true"><use href="#i-coin" /></svg>
+            <span id="hud-money">0</span>
             <span id="hud-deficit" hidden></span>
           </button>
           <span class="vsep" aria-hidden="true"></span>
-          <span id="hud-people"><span id="hud-population">人口 0</span> <span id="hud-goal"></span></span>
+          <span id="hud-people" role="img" aria-label="人口 0"><svg class="icon hud-icon" aria-hidden="true"><use href="#i-people" /></svg><span id="hud-population">0</span><span id="hud-goal"><span class="meter"></span><svg class="icon hud-icon small" aria-hidden="true"><use href="#i-flag" /></svg><span id="hud-target"></span></span></span>
         </p>
         <span id="hud-speed" hidden>速度 1 倍</span>
       </div>
