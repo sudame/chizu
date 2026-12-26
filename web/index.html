@@ -2010,6 +2010,14 @@
         height: 40px;
         border-radius: 6px;
       }
+      #toolbar .tool-picture {
+        width: 34px;
+        height: 24px;
+        margin: -2px 0;
+      }
+      #toolbar .tool-picture ~ .icon {
+        display: none;
+      }
       .tool-price {
         font-size: 11px;
         font-weight: 400;
@@ -2909,6 +2917,30 @@
         /* 押した結果が出ているあいだは、道具の説明を引っ込めて 1 行にする。次に地図を押すと、結果のほうが消える */
         #tool-status:has(#tool-message:not(:empty)) #tool-info {
           display: none;
+        }
+      }
+      /* 区画の 6 枚を 1 段に収め、塗る所を隠さない */
+      @media (min-width: 350px) and (max-width: 480px) {
+        #menu-zone {
+          padding: 8px 4px;
+        }
+        #menu-zone .row {
+          display: grid;
+          grid-template-columns: repeat(6, minmax(0, 1fr));
+          gap: 0;
+          align-items: start;
+        }
+        #menu-zone .tool-card {
+          min-width: 0;
+          padding: 4px 0 2px;
+          font-size: 10px;
+          line-height: 1.25;
+          white-space: normal;
+          word-break: auto-phrase;
+        }
+        #menu-zone .tool-picture {
+          width: 46px;
+          height: 33px;
         }
       }
       @media (max-width: 380px) {

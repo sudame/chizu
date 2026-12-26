@@ -284,7 +284,7 @@ function pictureSvg(): SVGSVGElement {
   return svg;
 }
 
-/** 道具の絵。帯の外で、その道具を指すのに使う。 */
+/** 道具の絵。2 段目の札のほかの所で、その道具を指すのに使う。 */
 export function toolPictureOf(tool: string): SVGSVGElement {
   const svg = pictureSvg();
   svg.innerHTML = toolPicture(tool, null);

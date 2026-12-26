@@ -244,7 +244,7 @@ import { setupScaleBar } from "./scale-bar.ts";
 import { SHARE_ADDRESS, type ShareImages, setupShare } from "./share.ts";
 import { cityBox, cityShot, composeImage, type Shot, viewFrame, viewShot } from "./share-image.ts";
 import { BAR_SPEEDS, describeSpeed, isCoarseSpeed, nearestSpeed } from "./speed.ts";
-import { drawToolPictures, markUnaffordable } from "./tool-pictures.ts";
+import { drawToolPictures, markUnaffordable, toolPictureOf } from "./tool-pictures.ts";
 import { movedText, setupUndo } from "./undo.ts";
 import { canUpgradeAt } from "./unlocks.ts";
 
@@ -2019,7 +2019,13 @@ function selectTool(next: Tool, button: HTMLButtonElement): void {
   }
   // 2 段目の中の道具を選んでいるあいだは、その入口の帯のボタンを押した状態にする
   for (const { toggle, menu } of toolGroups) {
-    toggle.setAttribute("aria-pressed", String(menu.contains(button)));
+    const chosen = menu.contains(button);
+    toggle.setAttribute("aria-pressed", String(chosen));
+    // 2 段目を閉じても何を持っているかが分かるよう、入口のボタンの絵を、選んだ道具の絵に替える
+    toggle.querySelector(".tool-picture")?.remove();
+    if (chosen) {
+      toggle.prepend(toolPictureOf(button.dataset.tool ?? ""));
+    }
   }
   mapCanvas.dataset.tool = button.dataset.tool;
   updateLinesPanel();
@@ -2425,6 +2431,19 @@ const devWalks = DEV_TOOLS
     })
   : null;
 
+// 施設の 2 段目は街を広く覆うので、選んだら閉じ、置く所を見せる
+const serviceMenu = element<HTMLElement>("#menu-service");
+serviceMenu.addEventListener("click", (event) => {
+  if (event.target instanceof Element && event.target.closest("button[data-tool]") !== null) {
+    // キーボードで選んだときは、見えなくなる札のかわりに、入口のボタンへフォーカスを移す。
+    // 通知センターもこの札を押すので、フォーカスが札にあったかも見る
+    const byKeyboard = event.detail === 0 && serviceMenu.contains(document.activeElement);
+    popovers.closeAll();
+    if (byKeyboard) {
+      element<HTMLElement>('button[data-menu="service"]').focus();
+    }
+  }
+});
 for (const button of toolButtons) {
   button.addEventListener("click", () => {
     const name = button.dataset.tool ?? "none";
