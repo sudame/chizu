@@ -1886,17 +1886,17 @@
       }
       #layers {
         display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 2px;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 4px;
       }
       #layers button {
         display: flex;
-        gap: 8px;
+        flex-direction: column;
+        gap: 4px;
         align-items: center;
-        height: 32px;
-        padding: 0 8px;
-        font-size: 13px;
-        text-align: left;
+        padding: 6px 0 4px;
+        font-size: 11px;
+        white-space: nowrap;
         background: none;
         border: 0;
         border-radius: var(--r-button);
@@ -1909,13 +1909,28 @@
         font-weight: 600;
         color: var(--accent);
         background: var(--accent-bg);
+        box-shadow: inset 0 0 0 2px var(--accent);
       }
       .layer-dot {
-        width: 16px;
-        height: 16px;
-        box-sizing: border-box;
-        border: 1px solid var(--line);
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        color: var(--ink-sub);
+        background: var(--hover);
         border-radius: 50%;
+      }
+      /* いま見ている主題図の絵を、ボタンの角に重ねる */
+      #layers-open {
+        position: relative;
+      }
+      #layers-open > .layer-dot {
+        position: absolute;
+        top: -6px;
+        left: -6px;
+        scale: 0.62;
+        transform-origin: 0 0;
+        border: 2px solid var(--panel);
       }
       /* 主題図の凡例。レイヤーのボタンの左に浮かべ、パネルの中にも同じものを出す */
       .theme-legend {
@@ -1935,10 +1950,6 @@
         position: absolute;
         bottom: 0;
         right: calc(100% + var(--gap));
-        /* 下の道具の帯の上に出る見積もりと並ぶので、横に伸ばさず縦に並べる */
-        flex-flow: column;
-        align-items: flex-start;
-        justify-content: center;
         box-sizing: border-box;
         width: max-content;
         max-width: var(--legend-width);
@@ -1995,6 +2006,51 @@
       }
       .theme-hatch {
         background: repeating-linear-gradient(45deg, var(--a) 0 1.5px, var(--c) 1.5px 5px);
+      }
+      /* 段の並びは、色をつないだ 1 本の物差しにし、言葉は両端だけに添える */
+      .theme-legend li:not([data-scale]) {
+        flex: 1 0 100%;
+      }
+      .theme-legend[data-scale] {
+        min-width: 196px;
+      }
+      .theme-legend:not([data-scale]) {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+      .theme-legend li[data-scale] {
+        position: relative;
+        flex: 1 1 0;
+        padding-bottom: 18px;
+        margin-right: -12px;
+      }
+      .theme-legend li[data-scale="last"] {
+        margin-right: 0;
+      }
+      .theme-legend li[data-scale] .theme-sample {
+        width: 100%;
+        min-width: 36px;
+        height: 10px;
+        border-radius: 0;
+      }
+      .theme-legend li[data-scale="first"] .theme-sample {
+        border-radius: 5px 0 0 5px;
+      }
+      .theme-legend li[data-scale="last"] .theme-sample {
+        border-radius: 0 5px 5px 0;
+      }
+      .theme-legend li[data-scale] .theme-label {
+        position: absolute;
+        bottom: 0;
+        left: 0;
+        font-size: 11px;
+      }
+      .theme-legend li[data-scale="last"] .theme-label {
+        right: 0;
+        left: auto;
+      }
+      .theme-legend li[data-scale="middle"] .theme-label {
+        clip-path: inset(50%);
       }
       /* 需要の棒。真ん中の線が需要 0 で、正は右へ、負は左へ伸ばす */
       .theme-bar {
@@ -3072,6 +3128,10 @@
         <symbol id="i-child" viewBox="0 0 20 20"><circle cx="10" cy="8.8" r="2.5" /><path d="M6.4 18.5v-2.7a3.6 3.6 0 017.2 0v2.7z" /></symbol>
         <symbol id="i-adult" viewBox="0 0 20 20"><circle cx="10" cy="4.6" r="3" /><path d="M5 18.5v-5.2a5 5 0 0110 0v5.2z" /></symbol>
         <symbol id="i-elder" viewBox="0 0 20 20"><circle cx="8.6" cy="5.6" r="2.8" /><path d="M3.8 18.5v-4.6a4.8 4.8 0 019.2-1.7v6.3zM15 18.5v-6.3a1.4 1.4 0 012.8 0h-1.2a.2.2 0 00-.4 0v6.3z" /></symbol>
+        <symbol id="i-sound" viewBox="0 0 20 20"><path d="M3 8v4h3l4 3.5v-11L6 8zM13 7.5a3.5 3.5 0 010 5M15 5a7 7 0 010 10" /></symbol>
+        <symbol id="i-smoke" viewBox="0 0 20 20"><path d="M6 15.5h8a3.2 3.2 0 00.6-6.3 4.6 4.6 0 00-8.8-.9A3.7 3.7 0 006 15.5z" /></symbol>
+        <symbol id="i-garbage" viewBox="0 0 20 20"><path d="M4 6h12M8 6V4h4v2M5.5 6l1 10.5h7l1-10.5M8.5 9v5M11.5 9v5" /></symbol>
+        <symbol id="i-school" viewBox="0 0 20 20"><path d="M10 4L2.5 7.5 10 11l7.5-3.5zM5.5 9v4.5c2.5 2 6.5 2 9 0V9M17.5 7.5v5" /></symbol>
         <symbol id="i-chat" viewBox="0 0 20 20"><path d="M4 4.5h12v8H9.5L6 15.5v-3H4z" /></symbol>
         <symbol id="i-share" viewBox="0 0 20 20"><path d="M10 12.5V3M6.5 6.2L10 2.8l3.5 3.4M6 9H4.5v8h11V9H14" /></symbol>
         <symbol id="i-city" viewBox="0 0 20 20"><path d="M2.5 6.5v-4h4M13.5 2.5h4v4M17.5 13.5v4h-4M6.5 17.5h-4v-4" /><path d="M5.5 14V9H9v5M9 14V6h3v8M12 14v-3.5h2.5V14M4.8 14h10.4" /></symbol>
