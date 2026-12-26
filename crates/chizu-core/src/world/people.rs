@@ -236,14 +236,12 @@ impl World {
     pub fn city_stats(&self) -> CityStats {
         let p = &self.population;
         let cap = self.buildings.capacity();
-        let households = p
-            .household_ids()
-            .filter(|h| {
-                p.home(*h)
-                    .flatten()
-                    .is_some_and(|b| self.buildings.get(b).is_some())
-            })
-            .count() as u64;
+        let [households] = p.sum_households(|h| {
+            let home = p.home(h).flatten();
+            [u64::from(
+                home.is_some_and(|b| self.buildings.get(b).is_some()),
+            )]
+        });
         let vacant: u64 = self.vacant_homes().iter().map(|(_, n)| n).sum();
         let mut s = CityStats {
             citizens: p.citizen_count() as u64,
@@ -261,22 +259,22 @@ impl World {
             };
             s.zoned[zone.index()] = built || self.lots.has_zone(zone);
         }
-        let (mut happy_sum, mut housed) = (0_u64, 0_u64);
-        for id in p.citizen_ids() {
-            let row = p.citizen(id).expect("いる住民の行がない");
-            if WORKING_AGES.contains(&row.age) {
-                s.working_age += 1;
-            }
+        let [working_age, happy_sum, housed, filled @ ..] = p.sum_citizens(|_, row| {
+            let mut n = [0; 3 + ZoneKind::ALL.len()];
+            n[0] = u64::from(WORKING_AGES.contains(&row.age));
             let home = p.home(row.household).flatten();
             if home.is_some_and(|b| self.buildings.get(b).is_some()) {
-                happy_sum += u64::from(happiness::total(row.happiness));
-                housed += 1;
+                n[1] = u64::from(happiness::total(row.happiness));
+                n[2] = 1;
             }
             if let Some(b) = row.workplace.and_then(|w| self.buildings.get(w)) {
-                s.employed += 1;
-                s.filled[b.zone.kind().index()] += 1;
+                n[3 + b.zone.kind().index()] = 1;
             }
-        }
+            n
+        });
+        s.working_age = working_age;
+        s.employed = filled.iter().sum();
+        s.filled = filled;
         s.happiness = match housed {
             0 => happiness::total(HappinessParts::NEUTRAL),
             n => (happy_sum / n) as u8,
@@ -327,20 +325,15 @@ impl World {
     /// 切り捨てる。[`Self::newcomer_parking`] と同じく、いまの状態から求める。そうした住民がいなければ満点にする。
     pub fn newcomer_commute(&self) -> u8 {
         let p = &self.population;
-        let (mut sum, mut commuters) = (0_u64, 0_u64);
-        for id in p.citizen_ids() {
-            let row = p.citizen(id).expect("いる住民の行がない");
+        let [sum, commuters] = p.sum_citizens(|_, row| {
             let home = p.home(row.household).flatten();
-            let Some(home) = home.and_then(|b| self.buildings.get(b)) else {
-                continue;
-            };
-            let Some(work) = row.workplace.and_then(|b| self.buildings.get(b)) else {
-                continue;
-            };
-            let seconds = happiness::commute_time(&row, home, work);
-            sum += u64::from(happiness::commute_score(seconds));
-            commuters += 1;
-        }
+            let home = home.and_then(|b| self.buildings.get(b));
+            let work = row.workplace.and_then(|b| self.buildings.get(b));
+            home.zip(work).map_or([0; 2], |(home, work)| {
+                let seconds = happiness::commute_time(row, home, work);
+                [u64::from(happiness::commute_score(seconds)), 1]
+            })
+        });
         match commuters {
             0 => HAPPINESS_MAX,
             n => (sum / n) as u8,
@@ -364,14 +357,12 @@ impl World {
             parking_fee: self.parking_fee,
             environment: &self.environment,
         };
-        let (mut sum, mut housed) = (0_u64, 0_u64);
-        for h in p.household_ids() {
-            let Some(home) = p.home(h).flatten().and_then(|b| self.buildings.get(b)) else {
-                continue;
-            };
-            sum += u64::from(happiness::household_parking(&ctx, h, home));
-            housed += 1;
-        }
+        let [sum, housed] = p.sum_households(|h| {
+            let home = p.home(h).flatten().and_then(|b| self.buildings.get(b));
+            home.map_or([0; 2], |home| {
+                [u64::from(happiness::household_parking(&ctx, h, home)), 1]
+            })
+        });
         match housed {
             0 => HAPPINESS_MAX,
             n => (sum / n) as u8,
@@ -382,13 +373,12 @@ impl World {
     /// 家のある世帯がいなければ、何もない所の点数にする。
     pub fn newcomer_environment(&self) -> u8 {
         let p = &self.population;
-        let (mut sum, mut housed) = (0_u64, 0_u64);
-        for h in p.household_ids() {
-            if let Some(home) = p.home(h).flatten().and_then(|b| self.buildings.get(b)) {
-                sum += u64::from(self.environment.at(home.front).score());
-                housed += 1;
-            }
-        }
+        let [sum, housed] = p.sum_households(|h| {
+            let home = p.home(h).flatten().and_then(|b| self.buildings.get(b));
+            home.map_or([0; 2], |home| {
+                [u64::from(self.environment.at(home.front).score()), 1]
+            })
+        });
         match housed {
             0 => crate::environment::CLEAN_SCORE,
             n => (sum / n) as u8,

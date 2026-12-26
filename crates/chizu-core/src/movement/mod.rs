@@ -1011,7 +1011,55 @@ const PAR_MIN_PLANS: usize = 64;
 ///
 /// 目印の表があれば、組ごとの値の下限（[`key_bound`]）を先に求め、見つけた値を超える組は探さない。
 /// 超える組は選ばれないので、選ぶ組も経路も、全部を探したときと変わらない。
+///
+/// 先に探した結果（[`Ahead`]）があれば、それを返す。同じ網と同じ費用なら同じ結果になるので、有無で結果は変わらない。
 fn plan(
+    router: &mut AstarRouter,
+    net: &Network,
+    mode: LaneMode,
+    ends: &[Ends],
+    fixed_start: bool,
+) -> Vec<Option<Chosen>> {
+    if fixed_start || router.ahead.0.is_empty() {
+        return plan_now(router, net, mode, ends, fixed_start);
+    }
+    let known: Vec<Option<Option<Chosen>>> = ends
+        .iter()
+        .map(|e| router.ahead.get(mode, e).cloned())
+        .collect();
+    let missing = ends.iter().zip(&known).filter(|(_, k)| k.is_none());
+    let missing: Vec<Ends> = missing.map(|(e, _)| *e).collect();
+    let mut found = plan_now(router, net, mode, &missing, fixed_start).into_iter();
+    known
+        .into_iter()
+        .map(|k| k.unwrap_or_else(|| found.next().expect("探した経路の数が合わない")))
+        .collect()
+}
+
+/// これから始まる移動のために [`plan`] で先に探した結果。手段と位置の順に並ぶ。
+/// いまの網と費用で求めたものだけを持つので、経路探索と一緒に持ち、費用が変わったら捨てる。
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Ahead(Vec<((LaneMode, Ends), Option<Chosen>)>);
+
+impl Ahead {
+    fn get(&self, mode: LaneMode, ends: &Ends) -> Option<&Option<Chosen>> {
+        let i = self
+            .0
+            .binary_search_by_key(&(mode, *ends), |(k, _)| *k)
+            .ok()?;
+        Some(&self.0[i].1)
+    }
+
+    /// 前の結果を捨て、`found` に替える。
+    fn replace(&mut self, mut found: Vec<((LaneMode, Ends), Option<Chosen>)>) {
+        found.sort_unstable_by_key(|(k, _)| *k);
+        found.dedup_by_key(|(k, _)| *k);
+        self.0 = found;
+    }
+}
+
+/// [`plan`] の、先に探した結果を使わないもの。
+fn plan_now(
     router: &mut AstarRouter,
     net: &Network,
     mode: LaneMode,

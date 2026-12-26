@@ -1231,10 +1231,13 @@ impl Trips {
             let first = first.iter().flatten().flatten().flatten();
             first.chain(later.iter().flatten())
         };
+        let mut ahead = Vec::new();
         for mode in [LaneMode::Sidewalk, LaneMode::Car] {
             let ends: Vec<Ends> = all().filter(|(m, _)| *m == mode).map(|(_, e)| *e).collect();
-            plan(router, net, mode, &ends, false);
+            let found = super::plan_now(router, net, mode, &ends, false);
+            ahead.extend(ends.into_iter().map(|e| (mode, e)).zip(found));
         }
+        router.ahead.replace(ahead);
     }
 
     /// 出入口 `door` から駐車場の出入りの位置 `origin` まで歩き、そこから建物 `to`（出入口 `dest`）へ

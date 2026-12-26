@@ -674,6 +674,17 @@ fn skipping_hopeless_ends_keeps_the_chosen_routes() {
             }
         }
         assert!(some.cached() > 0);
+        // 先に探した結果があっても同じになる。費用が変わったら、先に探した結果は使わない。
+        let mut ahead = all.clone();
+        let found = plan_now(&mut ahead, &n, mode, &ends[..200], false);
+        let known = ends.iter().map(|e| (mode, *e)).zip(found);
+        ahead.ahead.replace(known.collect());
+        let keys = |r: &mut AstarRouter| -> Vec<_> {
+            plan(r, &n, mode, &ends, false).iter().map(key).collect()
+        };
+        assert_eq!(keys(&mut ahead), keys(&mut all.clone()));
+        ahead.set_delays(&crate::routing::Delays::default());
+        assert_eq!(keys(&mut ahead), keys(&mut AstarRouter::new(&n)));
         let mut every = all.clone().with_bundle_min(usize::MAX);
         for e in &ends {
             plan(&mut every.clone(), &n, mode, &[*e], false);
