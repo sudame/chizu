@@ -3126,7 +3126,7 @@ node、pnpm、biome は mise の tools で入れる。Vite などの開発用の
 [tasks."lint:md"]      # 既存
 run = "rumdl check ."
 [tasks."lint:actions"] # 既存
-run = "jactionlint"
+run = "arbitre"
 [tasks."lint:rust"]
 run = ["cargo fmt --all --check", "cargo clippy --workspace --all-targets -- -D warnings"]
 [tasks."lint:web"]

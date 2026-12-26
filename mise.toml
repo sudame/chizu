@@ -14,8 +14,8 @@ CHIZU_WASM_TEST_PROFILE = "{% if get_env(name='CI', default='') == '' %}{{ get_e
 [tools]
 # test:rust でテストを回す
 "aqua:nextest-rs/nextest/cargo-nextest" = "0.9.149"
+arbitre = "3.1.0"
 biome = "2.6.4"
-jactionlint = "2.7.2"
 node = "26.15.1"
 pnpm = "12.30.1"
 ripgrep = "16.0.0"
@@ -38,7 +38,7 @@ linux-x64 = { url = "https://storage.googleapis.com/chrome-for-testing-public/{{
 run = "rumdl check ."
 
 [tasks."lint:actions"]
-run = "jactionlint"
+run = "arbitre"
 
 [tasks."lint:rust"]
 # clippy は読んだ clippy.toml を依存のファイルとして記録するので、clippy.toml を書き換えれば検査し直す。
