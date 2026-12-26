@@ -7,10 +7,14 @@
 //! 家から職場に着いた移動は、かかった時間を住民の通勤の時間に入れ、幸福度の通勤の点に使う。
 
 use super::World;
+use super::{ApplyOutcome, DenyReason};
 use crate::car_place::{CarPlace, CarPlaces, SHARED_LOT_RADIUS, fee_cap, owns_car};
 use crate::citizens::Activity;
 use crate::id::{CitizenId, HouseholdId, TripId};
 use crate::movement::{CommuteRequest, Commuter, LotId};
+use crate::network::TILE_MM;
+use crate::rail::choice::walk_seconds;
+use crate::rail::money_seconds;
 use crate::tile::TilePos;
 use crate::units::{Money, Tick};
 
@@ -60,6 +64,7 @@ impl World {
                 from.zip(self.errands.shop(id))
             }
         }?;
+        let place = self.car_places.get(row.household);
         Some(CommuteRequest {
             who: Commuter {
                 citizen: id,
@@ -69,13 +74,16 @@ impl World {
             from,
             to,
             home,
-            place: self.car_places.get(row.household),
+            place,
             owns_car: self.owns_car(row.household),
             savings: self
                 .population
                 .household_money(row.household)
                 .unwrap_or(Money::ZERO),
-            parking_fee: self.parking_fee,
+            parking_fee: match place {
+                Some(CarPlace::Shared(c)) => self.lot_fees.of(c),
+                _ => 0,
+            },
         })
     }
 
@@ -243,8 +251,8 @@ impl World {
     }
 
     /// 車を持つ世帯のうち、自宅の枠のない、家のある世帯に、共同の駐車場の枠を世帯の ID の順に貸す。家の出入口のマスから
-    /// [`SHARED_LOT_RADIUS`] マスの中の駐車場を、直線の距離の近い順（同じなら角のマスの順）に試し、
-    /// 空きがあって料金が払える上限（[`fee_cap`]）以下なら借りる。どこも借りられなければ枠を持たない。
+    /// [`SHARED_LOT_RADIUS`] マスの中の、空きがあって料金が払える上限（[`fee_cap`]）以下の駐車場のうち、
+    /// 費用（[`lot_cost`]）の小さいもの（同じなら直線の距離の近いもの、角のマスの順）を借りる。どこも借りられなければ枠を持たない。
     /// 面した道路のない駐車場は貸さない。車を持たない世帯には、使う場面がほとんどないので貸さない。
     fn rent_shared_lots(&mut self) -> Vec<HouseholdId> {
         let lots = self.shared_lot_sites();
@@ -253,7 +261,6 @@ impl World {
         }
         let mut rented = self.car_places.rented_counts();
         let p = &self.population;
-        let fee = i64::from(self.parking_fee);
         let mut renting = Vec::new();
         for h in p.household_ids() {
             if self.car_places.get(h).is_some() || !self.owns_car(h) {
@@ -263,16 +270,14 @@ impl World {
                 continue;
             };
             let savings = p.household_money(h).unwrap_or(Money::ZERO);
-            if fee > fee_cap(savings) {
-                continue;
-            }
             let found = lots_in_range(&lots, home.front)
                 .into_iter()
-                .find(|(_, c, spaces)| {
+                .filter(|(_, c, spaces)| {
                     let mut lot = self.trips.shared_lot(*c);
                     lot.rented = rented.get(c).copied().unwrap_or(0);
-                    lot.has_room(*spaces)
-                });
+                    self.affords_lot(*c, savings) && lot.has_room(*spaces)
+                })
+                .min_by_key(|(d, c, _)| (lot_cost(*d, self.lot_fees.of(*c), savings), *d, *c));
             if let Some((_, c, _)) = found {
                 let n = rented.entry(c).or_insert(0);
                 *n = n.checked_add(1).expect("貸した枠の数があふれた");
@@ -312,14 +317,13 @@ impl World {
             return;
         }
         let p = &self.population;
-        let fee = i64::from(self.parking_fee);
         let over: Vec<HouseholdId> = self
             .car_places
             .iter()
             .filter(|(h, place)| {
-                matches!(place, CarPlace::Shared(_))
-                    && (fee > fee_cap(p.household_money(*h).unwrap_or(Money::ZERO))
-                        || !self.owns_car(*h))
+                let savings = p.household_money(*h).unwrap_or(Money::ZERO);
+                matches!(place, CarPlace::Shared(c)
+                    if !self.affords_lot(*c, savings) || !self.owns_car(*h))
             })
             .map(|(h, _)| h)
             .collect();
@@ -330,6 +334,26 @@ impl World {
         let gained = self.rent_shared_lots();
         self.sync_rented();
         self.place_new_cars(&gained);
+    }
+
+    /// 蓄え `savings` の世帯が、共同の駐車場 `corner` の料金を払えるか。
+    pub(super) fn affords_lot(&self, corner: TilePos, savings: Money) -> bool {
+        i64::from(self.lot_fees.of(corner)) <= fee_cap(savings)
+    }
+
+    /// マス `at` を敷地に含む共同の駐車場の料金を決める。上限を超えた世帯が枠を返すのは、1 日 1 回の見直しのときである。
+    pub(super) fn set_lot_fee(&mut self, at: TilePos, fee: Option<u16>) -> ApplyOutcome {
+        let lot = self.facilities.iter().find(|f| {
+            let a = f.area;
+            f.kind.is_parking()
+                && (a.min.x..=a.max.x).contains(&at.x)
+                && (a.min.y..=a.max.y).contains(&at.y)
+        });
+        let Some(lot) = lot else {
+            return ApplyOutcome::Denied(DenyReason::NoSharedLot);
+        };
+        self.lot_fees.set(lot.area.min, fee);
+        ApplyOutcome::Applied
     }
 
     /// 取り壊した共同の駐車場 `corner` を借りていた世帯の枠をなくし、停まっていた車も消す。
@@ -345,6 +369,7 @@ impl World {
             self.trips.forget_car(h);
             self.car_places.remove(h);
         }
+        self.lot_fees.set(corner, None);
         self.trips.forget_shared_lot(corner);
         self.sync_rented();
     }
@@ -435,6 +460,16 @@ mod tests {
 
 /// 貸せる共同の駐車場 1 つ。角のマス、正面のマス、台数。
 pub(super) type SharedLotSite = (TilePos, TilePos, u32);
+
+/// 直線の距離の 2 乗（マス）が `dist2` で、1 日の料金が `fee` の共同の駐車場を、蓄え `savings` の世帯が借りる費用
+/// （移動の秒）。家と駐車場のあいだを歩く時間に、料金の半分（行きと帰りで割る）を秒に直して足す。
+/// 車で行く費用に足す分（[`crate::movement::Trips`] の `parking_seconds`）と同じ重さである。
+/// 料金の同じ駐車場どうしなら、近いほうが選ばれる。
+fn lot_cost(dist2: i128, fee: u16, savings: Money) -> u64 {
+    let tile = i128::from(TILE_MM);
+    let mm = u64::try_from((dist2 * tile * tile).isqrt()).expect("範囲の中の距離があふれた");
+    walk_seconds(mm) + money_seconds(u64::from(fee), savings) / 2
+}
 
 /// 家の正面のマス `from` から [`SHARED_LOT_RADIUS`] マスの中にある駐車場を、直線の距離の近い順（同じなら角のマスの順）に並べる。
 /// 距離は 2 乗で、駐車場の台数が空いているかは見ない。
@@ -604,8 +639,11 @@ mod car_tests {
 
 #[cfg(test)]
 mod car_place_tests {
+    use crate::DenyReason;
+    use crate::units::Money;
     use std::collections::BTreeMap;
 
+    use crate::CarlessReason;
     use crate::car_place::{CarPlace, SHARED_LOT_RADIUS};
     use crate::clock::TICKS_PER_DAY;
     use crate::command::ServiceKind;
@@ -992,6 +1030,173 @@ mod car_place_tests {
         HOME_SPACES_LIMIT.with(|l| l.set(None));
     }
 
+    /// 駐車場ごとに料金を決めると、払えない世帯は安いほうを借り、収入は借りた駐車場の料金で数える。
+    /// 上限を超える料金の駐車場は、見直しで空く。街の料金に戻すことも、取り壊して料金をなくすこともできる。
+    #[test]
+    fn each_lot_charges_its_own_fee() {
+        HOME_SPACES_LIMIT.with(|l| l.set(Some(0)));
+        let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        crate::world::people::tests::run_days(&mut w, 1);
+        for x in [-20, -12] {
+            place(&mut w, ServiceKind::ParkingLot, (x, 9));
+        }
+        let lots: Vec<_> = w
+            .facilities()
+            .iter()
+            .rev()
+            .take(2)
+            .map(|f| f.area)
+            .collect();
+        let (dear, cheap) = (lots[1].min, lots[0].min);
+        let fee = |at, fee| Command::SetLotFee { at, fee };
+        let before = w.state_hash();
+        // 敷地のどのマスでも指せる。
+        assert_eq!(w.apply(&fee(lots[1].max, Some(50))), ApplyOutcome::Applied);
+        assert_ne!(w.state_hash(), before);
+        assert_eq!((w.lot_fees().of(dear), w.lot_fees().of(cheap)), (50, 10));
+        assert_eq!(
+            w.apply(&fee(TilePos::new(0, 0), Some(5))),
+            ApplyOutcome::Denied(DenyReason::NoSharedLot)
+        );
+
+        // 蓄えが少しだけの世帯は、高いほうを払えない。
+        rent_again(&mut w);
+        let counts = w.car_places().rented_counts();
+        let p = w.population();
+        for (h, place) in w.car_places().iter() {
+            let CarPlace::Shared(c) = place else {
+                panic!("自宅の枠を持つ世帯がいる");
+            };
+            assert!(w.affords_lot(c, p.household_money(h).unwrap()));
+        }
+        assert_eq!(counts.get(&cheap), Some(&12), "{counts:?}");
+        // 安いほうは満車でも、高いほうに空きがあるので、理由は「料金が高い」になる。
+        assert!(counts.get(&dear).copied().unwrap_or(0) < 12);
+        let sites = w.shared_lot_sites();
+        let near_both: Vec<_> = w
+            .carless_households()
+            .into_iter()
+            .filter(|c| super::lots_in_range(&sites, c.front).len() == 2)
+            .collect();
+        assert!(!near_both.is_empty());
+        assert!(
+            near_both
+                .iter()
+                .all(|c| c.reason == CarlessReason::FeeTooHigh)
+        );
+        let expected: i64 = counts
+            .iter()
+            .map(|(c, n)| i64::from(*n) * i64::from(w.lot_fees().of(*c)))
+            .sum();
+        assert_eq!(w.finances().parking_fees, Money(expected));
+
+        let back = World::from_snapshot(&w.to_snapshot()).unwrap();
+        assert_eq!(back.state_hash(), w.state_hash());
+        assert_eq!(back.lot_fees(), w.lot_fees());
+
+        // 街の料金に戻すと、街の料金の変更に従う。自分の料金は、街の料金を変えても変わらない。
+        assert_eq!(w.apply(&fee(cheap, Some(3))), ApplyOutcome::Applied);
+        assert_eq!(w.apply(&fee(dear, None)), ApplyOutcome::Applied);
+        let city_fee = Command::SetParkingFee { fee: 20 };
+        assert_eq!(w.apply(&city_fee), ApplyOutcome::Applied);
+        assert_eq!((w.lot_fees().of(dear), w.lot_fees().of(cheap)), (20, 3));
+
+        // 取り壊すと料金も消える。同じ場所に置き直した駐車場は、街の料金に従う。
+        let area = lots[0];
+        assert_eq!(w.apply(&Command::Bulldoze { area }), ApplyOutcome::Applied);
+        assert_eq!(w.lot_fees().own(cheap), None);
+        // ない駐車場に付いた料金は、読み戻すときに断る。
+        w.lot_fees.set(cheap, Some(3));
+        assert!(World::from_snapshot(&w.to_snapshot()).is_err());
+        HOME_SPACES_LIMIT.with(|l| l.set(None));
+    }
+
+    /// 借りている枠をすべて返させ、借り直させる。
+    fn rent_again(w: &mut World) {
+        for (h, _) in w.car_places.iter().collect::<Vec<_>>() {
+            w.car_places.remove(h);
+            w.trips.forget_car(h);
+        }
+        w.sync_rented();
+        w.review_shared_lots();
+    }
+
+    /// どちらも払えて空きもあるとき、料金が同じなら近いほうを、片方が安ければ、少し遠くてもそちらを借りる。
+    /// 幸福度と車の費用は、街の料金でなく、借りた駐車場の料金で決まる。
+    #[test]
+    fn households_weigh_the_fee_of_each_lot() {
+        HOME_SPACES_LIMIT.with(|l| l.set(Some(0)));
+        let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        crate::world::people::tests::run_days(&mut w, 1);
+        // 台数の多い駐車場ビルなので、どちらも満車にならない。
+        for x in [-20, -10] {
+            place(&mut w, ServiceKind::ParkingGarage, (x, 9));
+        }
+        let sites = w.shared_lot_sites();
+        let (first, second) = (sites[0].0, sites[1].0);
+        // 借りた世帯のうち、いちばん近い所と違う駐車場を借りている数。
+        let farther = |w: &World| {
+            let mut n = 0;
+            for (h, place) in w.car_places().iter() {
+                let home = w.population().home(h).flatten().unwrap();
+                let front = w.buildings().get(home).unwrap().front;
+                let near = super::lots_in_range(&sites, front);
+                if place != CarPlace::Shared(near[0].1) {
+                    assert_eq!(place, CarPlace::Shared(first), "高いほうへ遠回りしている");
+                    n += 1;
+                }
+            }
+            n
+        };
+        rent_again(&mut w);
+        assert_eq!(farther(&w), 0);
+        let counts = w.car_places().rented_counts();
+        assert!(counts[&first] > 0 && counts[&second] > 0, "{counts:?}");
+        let fee = |at, fee| Command::SetLotFee { at, fee };
+        assert_eq!(w.apply(&fee(first, Some(0))), ApplyOutcome::Applied);
+        rent_again(&mut w);
+        assert!(farther(&w) > 0, "安いほうへ回った世帯がいない");
+
+        // 街の料金が 50 でも、自分の料金が 0 なら、街の料金が 0 のときと同じになる。
+        let seen = |w: &World| {
+            let ids: Vec<_> = w.population().citizen_ids().collect();
+            let fees: Vec<_> = ids
+                .iter()
+                .filter_map(|id| w.commute_request(*id))
+                .map(|r| r.parking_fee)
+                .collect();
+            let losses = w
+                .happiness_causes()
+                .of(crate::world::happiness_causes::HappinessCause::ParkingFee);
+            (w.newcomer_parking(), fees, losses.centi)
+        };
+        let city_fee = |fee| Command::SetParkingFee { fee };
+        assert_eq!(w.apply(&fee(second, Some(0))), ApplyOutcome::Applied);
+        assert_eq!(w.apply(&city_fee(50)), ApplyOutcome::Applied);
+        let own_free = seen(&w);
+        for at in [first, second] {
+            assert_eq!(w.apply(&fee(at, None)), ApplyOutcome::Applied);
+        }
+        let city_dear = seen(&w);
+        assert_eq!(w.apply(&city_fee(0)), ApplyOutcome::Applied);
+        assert_eq!(seen(&w), own_free);
+        assert!(city_dear.0 < own_free.0);
+        assert!(city_dear.1.contains(&50));
+        assert_eq!(own_free.2, 0);
+        assert!(city_dear.2 > 0);
+        HOME_SPACES_LIMIT.with(|l| l.set(None));
+    }
+
+    /// 駐車場を借りる費用は、料金が同じなら近いほうが、近さが同じなら安いほうが小さい。蓄えの少ない世帯ほど、料金を重く見る。
+    #[test]
+    fn lot_cost_weighs_the_walk_against_the_fee() {
+        let cost = |tiles: i128, fee, savings| super::lot_cost(tiles * tiles, fee, Money(savings));
+        assert!(cost(4, 10, 1_000) < cost(5, 10, 1_000));
+        assert!(cost(4, 10, 1_000) < cost(4, 11, 1_000));
+        let extra = |savings| cost(4, 50, savings) - cost(4, 0, savings);
+        assert!(extra(0) > extra(1_000_000));
+    }
+
     /// 借りた枠から自宅の枠に移る tick に家族が車で走っていても、同じ世帯の車が 2 台にならない。
     /// 走っている車は着いたら消えるので、その世帯には新しい車を置かず、次に車で出るときに現れる。
     #[test]
@@ -1151,7 +1356,7 @@ mod commute_time_tests {
             tax_permille: w.tax_permille,
             car_places: &w.car_places,
             facilities: &w.facilities,
-            parking_fee: w.parking_fee,
+            lot_fees: &w.lot_fees,
             environment: &w.environment,
         };
         let p = &w.population;
