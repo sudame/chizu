@@ -218,6 +218,11 @@
         border-radius: 14px;
         cursor: pointer;
       }
+      /* 選ぶと太字になるので、文字の幅でボタンが動かないように幅を決めておく */
+      #speeds button[data-speed] {
+        width: 54px;
+        padding: 0;
+      }
       #speeds button:hover,
       #hud-toggle:hover {
         background: var(--hover);

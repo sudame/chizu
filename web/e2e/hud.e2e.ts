@@ -122,10 +122,9 @@ for (const width of [1280, 720]) {
     await expect(page.locator("#hud-deficit")).toBeVisible();
     await expect(page.locator("#hud-speed")).toBeVisible();
     expect(await barSize()).toBeGreaterThan(size);
-    // 押した速度は太字になるので、1 ピクセルに満たないずれは残る
     for (const [i, [x = 0, y = 0]] of (await places()).entries()) {
-      expect(Math.abs(x - (before[i]?.[0] ?? 0))).toBeLessThan(1);
-      expect(Math.abs(y - (before[i]?.[1] ?? 0))).toBeLessThan(1);
+      expect(Math.abs(x - (before[i]?.[0] ?? 0))).toBeLessThan(0.5);
+      expect(Math.abs(y - (before[i]?.[1] ?? 0))).toBeLessThan(0.5);
     }
   });
 }
