@@ -52,11 +52,12 @@
 //! | 18 | `SetFare` | fare `u16`（0〜20） |
 //! | 19 | `UpgradeFacility` | at `TilePos`、level `u8`（上げた先の段。2〜3） |
 //! | 20 | `SetPolicy` | policy `u8`（`Policy` の値）、on `u8`（0 か 1） |
+//! | 21 | `SetLotFee` | at `TilePos`、own `u8`（0 なら街の料金に従う。1 なら自分の料金）、fee `u16`（own が 0 なら 0） |
 //!
 //! 形式を変えるときは版を上げる。種類の番号は使い回さない。種類を足すだけなら、古い記録はそのまま
 //! 読めるので版は上げない。`PaintZone` の区画に低密度の住宅（5）を足したときも、同じ理由で版を上げていない。
 //! 1 は前から住宅で、いまは高密度の住宅と読む。`BuildRail`（12）と、`PlaceBuilding` の駅（施設の種類 5）を足したときも
-//! 同じ理由で版を上げていない。路線のコマンド（13〜17）、運賃（18）、施設の改良（19）、政策（20）も同じである。
+//! 同じ理由で版を上げていない。路線のコマンド（13〜17）、運賃（18）、施設の改良（19）、政策（20）、駐車場ごとの料金（21）も同じである。
 
 use core::fmt;
 
@@ -515,6 +516,12 @@ fn encode_command(w: &mut Writer, c: &Command) {
             w.u8(policy as u8);
             w.u8(u8::from(on));
         }
+        Command::SetLotFee { at, fee } => {
+            w.u8(21);
+            w.tile(at);
+            w.u8(u8::from(fee.is_some()));
+            w.u16(fee.unwrap_or(0));
+        }
     }
 }
 
@@ -635,6 +642,17 @@ fn decode_command(r: &mut Reader<'_>) -> Result<Command, DecodeError> {
             let on = r.u8()?;
             let on = r.check(on <= 1, "SetPolicy の on", on == 1)?;
             Command::SetPolicy { policy, on }
+        }
+        21 => {
+            let at = r.tile()?;
+            let own = r.u8()?;
+            let own = r.check(own <= 1, "SetLotFee の own", own == 1)?;
+            let fee = r.u16()?;
+            r.check(own || fee == 0, "SetLotFee の fee", ())?;
+            Command::SetLotFee {
+                at,
+                fee: own.then_some(fee),
+            }
         }
         other => return Err(DecodeError::UnknownCommand(other)),
     };
@@ -828,6 +846,14 @@ mod tests {
                 policy: Policy::CleanIndustry,
                 on: true,
             },
+            Command::SetLotFee {
+                at: TilePos::new(-3, 7),
+                fee: Some(crate::command::MAX_PARKING_FEE),
+            },
+            Command::SetLotFee {
+                at: TilePos::new(4, -9),
+                fee: None,
+            },
         ]
     }
 
@@ -939,9 +965,22 @@ mod tests {
         assert!(invalid_command(&[18, 21, 0])); // 運賃 21
         assert!(CommandLog::decode(&single(0, 0, &[18, 20, 0])).is_ok());
         assert_eq!(
-            CommandLog::decode(&single(0, 0, &[21])),
-            Err(DecodeError::UnknownCommand(21))
+            CommandLog::decode(&single(0, 0, &[22])),
+            Err(DecodeError::UnknownCommand(22))
         );
+        // 駐車場ごとの料金の own は 0 か 1 で、0 なら料金も 0 だけを読む。
+        let lot_fee = |own: u8, fee: u8| {
+            let mut c = vec![21];
+            c.extend_from_slice(&[0; 16]);
+            c.extend_from_slice(&[own, fee, 0]);
+            c
+        };
+        for ok in [lot_fee(0, 0), lot_fee(1, 0), lot_fee(1, 50)] {
+            assert!(CommandLog::decode(&single(0, 0, &ok)).is_ok(), "{ok:?}");
+        }
+        assert!(invalid(&lot_fee(2, 0)));
+        assert!(invalid(&lot_fee(0, 5)));
+        assert!(invalid_command(&lot_fee(1, 51)));
         // 施設の段は 2〜3 だけを読む。
         let level = |n: u8| {
             let mut c = vec![19];
@@ -1208,11 +1247,12 @@ mod tests {
                 applied: 9,
                 not_implemented: 0,
                 rejected: 0,
-                denied: 13,
+                denied: 15,
                 denied_by: {
                     let mut by = [0; DenyReason::ALL.len()];
                     by[DenyReason::NoFacilityToUpgrade.index()] = 1;
                     by[DenyReason::NotUnlocked.index()] = 1;
+                    by[DenyReason::NoSharedLot.index()] = 2;
                     by[DenyReason::NotJunction.index()] = 2;
                     by[DenyReason::NoRoadAccess.index()] = 2;
                     by[DenyReason::NothingToBulldoze.index()] = 1;
@@ -1358,6 +1398,15 @@ mod tests {
                     level,
                 }
             }),
+            (
+                -80_i64..80,
+                -80_i64..80,
+                proptest::option::of(0..=MAX_PARKING_FEE)
+            )
+                .prop_map(|(x, y, fee)| Command::SetLotFee {
+                    at: TilePos::new(x, y),
+                    fee,
+                }),
             (0..Policy::ALL.len(), any::<bool>()).prop_map(|(i, on)| Command::SetPolicy {
                 policy: Policy::ALL[i],
                 on,

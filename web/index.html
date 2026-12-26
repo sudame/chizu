@@ -687,6 +687,16 @@
         margin: 8px 0 4px;
         color: var(--ink-sub);
       }
+      #inspector .lot-fee-row {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        margin: 8px 0 4px;
+      }
+      #inspector .lot-fee-row > span:first-child {
+        margin-right: auto;
+        color: var(--ink-sub);
+      }
       .upgrade-button {
         width: 100%;
         padding: 6px 8px;
@@ -1082,6 +1092,7 @@
         border-top: 0;
       }
 
+      #inspector .lot-fee-row button,
       #finance .finance-row button {
         width: 24px;
         height: 24px;
@@ -1091,6 +1102,7 @@
         border-radius: var(--r-button);
         cursor: pointer;
       }
+      #inspector .lot-fee-row button:hover,
       #finance .finance-row button:hover {
         background: var(--hover);
       }
@@ -1420,6 +1432,15 @@
         <div data-inspector-upgrade hidden>
           <p class="upgrade-note"></p>
           <button type="button" class="upgrade-button"></button>
+        </div>
+        <div data-inspector-fee hidden>
+          <div class="lot-fee-row">
+            <span>料金</span>
+            <button type="button" data-lot-fee="-1" aria-label="この駐車場の料金を下げる">−</button>
+            <span data-lot-fee-value></span>
+            <button type="button" data-lot-fee="1" aria-label="この駐車場の料金を上げる">＋</button>
+          </div>
+          <button type="button" class="upgrade-button" data-lot-fee-reset>街の料金に戻す</button>
         </div>
       </aside>
     </div>

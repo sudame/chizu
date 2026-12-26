@@ -210,6 +210,12 @@ enum CommandJson {
         policy: PolicyJson,
         on: bool,
     },
+    SetLotFee {
+        at: [i64; 2],
+        // 省いたときに街の料金に戻してしまわないよう、null と書かせる。
+        #[serde(deserialize_with = "Option::deserialize")]
+        fee: Option<u16>,
+    },
 }
 
 /// `SetSignal` と `SetCrosswalk` をマス `at` で書いたものを、そのマスのノードの ID で書いた形に直す。
@@ -346,6 +352,10 @@ impl From<Command> for CommandJson {
                 policy: policy.into(),
                 on,
             },
+            Command::SetLotFee { at, fee } => CommandJson::SetLotFee {
+                at: tile_json(at),
+                fee,
+            },
         }
     }
 }
@@ -444,6 +454,10 @@ impl CommandJson {
                 policy: policy.into(),
                 on,
             },
+            CommandJson::SetLotFee { at, fee } => Command::SetLotFee {
+                at: TilePos::new(at[0], at[1]),
+                fee,
+            },
         })
     }
 }
@@ -489,7 +503,9 @@ fn explain_out_of_range(value: &Value) -> Option<String> {
             }
             int_field("permille", "税率", 0, MAX_TAX_PERMILLE.into())
         }
-        "SetParkingFee" => int_field("fee", "駐車場の料金", 0, MAX_PARKING_FEE.into()),
+        "SetParkingFee" | "SetLotFee" => {
+            int_field("fee", "駐車場の料金", 0, MAX_PARKING_FEE.into())
+        }
         "SetSimSpeed" => int_field(
             "speed",
             "速度",
@@ -551,6 +567,8 @@ mod tests {
             json!({"type":"SetFare","fare":20}),
             json!({"type":"UpgradeFacility","at":[4,4],"level":2}),
             json!({"type":"SetPolicy","policy":"QuietRoads","on":true}),
+            json!({"type":"SetLotFee","at":[4,4],"fee":25}),
+            json!({"type":"SetLotFee","at":[4,4],"fee":null}),
         ];
         for c in &cases {
             assert!(parse(c).is_ok(), "{c}");
@@ -716,6 +734,14 @@ mod tests {
                 policy: Policy::ParkCare,
                 on: false,
             },
+            Command::SetLotFee {
+                at: TilePos::new(-3, 7),
+                fee: Some(50),
+            },
+            Command::SetLotFee {
+                at: TilePos::new(-3, 7),
+                fee: None,
+            },
         ];
         // 種類ごとに 1 つはあることを、ワイルドカードなしの match で確かめる。
         #[deny(clippy::wildcard_enum_match_arm)]
@@ -741,9 +767,10 @@ mod tests {
                 Command::SetFare { .. } => 17,
                 Command::UpgradeFacility { .. } => 18,
                 Command::SetPolicy { .. } => 19,
+                Command::SetLotFee { .. } => 20,
             }
         }
-        let mut seen = [false; 20];
+        let mut seen = [false; 21];
         for c in commands {
             seen[kind(&c)] = true;
             let json = to_json(c);
@@ -827,6 +854,8 @@ mod tests {
             json!({"type":"SetParkingFee","fee":-1}),
             json!({"type":"SetParkingFee","fee":51}),
             json!({"type":"SetParkingFee"}),
+            json!({"type":"SetLotFee","at":[0,0]}),
+            json!({"type":"SetLotFee","at":[0,0],"fee":51}),
             json!({"type":"SetCrosswalk","node":{"index":3,"generation":1},"arm":"Up","on":false}),
             json!({"type":"BuildRail","from":[0,1]}),
             json!({"type":"BuildRail","from":[0,1],"to":[5,1],"kind":"Small"}),

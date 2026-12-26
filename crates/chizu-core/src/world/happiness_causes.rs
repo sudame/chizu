@@ -221,7 +221,7 @@ impl World {
                     .iter()
                     .find(|f| f.kind.is_parking() && f.area.min == corner);
                 let far = lot.map_or(0, |f| parking_far_penalty(home.front, f.front));
-                let fee = parking_fee_penalty(self.parking_fee, savings);
+                let fee = parking_fee_penalty(self.lot_fees.of(corner), savings);
                 set(&mut l, HappinessCause::FarParking, far.cast_signed());
                 set(&mut l, HappinessCause::ParkingFee, fee.cast_signed());
             }
@@ -385,7 +385,7 @@ mod tests {
             tax_permille: w.tax_permille,
             car_places: &w.car_places,
             facilities: &w.facilities,
-            parking_fee: w.parking_fee,
+            lot_fees: &w.lot_fees,
             environment: &w.environment,
         };
         let p = &w.population;

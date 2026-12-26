@@ -1406,6 +1406,7 @@ pub fn deny_text(reason: DenyReason) -> &'static str {
         }
         DenyReason::NoFacilityToUpgrade => "ここには、その段に改良できる施設がない",
         DenyReason::NotUnlocked => "人口がまだ少なく、使えない",
+        DenyReason::NoSharedLot => "ここには、共同の駐車場がない",
     }
 }
 

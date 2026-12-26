@@ -28,7 +28,7 @@ pub mod units;
 pub mod world;
 pub mod zone;
 
-pub use car_place::{CarPlace, CarPlaces};
+pub use car_place::{CarPlace, CarPlaces, LotFees};
 pub use chunk::{Chunk, Layer, LayerTiles, TileUse};
 pub use citizens::{
     Activity, CitizenChange, CitizenRow, HappinessParts, Population, ScheduleState,
