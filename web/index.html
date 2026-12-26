@@ -1142,6 +1142,14 @@
         #map-meta {
           bottom: calc(var(--bar-h, 64px) + var(--edge) + var(--gap));
         }
+        /* 上の帯に重ならない高さまでにする。80px は、下に並ぶ拡大と縮小のボタンの高さ */
+        #layer-panel {
+          box-sizing: border-box;
+          max-height: calc(
+            100vh - var(--hudbar-h, 64px) - var(--bar-h, 64px) - 80px - 2 * var(--edge) - 3 * var(--gap)
+          );
+          overflow-y: auto;
+        }
         /* 道具の 2 段目を開いているあいだは、隅の部品が 2 段目に重なるので隠す */
         body[data-menu-open] #map-controls,
         body[data-menu-open] #map-meta {
@@ -1198,7 +1206,8 @@
           white-space: nowrap;
         }
         #hudbar {
-          padding: 6px 12px 6px 8px;
+          min-height: 36px;
+          padding: 4px 12px 4px 8px;
           border-radius: var(--r-bar);
         }
         /* 帯が折り返すので、速度の文字をボタンの行に出し、行が増えないようにする */
