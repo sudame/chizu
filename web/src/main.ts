@@ -152,6 +152,7 @@ import {
   saveTheme,
   setupThemePanel,
   type ThemeId,
+  themeDot,
   themeLegend,
   themeOf,
   themeStorage,
@@ -555,6 +556,14 @@ function applyTheme(): void {
   updateDemandTheme();
   rebuildTransit();
   updateThemeLegend();
+  // 凡例を隠していても、いま何を見ているかが分かるように、レイヤーのボタンに主題図の絵を重ねる
+  const button = element<HTMLElement>("#layers-open");
+  button.querySelector(".layer-dot")?.remove();
+  const shown = themeOf(theme);
+  button.title = shown.id === "none" ? "レイヤー" : `レイヤー（${shown.label}）`;
+  if (shown.id !== "none") {
+    button.append(themeDot(shown));
+  }
 }
 /** 公共交通の主題図を選んでいるあいだだけ、徒歩圏の円、路線、駅と、駅の下の世帯の数を作り直して渡す。 */
 function rebuildTransit(): void {
@@ -923,7 +932,7 @@ function updateThemeLegend(): void {
   }
   themeLegendShown = key;
   for (const container of themeLegendElements) {
-    renderThemeLegend(container, items);
+    renderThemeLegend(container, items, container.id === "theme-legend");
     // test:wasm が読む
     container.dataset.theme = theme;
   }
