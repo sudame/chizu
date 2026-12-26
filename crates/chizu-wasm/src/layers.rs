@@ -98,12 +98,22 @@ pub const LAYERS: &[DataLayer] = &[
         version: public_version,
         values: |w| public_values(w, PublicService::Education),
     },
+    DataLayer {
+        code: 12,
+        version: public_version,
+        values: |w| public_values(w, PublicService::Fire),
+    },
+    DataLayer {
+        code: 13,
+        version: public_version,
+        values: |w| public_values(w, PublicService::Police),
+    },
 ];
 
 /// 騒音、汚染、公園のレイヤーの段階の下の端。0〜100 の値を、下回る段階から順に 0（塗らない）、1、2、3、4 にする。
 pub const ENVIRONMENT_LEVELS: [u8; 4] = [10, 30, 50, 70];
 
-// 公共サービスのレイヤー（医療、ゴミ処理、教育）の値。0 は何も塗らない
+// 公共サービスのレイヤー（医療、ゴミ処理、教育、消防、警察）の値。0 は何も塗らない
 /// 住民がいて、まったく届いていない家。
 pub const PUBLIC_HOME_NONE: u8 = 1;
 /// 届き方の質が、[`PUBLIC_LEVELS`] の 1 つ目に満たない家。

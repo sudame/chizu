@@ -324,7 +324,9 @@ export function themeLegend(
       ];
     case "health":
     case "garbage":
-    case "education": {
+    case "education":
+    case "fire":
+    case "police": {
       const from = PUBLIC_SERVICES.find((s) => s.id === id)?.wantedFrom ?? 0;
       return [
         ...levelLegend(PUBLIC_LEVELS),

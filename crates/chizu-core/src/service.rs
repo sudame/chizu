@@ -29,7 +29,7 @@ use crate::units::Money;
 impl ServiceKind {
     /// 施設の一覧（`World::facilities`）に入る種類。駅（[`ServiceKind::Station`]）は線路の網に持つので入れない。
     /// 施設の種類ごとの表は、この長さで作り、[`ServiceKind::index`] で引く。
-    pub const ALL: [ServiceKind; 12] = [
+    pub const ALL: [ServiceKind; 16] = [
         ServiceKind::PowerPlant,
         ServiceKind::WaterPump,
         ServiceKind::ParkingLot,
@@ -42,6 +42,10 @@ impl ServiceKind {
         ServiceKind::Incinerator,
         ServiceKind::SmallSchool,
         ServiceKind::LargeSchool,
+        ServiceKind::FireHouse,
+        ServiceKind::FireStation,
+        ServiceKind::PoliceBox,
+        ServiceKind::PoliceStation,
     ];
 
     /// 電気と水道を供給する施設。並びは [`ServiceKind::utility_slot`] の順である。
@@ -65,6 +69,10 @@ impl ServiceKind {
             ServiceKind::Incinerator => 9,
             ServiceKind::SmallSchool => 10,
             ServiceKind::LargeSchool => 11,
+            ServiceKind::FireHouse => 12,
+            ServiceKind::FireStation => 13,
+            ServiceKind::PoliceBox => 14,
+            ServiceKind::PoliceStation => 15,
             ServiceKind::Station => ServiceKind::ALL.len(),
         }
     }
@@ -84,7 +92,11 @@ impl ServiceKind {
             | ServiceKind::Landfill
             | ServiceKind::Incinerator
             | ServiceKind::SmallSchool
-            | ServiceKind::LargeSchool => None,
+            | ServiceKind::LargeSchool
+            | ServiceKind::FireHouse
+            | ServiceKind::FireStation
+            | ServiceKind::PoliceBox
+            | ServiceKind::PoliceStation => None,
         }
     }
 
@@ -114,7 +126,11 @@ impl ServiceKind {
             | ServiceKind::Landfill
             | ServiceKind::Incinerator
             | ServiceKind::SmallSchool
-            | ServiceKind::LargeSchool => None,
+            | ServiceKind::LargeSchool
+            | ServiceKind::FireHouse
+            | ServiceKind::FireStation
+            | ServiceKind::PoliceBox
+            | ServiceKind::PoliceStation => None,
         }
     }
 
@@ -134,6 +150,10 @@ impl ServiceKind {
             ServiceKind::Incinerator => Money(300_000),
             ServiceKind::SmallSchool => Money(45_000),
             ServiceKind::LargeSchool => Money(280_000),
+            ServiceKind::FireHouse => Money(35_000),
+            ServiceKind::FireStation => Money(240_000),
+            ServiceKind::PoliceBox => Money(15_000),
+            ServiceKind::PoliceStation => Money(260_000),
         }
     }
 
@@ -153,6 +173,10 @@ impl ServiceKind {
             ServiceKind::Incinerator => Money(12_600),
             ServiceKind::SmallSchool => Money(3_200),
             ServiceKind::LargeSchool => Money(12_000),
+            ServiceKind::FireHouse => Money(2_400),
+            ServiceKind::FireStation => Money(9_000),
+            ServiceKind::PoliceBox => Money(1_300),
+            ServiceKind::PoliceStation => Money(9_800),
         }
     }
 
@@ -167,6 +191,10 @@ impl ServiceKind {
             ServiceKind::Incinerator => (5, 5),
             ServiceKind::SmallSchool => (4, 4),
             ServiceKind::LargeSchool => (8, 6),
+            ServiceKind::FireHouse => (3, 3),
+            ServiceKind::FireStation => (6, 5),
+            ServiceKind::PoliceBox => (2, 2),
+            ServiceKind::PoliceStation => (6, 5),
             ServiceKind::Station => (crate::rail::STATION_FRONTAGE, crate::rail::STATION_DEPTH),
         }
     }
@@ -186,7 +214,11 @@ impl ServiceKind {
             | ServiceKind::Landfill
             | ServiceKind::Incinerator
             | ServiceKind::SmallSchool
-            | ServiceKind::LargeSchool => 0,
+            | ServiceKind::LargeSchool
+            | ServiceKind::FireHouse
+            | ServiceKind::FireStation
+            | ServiceKind::PoliceBox
+            | ServiceKind::PoliceStation => 0,
         }
     }
 
@@ -203,7 +235,11 @@ impl ServiceKind {
             | ServiceKind::Landfill
             | ServiceKind::Incinerator
             | ServiceKind::SmallSchool
-            | ServiceKind::LargeSchool => 0,
+            | ServiceKind::LargeSchool
+            | ServiceKind::FireHouse
+            | ServiceKind::FireStation
+            | ServiceKind::PoliceBox
+            | ServiceKind::PoliceStation => 0,
             ServiceKind::ParkingLot => 12,
             ServiceKind::ParkingGarage => 240,
         }
