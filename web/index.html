@@ -695,6 +695,110 @@
         border-radius: 8px;
       }
 
+      /* 新しい街で、最初にすることを 1 つずつ案内する札。上の帯の下に置き、ほかの欄を開いているあいだは譲る */
+      #first-steps {
+        width: 340px;
+        max-width: 100%;
+      }
+      #first-steps header {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-size: 14px;
+      }
+      #first-steps header strong {
+        flex: 1;
+      }
+      #first-steps .step-count {
+        padding: 0 8px;
+        font-size: 12px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        color: var(--accent);
+        background: var(--accent-bg);
+        border-radius: var(--r-button);
+      }
+      #first-steps .step-count:empty {
+        display: none;
+      }
+      #first-steps header button {
+        width: 24px;
+        height: 24px;
+        padding: 0;
+        background: none;
+        border: 0;
+        border-radius: var(--r-button);
+        cursor: pointer;
+      }
+      #first-steps header button:hover {
+        background: var(--hover);
+      }
+      #first-steps p {
+        margin: 4px 0 0;
+        color: var(--ink-sub);
+      }
+      #overlay:has(
+          #finance:not([hidden]),
+          #hud-details:not([hidden]),
+          #inspector:not([hidden])
+        )
+        #first-steps {
+        display: none;
+      }
+      /* いまの手順で押すボタン */
+      button[data-next-step] {
+        box-shadow: inset 0 0 0 2px var(--accent);
+      }
+      /* 高速道路の端に付ける印。点の真ん中が端に来る */
+      #first-marker {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 0;
+        height: 0;
+        pointer-events: none;
+      }
+      #first-marker::before {
+        position: absolute;
+        top: -9px;
+        left: -9px;
+        box-sizing: border-box;
+        width: 18px;
+        height: 18px;
+        border: 3px solid var(--accent);
+        border-radius: 50%;
+        content: "";
+        animation: first-marker 1.6s ease-out infinite;
+      }
+      #first-marker span {
+        position: absolute;
+        bottom: 14px;
+        left: 0;
+        padding: 4px 10px;
+        font-size: 13px;
+        font-weight: 600;
+        color: #fff;
+        white-space: nowrap;
+        background: var(--accent);
+        border-radius: var(--r-button);
+        box-shadow: var(--shadow);
+        transform: translateX(-50%);
+      }
+      @keyframes first-marker {
+        from {
+          transform: scale(0.7);
+        }
+        to {
+          opacity: 0.2;
+          transform: scale(1.8);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #first-marker::before {
+          animation: none;
+        }
+      }
+
       /* 下の中央。道具の帯、その上に開く 2 段目、選んだ道具の見積もりを縦に積む */
       #toolstack {
         position: fixed;
@@ -1191,6 +1295,8 @@
         body[data-notices-open] #inspector,
         body[data-notices-open] #hud-details,
         body[data-layers-open] #notices,
+        body[data-notices-open] #first-steps,
+        body[data-layers-open] #first-steps,
         body[data-layers-open] #map-meta {
           visibility: hidden;
         }
@@ -1259,6 +1365,7 @@
     </svg>
     <canvas id="map" data-tool="none"></canvas>
     <canvas id="labels" aria-hidden="true"></canvas>
+    <div id="first-marker" aria-hidden="true" hidden><span>ここから</span></div>
     <div id="overlay">
       <div id="hudbar" data-map-panel>
         <!-- お金や日数の文字が伸びてもボタンが動かないように、ボタンを先に置く。押すあいだに動くと、押したことにならない -->
@@ -1282,6 +1389,7 @@
         </p>
         <span id="hud-speed" hidden>速度 1 倍</span>
       </div>
+      <div id="first-steps" data-map-panel class="panel" role="status" hidden></div>
       <div id="finance" data-map-panel class="panel" hidden>
         <h2 data-finance-summary>収支</h2>
         <div data-finance-body></div>

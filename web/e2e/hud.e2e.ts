@@ -12,6 +12,8 @@ test("帯は見え、たためる欄と収支の欄は閉じて始まり、画�
   }
   await expect(page.locator("#hud-details")).toBeHidden();
   await expect(page.locator("#finance")).toBeHidden();
+  // 最初の手順の案内は、閉じるか済ませれば出ない
+  await page.locator("#first-steps button").click();
   const box = await page.locator("#overlay").boundingBox();
   const covered = ((box?.width ?? 0) * (box?.height ?? 0)) / (1280 * 720);
   expect(covered).toBeGreaterThan(0);

@@ -17,6 +17,7 @@ import {
   parseFinance,
   setupFinance,
 } from "./finance.ts";
+import { highwayEnd, setupFirstSteps, startView } from "./first-steps.ts";
 import {
   growthNotices,
   type LotShortageSince,
@@ -237,10 +238,10 @@ function send(message: MainToWorker): void {
 
 // 送ったコマンドの種類を、画面が振った番号で引く。結果の通知はこの番号で突き合わせる
 let nextCommandId = 0;
-const sentCommands = new Map<number, CommandMessage["kind"]>();
+const sentCommands = new Map<number, CommandMessage>();
 function sendCommand(command: CommandMessage): void {
   const id = nextCommandId++;
-  sentCommands.set(id, command.kind);
+  sentCommands.set(id, command);
   send({ kind: "command", id, command });
 }
 
@@ -316,7 +317,13 @@ const WHEEL_ZOOM_RATE = 0.0015;
 const WHEEL_LINE_PIXELS = 16;
 
 // 開始地点の買ってあるチャンク（-1〜1）の真ん中から見始める
-const camera = new Camera(CHUNK_SIDE / 2, CHUNK_SIDE / 2, 4);
+const START_CENTER = { x: CHUNK_SIDE / 2, y: CHUNK_SIDE / 2 };
+const camera = new Camera(START_CENTER.x, START_CENTER.y, 4);
+// 最初の手順の案内と、高速道路の端に付ける「ここから」の印
+const firstSteps = setupFirstSteps(element<HTMLElement>("#first-steps"), themeStorage());
+const firstMarker = element<HTMLElement>("#first-marker");
+// 新しく始めた街では、道路網が届いたら、高速道路の端が見える所へ地図を動かす
+let frameStart = false;
 const store = new ChunkStore();
 // Worker から届いた、車を描く道筋
 const moverPaths = new MoverPaths();
@@ -356,7 +363,9 @@ const rideDays = new RideDays();
 const gaveUpWindow = new GaveUpWindow();
 const recentRides = new RecentRides();
 // 別の街になるので、駅の乗り降りと歩いた人の控えは前の街のものを捨てる
-setupSaves(worker, element<HTMLElement>("#controls"), () => {
+setupSaves(worker, element<HTMLElement>("#controls"), (isNew) => {
+  firstSteps.begin(isNew);
+  frameStart = isNew;
   rideDays.reset();
   gaveUpWindow.reset();
   recentRides.reset();
@@ -643,9 +652,20 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
   mapCanvas.dataset.cameraX = String(camera.x);
   mapCanvas.dataset.cameraY = String(camera.y);
   mapCanvas.dataset.zoom = String(camera.zoom);
+  placeFirstMarker(vp);
   updateScale(camera.zoom);
   zoomInButton.disabled = camera.zoom >= MAX_ZOOM;
   zoomOutButton.disabled = camera.zoom <= MIN_ZOOM;
+}
+
+/** 「ここから」の印を、高速道路の端の上に置く。 */
+function placeFirstMarker(vp: Viewport): void {
+  const at = firstSteps.marker();
+  firstMarker.hidden = at === null;
+  if (at !== null) {
+    const p = camera.worldToScreen(at.x + 0.5, at.y + 0.5, vp);
+    firstMarker.style.transform = `translate(${p.x}px, ${p.y}px)`;
+  }
 }
 
 /** 寄りの段に入っていて、台数か駐車場の形が変わったか、画面が前に作った範囲を出たら、停まっている車の頂点を作り直す。 */
@@ -1788,6 +1808,16 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     trafficLines.setRoads(message.revision, message.segments, message.nodes);
     detail.setRoads(message.segments, message.nodes);
     crosswalks = crosswalkArms(message.segments, message.nodes);
+    firstSteps.roads(message.segments, message.nodes);
+    if (frameStart) {
+      frameStart = false;
+      const end = highwayEnd(message.segments, message.nodes);
+      if (end !== null) {
+        const at = startView(end, START_CENTER, viewport(), camera.zoom);
+        camera.x = at.x;
+        camera.y = at.y;
+      }
+    }
     // test:wasm が読む
     mapCanvas.dataset.removedCrosswalks = String(crosswalks.filter((arm) => arm.removed).length);
     updatePreview();
@@ -1881,6 +1911,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   }
   if (message.kind === "buildings") {
     buildings = buildingMeshes(message.buildings, message.facilities, message.lots);
+    firstSteps.facilities(message.facilities);
     detail.setBuildings(message.buildings, message.lots);
     const lots = parseLots(message.lots);
     parkedCars.setLots(lots);
@@ -1944,6 +1975,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     const overview = parseOverview(message.overview);
     milestone = overview.milestone;
     renderOverview(overview);
+    firstSteps.population(overview.population);
     lotShortageSince = trackLotShortage(lotShortageSince, message.lotShortage, message.tick);
     latestTick = message.tick;
     refreshProbe(message.tick);
@@ -1961,8 +1993,15 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "outcome") {
-    const command = sentCommands.get(message.id);
+    const sent = sentCommands.get(message.id);
+    const command = sent?.kind;
     sentCommands.delete(message.id);
+    if (
+      sent?.kind === "PaintZone" &&
+      (message.outcome === "Applied" || message.outcome === "AppliedPartly")
+    ) {
+      firstSteps.zoned(sent.zone);
+    }
     // 街が変わったので、施設を置けるかを問い合わせ直す
     probeSent = "";
     // 取り壊しで消えるものも、街が変わったので古い見積もりを捨てて問い合わせ直す
