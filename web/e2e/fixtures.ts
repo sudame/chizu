@@ -101,7 +101,7 @@ export class Game {
     await this.page.mouse.move(p.x, p.y, { steps: 3 });
   }
 
-  /** 点を中心にした正方形（1 辺は半径 r の 2 倍、CSS ピクセル）のうち、色 rgb に近い画素を数える。 */
+  /** 点を中心にした正方形（1 辺は半径 r の 2 倍、CSS ピクセル）のうち、色 rgb に近い画素の数と、同じ瞬間の data-* を返す。 */
   countPixels(center: { x: number; y: number }, r: number, rgb: [number, number, number]) {
     return this.map.evaluate(
       (el, q) => {
@@ -119,7 +119,7 @@ export class Game {
             n++;
           }
         }
-        return n;
+        return { count: n, data: { ...canvas.dataset } };
       },
       { ...center, r, rgb },
     );

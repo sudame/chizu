@@ -47,8 +47,12 @@ test("駅を押すと、検査の欄に駅の様子が出る", async ({ page, ga
 });
 
 test("3 日乗る人のいない駅を、通知センターが知らせる", async ({ page, game }) => {
+  // 3 日は 288 倍でも 15 秒かかり、遅いマシンではさらに延びる
+  test.setTimeout(180_000);
   await game.open(TRAIN_RUNNING, 16);
   await game.resume();
   await pickSpeed(page, 288);
-  await expect(page.locator('#notice-list li[data-notice="rail-unused"]')).toBeAttached();
+  await expect(page.locator('#notice-list li[data-notice="rail-unused"]')).toBeAttached({
+    timeout: 120_000,
+  });
 });
