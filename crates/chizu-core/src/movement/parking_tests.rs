@@ -1100,6 +1100,7 @@ fn a_household_shares_one_car() {
 }
 
 /// 車を置く枠のない世帯は、車で向かうほど遠くても歩き、その数を `no_place` に数える。
+/// 車を持たない世帯は、枠がなくて歩いても `no_place` に数えない。
 /// 枠をなくす前に停めた車が残っていれば、駐車場から外す。
 #[test]
 fn a_household_without_a_car_place_walks() {
@@ -1121,6 +1122,17 @@ fn a_household_without_a_car_place_walks() {
     let t = s.trips.parking_tally();
     assert_eq!((t.no_place, t.no_car, t.lots_full), (1, 0, 0));
     assert_eq!(s.trips.household_car(Household::ID), None);
+    let not_owning = CommuteRequest {
+        owns_car: false,
+        ..request
+    };
+    let (net, router) = (&s.net, &mut s.router);
+    let sites: (_, &[_]) = (&s.buildings, &[]);
+    let out = s
+        .trips
+        .start_commutes(net, router, sites, &[not_owning], Tick::ZERO);
+    assert!(!Household::drives(&s, out[0].unwrap()));
+    assert_eq!(s.trips.parking_tally().no_place, 1);
     assert_eq!(lot(&s, work), (0, 0));
 }
 

@@ -201,12 +201,14 @@
       #hud-deficit[data-deficit="true"] {
         color: var(--bad);
       }
-      #speeds {
+      #speeds,
+      #history {
         display: flex;
         gap: 2px;
         align-items: center;
       }
       #speeds button,
+      #history button,
       #hud-toggle {
         min-width: 28px;
         height: 28px;
@@ -224,6 +226,7 @@
         padding: 0;
       }
       #speeds button:hover,
+      #history button:hover:not(:disabled),
       #hud-toggle:hover {
         background: var(--hover);
       }
@@ -233,10 +236,16 @@
         color: var(--accent);
         background: var(--accent-bg);
       }
-      #pause {
+      #pause,
+      #history button {
         padding: 0;
       }
+      #history button:disabled {
+        opacity: 0.35;
+        cursor: default;
+      }
       #pause svg,
+      #history svg,
       #hud-toggle svg {
         width: 16px;
         height: 16px;
@@ -283,8 +292,9 @@
       #finance {
         font-size: 13px;
       }
+      /* 中の文が長くなっても、左端が 440px の知らせに届かない幅にする */
       #hud-details {
-        width: max-content;
+        width: 416px;
         max-width: 100%;
       }
       #finance {
@@ -341,6 +351,17 @@
       }
       #overview p {
         margin: 2px 0 0;
+      }
+      #key-help {
+        margin: 8px 0 0;
+        font-size: 12px;
+        color: var(--ink-sub);
+      }
+      /* キーボードのない画面では、キーの案内を出さない */
+      @media (hover: none) and (pointer: coarse) {
+        #key-help {
+          display: none;
+        }
       }
       #overview-parts {
         margin-top: 2px;
@@ -1114,7 +1135,8 @@
         color: var(--ink-sub);
       }
 
-      #inspector-close {
+      #inspector-close,
+      #first-steps-close {
         width: 24px;
         height: 24px;
         padding: 0;
@@ -1123,7 +1145,8 @@
         border-radius: var(--r-button);
         cursor: pointer;
       }
-      #inspector-close:hover {
+      #inspector-close:hover,
+      #first-steps-close:hover {
         background: var(--hover);
       }
 
@@ -1134,6 +1157,98 @@
       #notice-count[hidden],
       #notice-empty[hidden] {
         display: none;
+      }
+
+      /* 新しい街で、最初にすることを 1 つずつ案内する札。上の帯の下に置き、ほかの欄を開いているあいだは譲る */
+      #first-steps {
+        width: 340px;
+        max-width: 100%;
+      }
+      #first-steps header {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-size: 14px;
+      }
+      #first-steps header strong {
+        flex: 1;
+      }
+      #first-steps .step-count {
+        padding: 0 8px;
+        font-size: 12px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        color: var(--accent);
+        background: var(--accent-bg);
+        border-radius: var(--r-button);
+      }
+      #first-steps .step-count:empty {
+        display: none;
+      }
+      #first-steps p {
+        margin: 4px 0 0;
+        color: var(--ink-sub);
+      }
+      #overlay:has(
+          #finance:not([hidden]),
+          #hud-details:not([hidden]),
+          #inspector:not([hidden])
+        )
+        #first-steps {
+        display: none;
+      }
+      /* いまの手順で押すボタン */
+      button[data-next-step] {
+        box-shadow: inset 0 0 0 2px var(--accent);
+      }
+      /* 高速道路の端に付ける印。点の真ん中が端に来る */
+      #first-marker {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 0;
+        height: 0;
+        pointer-events: none;
+      }
+      #first-marker::before {
+        position: absolute;
+        top: -9px;
+        left: -9px;
+        box-sizing: border-box;
+        width: 18px;
+        height: 18px;
+        border: 3px solid var(--accent);
+        border-radius: 50%;
+        content: "";
+        animation: first-marker 1.6s ease-out infinite;
+      }
+      #first-marker span {
+        position: absolute;
+        bottom: 14px;
+        left: 0;
+        padding: 4px 10px;
+        font-size: 13px;
+        font-weight: 600;
+        color: #fff;
+        white-space: nowrap;
+        background: var(--accent);
+        border-radius: var(--r-button);
+        box-shadow: var(--shadow);
+        transform: translateX(-50%);
+      }
+      @keyframes first-marker {
+        from {
+          transform: scale(0.7);
+        }
+        to {
+          opacity: 0.2;
+          transform: scale(1.8);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #first-marker::before {
+          animation: none;
+        }
       }
 
       /* 幅 900px 以下では、下の道具の帯が左下と右下の部品に届くので、部品を帯の上へ上げる */
@@ -1191,6 +1306,8 @@
         body[data-notices-open] #inspector,
         body[data-notices-open] #hud-details,
         body[data-layers-open] #notices,
+        body[data-notices-open] #first-steps,
+        body[data-layers-open] #first-steps,
         body[data-layers-open] #map-meta {
           visibility: hidden;
         }
@@ -1216,6 +1333,16 @@
           min-height: 36px;
           padding: 4px 12px 4px 8px;
           border-radius: var(--r-bar);
+        }
+        /* 幅 360px でも、速度、取り消し、「⋯」のボタンが 1 行に収まるように詰める */
+        #hudbar {
+          column-gap: 6px;
+        }
+        #speeds button[data-speed] {
+          width: 42px;
+        }
+        #hud-toggle {
+          padding: 0;
         }
         /* 帯が折り返すので、速度の文字をボタンの行に出し、行が増えないようにする */
         #hud {
@@ -1252,6 +1379,8 @@
         <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12" /></symbol>
         <symbol id="i-minus" viewBox="0 0 20 20"><path d="M4 10h12" /></symbol>
         <symbol id="i-pause" viewBox="0 0 20 20"><path d="M7 4.5v11M13 4.5v11" /></symbol>
+        <symbol id="i-undo" viewBox="0 0 20 20"><path d="M7 4L3.5 7.5 7 11M3.5 7.5H12a4.25 4.25 0 010 8.5H8" /></symbol>
+        <symbol id="i-redo" viewBox="0 0 20 20"><path d="M13 4l3.5 3.5L13 11M16.5 7.5H8a4.25 4.25 0 000 8.5h4" /></symbol>
         <symbol id="i-more" viewBox="0 0 20 20"><circle cx="4.5" cy="10" r="1" /><circle cx="10" cy="10" r="1" /><circle cx="15.5" cy="10" r="1" /></symbol>
         <symbol id="i-bell" viewBox="0 0 20 20"><path d="M5 14.5V9a5 5 0 0110 0v5.5l1.5 1H3.5zM8.2 17.5h3.6" /></symbol>
         <symbol id="i-chat" viewBox="0 0 20 20"><path d="M4 4.5h12v8H9.5L6 15.5v-3H4z" /></symbol>
@@ -1259,14 +1388,19 @@
     </svg>
     <canvas id="map" data-tool="none"></canvas>
     <canvas id="labels" aria-hidden="true"></canvas>
+    <div id="first-marker" aria-hidden="true" hidden><span>ここから</span></div>
     <div id="overlay">
       <div id="hudbar" data-map-panel>
         <!-- お金や日数の文字が伸びてもボタンが動かないように、ボタンを先に置く。押すあいだに動くと、押したことにならない -->
         <div id="speeds" role="toolbar" aria-label="速度">
-          <button type="button" id="pause" aria-label="一時停止" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-pause" /></svg></button>
-          <button type="button" data-speed="1" aria-pressed="false">1 倍</button>
-          <button type="button" data-speed="6" aria-pressed="false">6 倍</button>
-          <button type="button" data-speed="48" aria-pressed="false">48 倍</button>
+          <button type="button" id="pause" aria-label="一時停止" title="一時停止（Space）" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-pause" /></svg></button>
+          <button type="button" data-speed="1" title="1 倍（1）" aria-pressed="false">1 倍</button>
+          <button type="button" data-speed="6" title="6 倍（2）" aria-pressed="false">6 倍</button>
+          <button type="button" data-speed="48" title="48 倍（3）" aria-pressed="false">48 倍</button>
+        </div>
+        <div id="history" role="toolbar" aria-label="操作の取り消し">
+          <button type="button" id="undo" aria-label="取り消す" disabled><svg class="icon" aria-hidden="true"><use href="#i-undo" /></svg></button>
+          <button type="button" id="redo" aria-label="やり直す" disabled><svg class="icon" aria-hidden="true"><use href="#i-redo" /></svg></button>
         </div>
         <button type="button" id="hud-toggle" aria-label="詳細" aria-controls="hud-details" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-more" /></svg></button>
         <span class="vsep" aria-hidden="true"></span>
@@ -1282,6 +1416,7 @@
         </p>
         <span id="hud-speed" hidden>速度 1 倍</span>
       </div>
+      <div id="first-steps" data-map-panel class="panel" role="status" hidden></div>
       <div id="finance" data-map-panel class="panel" hidden>
         <h2 data-finance-summary>収支</h2>
         <div data-finance-body></div>
@@ -1290,7 +1425,7 @@
         <div id="hud-extra">
           <span class="extra-label">ほかの速度と保存</span>
           <div id="controls">
-            <button type="button" class="chip" data-speed="288" aria-pressed="false">288 倍</button>
+            <button type="button" class="chip" data-speed="288" title="288 倍（4）" aria-pressed="false">288 倍</button>
           </div>
         </div>
         <div id="city">
@@ -1312,6 +1447,7 @@
           <p id="overview-next"></p>
           <div id="overview-parts"></div>
         </details>
+        <p id="key-help">キー：Space で一時停止、1〜4 で速度、矢印か WASD で地図の移動、＋と−で拡大縮小、R で施設を回す、Esc で戻る</p>
       </div>
       <aside id="inspector" data-map-panel class="panel" hidden>
         <header>
@@ -1414,8 +1550,8 @@
         </div>
       </div>
       <div id="zoom" data-map-panel>
-        <button type="button" id="zoom-in" class="map-button" aria-label="拡大"><svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg></button>
-        <button type="button" id="zoom-out" class="map-button" aria-label="縮小"><svg class="icon" aria-hidden="true"><use href="#i-minus" /></svg></button>
+        <button type="button" id="zoom-in" class="map-button" aria-label="拡大" title="拡大（＋）"><svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg></button>
+        <button type="button" id="zoom-out" class="map-button" aria-label="縮小" title="縮小（−）"><svg class="icon" aria-hidden="true"><use href="#i-minus" /></svg></button>
       </div>
     </div>
     <div id="map-meta" data-map-panel>

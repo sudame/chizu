@@ -118,13 +118,13 @@ describe("parseInspect", () => {
 describe("describeInspect", () => {
   it("住宅の世帯、住民、幸福度とその要素、電気と水道、通勤を出す", () => {
     const view = parseInspect([
-      1, 1, 2, 1, 0, 8, 3, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, 3, 1, 2, 0, 43, 50, 0, 1, 5, 2,
+      1, 1, 2, 1, 0, 8, 5, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, 3, 1, 2, 0, 43, 50, 0, 1, 5, 2,
     ]);
     expect(view).not.toBeNull();
     const text = describeInspect(view as NonNullable<typeof view>);
     expect(text.title).toBe("住宅（高密度、段階 2）");
     expect(text.rows).toEqual([
-      { label: "世帯", value: "3 / 8" },
+      { label: "世帯", value: "5 / 8" },
       { label: "住民", value: "9 人" },
       { label: "幸福度", value: "62 / 100" },
       { label: "　通勤", value: "80" },
@@ -142,6 +142,7 @@ describe("describeInspect", () => {
       { label: "　自宅の枠の世帯", value: "1 世帯" },
       { label: "　借りている世帯", value: "0 世帯" },
       { label: "　車を持てない世帯", value: "2 世帯" },
+      { label: "　車を持たない世帯", value: "2 世帯" },
     ]);
   });
 

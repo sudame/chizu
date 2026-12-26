@@ -97,14 +97,15 @@ function sendSave(sim: Simulation, slot: SlotId): void {
 // ゲーム内の日が変わったとき、または実時間で 1 分たって何か変わっていたときに自動保存する
 function startAutoSave(sim: Simulation): void {
   const clock = () => {
-    const [tick = 0, day = 0, commands = 0] = sim.save_clock();
-    return { tick, day, commands };
+    const [tick = 0, day = 0, commands = 0, undos = 0] = sim.save_clock();
+    return { tick, day, commands, undos };
   };
   let last = clock();
   let lastAt = performance.now();
   setInterval(() => {
     const now = clock();
-    const changed = now.tick !== last.tick || now.commands !== last.commands;
+    const changed =
+      now.tick !== last.tick || now.commands !== last.commands || now.undos !== last.undos;
     const elapsed = performance.now() - lastAt >= AUTO_SAVE_MS;
     if (now.day !== last.day || (elapsed && changed)) {
       sendSave(sim, "auto");

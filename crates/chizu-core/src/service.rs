@@ -647,15 +647,17 @@ pub fn evaluate_supply(
     buildings: &Buildings,
 ) -> Vec<(BuildingId, Supply)> {
     let t = tally(network, facilities, buildings);
-    // 供給量が需要の合計に足りる成分では、近い順によらずすべての建物に届く。足りない成分が 1 つでもあれば、道のりで並べて配る。
-    let short = |c: usize, slot: usize| t.balance[c][slot].demand > t.balance[c][slot].capacity;
-    let any_short = (0..t.balance.len()).any(|c| short(c, 0) || short(c, 1));
-    if !any_short {
-        let all = |c: &Option<usize>| Supply {
-            power: c.is_some(),
-            water: c.is_some(),
+    // 供給量が需要の合計に足りる成分では、近い順によらずすべての建物に届き、施設のない成分ではどれにも届かない
+    // （建物の需要は 0 にならない）。施設があって足りない成分が 1 つでもあれば、道のりで並べて配る。
+    let partly = |s: &Balance| s.capacity > 0 && s.demand > s.capacity;
+    if !t.balance.iter().flatten().any(partly) {
+        let reaches =
+            |c: &Option<usize>, slot: usize| c.is_some_and(|c| t.balance[c][slot].capacity > 0);
+        let supply = |c: &Option<usize>| Supply {
+            power: reaches(c, 0),
+            water: reaches(c, 1),
         };
-        return t.placed.iter().map(|(id, c)| (*id, all(c))).collect();
+        return t.placed.iter().map(|(id, c)| (*id, supply(c))).collect();
     }
     supply_by_distance(network, facilities, buildings, &t)
 }
@@ -999,6 +1001,12 @@ mod tests {
         let all = evaluate_supply(net, w.facilities(), buildings);
         assert!(all.iter().all(|(_, s)| s.power && s.water));
         assert_eq!(all, sorted(w.facilities()));
+        // 発電所だけがある街では、電気だけが届く。
+        let mut power = w.facilities().to_vec();
+        power.retain(|f| f.kind == ServiceKind::PowerPlant);
+        let only = evaluate_supply(net, &power, buildings);
+        assert!(only.iter().all(|(_, s)| s.power && !s.water));
+        assert_eq!(only, sorted(&power));
         let none = evaluate_supply(net, &[], buildings);
         assert!(none.iter().all(|(_, s)| !s.power && !s.water));
         assert_eq!(none, sorted(&[]));

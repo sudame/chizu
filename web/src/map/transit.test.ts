@@ -126,6 +126,15 @@ describe("その日の乗り降り", () => {
     expect(days.today(first(at(100, 5)))).toEqual({ boarded: 0, alighted: 0 });
   });
 
+  test("取り消しで同じ日の中を戻っても、その日の起点を保つ", () => {
+    const days = new RideDays();
+    days.markDay(7200, [0, 3, 0, 120, 90]);
+    days.update(at(7900, 180));
+    days.update(at(7300, 150));
+    expect(days.fullDay).toBe(true);
+    expect(days.today(first(at(7300, 150)))).toEqual({ boarded: 30, alighted: 60 });
+  });
+
   test("reset すると、前の街の控えを引きずらない", () => {
     const days = new RideDays();
     days.update(at(1000, 100));
@@ -239,7 +248,7 @@ describe("メッシュ", () => {
 describe("世帯の数の文", () => {
   test("車を持てない世帯がいれば添える", () => {
     expect(householdsText({ households: 1200, carless: 0 })).toBe("1,200 世帯");
-    expect(householdsText({ households: 1200, carless: 35 })).toBe("1,200 世帯（車なし 35）");
+    expect(householdsText({ households: 1200, carless: 35 })).toBe("1,200 世帯（車を持てない 35）");
   });
 
   test("出入口のある駅の敷地の真ん中に文字を置く", () => {
@@ -249,7 +258,7 @@ describe("世帯の数の文", () => {
     ];
     const stats = parseRailStats(0, data([station(), station({ 2: 50, 6: 0 })], []));
     expect(transitTexts(sites, stats)).toEqual([
-      { x: 15, y: 21.5, text: "40 世帯（車なし 6）", short: "40 世帯" },
+      { x: 15, y: 21.5, text: "40 世帯（車を持てない 6）", short: "40 世帯" },
     ]);
     expect(transitTexts(sites, null)).toEqual([]);
   });

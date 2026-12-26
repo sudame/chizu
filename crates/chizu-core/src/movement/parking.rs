@@ -143,7 +143,7 @@ pub struct ParkingTally {
     /// 世帯の車をほかの住民が使っているか、離れた所に停めてあって、車で向かえなかった通勤の数。
     /// 向かえなかった移動は、歩けるなら歩く。
     pub no_car: u64,
-    /// 世帯が車を置く枠を持たず、車で向かわなかった通勤の数。車で向かうほど遠い移動だけを数える。
+    /// 車を持つ世帯が車を置く枠を持たず、車で向かわなかった通勤の数。車で向かうほど遠い移動だけを数える。
     /// `no_car` とは別に数え、`no_car` には含めない。
     pub no_place: u64,
     /// `no_car` のうち、世帯の車を家族が乗っていた数。
@@ -1176,14 +1176,15 @@ impl Trips {
         id
     }
 
-    /// 一括の計算で、tick `until` より前に始まる見込みの移動 `requests` と区切りの経路を、まとめて探して
-    /// `router` に覚えさせる。車を取りに行く駐車場と停める駐車場は、空きの変わらない見込みで選ぶ。
+    /// 一括の計算で、tick `until` より前に始まる見込みの移動 `requests`、次の区切り、物流のトラック `trucks` の経路を、
+    /// まとめて探して `router` に覚えさせる。車を取りに行く駐車場と停める駐車場は、空きの変わらない見込みで選ぶ。
     pub(crate) fn look_ahead(
         &self,
         net: &Network,
         router: &mut AstarRouter,
         (buildings, facilities): (&Buildings, &[Facility]),
         requests: &[super::CommuteRequest],
+        trucks: &[(SidewalkPos, SidewalkPos)],
         until: Tick,
     ) {
         router.sync(net);
@@ -1230,9 +1231,14 @@ impl Trips {
         };
         let first = super::map_many(requests, legs);
         let later = super::map_many(&self.due_before(until), next);
+        let truck = |(a, b): &(SidewalkPos, SidewalkPos)| {
+            let mode = LaneMode::Car;
+            Some((mode, a.resolve_on(net, mode).zip(b.resolve_on(net, mode))?))
+        };
+        let trucks = super::map_many(trucks, truck);
         let all = || {
             let first = first.iter().flatten().flatten().flatten();
-            first.chain(later.iter().flatten())
+            first.chain(later.iter().chain(&trucks).flatten())
         };
         let mut ahead = Vec::new();
         for mode in [LaneMode::Sidewalk, LaneMode::Car] {

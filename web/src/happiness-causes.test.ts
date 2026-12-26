@@ -73,7 +73,8 @@ describe("幸福度が下がる理由", () => {
       series = pushCauseSample(series, tick, c);
     }
     expect(series.map((s) => s.tick)).toEqual([7200, 9000, 10_800, 12_600, 14_400]);
-    // tick が戻ったら数え直す
+    // 取り消しで tick が戻ったら、先の控えだけを捨てる
+    expect(pushCauseSample(series, 11_000, c).map((s) => s.tick)).toEqual([7200, 9000, 10_800]);
     expect(pushCauseSample(series, 50, c).map((s) => s.tick)).toEqual([50]);
   });
 

@@ -12,6 +12,8 @@ test("帯は見え、たためる欄と収支の欄は閉じて始まり、画�
   }
   await expect(page.locator("#hud-details")).toBeHidden();
   await expect(page.locator("#finance")).toBeHidden();
+  // 最初の手順の案内は、閉じるか済ませれば出ない
+  await page.locator("#first-steps-close").click();
   const box = await page.locator("#overlay").boundingBox();
   const covered = ((box?.width ?? 0) * (box?.height ?? 0)) / (1280 * 720);
   expect(covered).toBeGreaterThan(0);
@@ -97,14 +99,14 @@ test("収支の欄は、お金をもう一度押すか、地図を押すか、Es
   }
 });
 
-// 幅 720 では、文字が伸びると帯が折り返す
-for (const width of [1280, 720]) {
+// 幅 780 では、文字が伸びると帯が折り返す
+for (const width of [1280, 780]) {
   test(`幅 ${width} で、お金や収支の文字が伸びても、帯のボタンは動かない`, async ({
     page,
     game,
   }) => {
     await page.setViewportSize({ width, height: 720 });
-    const buttons = page.locator("#speeds button, #hud-toggle");
+    const buttons = page.locator("#speeds button, #history button, #hud-toggle");
     const places = () =>
       buttons.evaluateAll((all) =>
         all.map((b) => b.getBoundingClientRect()).map((r) => [r.x, r.y]),
@@ -115,7 +117,7 @@ for (const width of [1280, 720]) {
     };
     await game.start();
     const before = await places();
-    expect(before).toHaveLength(5);
+    expect(before).toHaveLength(7);
     const size = await barSize();
     // 赤字の額と「一時停止中」が出て、帯が伸びる
     await game.open(WITHOUT_UTILITIES, 1);

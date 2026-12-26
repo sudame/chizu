@@ -55,7 +55,7 @@ type NoticeKind = "transient" | "sticky";
 export function setupSaves(
   worker: Worker,
   controls: HTMLElement,
-  onNewCity: () => void = () => {},
+  onNewCity: (isNew: boolean) => void = () => {},
 ): void {
   const send = (message: SaveToWorker, transfer: Transferable[] = []) =>
     worker.postMessage(message, transfer);
@@ -320,7 +320,7 @@ export function setupSaves(
         startDialog.close();
         // 別の街になるので、余りの減り方の控えは捨てる
         resetUtilityTrends();
-        onNewCity();
+        onNewCity(message.loaded === null);
         saveButton.disabled = !storage;
         const loaded = message.loaded;
         if (loaded !== null && loading !== null) {

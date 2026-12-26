@@ -81,7 +81,7 @@ pub struct CarPlaceInfo {
     pub home: u64,
     /// 共同の駐車場の枠を借りている世帯の数。
     pub shared: u64,
-    /// 枠を持たない世帯の数。車を持てない世帯である。
+    /// 車を持つ世帯のうち、枠を持たない世帯の数。車を持てない世帯である。車を持たない世帯は、残りの数になる。
     pub none: u64,
 }
 
@@ -346,7 +346,8 @@ fn building_info(world: &World, id: BuildingId) -> Option<BuildingInfo> {
         match world.car_places().get(household) {
             Some(CarPlace::Home) => places.home += 1,
             Some(CarPlace::Shared(_)) => places.shared += 1,
-            None => places.none += 1,
+            None if world.owns_car(household) => places.none += 1,
+            None => {}
         }
         for member in pop.members(household).unwrap_or(&[]) {
             let Some(row) = pop.citizen(*member) else {
@@ -392,7 +393,7 @@ const STATION_WALK_AT: usize = 8 + STATION_LINES;
 ///
 /// 建物：`[1, 区画の種類, 段階, 電気, 水道, 上限, 埋まっている数, 住民の数, 幸福度, 通勤の点数,
 /// 生活サービスの点数, 暮らし向きの点数, 通勤の所要時間（時計の秒）, 自宅の枠の数, 自宅の枠を持つ世帯,
-/// 共同の駐車場の枠を借りている世帯, 枠を持たない世帯, 駐車場の点数, 駐車場の平面の台数,
+/// 共同の駐車場の枠を借りている世帯, 車を持つ世帯のうち枠を持たない世帯, 駐車場の点数, 駐車場の平面の台数,
 /// 建物の中の台数, 平面に停めてある台数, 建物の中に停めてある台数, 環境の点数, 騒音, 汚染, 公園の緑]`。自宅の枠の数から枠を持たない世帯までの 4 つは
 /// 住宅だけで、ほかは -1 である。駐車場の点数は、住民のいる住宅だけで、ほかは -1 である。
 /// 環境の点数からあとの 4 つ（22〜25 番目）は、その建物の場所のいまの値（どれも 0〜100）で、住民がいなくても、住宅でなくても入る。
@@ -889,13 +890,19 @@ pub(crate) mod tests {
             places.home_spaces, spaces,
             "自宅の枠の数は建物の駐車場の台数"
         );
-        // 自宅の枠を 0 にしてあるので、枠のない世帯が車を持てない
+        // 自宅の枠を 0 にしてあるので、車を持つ世帯が車を持てない
+        let owners = |id| {
+            let pop = world.population();
+            pop.household_ids()
+                .filter(|h| pop.home(*h).flatten() == Some(id) && world.owns_car(*h))
+                .count() as u64
+        };
         assert_eq!(
             (places.home, places.shared, places.none),
-            (0, 0, info.occupied)
+            (0, 0, owners(id))
         );
         let out = encode(inspect(world, at));
-        assert_eq!(out[13..17], [spaces as f64, 0.0, 0.0, info.occupied as f64]);
+        assert_eq!(out[13..17], [spaces as f64, 0.0, 0.0, owners(id) as f64]);
 
         // 駐車場を置いて次の決め直しを過ぎると、借りた世帯は枠を持つ側に移る
         crate::test_town::place_lot(&mut sim, ServiceKind::ParkingLot, 24);
@@ -905,10 +912,15 @@ pub(crate) mod tests {
         for id in homes(world) {
             let (_, info) = building(world, area_min(world, id));
             let p = info.car_places.unwrap();
-            assert_eq!(p.home + p.shared + p.none, info.occupied);
+            let pop = world.population();
+            let owners = pop
+                .household_ids()
+                .filter(|h| pop.home(*h).flatten() == Some(id) && world.owns_car(*h))
+                .count() as u64;
+            assert_eq!(p.home + p.shared + p.none, owners);
             shared += p.shared;
             none += p.none;
-            housed += info.occupied;
+            housed += owners;
         }
         assert_eq!(shared, 12);
         assert_eq!(none + shared, housed);

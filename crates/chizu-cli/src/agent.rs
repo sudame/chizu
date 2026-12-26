@@ -203,10 +203,11 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  parkedAway 家族か本人が家でない所（職場など）に停めている（停めた車が本人のいる建物にあっても、
                  同じ職場で働く家族が停めた車なら、ここに入る）、carAtHome 車は世帯の枠（自宅か借りた枠）にあるが、出発する本人が家にいない、
                  other そのほか（家のない住民の通勤で、車が停めてあった場合）。
-                 noPlace 世帯が車を置く枠を持たず、車で向かわなかった移動の数。車で向かうほど遠い移動だけを数える
+                 noPlace 車を持つ世帯が車を置く枠を持たず、車で向かわなかった移動の数。車で向かうほど遠い移動だけを数える
                  （始まりからの積み上げ。noCar とは別に数える）。
                  households 家のある世帯を、車を置く枠で分けた数。home 自宅の枠（住んでいる建物の駐車場）を持つ世帯、
-                 shared 共同の駐車場の枠を借りた世帯、none 枠を持たない世帯（車を持てない世帯）。枠のない世帯は車を持たず、どの移動も歩く。
+                 shared 共同の駐車場の枠を借りた世帯、none 車を持つ世帯のうち枠のない世帯（車を持てない世帯）、notOwning 初めから車を
+                 持たない世帯（3 割）のうち枠のない世帯。車を持たない世帯は共同の駐車場を借りない。枠のない世帯は、どの移動も車を使わない。
                  家のない世帯は、どれにも数えない。
                  noneReasons none の理由ごとの数で、5 つの和が none に等しい。noLotInRange 家の正面のマスから 32 マスの中に共同の駐車場が 1 つもない、
                  full 範囲の中に共同の駐車場はあるがどれも空きがない、feeTooHigh 料金が世帯の払える上限を超える、
@@ -215,7 +216,7 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  範囲の中に貸せるほかの駐車場がある世帯は full などが先に選ばれるので、道路に面していない駐車場そのものは parking.lotsNotOnRoad で探す。
                  理由は状態に持たず、読み出すときに借りる決まりと同じ探し方で求める。
                  自宅の枠は住宅の駐車場の台数だけあり、建物に住む世帯に ID の順に配る（枠を持つ世帯からは取り上げない）。
-                 自宅の枠のない世帯は、家の正面のマスから直線で 32 マスの中の共同の駐車場を近い順に試し、空きがあれば枠を借りる。
+                 車を持つ世帯のうち自宅の枠のない世帯は、家の正面のマスから直線で 32 マスの中の共同の駐車場を近い順に試し、空きがあれば枠を借りる。
                  借りた枠は、車がいないあいだも空かない（月極）。家と借りた枠のあいだは歩く。借りる世帯を決め直すのは、
                  世帯が越してきたときと、自宅の枠を配り直すときと、ゲーム内の 1 日に 1 回である。
                  fee 共同の駐車場の料金（借りた枠 1 つあたりの 1 日の額、街で 1 つ）。SetParkingFee で決める。始めは 10。
@@ -234,8 +235,8 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  kind 種類（ParkingLot か ParkingGarage）、spaces 台数、rented 世帯に貸した枠の数、parked 停まっている台数で、
                  そのうち rentedParked 借りた世帯の車、visitorParked 借りていない車（外来）の台数、visitorReserved 外来の車の
                  ために押さえた台数。外来の空きは spaces − rented − visitorParked − visitorReserved である。
-                 rentedParked は、借りた世帯の車のうち、いま借りた枠に停まっている台数である。住宅の駐車場と同じく、車を持たない
-                 世帯の車は初めて車で出るまで停まらないので、rented より少ないのはふつうで、昼はさらに減る。
+                 rentedParked は、借りた世帯の車のうち、いま借りた枠に停まっている台数である。車で出ているあいだは
+                 停まらないので、昼は rented より少ないのがふつうである。
                  fullLots、redirectedCars、lotsFull が多いのは、駐車場が足りないということである。
                  shortages 行き先にした車が満車で車をやめた建物の上位 10 件。満車で車をやめた数（今日と前の日の和）の多い順で、
                  同じなら位置（x、y の順）。at 建物が占めるマスの最小の座標、zone 区画の種類、level 段階、spaces 台数、
@@ -277,7 +278,7 @@ observe の population.happinessParts（幸福度の内訳）:
   家のある住民の、幸福度の 5 つの要素の点数（0〜100）の平均。commute 通勤（commute.time の時間から決まる）、
   services 電気と水道、parking 駐車場、wealth 職、世帯の蓄え、住宅の税率、environment 家の環境。happiness は
   commute:services:parking:wealth:environment を 3:1:1:6:1 の重みで足した値の平均で、電気と水道が欠けると上限で抑えられる。
-  parking は世帯の全員が同じ点で、自宅の枠があれば 100、車を持てない（parking.households.none）なら 30、
+  parking は世帯の全員が同じ点で、自宅の枠があるか、車を持たない世帯なら 100、車を持てない（parking.households.none）なら 30、
   共同の駐車場を借りていれば 100 から遠さと高さを引く。遠さは家の正面のマスから駐車場の正面のマスまでの直線が
   8 マスまでは 0 で、32 マスで 40 になるまで一様に増える。高さは料金が 0 なら 0 で、世帯の払える上限で 30 になるまで
   一様に増える。上げるには、車を持てない世帯の多い所（parking.carlessAreas）の近くに共同の駐車場を置くか、料金を下げる。
@@ -501,7 +502,7 @@ observe の removedCrosswalks:
   {"type":"PlaceBuilding","kind":"PowerPlant"|"WaterPump"|"ParkingLot"|"ParkingGarage"|"Station"|"SmallPark"|"LargePark","at":[x,y],"rotation":0..3}
       施設を置く。発電所は 4×4 で 60000、浄水場は 2×2 で 25000。
       ParkingLot は平面の共同の駐車場で 2×2、12 台、3000（維持費 1 日 96）。ParkingGarage は駐車場ビルで 4×4、240 台、
-      72000（維持費 1 日 2400。料金 10 で満車なら収支が合う）。共同の駐車場は電気も水道も供給しない。自宅の枠のない世帯が枠を借り（月極）、
+      72000（維持費 1 日 2400。料金 10 で満車なら収支が合う）。共同の駐車場は電気も水道も供給しない。車を持つ世帯のうち自宅の枠のない世帯が枠を借り（月極）、
       借りられていない枠には近くへ来た車が停める（observe の parking.sharedLots）。at は間口の角のマスで、
       rotation 0、1、2、3 のとき、at から y-1、x+1、y+1、x-1 の向きに 1 歩のマスが道路でなければならない。
       敷地は at から道路と反対へ延び、間口は at から道路に沿って延びる。浄水場（2×2）の図で、A が at、# が敷地、= が道路である。
@@ -1937,8 +1938,18 @@ fn parking(world: &World) -> Value {
         no_car_other: _,
         no_place: _,
     } = world.trips().parking_tally();
-    // 車を持てない世帯は家のある世帯のうち枠のない世帯で、理由は共同の駐車場を借りる決まりを読み取りだけで回して求める。
+    // 車を持てない世帯は、家のある、車を持つ世帯のうち枠のない世帯で、理由は共同の駐車場を借りる決まりを読み取りだけで回して求める。
     let carless = world.carless_households();
+    let not_owning = world
+        .population()
+        .household_ids()
+        .filter(|h| {
+            let home = world.population().home(*h).flatten();
+            home.is_some_and(|b| world.buildings().get(b).is_some())
+                && world.car_places().get(*h).is_none()
+                && !world.owns_car(*h)
+        })
+        .count();
     let mut reasons = [0_u64; CarlessReason::ALL.len()];
     for c in &carless {
         reasons[c.reason.index()] += 1;
@@ -1998,6 +2009,7 @@ fn parking(world: &World) -> Value {
             "home": with_home_place,
             "shared": with_shared_place,
             "none": carless.len(),
+            "notOwning": not_owning,
             "noneReasons": {
                 "noLotInRange": reasons[CarlessReason::NoLotInRange.index()],
                 "full": reasons[CarlessReason::Full.index()],
@@ -3798,6 +3810,15 @@ mod tests {
         let total = none(&o);
         assert!(total > 12, "世帯が足りない: {total}");
         assert_eq!(total, w.carless_households().len() as u64);
+        // 家のある世帯は、枠の持ち方で過不足なく分かれる。車を持たない世帯は、車を持てない世帯に入らない
+        let not_owning = o["households"]["notOwning"].as_u64().unwrap();
+        assert!(not_owning > 0, "車を持たない世帯がいない");
+        let p = w.population();
+        let housed = p
+            .household_ids()
+            .filter(|h| p.home(*h).flatten().is_some())
+            .count() as u64;
+        assert_eq!(total + not_owning, housed);
         // 駐車場がないので、理由は範囲に駐車場がないだけ
         let reasons = &o["households"]["noneReasons"];
         assert_eq!(reasons["noLotInRange"], total);

@@ -48,7 +48,7 @@ export type CarPlacesInfo = {
   home: number;
   /** 共同の駐車場の枠を借りている世帯の数。 */
   shared: number;
-  /** 枠を持たない世帯の数。車を持てない。 */
+  /** 車を持つ世帯のうち、枠を持たない世帯の数。車を持てない。 */
   none: number;
 };
 
@@ -438,11 +438,14 @@ export function describeInspect(view: InspectView, rides: StationRides | null = 
   );
   const c = view.carPlaces;
   if (c !== null) {
+    // 枠がなくても困らない世帯。自宅の枠に入っている世帯は、車を持たなくても上の行に数える
+    const notOwning = Math.max(view.occupied - c.home - c.shared - c.none, 0);
     rows.push(
       ...lotRows("駐車場（住民だけ）", view.lot),
       { label: "　自宅の枠の世帯", value: `${n(c.home)} 世帯` },
       { label: "　借りている世帯", value: `${n(c.shared)} 世帯` },
       { label: "　車を持てない世帯", value: `${n(c.none)} 世帯` },
+      { label: "　車を持たない世帯", value: `${n(notOwning)} 世帯` },
     );
   }
   const density = view.zone === "ResidentialLow" ? "低密度" : "高密度";

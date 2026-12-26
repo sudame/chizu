@@ -190,12 +190,14 @@ describe("1 日あたりの歩いた人の数", () => {
     expect(w.perDay()).toBeCloseTo(20);
   });
 
-  test("tick が戻ったら（読み込み、新しい街）数え直す", () => {
+  test("取り消しで tick が戻ったら、先の標本だけを捨てる", () => {
     const w = new GaveUpWindow();
     w.update(0, 0);
     w.update(TICKS_PER_DAY, 500);
     w.update(100, 0);
     expect(w.perDay()).toBeNull();
+    w.update(TICKS_PER_DAY / 2, 100);
+    expect(w.perDay()).toBeCloseTo(200);
   });
 
   test("reset すると、tick も積み上げも前の街より大きい街の値と混ざらない", () => {
@@ -247,6 +249,15 @@ describe("直近の乗った人の数と、使われない駅の知らせ", () =
     r.update(at(DAYS + 10, [stationStat()]));
     r.reset();
     expect(r.boardedIn({ index: 0, generation: 0 })).toBeNull();
+  });
+
+  test("取り消しで tick が戻っても、それより前の標本から差を返す", () => {
+    const r = new RecentRides();
+    const s = (boarded: number) => stationStat({ boarded });
+    r.update(at(0, [s(10)]));
+    r.update(at(DAYS + 100, [s(40)]));
+    r.update(at(DAYS + 5, [s(30)]));
+    expect(r.boardedIn(s(0))).toBe(20);
   });
 
   const stub = (rides: Record<number, number | null>) => ({
