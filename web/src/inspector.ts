@@ -149,7 +149,7 @@ export type StationView = {
   kind: "station";
   target: InspectTarget;
   waiting: number;
-  /** 始まりからの乗った人と降りた人。 */
+  /** 直近 24 時間に乗った人と降りた人。 */
   boarded: number;
   alighted: number;
   /** 出入口の徒歩圏の世帯の数。出入口（道路に面した端）がなければ null。 */
@@ -171,9 +171,6 @@ export type StationView = {
 };
 
 export type InspectView = BuildingView | FacilityView | StationView;
-
-/** 駅の欄に出す、その日の乗り降り。`fullDay` が偽なら、開いてからの数である。 */
-export type StationRides = { boarded: number; alighted: number; fullDay: boolean };
 
 const ZONES: Record<number, BuildingView["zone"]> = {
   1: "Residential",
@@ -370,24 +367,13 @@ function lotRows(label: string, lot: LotInfo): InspectRow[] {
   ];
 }
 
-/** パネルに出す題と行。駅には、その日の乗り降り（`rides`）を添えられる。 */
-export function describeInspect(view: InspectView, rides: StationRides | null = null): InspectText {
+/** パネルに出す題と行。 */
+export function describeInspect(view: InspectView): InspectText {
   if (view.kind === "station") {
-    const today = rides === null ? null : rides;
     const rows: InspectRow[] = [
       { label: "待っている人", value: `${n(view.waiting)} 人` },
-      today === null
-        ? { label: "乗った人（これまで）", value: `${n(view.boarded)} 人` }
-        : {
-            label: today.fullDay ? "今日乗った人" : "乗った人（開いてから）",
-            value: `${n(today.boarded)} 人`,
-          },
-      today === null
-        ? { label: "降りた人（これまで）", value: `${n(view.alighted)} 人` }
-        : {
-            label: today.fullDay ? "今日降りた人" : "降りた人（開いてから）",
-            value: `${n(today.alighted)} 人`,
-          },
+      { label: "乗った人（24 時間）", value: `${n(view.boarded)} 人` },
+      { label: "降りた人（24 時間）", value: `${n(view.alighted)} 人` },
       {
         label: "徒歩圏の世帯",
         value:
@@ -596,8 +582,8 @@ export function applyInspectReply(
 }
 
 export type Inspector = {
-  /** 届いた様子で書き直す。null ならパネルを閉じる。駅には、その日の乗り降りを添えられる。 */
-  show: (view: InspectView | null, rides?: StationRides | null) => void;
+  /** 届いた様子で書き直す。null ならパネルを閉じる。 */
+  show: (view: InspectView | null) => void;
   close: () => void;
 };
 
@@ -719,12 +705,12 @@ export function setupInspector(
   });
   return {
     close,
-    show(view, rides = null) {
+    show(view) {
       if (view === null) {
         close();
         return;
       }
-      const text = describeInspect(view, rides);
+      const text = describeInspect(view);
       if (title.textContent !== text.title) {
         title.textContent = text.title;
       }

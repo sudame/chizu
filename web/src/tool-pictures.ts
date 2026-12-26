@@ -276,6 +276,21 @@ export function toolPicture(
   return others[tool]?.() ?? "";
 }
 
+function pictureSvg(): SVGSVGElement {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "tool-picture");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("aria-hidden", "true");
+  return svg;
+}
+
+/** 道具の絵。帯の外で、その道具を指すのに使う。 */
+export function toolPictureOf(tool: string): SVGSVGElement {
+  const svg = pictureSvg();
+  svg.innerHTML = toolPicture(tool, null);
+  return svg;
+}
+
 /** 2 段目の札に絵を入れる。施設の札には、敷地の大きさの比と費用も出す。 */
 export function drawToolPictures(
   buttons: Iterable<HTMLButtonElement>,
@@ -289,10 +304,7 @@ export function drawToolPictures(
     }
     let svg = button.querySelector("svg.tool-picture");
     if (svg === null) {
-      svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.setAttribute("class", "tool-picture");
-      svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-      svg.setAttribute("aria-hidden", "true");
+      svg = pictureSvg();
       button.prepend(svg);
     }
     svg.innerHTML = picture;
