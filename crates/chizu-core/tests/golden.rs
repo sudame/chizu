@@ -120,6 +120,13 @@ fn scenarios() -> Vec<Scenario> {
             money: None,
         },
         Scenario {
+            name: "mid_speed",
+            seed: 42,
+            ticks: COMMUTE_TICKS,
+            log: mid_speed(),
+            money: None,
+        },
+        Scenario {
             name: "signals",
             seed: 42,
             ticks: COMMUTE_TICKS,
@@ -768,12 +775,29 @@ fn economy() -> CommandLog {
 
 /// [`commute`] の街を最高速で回し、2 日目の朝の通勤の途中で等速に戻し、また最高速にする記録。
 fn max_speed() -> CommandLog {
-    let mut log = commute();
-    for (hour, speed) in [
+    commute_at([
         (1, SimSpeed::MAX),
         (24 + 8, SimSpeed::NORMAL),
         (24 + 9, SimSpeed::MAX),
-    ] {
+    ])
+}
+
+/// [`commute`] の街を中速で回し、2 日目の朝の通勤の途中で最高速、等速、中速と切り替える記録。
+fn mid_speed() -> CommandLog {
+    let mid = SimSpeed::new(48).unwrap();
+    commute_at([
+        (1, mid),
+        (24 + 7, SimSpeed::MAX),
+        (24 + 8, mid),
+        (24 + 9, SimSpeed::NORMAL),
+        (24 + 10, mid),
+    ])
+}
+
+/// [`commute`] の街の速度を、決まった時（始まりからの時間）に変える記録。
+fn commute_at<const N: usize>(speeds: [(u64, SimSpeed); N]) -> CommandLog {
+    let mut log = commute();
+    for (hour, speed) in speeds {
         let at = Tick(TICKS_PER_DAY * hour / 24 + 7);
         log.record(at, Command::SetSimSpeed { speed }).unwrap();
     }

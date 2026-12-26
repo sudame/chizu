@@ -25,9 +25,9 @@ export function nearestSpeed(speed: number): number {
 }
 
 /** 1 秒に進める tick 数がこれを超える速さでは、移動を 1 人ずつ動かさない。chizu-core の SimSpeed と同じ。 */
-export const FINE_MAX_TICKS_PER_SECOND = 360;
+export const FINE_MAX_TICKS_PER_SECOND = 120;
 
-/** 移動を 1 人ずつ動かさない速さ（いまは最高速だけ）か。chizu-core の SimSpeed::is_coarse と同じ。 */
+/** 移動を 1 人ずつ動かさない速さ（いまの段では 48 倍と最高速）か。chizu-core の SimSpeed::detail が細かい計算でないときと同じ。 */
 export function isCoarseSpeed(speed: number): boolean {
   return tickRate(TICKS_PER_SECOND, speed) > FINE_MAX_TICKS_PER_SECOND;
 }

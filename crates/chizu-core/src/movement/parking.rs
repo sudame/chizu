@@ -1503,7 +1503,7 @@ impl Trips {
             let ends: Vec<Ends> = resolved.iter().flatten().copied().collect();
             let mut routes = plan(router, net, mode, &ends, false).into_iter();
             // 置き直す行はまだ歩いているので、車線の上の車には入らない。
-            let on_lanes = mode == LaneMode::Car && !self.coarse;
+            let on_lanes = mode == LaneMode::Car && !self.is_coarse();
             let mut ix = on_lanes.then(|| car::LaneIndex::of(&self.rows, net));
             let (zones, entering) = if on_lanes && !legs.is_empty() {
                 (
@@ -1533,7 +1533,7 @@ impl Trips {
                     self.commuters
                         .car_started(TripId { index, generation }, now);
                 }
-                if self.coarse {
+                if self.is_coarse() {
                     self.schedule(net, i);
                     continue;
                 }

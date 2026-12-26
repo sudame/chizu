@@ -11,7 +11,7 @@ use crate::service::Facility;
 
 use crate::chunk::{Chunk, Layer, TileUse};
 use crate::citizens::{CitizenChange, CitizenRow, Population};
-use crate::command::{Command, RoadKind, SimSpeed, Zone, ZoneKind};
+use crate::command::{Command, Detail, RoadKind, SimSpeed, Zone, ZoneKind};
 use crate::happiness::{CitizenContext, update_citizen};
 use crate::id::{BuildingId, CitizenId, TripId};
 use crate::movement::{Mover, SidewalkPos, Trips};
@@ -196,7 +196,7 @@ impl DenyReason {
 /// 300 の倍数の tick を避け、時間帯の真ん中にする。
 const DELAY_PHASE: u64 = BAND_TICKS / 2;
 
-/// 一括の計算で、住民の組を 1 つ見直すたびに空ける tick 数。1 人あたりゲーム内の約 1 時間 40 分に 1 回になる。
+/// 粗い計算で、住民の組を 1 つ見直すたびに空ける tick 数。1 人あたりゲーム内の約 1 時間 40 分に 1 回になる。
 const COARSE_BUCKET_TICKS: u64 = 8;
 
 /// 街全体の状態の入れ物。
@@ -1160,8 +1160,9 @@ impl World {
     {
         self.sync_router();
         // 計算を切り替えるのは tick の頭だけである。
-        let coarse = self.speed.is_coarse();
-        if let Some(delays) = self.trips.begin_tick(&self.network, self.tick, coarse) {
+        let detail = self.speed.detail();
+        let coarse = detail != Detail::Fine;
+        if let Some(delays) = self.trips.begin_tick(&self.network, self.tick, detail) {
             self.delays = delays;
             self.router.router.set_delays(&self.delays);
         }
@@ -1171,7 +1172,7 @@ impl World {
             (&self.car_places, &self.facilities[..], &self.lot_fees);
         let environment = &self.environment;
         let public_need = self.public.need;
-        // 点数は 1 日に少しずつしか動かないので、一括の計算では住民 1 人を見直す間を空ける。
+        // 点数は 1 日に少しずつしか動かないので、粗い計算では住民 1 人を見直す間を空ける。
         let bucket = if !coarse {
             Some(bucket_at(tick))
         } else {
@@ -1208,7 +1209,7 @@ impl World {
             self.refresh_public();
         }
         if coarse {
-            // 一括の計算の車は、出発のときに着く tick まで決めるので、途中で経路を見直さない。
+            // 粗い計算の車は、途中で経路を見直さない。
             self.look_ahead();
         } else {
             let router = &mut self.router.router;

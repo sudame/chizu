@@ -159,8 +159,8 @@ impl Trips {
             parking::Then::Base
         };
         let (from, here) = (lane_shift::curb(net, t.link(), t.step), t.offset.0);
-        if self.coarse {
-            // 一括の計算では車線の空きを見ない。
+        if self.is_coarse() {
+            // 粗い計算では車線の空きを見ない。
             t.waiting = false;
             self.rows[id.slot()] = Some(t);
             self.schedule(net, id.slot());

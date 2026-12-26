@@ -257,6 +257,18 @@ impl Heading {
     }
 }
 
+/// 移動の計算の細かさ（`docs/design.md` の 3.1）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Detail {
+    /// 移動体が車線を走る、細かい計算。
+    #[default]
+    Fine,
+    /// 車がリンクの待ち行列を移っていく、区間の計算。
+    Links,
+    /// 出発のときに着く tick まで決める、一括の計算。
+    Whole,
+}
+
 /// シミュレーションの速度。等速の何倍で回すかを表す。
 ///
 /// 一時停止は tick を進めないだけなので、速度には含めない。
@@ -268,12 +280,22 @@ impl SimSpeed {
     /// 最高速。1 日を 5 秒で回す。
     pub const MAX: SimSpeed = SimSpeed(288);
 
-    /// 1 秒に進める tick 数がこれを超える速さでは、移動を一括の計算で回す（`docs/design.md` の 3.1）。
-    pub const FINE_MAX_TICKS_PER_SECOND: u32 = 360;
+    /// 1 秒に進める tick 数がこれを超える速さでは、移動を細かい計算で回さない（`docs/design.md` の 3.1）。
+    pub const FINE_MAX_TICKS_PER_SECOND: u32 = 120;
 
-    /// 移動を一括の計算で回す速さか。
-    pub fn is_coarse(self) -> bool {
-        self.ticks_per_second() > SimSpeed::FINE_MAX_TICKS_PER_SECOND
+    /// 1 秒に進める tick 数がこれを超える速さでは、移動を一括の計算で回す。
+    pub const LINKS_MAX_TICKS_PER_SECOND: u32 = 360;
+
+    /// この速さで、移動をどの計算で回すか。
+    pub fn detail(self) -> Detail {
+        let rate = self.ticks_per_second();
+        if rate <= SimSpeed::FINE_MAX_TICKS_PER_SECOND {
+            Detail::Fine
+        } else if rate <= SimSpeed::LINKS_MAX_TICKS_PER_SECOND {
+            Detail::Links
+        } else {
+            Detail::Whole
+        }
     }
 
     /// 等速の `multiplier` 倍。`1..=288` の外なら `None`。
