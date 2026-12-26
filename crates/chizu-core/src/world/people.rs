@@ -111,7 +111,7 @@ impl Shift {
     }
 }
 
-/// テストが、朝夕に車の集中する街を作るための口。このクレートのテストと、`test-util` を付けた他のクレートのテストだけで使える。
+/// 朝夕に車の集中する街や、人の多い街を作るための口。このクレートのテストと、`test-util` を付けた他のクレートのテストとベンチマークだけで使える。
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing {
     use std::cell::Cell;
@@ -119,11 +119,18 @@ pub mod testing {
     thread_local! {
         /// 立てると、工場の住民もみな昼に働き、夜の外出も物流のトラックもない。
         pub(crate) static DAYTIME_ONLY: Cell<bool> = const { Cell::new(false) };
+        /// 立てると、空き家がすぐに埋まり、不満で街を出る世帯がない。
+        pub(crate) static ALWAYS_FULL: Cell<bool> = const { Cell::new(false) };
     }
 
     /// このスレッドで、夕方と夜の組、夜の外出、物流のトラックをなくすかを決める。街を作る前に呼ぶ。
     pub fn set_daytime_only(on: bool) {
         DAYTIME_ONLY.with(|d| d.set(on));
+    }
+
+    /// このスレッドで、空き家をすぐに埋め、不満で街を出る世帯をなくすかを決める。人の多い街を早く作るのに使う。
+    pub fn set_always_full(on: bool) {
+        ALWAYS_FULL.with(|d| d.set(on));
     }
 }
 
@@ -136,6 +143,17 @@ pub(super) fn daytime_only() -> bool {
 #[cfg(any(test, feature = "test-util"))]
 pub(super) fn daytime_only() -> bool {
     testing::DAYTIME_ONLY.with(std::cell::Cell::get)
+}
+
+/// 空き家をすぐに埋め、不満で街を出る世帯をなくすか。ベンチマークで人の多い街を早く作るのに使い、ふつうは偽である。
+#[cfg(not(any(test, feature = "test-util")))]
+fn always_full() -> bool {
+    false
+}
+
+#[cfg(any(test, feature = "test-util"))]
+fn always_full() -> bool {
+    testing::ALWAYS_FULL.with(std::cell::Cell::get)
 }
 
 /// 工場の住民のうち、夕方から夜に働く割合（%）。
@@ -439,6 +457,9 @@ impl World {
     /// 街から出す。1 時間ごとに呼ばれる。職場の割り当てや移住の直後でも正しく判定できるよう、点数は
     /// 組ごとの更新で書いた値ではなく、いまの状態から求め直す。
     fn emigrate(&mut self) {
+        if always_full() {
+            return;
+        }
         let p = &self.population;
         let ctx = happiness::CitizenContext {
             seed: self.seed,
@@ -677,6 +698,9 @@ impl World {
 
     /// 空き家が合わせて `free` 戸のとき、1 回の移住の処理で外から来る世帯の数。
     fn arrivals_per_interval(&self, free: u64) -> u64 {
+        if always_full() {
+            return free;
+        }
         // 住宅の需要の式から空き家の項を除いた、住みたい人がいるかどうか。
         let s = self.city_stats();
         let jobs: u64 = s.job_slots.iter().sum();
