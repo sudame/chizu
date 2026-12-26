@@ -51,6 +51,9 @@ export type SaveRecord = {
   state?: ArrayBuffer;
   /** 保存したときに見ていた所。開いたときに同じ所を見せる。 */
   view?: SavedView;
+  /** 枠に並べる街の絵（データの URL）。 */
+  picture?: string;
+  population?: number;
 };
 
 /** Worker に渡して読み込む保存データ。 */
@@ -174,15 +177,39 @@ export function isSaveFromWorker(value: unknown): value is SaveFromWorker {
   }
 }
 
+/** 絵として使える値なら返す。よそのアドレスを読みに行かないよう、データの URL だけを受け取る。 */
+export function savedPicture(value: unknown): string | null {
+  return typeof value === "string" && /^data:image\/(webp|png);base64,/.test(value) ? value : null;
+}
+
 const pad = (n: number) => String(n).padStart(2, "0");
 
-/** 枠に並べる説明。保存した日時、ゲーム内の日付、所持金。 */
+const sameDay = (a: Date, b: Date) =>
+  a.getFullYear() === b.getFullYear() &&
+  a.getMonth() === b.getMonth() &&
+  a.getDate() === b.getDate();
+
+/** 枠に並べる、保存した日時。今日なら時刻だけ、今年なら年を省く。 */
+export function describeSavedAt(savedAt: number, now: Date): string {
+  const at = new Date(savedAt);
+  const time = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+  if (sameDay(at, now)) {
+    return time;
+  }
+  const date = `${at.getMonth() + 1}/${at.getDate()} ${time}`;
+  return at.getFullYear() === now.getFullYear() ? date : `${at.getFullYear()}/${date}`;
+}
+
+/** 読み上げと、乗せたときに出す説明。保存した日時、ゲーム内の日付、所持金、人口。 */
 export function describeSave(record: SaveRecord): string {
   const at = new Date(record.savedAt);
   const saved = `${at.getFullYear()}/${pad(at.getMonth() + 1)}/${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
   const { day, secondOfDay, money } = record.meta;
   const clock = `${day + 1} 日目 ${pad(Math.floor(secondOfDay / 3600))}:${pad(Math.floor(secondOfDay / 60) % 60)}`;
-  return `${saved} 保存・${clock}・お金 ${BigInt(money).toLocaleString("ja-JP")}`;
+  const people = Number.isSafeInteger(record.population)
+    ? `・人口 ${record.population?.toLocaleString("ja-JP")}`
+    : "";
+  return `${saved} 保存・${clock}・お金 ${BigInt(money).toLocaleString("ja-JP")}${people}`;
 }
 
 /** 読み込めない理由。読み込めるなら null。 */
