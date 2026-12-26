@@ -2435,9 +2435,11 @@ const devWalks = DEV_TOOLS
 const serviceMenu = element<HTMLElement>("#menu-service");
 serviceMenu.addEventListener("click", (event) => {
   if (event.target instanceof Element && event.target.closest("button[data-tool]") !== null) {
+    // キーボードで選んだときは、見えなくなる札のかわりに、入口のボタンへフォーカスを移す。
+    // 通知センターもこの札を押すので、フォーカスが札にあったかも見る
+    const byKeyboard = event.detail === 0 && serviceMenu.contains(document.activeElement);
     popovers.closeAll();
-    // キーボードで選んだときは、見えなくなった札のかわりに、入口のボタンへフォーカスを移す
-    if (event.detail === 0) {
+    if (byKeyboard) {
       element<HTMLElement>('button[data-menu="service"]').focus();
     }
   }
