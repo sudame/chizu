@@ -33,10 +33,11 @@ function memoryStorage(throws = false) {
 }
 
 describe("主題図の選択", () => {
-  test("なし、交通、電気、水道、駐車場、公共交通、騒音、汚染、公園、需要の順に並び、交通だけが交通のレイヤーを Worker に頼む", () => {
+  test("なし、交通、歩く人、電気、水道、駐車場、公共交通、騒音、汚染、公園、需要の順に並び、交通だけが交通のレイヤーを Worker に頼む", () => {
     expect(THEMES.map((t) => t.label)).toEqual([
       "なし",
       "交通",
+      "歩く人",
       "電気",
       "水道",
       "駐車場",
@@ -50,6 +51,7 @@ describe("主題図の選択", () => {
     expect(themeOf("transit").layer).toBeNull();
     expect(themeOf("parking").layer).toBe(PARKING_LAYER);
     expect(themeOf("traffic").layer).toBe(TRAFFIC_LAYER);
+    expect(themeOf("walkers").layer).toBe(8);
     expect(themeOf("none").layer).toBeNull();
     expect(themeOf("demand").layer).toBeNull();
     expect(themeOf("power").layer).toBe(1);
@@ -114,6 +116,20 @@ describe("主題図の凡例", () => {
     expect(items.map((i) => i.kind)).toEqual(["fill", "hatch", "line", "line", "dash"]);
     expect(items[1]?.accent).toBe("rgb(217 48 37)");
     expect(themeLegend("water", 8, null)).toEqual(items);
+  });
+
+  test("歩く人は、待っている人数の 4 段を出し、最高速では数えないことを断る", () => {
+    const items = themeLegend("walkers", 8, null);
+    expect(items.map((i) => i.label)).toEqual([
+      "渡るのを待つ人 5 人以上",
+      "20 人以上",
+      "50 人以上",
+      "100 人以上",
+    ]);
+    expect(new Set(items.map((i) => i.color)).size).toBe(4);
+    const coarse = themeLegend("walkers", 8, null, true);
+    expect(coarse.slice(0, 4)).toEqual(items);
+    expect(coarse.at(-1)).toMatchObject({ kind: "note", label: "最高速では数えない" });
   });
 
   test("需要は、区画の種類ごとの需要を -1〜1 の棒で出す", () => {

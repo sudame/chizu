@@ -41,9 +41,9 @@ pub use command::{
 pub use environment::{Environment, Park, Reading};
 pub use id::{BuildingId, CitizenId, HouseholdId, TripId};
 pub use movement::{
-    CarPath, Congestion, CurbWait, DailyLotMisses, HouseholdCar, LotId, LotMisses, Mover,
-    ParkingTally, Rescues, SHORTAGE_LOTS_FULL, SharedLot, SidewalkPos, Trip, Trips, WalkAhead,
-    WalkPath,
+    CROWD_LEVELS, CarPath, Congestion, CurbWait, DailyLotMisses, HouseholdCar, LotId, LotMisses,
+    Mover, ParkingTally, Rescues, SHORTAGE_LOTS_FULL, SharedLot, SidewalkPos, Trip, Trips,
+    WalkAhead, WalkPath, crowd_level,
 };
 pub use network::{
     Dir, KindChange, Lane, LaneId, LaneMode, Line, LinkId, Network, Node, NodeControl, Segment,
