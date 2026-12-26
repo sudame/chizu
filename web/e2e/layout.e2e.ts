@@ -1,6 +1,7 @@
 // どの幅でも、帯と地図の部品のボタンが覆われず、開いた欄どうしが重ならないことを確かめる。
 
 import type { Page } from "@playwright/test";
+import { chooseLayer } from "../scripts/ui.ts";
 import { afterFrames, expect, test } from "./fixtures.ts";
 
 const WIDTHS = [1280, 1000, 900, 860, 780, 640, 500, 390, 360];
@@ -23,6 +24,33 @@ const inspector = (page: Page) =>
     rows.innerHTML = "<dt>人口</dt><dd>4</dd><dt>電気</dt><dd>届いている</dd>";
   });
 
+/** 道具の見積もりと結果に、長い文を出す。 */
+const longStatus = (page: Page) =>
+  page.evaluate(() => {
+    const info = document.querySelector("#tool-info");
+    const message = document.querySelector("#tool-message");
+    if (info === null || message === null) {
+      throw new Error("道具の知らせの部品がない");
+    }
+    info.textContent =
+      "置けない：ほかの建物か道路と重なる・徒歩圏 64 マス・費用 1,250,000・R で回す";
+    message.textContent =
+      "区画を塗った（塗れないマスは塗らなかった。奥行きの外、買っていない土地など）";
+  });
+
+/** 路線の一覧を、駅の多い路線の幅で出し、いちばん幅の広い公共交通の凡例を選ぶ。 */
+const linesPanel = async (page: Page) => {
+  await chooseLayer(page, "transit");
+  await page.keyboard.press("Escape");
+  await page.locator("#lines-panel").evaluate((el) => {
+    // 路線のない街では、画面が 1 秒ごとに一覧を隠し直すので、写しを置く
+    const copy = el.cloneNode(true) as HTMLElement;
+    el.replaceWith(copy);
+    copy.hidden = false;
+    copy.append("駅の名前の長い路線".repeat(12));
+  });
+};
+
 const STATES: { name: string; open: ((page: Page) => Promise<void>)[]; shown: string[] }[] = [
   { name: "詳細", open: [details], shown: ["#hud-details"] },
   { name: "収支", open: [finance], shown: ["#finance"] },
@@ -30,6 +58,8 @@ const STATES: { name: string; open: ((page: Page) => Promise<void>)[]; shown: st
   { name: "区画の 2 段目", open: [press('button[data-menu="zone"]')], shown: ["#menu-zone"] },
   // 横断歩道を外す、戻す道具も入るので、2 段目のうちでいちばん幅が広い
   { name: "信号の 2 段目", open: [press('button[data-menu="signal"]')], shown: ["#menu-signal"] },
+  { name: "長い見積もりと凡例", open: [longStatus], shown: ["#tool-status", "#theme-legend"] },
+  { name: "路線の一覧と凡例", open: [linesPanel], shown: ["#lines-panel"] },
   { name: "レイヤー", open: [press("#layers-open")], shown: ["#layer-panel"] },
   { name: "通知センター", open: [notices], shown: ["#notice-panel"] },
   // 狭い幅では、一覧が検査の欄や詳細の欄を隠す
@@ -99,7 +129,9 @@ function measure(page: Page) {
       "#notice-panel",
       "#notice-bell",
       "#feedback-open",
-      "#toolstack",
+      "#tool-status",
+      ".tool-menu:not([hidden])",
+      "#toolbar",
       "#map-controls",
       "#map-meta",
     ].flatMap((name) => {
@@ -123,7 +155,7 @@ function measure(page: Page) {
       covered,
       overlaps,
       right: find("#hudbar")?.right ?? Number.POSITIVE_INFINITY,
-      bottom: find("#toolstack")?.bottom ?? Number.POSITIVE_INFINITY,
+      bottom: find("#toolbar")?.bottom ?? Number.POSITIVE_INFINITY,
     };
   });
 }

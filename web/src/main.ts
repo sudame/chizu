@@ -172,6 +172,7 @@ import {
   snapToEightDirections,
   type Tile,
   type Tool,
+  toolHint,
   upgradePlan,
   upgradeRoadCommand,
 } from "./map/tools.ts";
@@ -1007,6 +1008,9 @@ function updatePreview(): void {
       mapCanvas.dataset.railPlaceable = String(ok);
       mapCanvas.dataset.previewCost = String(answer?.cost ?? 0);
     }
+    if (roadStart !== null && info === "") {
+      info = "終点を押す";
+    }
     geometry.square(from, ROAD_VISUAL_HALF, PREVIEW_OK_COLOR, MIN_PX);
   } else if (tool.kind === "line") {
     const g = new Geometry(railStations[0]?.min ?? { x: 0, y: 0 });
@@ -1271,7 +1275,7 @@ function updatePreview(): void {
     }
   }
   renderer?.roads.setPreview(geometry);
-  toolInfo.textContent = infoText === "" ? info : infoText;
+  toolInfo.textContent = infoText || info || toolHint(tool);
 }
 
 /**
@@ -1489,6 +1493,19 @@ function showLines(): void {
 // 駅の名前は、地図の名前の置き場所を求めたあとに決まるので、遅れて届いたぶんを直す
 setInterval(showLines, 1000);
 
+/** 結果の文を出しておく長さ。読み終えたころに消し、古い結果を残さない。 */
+const TOOL_MESSAGE_MS = 8000;
+let toolMessageTimer: ReturnType<typeof setTimeout> | undefined;
+function clearToolMessage(): void {
+  clearTimeout(toolMessageTimer);
+  toolMessage.textContent = "";
+}
+function showToolMessage(text: string): void {
+  clearToolMessage();
+  toolMessage.textContent = text;
+  toolMessageTimer = setTimeout(clearToolMessage, TOOL_MESSAGE_MS);
+}
+
 function cancelTool(): void {
   roadStart = null;
   chained.clear();
@@ -1503,6 +1520,8 @@ function cancelTool(): void {
 
 function selectTool(next: Tool, button: HTMLButtonElement): void {
   tool = next;
+  // 道具は地図の外で選ぶので、前に通ったマスの見積もりを出さない。地図に入れば決まる
+  cursor = null;
   bulldozeSent = "";
   bulldozeShown = null;
   roadProbe.reset();
@@ -1520,6 +1539,8 @@ function selectTool(next: Tool, button: HTMLButtonElement): void {
     renderer.showZonable = next.kind === "zone";
   }
   closeInspector();
+  // 前の道具の結果を、次の道具の結果と取り違えないようにする
+  clearToolMessage();
   cancelTool();
 }
 
@@ -1555,13 +1576,13 @@ function clickTile(at: Tile): void {
   } else if (tool.kind === "line") {
     const station = stationAt(railStations, at);
     if (station === null) {
-      toolMessage.textContent = "駅を押す";
+      showToolMessage("駅を押す");
       return;
     }
     if (extendTarget(lineDraft, railLines)?.looped === true) {
       // 環状にした路線は延ばせない。環状にしたのが届く前に押された場合
       lineDraft = EMPTY_DRAFT;
-      toolMessage.textContent = LOOPED_NOTICE;
+      showToolMessage(LOOPED_NOTICE);
       showLines();
       updatePreview();
       return;
@@ -1924,7 +1945,7 @@ function showOutcome(command: CommandMessage["kind"], outcome: Outcome, reason?:
     Rejected: `受け付けなかった：${reason ?? ""}`,
     NotImplemented: "まだ使えない",
   };
-  toolMessage.textContent = text[outcome];
+  showToolMessage(text[outcome]);
   // test:wasm が読む
   toolMessage.dataset.command = command;
   toolMessage.dataset.outcome = outcome;
@@ -1951,7 +1972,7 @@ function showMoved(move: HistoryMove): void {
   bulldozeAskedTick = Number.NEGATIVE_INFINITY;
   railAskedTick = Number.NEGATIVE_INFINITY;
   forgetProbes();
-  toolMessage.textContent = movedText(move, DONE[move.command]);
+  showToolMessage(movedText(move, DONE[move.command]));
   // test:wasm が読む
   toolMessage.dataset.command = move.action;
   toolMessage.dataset.outcome = "Applied";
@@ -2059,7 +2080,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
       if (target === null || target.looped) {
         lineDraft = EMPTY_DRAFT;
         if (target?.looped === true) {
-          toolMessage.textContent = LOOPED_NOTICE;
+          showToolMessage(LOOPED_NOTICE);
         }
       }
     }
@@ -2303,7 +2324,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     status.dataset.state = "error";
     return;
   }
-  status.textContent = `動いている（スレッド ${message.threads} 本）${mapError === null ? "" : `。${mapError}`}`;
+  // 遊ぶ人には、うまく動いているあいだは何も出さない
+  const running = DEV_TOOLS ? `動いている（スレッド ${message.threads} 本）` : "";
+  status.textContent = [running, mapError ?? ""].filter((s) => s !== "").join("。");
   status.dataset.state = "running";
   status.dataset.n = String(message.n);
   status.dataset.sum = String(message.sum);
