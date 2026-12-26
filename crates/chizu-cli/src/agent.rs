@@ -304,7 +304,7 @@ observe の environment（環境。騒音、汚染、公園）:
 observe の demandFactors（demand の内訳）:
   区画の種類ごとに、demand を足し引きしている要因を [{factor, value}] で並べる。value を足し合わせると demand になる。値が 0 の要因も省かない。
   Residential  base いつもある需要、vacantJobs 空いている職場（多いほど正）、happiness 幸福度、tax 税率（基準より高いと負、低いと正）、
-               vacantHomes 空き家（多いほど負）、jobless 職のない住民（多いほど負）。
+               vacantHomes 空き家（多いほど負）、jobless 職のない住民（多いほど負。税率を上げて減った職場の分は、tax で効かせるので数えない）。
   Commercial   shoppers 住民の買い物に要る職場、tax 税率で必要な職場が変わる分（基準より高いと負、低いと正）、existing いまの商業の職場の数（負）。
   Industrial   base いつもある需要、workers 商業で働かない働き手のうち工業に回る分に要る職場、tax 税率で変わる分（高いと負、低いと正）、existing いまの工業の職場の数（負）。
   Office       workers 同じくオフィスに回る分に要る職場、tax 税率で変わる分（高いと負、低いと正）、existing いまのオフィスの職場の数（負）。
