@@ -140,6 +140,12 @@ depends = ["install:web", "build:bench-wasm"]
 dir = "web"
 run = "node scripts/bench-wasm.ts"
 
+[tasks."bench:draw"]
+description = "ビルドしたページをヘッドレスの Chrome で開き、段ごとに 1 フレームの描画の時間を測る。比べる dist を 名前=パス で並べると交互に測る。CI では回さない"
+depends = ["build:web"]
+dir = "web"
+run = "node scripts/bench-draw.ts"
+
 [tasks."build:wasm"]
 # スレッドを使うには std を atomics つきでビルドし直す必要がある。wasm32 用の rustflags は .cargo/config.toml にある
 run = [

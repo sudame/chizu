@@ -1539,7 +1539,7 @@ fn day_traffic(d: Option<DayTraffic>) -> Value {
         drove,
         rode,
     } = d;
-    let avg = (arrived > 0).then(|| travel_ticks as f64 / arrived as f64);
+    let avg = (arrived > 0).then_some(travel_ticks as f64 / arrived as f64);
     json!({
         "day": day + 1,
         "arrived": arrived,
