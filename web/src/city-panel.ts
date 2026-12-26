@@ -52,6 +52,9 @@ export type CityStats = {
   waterFacilityPeople: number;
   /** 主の網を見分ける印。主の網が別の網に替わったかを見る。主の網がなければ 0。 */
   mainNetwork: number;
+  /** 主の網以外で、余りが 1 割を切って成長が鈍っている道路網の数。 */
+  powerTightOthers: number;
+  waterTightOthers: number;
   /** 住宅・商業・工業・オフィスの順の、需要の内訳。寄与の合計がその区画の需要である。 */
   demandFactors: DemandFactor[][];
 };
@@ -108,6 +111,8 @@ export function parseCityStats(stats: number[]): CityStats {
     powerFacilityPeople: at(24),
     waterFacilityPeople: at(25),
     mainNetwork: at(26),
+    powerTightOthers: at(27),
+    waterTightOthers: at(28),
   };
 }
 
@@ -256,18 +261,37 @@ export const LOW_HEADROOM_PERCENT = 10;
 export function utilityLowHeadroom(stats: CityStats): UtilityShortage | null {
   const reasons: string[] = [];
   const m = mainView(stats);
-  const add = (name: string, facility: string, supply: number, people: number) => {
+  // 成長は電気と水道の少ないほうで決まるので、片方が尽きていれば、もう片方の行では「鈍っている」と言わない
+  const stopped = m.demand > 0 && Math.min(m.power, m.water) <= m.demand;
+  const slow = stopped ? "になった" : "になり、街の成長が鈍っている";
+  const add = (
+    name: string,
+    facility: string,
+    supply: number,
+    people: number,
+    tightOthers: number,
+  ) => {
+    if (tightOthers > 0) {
+      reasons.push(
+        `主な道路網とつながっていない道路網のうち ${tightOthers.toLocaleString("ja-JP")} つで、${name}の余りが少ないか尽きている。その道路網に${facility}を足す`,
+      );
+    }
     if (supply <= 0 || m.demand > supply) {
       return;
     }
     const left = Math.floor(((supply - m.demand) * 100) / supply);
     if (left < LOW_HEADROOM_PERCENT) {
       const rest = stats.peopleKnown ? `（${formatPeople(people)}）` : "";
-      reasons.push(`${name}の余りが ${left}% になった${rest}。${facility}を足す用意をする`);
+      // 中核は、余りが 1 割を切ると新築と段階の上昇を間引き、尽きると止める
+      reasons.push(
+        m.demand >= supply
+          ? `${name}の余りがなくなり、街の成長が止まっている。${facility}を足す`
+          : `${name}の余りが ${left}% ${slow}${rest}。${facility}を足す用意をする`,
+      );
     }
   };
-  add("電気", "発電所", m.power, stats.powerPeople);
-  add("水道", "浄水場", m.water, stats.waterPeople);
+  add("電気", "発電所", m.power, stats.powerPeople, stats.powerTightOthers);
+  add("水道", "浄水場", m.water, stats.waterPeople, stats.waterTightOthers);
   if (reasons.length === 0) {
     return null;
   }
