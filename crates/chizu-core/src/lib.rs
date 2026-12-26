@@ -45,8 +45,8 @@ pub use environment::{Environment, Park, Reading};
 pub use id::{BuildingId, CitizenId, HouseholdId, TripId};
 pub use movement::{
     CROWD_LEVELS, CarPath, Congestion, CurbWait, DailyLotMisses, HouseholdCar, LotId, LotMisses,
-    Mover, ParkingTally, Rescues, SHORTAGE_LOTS_FULL, SharedLot, SidewalkPos, Trip, Trips,
-    VehicleKind, WalkAhead, WalkPath, crowd_level,
+    Mover, ParkingTally, Rescues, RoadHours, SHORTAGE_LOTS_FULL, SharedLot, SidewalkPos, Trip,
+    Trips, VehicleKind, WalkAhead, WalkPath, crowd_level,
 };
 pub use network::{
     Dir, KindChange, Lane, LaneId, LaneMode, Line, LinkId, Network, Node, NodeControl, Segment,
@@ -71,6 +71,7 @@ pub use world::carless::{CARLESS_AREA_SIDE, Carless, CarlessArea, CarlessReason,
 pub use world::delivery::{Round, VanCounts};
 pub use world::freight::{Depot, Haul, TruckCounts};
 pub use world::people::{MigrationOutlook, MigrationTotals};
+pub use world::road_use::{RoadEnd, RoadFlow, RoadMover, RoadUse, peak_hour};
 pub use world::{
     ApplyOutcome, CarSample, CitizenPlace, CitizenPlaces, CommuteDistances, CommuteTimes,
     DayTraffic, DenyReason, SiteBlock, SitePreview, Traffic, World,

@@ -1,0 +1,206 @@
+//! 押された道路の、時間帯ごとの交通量と、いま通る人と車の手段、行き先、道筋。検査の欄の絵と、地図に重ねる線に使う。
+//!
+//! 数えるのは中核の [`World::road_use`] で、ここでは画面に渡す数に並べる。
+
+use chizu_core::{Line, RoadEnd, RoadUse, SegmentId, SegmentKind, TilePos, World};
+
+use crate::inspect_detail::{LINK, MAX_LINKS, Role, center, spread};
+
+/// 地図に描く道筋の区間の数の上限。通る数の多い区間から残す。
+pub const MAX_PATHS: usize = 400;
+/// [`encode`] の見出しの数の個数。
+pub const HEADER: usize = 69;
+/// 道筋の区間 1 つの数の個数。
+pub const PATH: usize = 6;
+
+/// 行き先の建物が分からないときに、区画の代わりに送る番号。[`chizu_core::Zone`] の値と重ならない。
+const ROADSIDE: u8 = 255;
+
+/// マスの中心。
+fn middle(t: TilePos) -> [f64; 2] {
+    [t.x as f64 + 0.5, t.y as f64 + 0.5]
+}
+
+fn ends_of(line: Line) -> [f64; 4] {
+    let ([ax, ay], [bx, by]) = (middle(line.start), middle(line.end()));
+    [ax, ay, bx, by]
+}
+
+/// 画面に渡す数の並び。区間がなければ空。
+///
+/// 見出し（[`HEADER`] 個）：`[区間のマスを囲む長方形の min の x, y, max の x, y（max のマスの右下の角）, 区間の両端の x, y, x, y,
+/// いまの時間帯, 時間帯ごとの、直近 24 時間の車の台数 × 24, 混んでいるほうの向きの、流せる台数に対する割合（千分率）× 24,
+/// 歩く人, 駅へ行き来する人, 車, トラック, 宅配の車の数, 送る道筋の数, 送る行き先の数, 削る前の行き先の数,
+/// 区間と道筋と行き先をすべて囲む長方形の min の x, y, max の x, y]`。
+/// 街の外へ延びる長い高速道路は、囲む長方形に街の側の端だけを入れる。続いて道筋ごとに `[両端の x, y, x, y, この区間に着くまでに通る数, 抜けてから通る数]`（[`PATH`] 個）、
+/// 行き先ごとに `[x, y, 区画（街の外は 0、建物が分からなければ 255）, 役割, 数]`（[`LINK`] 個）が並ぶ。
+pub fn encode(world: &World, id: SegmentId) -> Vec<f64> {
+    let net = world.network();
+    let (Some(line), Some(found)) = (net.segment_line(id), world.road_use(id)) else {
+        return Vec::new();
+    };
+    let own = ends_of(line);
+    let area = [
+        own[0].min(own[2]) - 0.5,
+        own[1].min(own[3]) - 0.5,
+        own[0].max(own[2]) + 0.5,
+        own[1].max(own[3]) + 0.5,
+    ];
+    let hour = world.tick().0 % chizu_core::TICKS_PER_DAY / (chizu_core::TICKS_PER_DAY / 24);
+    let mut out = Vec::from(area);
+    out.extend(own);
+    out.push(hour as f64);
+    out.extend(found.hours.cars.map(|n| n as f64));
+    out.extend(found.hours.busy.map(|n| n as f64));
+    out.extend(found.movers.map(|n| n as f64));
+
+    let (paths, path_bounds) = paths(world, &found);
+    let ends = ends(world, &found);
+    let mut bounds = town_end(world, id).map_or(area, |[x, y]| [x, y, x, y]);
+    for at in path_bounds
+        .into_iter()
+        .chain(ends.iter().map(|e| [e[0], e[1]]))
+    {
+        bounds = spread(bounds, at);
+    }
+    let shown = &ends[..ends.len().min(MAX_LINKS)];
+    out.extend([paths.len() as f64, shown.len() as f64, ends.len() as f64]);
+    out.extend(bounds);
+    debug_assert_eq!(out.len(), HEADER);
+    out.extend(paths.iter().flatten());
+    out.extend(shown.iter().flatten());
+    out
+}
+
+/// 高速道路の、街の側の端。ほかの道路では `None`。
+fn town_end(world: &World, id: SegmentId) -> Option<[f64; 2]> {
+    let net = world.network();
+    let s = net.segment(id).filter(|s| s.kind == SegmentKind::Highway)?;
+    let ends = [s.a, s.b].into_iter().filter_map(|n| net.node(n));
+    let inner = ends.into_iter().find(|n| !n.outside)?;
+    Some(middle(inner.tile()))
+}
+
+/// 道筋の区間と、高速道路を除いた区間すべての両端。
+fn paths(world: &World, found: &RoadUse) -> (Vec<[f64; PATH]>, Vec<[f64; 2]>) {
+    let net = world.network();
+    let mut paths = Vec::new();
+    let mut around = Vec::new();
+    for (segment, flow) in &found.flows {
+        let Some(line) = net.segment_line(*segment) else {
+            continue;
+        };
+        let [ax, ay, bx, by] = ends_of(line);
+        if net.segment(*segment).map(|s| s.kind) != Some(SegmentKind::Highway) {
+            around.extend([[ax, ay], [bx, by]]);
+        }
+        paths.push([ax, ay, bx, by, flow.coming as f64, flow.onward as f64]);
+    }
+    paths.sort_by(|a, b| (b[4] + b[5]).total_cmp(&(a[4] + a[5])));
+    paths.truncate(MAX_PATHS);
+    (paths, around)
+}
+
+/// 行き先。数の多い順に並べる。
+fn ends(world: &World, found: &RoadUse) -> Vec<[f64; LINK]> {
+    let mut ends: Vec<[f64; LINK]> = found
+        .ends
+        .iter()
+        .filter_map(|(end, n)| {
+            let ([x, y], zone) = match *end {
+                RoadEnd::Building(b) => {
+                    let b = world.buildings().get(b)?;
+                    (center(b.area), b.zone as u8)
+                }
+                RoadEnd::Outside(t) => (middle(t), 0),
+                RoadEnd::Delivery(t) => (middle(t), chizu_core::Zone::Residential as u8),
+                RoadEnd::Roadside(t) => (middle(t), ROADSIDE),
+            };
+            Some([
+                x,
+                y,
+                f64::from(zone),
+                f64::from(Role::Travel as u8),
+                *n as f64,
+            ])
+        })
+        .collect();
+    ends.sort_by(|a, b| b[4].total_cmp(&a[4]));
+    ends
+}
+
+/// マス `at` を通る区間のうち、直近 24 時間に通った車がいちばん多いもの。道路でなければ `None`。
+pub fn road_at(world: &World, at: TilePos) -> Option<SegmentId> {
+    let cars = |id: &SegmentId| {
+        world
+            .road_hours(*id)
+            .map_or(0, |h| h.cars.iter().sum::<u64>())
+    };
+    let through = world.network().segments_through(at);
+    through
+        .into_iter()
+        .max_by_key(|id| (cars(id), std::cmp::Reverse(*id)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inspect::tests::town;
+    use crate::sim::Sim;
+
+    /// いま通る主体がいちばん多い区間。
+    fn busiest(world: &World) -> (SegmentId, RoadUse) {
+        world
+            .network()
+            .segments()
+            .filter_map(|(id, _)| Some((id, world.road_use(id)?)))
+            .max_by_key(|(_, u)| u.movers.iter().sum::<u64>())
+            .expect("道路がない")
+    }
+
+    #[test]
+    fn everyone_who_passes_has_a_destination_and_the_numbers_line_up() {
+        let mut sim = town(true);
+        // 2 人以上が同じ道を通る時刻まで進める
+        let passes = |sim: &Sim| busiest(sim.world()).1.movers.iter().sum::<u64>() > 1;
+        for _ in 0..720 {
+            if passes(&sim) {
+                break;
+            }
+            sim.advance(10);
+        }
+        let world = sim.world();
+        let (id, found) = busiest(world);
+        let passing: u64 = found.movers.iter().sum();
+        assert!(passing > 1, "道路を通る人がいない");
+        assert_eq!(found.ends.values().sum::<u64>(), passing);
+        assert!(
+            found.ends.keys().any(|e| matches!(e, RoadEnd::Building(_))),
+            "行き先の建物が分からない: {:?}",
+            found.ends
+        );
+        assert!(!found.flows.contains_key(&id));
+
+        let v = encode(world, id);
+        let (paths, ends) = (v[62] as usize, v[63] as usize);
+        assert_eq!(v.len(), HEADER + paths * PATH + ends * LINK);
+        assert_eq!(v[8], (world.tick().0 / 300 % 24) as f64);
+        assert_eq!(v[57..62].iter().sum::<f64>(), passing as f64);
+        // 囲む長方形に、行き先がすべて入る
+        for e in v[HEADER + paths * PATH..].chunks(LINK) {
+            assert!(v[65] <= e[0] && e[0] <= v[67] && v[66] <= e[1] && e[1] <= v[68]);
+        }
+    }
+
+    #[test]
+    fn a_tile_without_a_road_and_a_removed_road_give_nothing() {
+        let sim = town(false);
+        let world = sim.world();
+        assert_eq!(road_at(world, TilePos::new(-90, -90)), None);
+        let gone = SegmentId {
+            index: u32::MAX,
+            generation: 0,
+        };
+        assert!(encode(world, gone).is_empty());
+    }
+}

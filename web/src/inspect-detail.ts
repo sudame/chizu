@@ -2,13 +2,13 @@
 
 /** 見出しの数の個数と、線 1 本の数の個数。chizu-wasm の inspect_detail::HEADER と LINK と同じ。 */
 export const DETAIL_HEADER = 31;
-const LINK_LENGTH = 5;
+export const LINK_LENGTH = 5;
 
 export const LIFE_STAGES = ["child", "adult", "elder"] as const;
 export type LifeStage = (typeof LIFE_STAGES)[number];
 
 /** 線の意味。chizu-wasm の inspect_detail::Role の番号の順。 */
-const ROLES = ["commute", "shopping", "service", "parking"] as const;
+const ROLES = ["commute", "shopping", "service", "parking", "travel"] as const;
 export type LinkRole = (typeof ROLES)[number];
 
 export type Person = { stage: LifeStage; happiness: number };
@@ -61,6 +61,30 @@ export type InspectDetail = {
   bounds: Rect;
 };
 
+/** 数の並びの `from` から、線を `count` 本読む。 */
+export function parseLinks(data: ArrayLike<number>, from: number, count: number): InspectLink[] {
+  const at = (i: number) => data[i] ?? 0;
+  return Array.from({ length: count }, (_, k): InspectLink => {
+    const l = from + k * LINK_LENGTH;
+    return {
+      x: at(l),
+      y: at(l + 1),
+      zone: at(l + 2),
+      role: ROLES[at(l + 3) - 1] ?? "commute",
+      count: at(l + 4),
+    };
+  });
+}
+
+/** 線を区画ごとにまとめた、区画の番号と数の組。数の多い順に並べる。 */
+export function zonesByCount(links: readonly InspectLink[]): [number, number][] {
+  const sums = new Map<number, number>();
+  for (const l of links) {
+    sums.set(l.zone, (sums.get(l.zone) ?? 0) + l.count);
+  }
+  return [...sums].sort((a, b) => b[1] - a[1]);
+}
+
 /** 数の並びを読む。空か、長さが合わなければ null。 */
 export function parseInspectDetail(data: ArrayLike<number>): InspectDetail | null {
   if (data.length < DETAIL_HEADER) {
@@ -80,16 +104,7 @@ export function parseInspectDetail(data: ArrayLike<number>): InspectDetail | nul
   if (i + at(26) * LINK_LENGTH !== data.length) {
     return null;
   }
-  const links = Array.from({ length: at(26) }, (_, k): InspectLink => {
-    const l = i + k * LINK_LENGTH;
-    return {
-      x: at(l),
-      y: at(l + 1),
-      zone: at(l + 2),
-      role: ROLES[at(l + 3) - 1] ?? "commute",
-      count: at(l + 4),
-    };
-  });
+  const links = parseLinks(data, i, at(26));
   return {
     area: { minX: at(0), minY: at(1), maxX: at(2), maxY: at(3) },
     people: at(4),

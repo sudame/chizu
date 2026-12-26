@@ -222,7 +222,7 @@ export type LayerCode = number;
 /** データレイヤーの、チャンク 1 つの値。values は 1 マス 1 バイトを行ごとに並べたもので、移譲して送る。 */
 export type LayerChunkData = { cx: number; cy: number; version: number; values: ArrayBuffer };
 
-/** 押したものの識別子 `[種類, a, b]`。chizu-wasm の inspect_target に渡す。建物は添え字と世代、施設は min のマス。 */
+/** 押したものの識別子 `[種類, a, b]`。chizu-wasm の inspect_target に渡す。建物、駅、道路の区間は添え字と世代、施設は min のマス。 */
 export type InspectTarget = [number, number, number];
 
 /** 建物や施設の問い合わせ。最初はマスで、押したものが決まってからは識別子で引く。 */
