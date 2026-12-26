@@ -233,6 +233,46 @@
         color: var(--accent);
         background: var(--accent-bg);
       }
+      /* 需要の棒。真ん中の線が需要 0 で、足りない区画は上へ、余っている区画は下へ伸びる。押すと詳細の欄が開く */
+      #hud-demand {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        height: 28px;
+        padding: 0 8px;
+        font-size: 12px;
+        color: var(--ink-sub);
+        background: none;
+        border: 0;
+        border-radius: 14px;
+        cursor: pointer;
+      }
+      #hud-demand:hover {
+        background: var(--hover);
+      }
+      .mini-bars {
+        display: flex;
+        gap: 3px;
+        height: 22px;
+        background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+      }
+      .mini-bars > span {
+        position: relative;
+        width: 6px;
+      }
+      .mini-bars > span::before {
+        position: absolute;
+        top: calc(50% - max(0, var(--v, 0)) * 50%);
+        bottom: calc(50% + min(0, var(--v, 0)) * 50%);
+        left: 0;
+        width: 100%;
+        background: var(--c);
+        content: "";
+      }
+      #hud-goal {
+        font-size: 12px;
+        color: var(--ink-sub);
+      }
       #pause {
         padding: 0;
       }
@@ -1325,13 +1365,19 @@
           padding: 4px 12px 4px 8px;
           border-radius: var(--r-bar);
         }
-        /* 帯が折り返すので、速度の文字をボタンの行に出し、行が増えないようにする */
         #hud {
           order: 1;
           padding-left: 8px;
         }
-        .vsep {
+        .vsep,
+        #hud-goal,
+        .demand-word {
           display: none;
+        }
+        /* 止めたときに帯の行が増えないよう、速度の文字は見せず、押した状態のボタンで示す */
+        #hud-speed {
+          position: absolute;
+          clip-path: inset(50%);
         }
       }
       /* 幅 420px 以下では、道具が 8 つ並ぶ帯が折り返さないよう、ボタンを細くして間を詰める */
@@ -1341,6 +1387,19 @@
         }
         #toolbar .tool {
           width: 38px;
+        }
+        /* 上の帯の 1 行目に、速度、「⋯」、需要の棒が収まるように詰める */
+        #hudbar {
+          column-gap: 2px;
+        }
+        #speeds button[data-speed] {
+          width: 38px;
+        }
+        #hud-toggle {
+          padding: 0;
+        }
+        #hud-demand {
+          padding: 0 4px;
         }
       }
     </style>
@@ -1378,6 +1437,7 @@
           <button type="button" data-speed="48" title="48 倍（3）" aria-pressed="false">48 倍</button>
         </div>
         <button type="button" id="hud-toggle" aria-label="詳細" aria-controls="hud-details" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-more" /></svg></button>
+        <button type="button" id="hud-demand" aria-label="需要" aria-controls="hud-details" aria-expanded="false"><span class="demand-word">需要</span><span class="mini-bars" aria-hidden="true"><span style="--c: #a7c18e"></span><span style="--c: #91a9d4"></span><span style="--c: #c0a462"></span><span style="--c: #84bbc1"></span></span></button>
         <span class="vsep" aria-hidden="true"></span>
         <p id="hud">
           <span id="hud-clock">1 日目 00:00</span>
@@ -1387,7 +1447,7 @@
             <span id="hud-deficit" hidden></span>
           </button>
           <span class="vsep" aria-hidden="true"></span>
-          <span id="hud-population">人口 0</span>
+          <span id="hud-people"><span id="hud-population">人口 0</span> <span id="hud-goal"></span></span>
         </p>
         <span id="hud-speed" hidden>速度 1 倍</span>
       </div>

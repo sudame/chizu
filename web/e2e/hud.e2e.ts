@@ -99,14 +99,14 @@ test("収支の欄は、お金をもう一度押すか、地図を押すか、Es
   }
 });
 
-// 幅 720 では、文字が伸びると帯が折り返す
-for (const width of [1280, 720]) {
+// 幅 820 では、文字が伸びると帯が折り返す
+for (const width of [1280, 820]) {
   test(`幅 ${width} で、お金や収支の文字が伸びても、帯のボタンは動かない`, async ({
     page,
     game,
   }) => {
     await page.setViewportSize({ width, height: 720 });
-    const buttons = page.locator("#speeds button, #hud-toggle");
+    const buttons = page.locator("#speeds button, #hud-toggle, #hud-demand");
     const places = () =>
       buttons.evaluateAll((all) =>
         all.map((b) => b.getBoundingClientRect()).map((r) => [r.x, r.y]),
@@ -117,7 +117,7 @@ for (const width of [1280, 720]) {
     };
     await game.start();
     const before = await places();
-    expect(before).toHaveLength(5);
+    expect(before).toHaveLength(6);
     const size = await barSize();
     // 赤字の額と「一時停止中」が出て、帯が伸びる
     await game.open(WITHOUT_UTILITIES, 1);
@@ -130,3 +130,39 @@ for (const width of [1280, 720]) {
     }
   });
 }
+
+test("上の帯に需要の棒と次の目標が出て、需要を押すと詳細が開く", async ({ page, game }) => {
+  await game.open(WITHOUT_UTILITIES, 1);
+  const demand = page.locator("#hud-demand");
+  await expect(demand).toHaveAttribute("title", /^需要：住宅 -?[\d,]+、商業 /);
+  // 始めの街は住宅が足りない
+  await expect
+    .poll(() =>
+      demand
+        .locator(".mini-bars > span")
+        .first()
+        .evaluate((el) => Number((el as HTMLElement).style.getPropertyValue("--v"))),
+    )
+    .toBeGreaterThan(0);
+  await expect(page.locator("#hud-goal")).toHaveText("/ 250");
+  await expect(demand).toHaveAttribute("aria-expanded", "false");
+  await demand.click();
+  await expect(page.locator("#hud-details")).toBeVisible();
+  await expect(demand).toHaveAttribute("aria-expanded", "true");
+});
+
+test("狭い幅で一時停止しても、上の帯の行が増えない", async ({ page, game }) => {
+  await game.start();
+  const pause = page.locator("#pause");
+  const height = async () => (await page.locator("#hudbar").boundingBox())?.height;
+  for (const width of [360, 390, 460, 480]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(pause).toHaveAttribute("aria-pressed", "false");
+    const running = await height();
+    await pause.click();
+    await expect(pause).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#hud-speed")).toHaveText("一時停止中");
+    expect(await height(), `幅 ${width}`).toBe(running);
+    await pause.click();
+  }
+});

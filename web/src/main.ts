@@ -412,7 +412,10 @@ const themeLegendElements = [
   element<HTMLElement>("#layer-theme-legend"),
 ];
 let themeLegendShown = "";
-setupHudPanel(element<HTMLButtonElement>("#hud-toggle"), element<HTMLElement>("#hud-details"));
+setupHudPanel(
+  [element<HTMLButtonElement>("#hud-toggle"), element<HTMLButtonElement>("#hud-demand")],
+  element<HTMLElement>("#hud-details"),
+);
 watchOverview(
   element<HTMLElement>("#hud-details"),
   element<HTMLDetailsElement>("#overview"),

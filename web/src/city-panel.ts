@@ -331,6 +331,14 @@ export function demandBars(stats: CityStats): BarLayout[] {
   });
 }
 
+/** 上の帯の需要のボタンの、読み上げと指したときの説明の文。 */
+export function demandSummary(stats: CityStats): string {
+  const zones = ZONE_NAMES.map(
+    (name, i) => `${name} ${(stats.demand[i] ?? 0).toLocaleString("ja-JP")}`,
+  );
+  return `需要：${zones.join("、")}（正なら足りない）`;
+}
+
 /** 住宅・商業・工業・オフィスの順の、区画の名前。 */
 export const ZONE_NAMES = ["住宅", "商業", "工業", "オフィス"] as const;
 
@@ -511,6 +519,15 @@ export function renderCityStats(stats: CityStats, unsupplied = 0, tick = 0): voi
   if (hintBox !== null) {
     hintBox.textContent = hints.join("\n");
     hintBox.hidden = hints.length === 0;
+  }
+  const mini = document.querySelector<HTMLElement>("#hud-demand");
+  if (mini !== null) {
+    const summary = demandSummary(stats);
+    mini.title = summary;
+    mini.setAttribute("aria-label", summary);
+    mini.querySelectorAll<HTMLElement>(".mini-bars > span").forEach((bar, i) => {
+      bar.style.setProperty("--v", demandBar(stats.demand[i] ?? 0).toFixed(3));
+    });
   }
   const layouts = demandBars(stats);
   document.querySelectorAll<HTMLElement>("#demand .bar").forEach((bar, i) => {

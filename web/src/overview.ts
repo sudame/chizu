@@ -60,6 +60,11 @@ export function formatRemaining(o: Overview): string {
   return `次の段階まであと ${n(Math.max(0, o.nextPopulation - o.population))} 人`;
 }
 
+/** 上の帯で、人口の横に出す次の目標。 */
+export function formatGoal(o: Overview): string {
+  return `/ ${n(o.nextPopulation)}`;
+}
+
 /** 次の段階に届く人口と、そこで増える土地の枠と、使えるようになるもの。 */
 export function formatNextMilestone(o: Overview): string {
   const gain = Math.max(0, o.nextSlots - o.slots);
@@ -216,6 +221,11 @@ export function renderOverview(o: Overview): void {
   };
   set("#overview-population", formatPopulation(o));
   set("#hud-population", formatPopulation(o));
+  const goal = document.querySelector<HTMLElement>("#hud-goal");
+  if (goal !== null) {
+    goal.textContent = formatGoal(o);
+    goal.title = formatNextMilestone(o);
+  }
   set("#overview-happiness", formatHappiness(o));
   set("#overview-remaining", formatRemaining(o));
   set("#overview-next", formatNextMilestone(o));
