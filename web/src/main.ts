@@ -143,6 +143,7 @@ import {
   type RoadIndex,
   roadEndpoints,
   snapRadius,
+  zoneDepthFrom,
 } from "./map/snap.ts";
 import { showsFine } from "./map/stages.ts";
 import {
@@ -198,6 +199,7 @@ import {
   transitMeshes,
   transitTexts,
 } from "./map/transit.ts";
+import { snapZoneToRoad, type ZoneGround } from "./map/zone-snap.ts";
 import { setupNoticeCenter } from "./notice-center.ts";
 import {
   type Overview,
@@ -1062,6 +1064,27 @@ const landAt: LandAt = ({ x, y }) => {
   const tile = chunk.tiles[(y - cy * CHUNK_SIDE) * CHUNK_SIDE + (x - cx * CHUNK_SIDE)] ?? 0;
   return { owned: chunk.owned, water: (tile & TILE_WATER) !== 0 };
 };
+/** 手元のチャンクの、マスのバイト。届いていないマスは null。 */
+const tileByteAt = ({ x, y }: Tile): number | null => {
+  const cx = Math.floor(x / CHUNK_SIDE);
+  const cy = Math.floor(y / CHUNK_SIDE);
+  const tiles = store.get(cx, cy)?.tiles;
+  return tiles?.[(y - cy * CHUNK_SIDE) * CHUNK_SIDE + (x - cx * CHUNK_SIDE)] ?? null;
+};
+const zoneGround: ZoneGround = {
+  byteAt: tileByteAt,
+  depthFrom: (road, toward) => zoneDepthFrom(roadIndex, road, toward),
+};
+/** 引きずった 2 つの角から、区画を塗る長方形を作る。Alt を押していなければ、すぐそばの道路の際まで伸ばす。 */
+function zoneBox(zone: ZoneName, start: Tile, cursor: Tile): TileBox {
+  const end = clampArea(start, cursor, MAX_ZONE_SIDE);
+  const box = {
+    min: { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y) },
+    max: { x: Math.max(start.x, end.x), y: Math.max(start.y, end.y) },
+  };
+  const code = ZONE_CODE[zone];
+  return code === undefined || noSnap ? box : snapZoneToRoad(box, code, zoneGround, MAX_ZONE_SIDE);
+}
 /** 買ってあって、何も置かれていないマスか。最初の手順の手本を置く所に使う。 */
 function isFreeTile(x: number, y: number): boolean {
   const cx = Math.floor(x / CHUNK_SIDE);
@@ -1288,11 +1311,15 @@ function updatePreview(): void {
     geometry.square(from, ROAD_VISUAL_HALF, PREVIEW_OK_COLOR, MIN_PX);
   } else if ((tool.kind === "bulldoze" || tool.kind === "zone") && cursor !== null) {
     const start = pointer?.mode === "area" ? pointer.start : cursor;
-    const end = tool.kind === "zone" ? clampArea(start, cursor, MAX_ZONE_SIDE) : cursor;
     geometry = new Geometry(start);
     const area = tool.kind === "zone" ? zoneArea(tool.zone) : null;
-    const min = { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y) };
-    const max = { x: Math.max(start.x, end.x), y: Math.max(start.y, end.y) };
+    const { min, max } =
+      tool.kind === "zone"
+        ? zoneBox(tool.zone, start, cursor)
+        : {
+            min: { x: Math.min(start.x, cursor.x), y: Math.min(start.y, cursor.y) },
+            max: { x: Math.max(start.x, cursor.x), y: Math.max(start.y, cursor.y) },
+          };
     if (tool.kind === "bulldoze") {
       // 実際に消える区間、施設、建物を、範囲より先に（下に）塗る
       const key = requestBulldozePreview(min, max);
@@ -2165,11 +2192,12 @@ mapCanvas.addEventListener("pointerup", (event) => {
     clickTile(tileAt(event));
   } else if (done.mode === "area") {
     const end = tileAt(event);
-    sendCommand(
-      tool.kind === "zone"
-        ? paintZoneCommand(tool.zone, done.start, clampArea(done.start, end, MAX_ZONE_SIDE))
-        : bulldozeCommand(done.start, end),
-    );
+    if (tool.kind === "zone") {
+      const { min, max } = zoneBox(tool.zone, done.start, end);
+      sendCommand(paintZoneCommand(tool.zone, min, max));
+    } else {
+      sendCommand(bulldozeCommand(done.start, end));
+    }
   }
   updatePreview();
 });
