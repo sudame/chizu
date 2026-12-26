@@ -116,6 +116,7 @@ import {
   unsuppliedCount,
   zoneBlockColor,
 } from "./map/roads.ts";
+import { demolishText, parseServiceSite } from "./map/service-site.ts";
 import {
   buildRoadIndex,
   DISCONNECTED_NOTICE,
@@ -781,11 +782,14 @@ let probe: {
   x: number;
   y: number;
   results: ServiceProbe;
+  sites: number[][];
   carless: number;
   /** 駅だけ。向きごとの `[出入口の x, y, 徒歩圏の世帯, 車を持てない世帯]`。 */
   doors: (number[] | null)[];
 } | null = null;
 let probeSent = "";
+// 答えを待つあいだは次を送らない。大きな街でカーソルを走らせても、問い合わせが Worker に溜まらないようにする
+let probeWaiting = false;
 // 取り壊しで消えるものの、中核の答え。範囲が変わるたびに Worker に問い合わせ、答えを待つあいだは次を送らない
 let bulldozeShown: { key: string; preview: BulldozePreview | null } | null = null;
 let bulldozeSent = "";
@@ -796,7 +800,7 @@ let railSent = "";
 // 道路を引いたときの踏切と路線の上限への響きの、中核の答え。道路の直線が変わるたびに Worker に問い合わせ、
 // 答えを待つあいだは次を送らない。街が変わったときと道具を変えたときは捨てる
 const roadProbe = new RoadProbeGate();
-// 最後に問い合わせた tick。カーソルが動かなくても、街の数字が届いたときに共同の駐車場の円の中の数を問い合わせ直す
+// 最後に問い合わせた tick。カーソルが動かなくても、街の数字が届いたときに円の中の数と、消える建物を問い合わせ直す
 let probeAskedTick = 0;
 let money = 0;
 // 空き区画がない状態が続いた長さは、Worker の tick で数える（描画は背景のタブで止まる）
@@ -1050,6 +1054,28 @@ function updatePreview(): void {
       }
     }
     geometry.rect(min, max, color);
+    const siteFresh =
+      probe?.service === tool.service && probe.x === cursor.x && probe.y === cursor.y;
+    const site = siteFresh ? parseServiceSite(probe?.sites[choice.rotation]) : null;
+    // 置くと消える建物と、置けない理由になったマスを、敷地の上に重ねて示す
+    for (const b of site?.buildings ?? []) {
+      geometry.rect(b.min, b.max, BULLDOZE_REACH_FILL_COLOR);
+      geometry.outline(
+        b.min.x,
+        b.min.y,
+        b.max.x + 1,
+        b.max.y + 1,
+        BULLDOZE_EDGE_COLOR,
+        AREA_EDGE_PX,
+      );
+    }
+    for (const t of site?.blocked ?? []) {
+      geometry.rect(t, t, BULLDOZE_REACH_FILL_COLOR);
+      geometry.outline(t.x, t.y, t.x + 1, t.y + 1, PREVIEW_BAD_EDGE_COLOR, AREA_EDGE_PX);
+    }
+    // test:wasm が読む
+    mapCanvas.dataset.serviceBlocked = String(site?.blocked.length ?? "");
+    mapCanvas.dataset.serviceDemolishes = String(site?.buildings.length ?? "");
     let cost = `費用 ${info.cost.toLocaleString("ja-JP")}・R で回す`;
     if (tool.service === "Station") {
       const near =
@@ -1066,6 +1092,10 @@ function updatePreview(): void {
       cost = `${parkingRangeNote(carless, info.spaces)}・${cost}`;
       // test:wasm が読む
       mapCanvas.dataset.parkingCarless = String(carless ?? "");
+    }
+    const demolishes = site === null ? "" : demolishText(site);
+    if (choice.placeable && demolishes !== "") {
+      cost = `${demolishes}・${cost}`;
     }
     infoText = choice.placeable ? cost : `置けない：${choice.reason}・${cost}`;
     // test:wasm が読む
@@ -1144,7 +1174,7 @@ let latestProbeTick = 0;
 let bulldozeAskedTick = 0;
 let railAskedTick = 0;
 
-/** 街の数字が届いたとき、共同の駐車場の道具が同じマスに出していた円の中の数を、間隔を空けて問い合わせ直す。 */
+/** 街の数字が届いたとき、道具が同じマスに出していた数と消えるものを、間隔を空けて問い合わせ直す。 */
 function refreshProbe(tick: number): void {
   latestProbeTick = tick;
   // 取り壊す範囲は、街が動くと消えるものが変わるので、間隔を空けて問い合わせ直す
@@ -1163,11 +1193,7 @@ function refreshProbe(tick: number): void {
     railSent = "";
     updatePreview();
   }
-  if (
-    tool.kind === "service" &&
-    (isParking(tool.service) || tool.service === "Station") &&
-    cursor !== null
-  ) {
+  if (tool.kind === "service" && cursor !== null) {
     if (tick - probeAskedTick >= PROBE_REFRESH_TICKS) {
       probeSent = "";
       updatePreview();
@@ -1222,8 +1248,9 @@ function requestRailProbe(from: Tile, to: Tile): string {
 
 function requestProbe(service: ServiceName, at: Tile): void {
   const key = `${service},${at.x},${at.y}`;
-  if (key !== probeSent) {
+  if (key !== probeSent && !probeWaiting) {
     probeSent = key;
+    probeWaiting = true;
     probeAskedTick = latestProbeTick;
     send({ kind: "probe-service", service, x: at.x, y: at.y });
   }
@@ -1656,7 +1683,7 @@ const DONE: Record<CommandMessage["kind"], string> = {
 };
 function showOutcome(command: CommandMessage["kind"], outcome: Outcome, reason?: string): void {
   const text: Record<Outcome, string> = {
-    Applied: DONE[command],
+    Applied: reason === undefined ? DONE[command] : `${DONE[command]}（${reason}）`,
     AppliedPartly: `${DONE[command]}（塗れないマスは塗らなかった。奥行きの外、買っていない土地、道路に面していない、建物のあるマスなど）`,
     Denied: `できなかった：${reason ?? ""}`,
     Rejected: `受け付けなかった：${reason ?? ""}`,
@@ -1922,6 +1949,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "service-probe") {
+    probeWaiting = false;
     probe = message;
     updatePreview();
     return;
