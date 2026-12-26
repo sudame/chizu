@@ -1,0 +1,160 @@
+import type { Page } from "@playwright/test";
+import { drawSlowly, openHudDetails, pickSpeed } from "../scripts/ui.ts";
+import { UNTIL_HOMES, WITHOUT_UTILITIES } from "./cities.ts";
+import { buildCity, TICKS_PER_DAY } from "./city.ts";
+import { expect, type Game, test } from "./fixtures.ts";
+
+// 保存の知らせが消えるまでの時間（main-side.ts の NOTICE_MS）に少し足した長さ
+const NOTICE_FADE_MS = 9_000;
+
+const startDialog = (page: Page) => page.locator("#save-start");
+const slot = (page: Page, name: string) => startDialog(page).locator(`[data-load="${name}"]`);
+
+/** 家の建った街を開き、画面から保存 1 に保存して、保存したハッシュと所持金を返す。止めたまま戻る。 */
+async function saveToSlot1(page: Page, game: Game): Promise<{ hash: string; money: string }> {
+  await game.open(WITHOUT_UTILITIES, 4, UNTIL_HOMES);
+  // 読み込んだものと違う街にしてから保存する
+  const loaded = await game.tick();
+  await game.resume();
+  await pickSpeed(page, 48);
+  await expect.poll(() => game.tick()).toBeGreaterThan(loaded + 100);
+  await game.pause();
+  await expect(page.locator("#city-numbers")).toHaveAttribute("data-buildings", /^[1-9]/);
+  await openHudDetails(page);
+  await game.saveOpen.click();
+  await page.locator('#save-dialog button[data-save="manual-1"]').click();
+  await expect(game.saveOpen).toHaveAttribute("data-last-slot", "manual-1");
+  const hash = (await game.saveOpen.getAttribute("data-last-hash")) ?? "";
+  const money = (await game.saveOpen.getAttribute("data-last-money")) ?? "";
+  expect(hash).toMatch(/^[0-9a-f]{16}$/);
+  return { hash, money };
+}
+
+/** 保存 1 を書き換える。街の状態を除くか、状態ハッシュを別の値にする。 */
+function editSlot1(page: Page, change: { dropState?: true; stateHash?: string }): Promise<void> {
+  return page.evaluate(
+    (change) =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("chizu");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const store = open.result.transaction("saves", "readwrite").objectStore("saves");
+          const get = store.get("manual-1");
+          get.onerror = () => reject(get.error);
+          get.onsuccess = () => {
+            const save = get.result;
+            if (save.state === undefined) {
+              reject(new Error("画面から保存したデータに、街の状態がない"));
+              return;
+            }
+            if (change.dropState) {
+              delete save.state;
+            }
+            save.meta.stateHash = change.stateHash ?? save.meta.stateHash;
+            const put = store.put(save);
+            put.onsuccess = () => resolve();
+            put.onerror = () => reject(put.error);
+          };
+        };
+      }),
+    change,
+  );
+}
+
+test("保存データがないときは、選ぶ画面を出さずに始める", async ({ page, game }) => {
+  await game.start();
+  await expect(startDialog(page)).not.toHaveAttribute("open");
+});
+
+test("ゲーム内の日が変わると自動保存され、続きから始められる", async ({ page, game }) => {
+  await game.open(WITHOUT_UTILITIES, 4, TICKS_PER_DAY - 100);
+  await expect(game.saveOpen).not.toHaveAttribute("data-auto-saves", /^[1-9]/);
+  await game.resume();
+  await pickSpeed(page, 48);
+  await expect(game.saveOpen).toHaveAttribute("data-auto-saves", /^[1-9]/);
+  await expect(game.saveOpen).toHaveAttribute("data-last-slot", "auto");
+  expect(await game.tick()).toBeGreaterThanOrEqual(TICKS_PER_DAY);
+  await page.reload();
+  await expect(slot(page, "auto")).toBeEnabled();
+  await expect(slot(page, "manual-1")).toBeEnabled();
+  await expect(startDialog(page)).toContainText("日目");
+});
+
+test("保存した街を読み込むと、記録を再生せずに同じ街の続きから始まる", async ({ page, game }) => {
+  const saved = await saveToSlot1(page, game);
+  expect(saved.money).toBe(await page.locator("#hud").getAttribute("data-money"));
+  const tick = await game.tick();
+  await game.openSlot("manual-1");
+  await expect(game.saveOpen).toHaveAttribute("data-loaded-hash", saved.hash);
+  await expect(game.saveOpen).toHaveAttribute("data-loaded-money", saved.money);
+  await expect(game.saveOpen).toHaveAttribute("data-from-state", "true");
+  await expect(game.saveOpen).toHaveAttribute("data-rules-changed", "false");
+  await expect(page.locator("#save-notice")).toContainText("読み込んだ");
+  await expect(page.locator("#hud")).toHaveAttribute("data-tick", /./);
+  expect(await game.tick()).toBeGreaterThanOrEqual(tick);
+  // うまくいった知らせは、数秒で消える
+  await expect(page.locator("#save-notice")).toBeHidden();
+});
+
+test("街の状態のない保存データは、記録を再生して同じ街になる", async ({ page, game }) => {
+  const saved = await saveToSlot1(page, game);
+  await editSlot1(page, { dropState: true });
+  await game.openSlot("manual-1");
+  await expect(game.saveOpen).toHaveAttribute("data-loaded-hash", saved.hash);
+  await expect(game.saveOpen).toHaveAttribute("data-from-state", "false");
+  await expect(game.saveOpen).toHaveAttribute("data-rules-changed", "false");
+});
+
+test("状態ハッシュが食い違っても読み込み、規則が変わったと示す", async ({ page, game }) => {
+  const saved = await saveToSlot1(page, game);
+  await editSlot1(page, { stateHash: "0000000000000000" });
+  await game.openSlot("manual-1");
+  await expect(game.saveOpen).toHaveAttribute("data-rules-changed", "true");
+  await expect(game.saveOpen).toHaveAttribute("data-from-state", "false");
+  await expect(game.saveOpen).toHaveAttribute("data-loaded-hash", saved.hash);
+  await expect(page.locator("#save-alerts")).toContainText("規則が変わった");
+});
+
+test("形式の版が違う保存データは、読めないと示す", async ({ page, game }) => {
+  const save = buildCity([], 1);
+  await game.start();
+  await game.putSave("manual-2", { ...save, meta: { ...save.meta, formatVersion: 999 } });
+  await page.reload();
+  await expect(startDialog(page)).toContainText("読めない");
+  await expect(slot(page, "manual-2")).toBeDisabled();
+});
+
+test("値の壊れた保存データがあっても起動し、壊れていると示す", async ({ page, game }) => {
+  const save = buildCity([], 1);
+  await game.start();
+  await game.putSave("manual-3", { ...save, meta: { ...save.meta, money: "abc" } });
+  await page.reload();
+  await expect(startDialog(page)).toContainText("壊れている");
+  await expect(slot(page, "manual-3")).toBeDisabled();
+});
+
+test("新しく始めると、前の自動保存を「自動保存（前の街）」に残す", async ({ page, game }) => {
+  await game.start();
+  await game.putSave("auto", buildCity(WITHOUT_UTILITIES, UNTIL_HOMES));
+  await page.reload();
+  await expect(slot(page, "auto")).toBeEnabled();
+  await page.locator("#save-new").click();
+  await expect(page.locator("#status")).toHaveAttribute("data-state", "running");
+  await page.reload();
+  await expect(slot(page, "auto-previous")).toBeEnabled();
+  await expect(startDialog(page)).toContainText("自動保存（前の街）");
+});
+
+test("2 つ目のタブでは、自動保存しないと示し、閉じるまで残す", async ({ page, game, context }) => {
+  await game.start();
+  const second = await context.newPage();
+  await drawSlowly(second);
+  await second.goto(page.url());
+  const alert = second.locator("#save-alerts .save-alert", { hasText: "別のタブ" });
+  await expect(alert).toBeVisible();
+  // 数秒で消える知らせなら消えているはずの長さを待つ
+  await second.waitForTimeout(NOTICE_FADE_MS);
+  await expect(alert).toBeVisible();
+  await alert.locator("button").click();
+  await expect(alert).toBeHidden();
+});
