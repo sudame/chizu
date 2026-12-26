@@ -14,7 +14,7 @@
 //! - 公共サービス：街の大きさに応じて求められるサービスが、家に届いているか（[`crate::public_service::score`]）。
 
 use crate::building::{Building, Buildings};
-use crate::car_place::{CarPlace, CarPlaces, fee_cap};
+use crate::car_place::{CarPlace, CarPlaces, fee_cap, owns_car};
 use crate::citizens::{
     CitizenChange, CitizenRow, HAPPINESS_MAX, HappinessParts, Population, WORKING_AGES,
 };
@@ -237,8 +237,12 @@ pub fn newcomer_happiness(
 }
 
 /// 家 `home` に住む世帯 `household` の駐車場の点数（[`parking_score`]）。世帯の全員が同じ点になる。
+/// 車を持たない世帯は枠がなくても困らないので、枠がなければ満点にする。
 pub fn household_parking(ctx: &CitizenContext, household: HouseholdId, home: &Building) -> u8 {
     let place = ctx.car_places.get(household);
+    if place.is_none() && !owns_car(ctx.seed, household) {
+        return HAPPINESS_MAX;
+    }
     let lot = match place {
         Some(CarPlace::Shared(corner)) => ctx
             .facilities

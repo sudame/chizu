@@ -26,7 +26,7 @@ impl Drop for NoHomePlaces {
 }
 
 /// 道路の南側に住宅を塗り、北側に発電所と浄水場を置いた街を、`days` 日進めたもの。自宅の枠は 0 で、
-/// 家のある世帯はすべて車を持てない。共同の駐車場は置いていない。
+/// 家のある、車を持つ世帯はすべて車を持てない。共同の駐車場は置いていない。
 pub fn carless_town(days: u64) -> (Sim, NoHomePlaces) {
     let guard = NoHomePlaces::new();
     let mut sim = Sim::new(0);

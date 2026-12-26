@@ -23,8 +23,8 @@ describe("parseInspect", () => {
   it("住宅を読む", () => {
     expect(
       parseInspect([
-        1, 1, 2, 1, 0, 8, 3, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, 3, 1, 2, 0, 43, 50, 0, 1, 5,
-        2,
+        1, 1, 2, 1, 0, 8, 3, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, 3, 1, 2, 0, 43, 50, 0, 1, 90,
+        5, 2,
       ]),
     ).toEqual({
       kind: "building",
@@ -46,6 +46,7 @@ describe("parseInspect", () => {
       },
       carPlaces: { homeSpaces: 4, home: 1, shared: 0, none: 2 },
       environment: { score: 43, noise: 50, pollution: 0, green: 1 },
+      health: 90,
       lot: { surface: 3, indoor: 1, surfaceParked: 2, indoorParked: 0 },
     });
   });
@@ -55,7 +56,7 @@ describe("parseInspect", () => {
     expect(empty).toMatchObject({ kind: "building", residents: null });
     const jobless = parseInspect([
       1, 1, 1, 1, 1, 2, 1, 2, 40, 100, 100, 0, -1, -1, -1, -1, -1, 100, -1, -1, -1, -1, -1, -1, -1,
-      -1, 6, 1,
+      -1, 0, 6, 1,
     ]);
     expect(jobless).toMatchObject({ residents: { commuteSeconds: null } });
   });
@@ -75,6 +76,7 @@ describe("parseInspect", () => {
       upkeepPerDay: 600,
       parking: null,
       upgrade: null,
+      public: null,
     });
   });
 
@@ -110,7 +112,7 @@ describe("parseInspect", () => {
 
   it("知らない区画や施設は読まない", () => {
     expect(parseInspect(pad([1, 9, 1, 1, 1, 1, 1]))).toBeNull();
-    expect(parseInspect(pad([2, 9, 1, 1]))).toBeNull();
+    expect(parseInspect(pad([2, 99, 1, 1]))).toBeNull();
     expect(parseInspect(pad([7]))).toBeNull();
   });
 });
@@ -118,13 +120,13 @@ describe("parseInspect", () => {
 describe("describeInspect", () => {
   it("住宅の世帯、住民、幸福度とその要素、電気と水道、通勤を出す", () => {
     const view = parseInspect([
-      1, 1, 2, 1, 0, 8, 3, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, 3, 1, 2, 0, 43, 50, 0, 1, 5, 2,
+      1, 1, 2, 1, 0, 8, 5, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, 3, 1, 2, 0, 43, 50, 0, 1, 90, 5, 2,
     ]);
     expect(view).not.toBeNull();
     const text = describeInspect(view as NonNullable<typeof view>);
     expect(text.title).toBe("住宅（高密度、段階 2）");
     expect(text.rows).toEqual([
-      { label: "世帯", value: "3 / 8" },
+      { label: "世帯", value: "5 / 8" },
       { label: "住民", value: "9 人" },
       { label: "幸福度", value: "62 / 100" },
       { label: "　通勤", value: "80" },
@@ -133,6 +135,7 @@ describe("describeInspect", () => {
       { label: "　暮らし向き", value: "55" },
       { label: "電気", value: "届いている" },
       { label: "水道", value: "届いていない" },
+      { label: "医療の届き方", value: "90 / 100" },
       { label: "通勤の所要時間", value: "約 66 分" },
       { label: "環境", value: "43 / 100" },
       { label: "　騒音・汚染・緑", value: "50・0・1" },
@@ -142,7 +145,21 @@ describe("describeInspect", () => {
       { label: "　自宅の枠の世帯", value: "1 世帯" },
       { label: "　借りている世帯", value: "0 世帯" },
       { label: "　車を持てない世帯", value: "2 世帯" },
+      { label: "　車を持たない世帯", value: "2 世帯" },
     ]);
+  });
+
+  it("診療所は、受け持つ住民と届く範囲を出す", () => {
+    const facility = [2, 8, 0, 1800, ...Array<number>(10).fill(-1), 1200, 1500, 64];
+    const view = parseInspect(pad(facility));
+    expect(describeInspect(view as NonNullable<typeof view>)).toEqual({
+      title: "診療所",
+      rows: [
+        { label: "受け持つ住民", value: "1,200 / 1,500 人" },
+        { label: "届く範囲", value: "道のり 64 マス" },
+        { label: "維持費", value: "1,800 / 日" },
+      ],
+    });
   });
 
   it("共同の駐車場は、供給量でなく、台数と貸した枠、停まっている台数、外来の車を出す", () => {
@@ -172,7 +189,8 @@ describe("describeInspect", () => {
 
   it("低密度の住宅（区画の番号 5）は高密度と分けて読み、住宅の欄を出す", () => {
     const view = parseInspect([
-      1, 5, 2, 1, 1, 3, 1, 3, 62, 80, 50, 55, 3960, 3, 1, 0, 0, 100, 3, 0, 1, 0, 60, 0, 0, 0, 5, 2,
+      1, 5, 2, 1, 1, 3, 1, 3, 62, 80, 50, 55, 3960, 3, 1, 0, 0, 100, 3, 0, 1, 0, 60, 0, 0, 0, 100,
+      5, 2,
     ]);
     expect(view).toMatchObject({ kind: "building", zone: "ResidentialLow" });
     const text = describeInspect(view as NonNullable<typeof view>);
@@ -245,7 +263,7 @@ describe("formatDuration", () => {
 
 describe("applyInspectReply", () => {
   const tile: InspectQuery = { kind: "tile", x: 3, y: 4 };
-  const facility = [2, 1, 1200, 1200, ...Array(22).fill(-1), 8, 9];
+  const facility = [2, 1, 1200, 1200, ...Array(INSPECT_LENGTH - 6).fill(-1), 8, 9];
 
   it("マスで押した最初の答えが届いたら、以後は識別子で引く", () => {
     const result = applyInspectReply(tile, tile, facility);
@@ -363,7 +381,7 @@ describe("setupInspector", () => {
       (c) => sent.push(c),
     );
     const at = (n: number) =>
-      parseInspect([1, 3, 1, 1, 1, 10, n, ...Array(19).fill(-1), 1, 1]) as NonNullable<
+      parseInspect([1, 3, 1, 1, 1, 10, n, ...Array(INSPECT_LENGTH - 9).fill(-1), 1, 1]) as NonNullable<
         ReturnType<typeof parseInspect>
       >;
     inspector.show(at(1));
@@ -411,7 +429,7 @@ describe("駅", () => {
   const info = (over: Record<number, number> = {}) => {
     const base = [
       3, 12, 340, 310, 480, 60, 0, 2, 0, 1, -1, -1, -1, -1, -1, -1, -1, -1, 120, 1440, 180, 25, -1,
-      -1, -1, -1, 4, 0,
+      -1, -1, -1, -1, 4, 0,
     ];
     return base.map((v, i) => over[i] ?? v);
   };

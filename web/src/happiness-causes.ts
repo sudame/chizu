@@ -32,8 +32,14 @@ export function parseHappinessCauses(values: readonly number[]): HappinessCauses
   };
 }
 
-/** 幸福度の 5 つの点の名前。overview の内訳と同じ順。 */
-export type HappinessPartName = "commute" | "services" | "parking" | "wealth" | "environment";
+/** 幸福度の 6 つの点の名前。overview の内訳と同じ順。 */
+export type HappinessPartName =
+  | "commute"
+  | "services"
+  | "parking"
+  | "wealth"
+  | "environment"
+  | "public";
 
 /** 点ごとの理由。 */
 const CAUSES_OF: Record<HappinessPartName, readonly HappinessCauseName[]> = {
@@ -42,6 +48,7 @@ const CAUSES_OF: Record<HappinessPartName, readonly HappinessCauseName[]> = {
   parking: ["carless", "farParking", "parkingFee"],
   wealth: ["jobless", "notWorkingAge", "lowSavings", "tax"],
   environment: ["littleGreen", "noise", "pollution"],
+  public: ["littleHealthcare"],
 };
 
 function causeLabel(name: HappinessCauseName, c: HappinessCauses): string {
@@ -79,6 +86,8 @@ function causeLabel(name: HappinessCauseName, c: HappinessCauses): string {
       return "騒音";
     case "pollution":
       return "汚染";
+    case "littleHealthcare":
+      return "医療が足りない";
   }
 }
 

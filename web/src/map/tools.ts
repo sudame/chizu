@@ -208,10 +208,20 @@ export function paintZoneCommand(zone: ZoneName, a: Tile, b: Tile): CommandMessa
   };
 }
 
-/** chizu-wasm の service_table の中身。spaces は共同の駐車場の台数で、ほかの施設は 0。 */
-export type ServiceInfo = { cost: number; width: number; depth: number; spaces: number };
+/**
+ * chizu-wasm の service_table の中身。spaces は共同の駐車場の台数で、ほかの施設は 0。
+ * people と reach は公共サービスの施設の、受け持てる人数と届く範囲（道のりのマス）で、ほかの施設は 0。
+ */
+export type ServiceInfo = {
+  cost: number;
+  width: number;
+  depth: number;
+  spaces: number;
+  people: number;
+  reach: number;
+};
 
-const SERVICE_STRIDE = 4;
+const SERVICE_STRIDE = 6;
 
 export function parseServiceTable(table: ArrayLike<number>): Record<ServiceName, ServiceInfo> {
   const at = (i: number) => {
@@ -226,6 +236,8 @@ export function parseServiceTable(table: ArrayLike<number>): Record<ServiceName,
     width: at(i * SERVICE_STRIDE + 1),
     depth: at(i * SERVICE_STRIDE + 2),
     spaces: at(i * SERVICE_STRIDE + 3),
+    people: at(i * SERVICE_STRIDE + 4),
+    reach: at(i * SERVICE_STRIDE + 5),
   });
   return {
     PowerPlant: info(0),
@@ -235,7 +247,14 @@ export function parseServiceTable(table: ArrayLike<number>): Record<ServiceName,
     Station: info(4),
     SmallPark: info(5),
     LargePark: info(6),
+    Clinic: info(7),
+    Hospital: info(8),
   };
+}
+
+/** 公共サービスの施設を置く前に出す、受け持てる人数と届く範囲。範囲は道のりなので、円では描かない。 */
+export function publicReachNote({ people, reach }: Pick<ServiceInfo, "people" | "reach">): string {
+  return `${people.toLocaleString("ja-JP")} 人を受け持つ・道のり ${reach} マスまで届く`;
 }
 
 /**

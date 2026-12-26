@@ -9,12 +9,13 @@ export type Overview = {
   population: number;
   /** 家のある住民の幸福度の平均（0〜100）。 */
   happiness: number;
-  /** 幸福度の 5 つの要素の平均（0〜100）。 */
+  /** 幸福度の 6 つの要素の平均（0〜100）。 */
   commute: number;
   services: number;
   parking: number;
   wealth: number;
   environment: number;
+  public: number;
   /** 届いた段階。0 ならまだどこにも届いていない。 */
   milestone: number;
   /** 次の段階に届く人口。 */
@@ -32,9 +33,10 @@ export function parseOverview(values: number[]): Overview {
     commute: at(2),
     services: at(3),
     wealth: at(4),
-    // 駐車場と環境はあとから足した要素で、区画ごとの数のあと（固定の並びの最後）にある
+    // 駐車場と環境と公共サービスはあとから足した要素で、区画ごとの数のあと（固定の並びの最後）にある
     parking: at(21),
     environment: at(22),
+    public: at(23),
     milestone: at(5),
     nextPopulation: at(6),
     slots: at(7),
@@ -80,6 +82,7 @@ export function happinessParts(
     { name: "parking", label: "駐車場", value: o.parking },
     { name: "wealth", label: "暮らし向き", value: o.wealth },
     { name: "environment", label: "環境", value: o.environment },
+    { name: "public", label: "公共サービス", value: o.public },
   ];
   return rows.map((p) => ({ ...p, text: `${p.label} ${n(p.value)} / ${HAPPINESS_FULL}` }));
 }

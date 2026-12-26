@@ -150,6 +150,7 @@ import {
   paintZoneCommand,
   parkingRangeNote,
   parkRangeNote,
+  publicReachNote,
   parseRoadCostTable,
   parseServiceTable,
   pickCrosswalk,
@@ -1112,6 +1113,9 @@ function updatePreview(): void {
     }
     if (isPark(tool.service)) {
       cost = `${parkRangeNote(tool.service)}・${cost}`;
+    }
+    if (info.people > 0) {
+      cost = `${publicReachNote(info)}・${cost}`;
     }
     if (parking) {
       const fresh = probe?.service === tool.service && probe.x === cursor.x && probe.y === cursor.y;

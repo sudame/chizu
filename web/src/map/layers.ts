@@ -111,6 +111,9 @@ export const GREEN_LAYER: LayerCode = 7;
 /** 歩く人の溜まり場のレイヤーの番号。chizu-wasm の layers::LAYERS の番号である。 */
 export const WALKER_LAYER: LayerCode = 8;
 
+/** 医療のレイヤーの番号。chizu-wasm の layers::LAYERS の番号である。 */
+export const HEALTH_LAYER: LayerCode = 9;
+
 /** 騒音、汚染、緑の面の濃さ。下の地図の道路と建物が読めるように透かす。 */
 const ENVIRONMENT_ALPHA = 0.62;
 
@@ -152,10 +155,29 @@ const fills = (items: readonly { color: Color }[]): readonly ValueStyle[] => [
   ...items.map((l): ValueStyle => ({ kind: "fill", color: l.color })),
 ];
 
-/** マスの面で塗るデータレイヤー（電気、水道、駐車場、騒音、汚染、公園、歩く人）。 */
+/**
+ * 公共サービスの届き方の段階の色と凡例の名前。値は chizu-wasm の layers::PUBLIC_HOME_WEAK などと同じ並びで、
+ * よく届くほど暗くする。
+ */
+export const PUBLIC_LEVELS: readonly { label: string; color: Color }[] = [
+  { label: "少し届いている", color: hex("#ceead6") },
+  { label: "届いている", color: hex("#81c995") },
+  { label: "よく届いている", color: hex("#34a853") },
+];
+
+/** 公共サービスの値の塗り方。届いていない家は、電気や水道と同じ赤に斜線にする。 */
+const PUBLIC_STYLES: readonly ValueStyle[] = [
+  { kind: "none" },
+  { kind: "hatch", color: THEME_COLORS.unsuppliedBuilding, accent: THEME_COLORS.unsuppliedHatch },
+  ...PUBLIC_LEVELS.map((l): ValueStyle => ({ kind: "fill", color: l.color })),
+  { kind: "through" },
+];
+
+/** マスの面で塗るデータレイヤー（電気、水道、医療、駐車場、騒音、汚染、公園、歩く人）。 */
 export const DATA_LAYERS: readonly DataLayer[] = [
   { code: 1, label: "電気", styles: SUPPLY_STYLES },
   { code: 2, label: "水道", styles: SUPPLY_STYLES },
+  { code: HEALTH_LAYER, label: "医療", styles: PUBLIC_STYLES },
   { code: PARKING_LAYER, label: "駐車場", styles: PARKING_STYLES },
   { code: NOISE_LAYER, label: "騒音", styles: fills(NOISE_LEVELS) },
   { code: POLLUTION_LAYER, label: "汚染", styles: fills(POLLUTION_LEVELS) },

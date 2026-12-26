@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use chizu_core::public_service::PublicService;
 use chizu_core::service::{Balance, SupplyBalance, supply_balance};
 use chizu_core::zone::tiles_of;
 use chizu_core::{
@@ -82,10 +83,30 @@ pub const LAYERS: &[DataLayer] = &[
         version: traffic_version,
         values: walker_values,
     },
+    DataLayer {
+        code: 9,
+        version: public_version,
+        values: |w| public_values(w, PublicService::Health),
+    },
 ];
 
 /// 騒音、汚染、公園のレイヤーの段階の下の端。0〜100 の値を、下回る段階から順に 0（塗らない）、1、2、3、4 にする。
 pub const ENVIRONMENT_LEVELS: [u8; 4] = [10, 30, 50, 70];
+
+// 医療のレイヤーの値。0 は何も塗らない
+/// 住民がいて、まったく届いていない家。
+pub const PUBLIC_HOME_NONE: u8 = 1;
+/// 届き方の質が、[`PUBLIC_LEVELS`] の 1 つ目に満たない家。
+pub const PUBLIC_HOME_WEAK: u8 = 2;
+/// 1 つ目以上、2 つ目に満たない家。
+pub const PUBLIC_HOME_FAIR: u8 = 3;
+/// 2 つ目以上の家。
+pub const PUBLIC_HOME_GOOD: u8 = 4;
+/// そのサービスの施設。
+pub const PUBLIC_FACILITY: u8 = 5;
+
+/// 医療のレイヤーで、届いている家の段階の境目。
+pub const PUBLIC_LEVELS: [u8; 2] = [40, 80];
 
 // 駐車場のレイヤーの値。0 は何も塗らない
 /// 車を持てない世帯のいる家。
@@ -210,6 +231,50 @@ fn parking_version(sim: &Sim) -> u64 {
     h.write(&sim.network_version());
     h.write(&(sim.world().tick().0 / PARKING_REFRESH_TICKS));
     h.finish()
+}
+
+/// 公共サービスの届き方を求め直すか、建物の表か施設、道路網が変わると変わる。
+fn public_version(sim: &Sim) -> u64 {
+    let mut h = StateHasher::new();
+    h.write(&supply_version(sim));
+    h.write(&sim.world().public_state().version);
+    h.finish()
+}
+
+fn public_home_value(quality: u8) -> u8 {
+    if quality == 0 {
+        PUBLIC_HOME_NONE
+    } else {
+        PUBLIC_HOME_WEAK + PUBLIC_LEVELS.iter().filter(|l| quality >= **l).count() as u8
+    }
+}
+
+/// 住民のいる家を届き方の質の段階で、サービスの施設をそのまま塗る。
+/// 建ったばかりの家は、中核が次に求め直すまで届いていない家になる。
+fn public_values(world: &World, service: PublicService) -> LayerGrid {
+    let mut grid = LayerGrid::default();
+    for f in world.facilities() {
+        if f.kind.public().is_some_and(|p| p.service == service) {
+            for t in tiles_of(f.area) {
+                grid.set(t, PUBLIC_FACILITY);
+            }
+        }
+    }
+    let pop = world.population();
+    let homes: BTreeSet<_> = pop
+        .household_ids()
+        .filter_map(|h| pop.home(h).flatten())
+        .collect();
+    for id in homes {
+        let Some(b) = world.buildings().get(id) else {
+            continue;
+        };
+        let value = public_home_value(b.public[service.index()]);
+        for t in tiles_of(b.area) {
+            grid.set(t, value);
+        }
+    }
+    grid
 }
 
 /// 騒音と汚染と緑を求め直すと変わる。
@@ -833,6 +898,37 @@ mod tests {
             let t = b.area.min;
             assert_eq!(value_at(&mut cache, &sim, layer, t), want, "{t:?}");
         }
+    }
+
+    #[test]
+    fn health_layer_follows_the_quality_at_each_home() {
+        let layer = layer(9).ok().unwrap();
+        let (mut sim, _guard) = crate::test_town::carless_town(1);
+        let mut cache = LayerCache::default();
+        let homes: Vec<_> = sim
+            .world()
+            .population()
+            .household_ids()
+            .filter_map(|h| sim.world().population().home(h).flatten())
+            .map(|id| sim.world().buildings().get(id).unwrap().area.min)
+            .collect();
+        assert!(!homes.is_empty());
+        for t in &homes {
+            assert_eq!(value_at(&mut cache, &sim, layer, *t), PUBLIC_HOME_NONE);
+        }
+        // 置いた tick のうちに、届いた家の色が変わる
+        crate::test_town::place_lot(&mut sim, ServiceKind::Clinic, 28);
+        for t in &homes {
+            assert_eq!(value_at(&mut cache, &sim, layer, *t), PUBLIC_HOME_GOOD);
+        }
+        let site = TilePos::new(28, 9);
+        assert_eq!(value_at(&mut cache, &sim, layer, site), PUBLIC_FACILITY);
+    }
+
+    #[test]
+    fn public_home_values_step_with_the_quality() {
+        let values = [0, 1, 39, 40, 79, 80, 100].map(public_home_value);
+        assert_eq!(values, [1, 2, 2, 3, 3, 4, 4]);
     }
 
     #[test]

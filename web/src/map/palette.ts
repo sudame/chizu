@@ -70,7 +70,7 @@ export const ZONABLE_MIX = 0.1;
 export const ZONABLE_COLOR = hexRgb(BLUE);
 
 /** 施設の絵。丸の中に白く描く。 */
-export type FacilityGlyph = "bolt" | "drop" | "parking" | "train" | "tree";
+export type FacilityGlyph = "bolt" | "drop" | "parking" | "train" | "tree" | "cross";
 
 /**
  * 施設の見た目（docs/map-style.md の「施設の記号」）。色は sRGB の 16 進である。
@@ -97,6 +97,9 @@ export const FACILITY_STYLES: Readonly<Record<number, FacilityStyle>> = {
   // 公園。敷地は芝の緑で、園路や木は parks.ts が描き足す
   6: { circle: "#188038", glyph: "tree", site: "#c8e6c0", siteEdge: "#a9d3a0", name: "#137333" },
   7: { circle: "#188038", glyph: "tree", site: "#c8e6c0", siteEdge: "#a9d3a0", name: "#137333" },
+  // 診療所と病院。丸は「安全」の系統の赤
+  8: { circle: "#d93025", glyph: "cross", site: "#fbe3e0", siteEdge: "#eeb4ae", name: "#b3261e" },
+  9: { circle: "#d93025", glyph: "cross", site: "#fbe3e0", siteEdge: "#eeb4ae", name: "#b3261e" },
 };
 
 /** 知らない種類の施設の見た目。決まりの「交通」の系統の灰青にする。 */

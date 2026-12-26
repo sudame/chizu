@@ -20,11 +20,11 @@ use chizu_core::{
 use crate::snapshot::{Header, Mover, TripleBuffer};
 
 /// [`Sim::overview`] が返す数のうち、固定の並びの個数。そのあとに止まっている道路網の並びが続く。画面の側の `OVERVIEW_LENGTH` と合わせる。
-pub const OVERVIEW_LENGTH: usize = 23;
+pub const OVERVIEW_LENGTH: usize = 24;
 
-/// [`Sim::overview`] のうち、駐車場の点数の平均の位置。固定の並びの最後の 1 つ手前で、最後は環境の点数である。
+/// [`Sim::overview`] のうち、駐車場の点数の平均の位置。このあとに環境と公共サービスの点数が続く。
 #[cfg(test)]
-const PARKING_AT: usize = OVERVIEW_LENGTH - 2;
+const PARKING_AT: usize = OVERVIEW_LENGTH - 3;
 
 /// [`Sim::carless`] が返す数のうち、固定の並びの個数。そのあとに世帯の多い区切りの並びが続く。画面の側の `CARLESS_FIXED` と合わせる。
 pub const CARLESS_FIXED: usize = 6;
@@ -1201,6 +1201,7 @@ impl Sim {
     /// 道路の維持費、発電所と浄水場の維持費、共同の駐車場の維持費、共同の駐車場の料金、料金の上限、料金の収入、鉄道の維持費、
     /// 鉄道の運賃、運賃の上限、前の日の運賃の収入、公園の維持費。そのあとに、街の政策（[`Policy::ALL`] の順）ごとに、
     /// 入れていれば 1、入れられるようになる人口（もう入れられるなら 0）、入れたときの 1 日の費用の 3 つを並べる。
+    /// 最後に、医療の施設の維持費を置く（ほかの要素の位置を変えないよう末尾にした）。
     /// 区画の種類の順は住宅、商業、工業、オフィス。金額はどれも 1 日あたりである。
     pub fn finance(&self) -> Vec<f64> {
         let f = self.world.finances();
@@ -1229,10 +1230,11 @@ impl Sim {
             out.push(needs as f64);
             out.push(costs[p.index()].0 as f64);
         }
+        out.extend(f.public_upkeep.map(|m| m.0 as f64));
         out
     }
 
-    /// 車を持てない世帯を、次の数で返す。家のある世帯のうち、車を置く枠のない世帯である。
+    /// 車を持てない世帯を、次の数で返す。家のある、車を持つ世帯のうち、車を置く枠のない世帯である。
     /// 世帯の数、理由ごとの数（範囲に駐車場がない、満車、料金が上限を超える、借りるのを待っている、道路に面していない）が [`CARLESS_FIXED`] 個、
     /// そのあとに、世帯の多い区切り（8×8 マス）の上位 [`CARLESS_AREAS`] 件ぶんの `[真ん中のマスの x, y, 世帯の数]` が続く。
     /// 状態は変えない。
@@ -1273,7 +1275,7 @@ impl Sim {
     /// 次の段階に届く人口、いまの段階までで買える枠の数、次の段階で買える枠の数。
     /// そのあとに、住宅・商業・工業・オフィスの順で、区画ごとに
     /// 電気か水道の余裕がなくて新築が止まっている間口の数、そのうち電気、水道の余裕がない間口の数を並べる。
-    /// 最後に、駐車場の点数の平均と環境の点数の平均を置く（あとから足した要素なので、ほかの要素の位置を変えないよう末尾にした）。
+    /// 最後に、駐車場、環境、公共サービスの点数の平均を置く（あとから足した要素なので、ほかの要素の位置を変えないよう末尾にした）。
     /// 建物の表が変わらなくても動く値なので、街の数字（[`Sim::city_stats`]）とは別に返す。
     pub fn overview(&self) -> Vec<f64> {
         let (happiness, parts) = self.world.happiness_summary();
@@ -1293,7 +1295,7 @@ impl Sim {
         for b in blocks {
             out.extend([b.blocked, b.no_power, b.no_water].map(|v| v as f64));
         }
-        out.extend([parts.parking, parts.environment].map(f64::from));
+        out.extend([parts.parking, parts.environment, parts.public].map(f64::from));
         // 最初の [`OVERVIEW_LENGTH`] 個のあとに、新築が止まっている道路網ごとの `[x, y, 足りない資源]` を並べる。
         // `x, y` は網の中で止まっている間口のうち座標が最小のマス、足りない資源は電気が 1、水道が 2 の和である。
         // 網は中核が決めた順に並ぶ。
@@ -1927,8 +1929,8 @@ mod tests {
         assert_eq!(o[7], 6.0);
         assert_eq!(o[8], 9.0);
         assert!(o[9..PARKING_AT].iter().all(|v| *v == 0.0));
-        // 駐車場と環境の点数は、ほかの要素と同じく中立の値から始まる
-        assert_eq!(o[PARKING_AT..OVERVIEW_LENGTH], [50.0, 50.0]);
+        // 駐車場と環境の点数は、ほかの要素と同じく中立の値から始まる。公共サービスは求められていないので満点である
+        assert_eq!(o[PARKING_AT..OVERVIEW_LENGTH], [50.0, 50.0, 100.0]);
         assert!(o[OVERVIEW_LENGTH..].is_empty());
     }
 
