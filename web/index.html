@@ -23,6 +23,8 @@
         --r-bar: 16px;
         --r-top: 20px;
         --edge: 12px;
+        /* 地図に浮かべた主題図の凡例の幅の上限 */
+        --legend-width: 232px;
         --gap: 8px;
         font:
           13px/1.45 system-ui,
@@ -295,6 +297,9 @@
         color: var(--ink-sub);
         background: rgb(255 255 255 / 85%);
         border-radius: var(--r-button);
+      }
+      #status:empty {
+        display: none;
       }
       #status[data-state="error"] {
         font-size: 13px;
@@ -769,15 +774,20 @@
         gap: 0 12px;
         justify-content: center;
         padding: 6px 14px;
+        /* 右下の凡例に届かない幅で折り返す */
+        max-width: calc(100vw - 2 * (var(--edge) + 40px + 2 * var(--gap) + var(--legend-width)));
         font-size: 13px;
         font-variant-numeric: tabular-nums;
       }
-      #tool-status:not(:has(> :not(:empty))) {
+      #tool-info:empty {
         display: none;
       }
-      #tool-info:empty,
+      /* 読み上げが次の結果に気づけるよう、空のあいだも消さずに見えなくする */
+      #tool-status:not(:has(> :not(:empty))),
       #tool-message:empty {
-        display: none;
+        position: absolute;
+        padding: 0;
+        clip-path: inset(50%);
       }
       #toolbar {
         pointer-events: auto;
@@ -990,11 +1000,15 @@
       }
       #theme-legend {
         position: absolute;
-        top: 0;
+        bottom: 0;
         right: calc(100% + var(--gap));
+        /* 下の道具の帯の上に出る見積もりと並ぶので、横に伸ばさず縦に並べる */
+        flex-flow: column;
+        align-items: flex-start;
+        justify-content: center;
         box-sizing: border-box;
         width: max-content;
-        max-width: calc(100vw - 2 * var(--edge) - 40px - var(--gap));
+        max-width: var(--legend-width);
         min-height: 40px;
         padding: 6px 12px;
         background: var(--panel);
@@ -1005,13 +1019,20 @@
         margin-top: 8px;
       }
       /* 凡例は押せる部品ではないので、下の地図への操作を妨げない。
-         道具の 2 段目とレイヤーのパネルを開いているあいだは、重なるので隠す */
+         道具の 2 段目、レイヤーのパネル、通知の一覧を開いているあいだは、重なるので隠す */
       #theme-legend {
         pointer-events: none;
       }
       body[data-layers-open] #theme-legend,
+      body[data-notices-open] #theme-legend,
       body[data-menu-open] #theme-legend {
         display: none;
+      }
+      /* 路線の一覧は幅があるので、並ばない幅では凡例を隠す。凡例はレイヤーのパネルで見られる */
+      @media (max-width: 1200px) {
+        body:has(#lines-panel:not([hidden])) #theme-legend {
+          display: none;
+        }
       }
       .theme-legend li {
         display: flex;
@@ -1291,9 +1312,12 @@
               4 * var(--gap)
           );
         }
-        #map-controls,
-        #map-meta {
+        #map-controls {
           bottom: calc(var(--bar-h, 64px) + var(--edge) + var(--gap));
+        }
+        /* 見積もりと結果の文の上へ積む */
+        #map-meta {
+          bottom: calc(var(--toolbar-h, 64px) + var(--edge) + var(--gap));
         }
         /* 上の帯に重ならない高さまでにする。80px は、下に並ぶ拡大と縮小のボタンの高さ */
         #layer-panel {
@@ -1346,6 +1370,10 @@
         #theme-legend {
           display: none;
         }
+        /* 右下の拡大と縮小のボタンに届かない幅で折り返す */
+        #tool-status {
+          max-width: calc(100vw - 2 * (var(--edge) + 40px + var(--gap)));
+        }
       }
       /* 幅 640px 以下では、道具の帯を絵だけにし、上の帯は折り返す */
       @media (max-width: 640px) {
@@ -1373,6 +1401,10 @@
         #hud-goal,
         .demand-word {
           display: none;
+        }
+        /* 路線の一覧が右下のボタンに届くので、開いているあいだは隠す */
+        body:has(#lines-panel:not([hidden])) #map-controls {
+          visibility: hidden;
         }
         /* 止めたときに帯の行が増えないよう、速度の文字は見せず、押した状態のボタンで示す */
         #hud-speed {
