@@ -126,6 +126,15 @@ describe("その日の乗り降り", () => {
     expect(days.today(first(at(100, 5)))).toEqual({ boarded: 0, alighted: 0 });
   });
 
+  test("取り消しで同じ日の中を戻っても、その日の起点を保つ", () => {
+    const days = new RideDays();
+    days.markDay(7200, [0, 3, 0, 120, 90]);
+    days.update(at(7900, 180));
+    days.update(at(7300, 150));
+    expect(days.fullDay).toBe(true);
+    expect(days.today(first(at(7300, 150)))).toEqual({ boarded: 30, alighted: 60 });
+  });
+
   test("reset すると、前の街の控えを引きずらない", () => {
     const days = new RideDays();
     days.update(at(1000, 100));
