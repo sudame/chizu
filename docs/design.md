@@ -3345,7 +3345,7 @@ chizu-cli：
 - ブラウザとネイティブを同じ条件で並べる測定は `chizu-scenario` の `perf` モジュールにまとめ、`mise run bench:wasm` で回す。
   - 1 tick は、`zoned_grid_city` の `World::step` と、住民の表の 1 組の更新である。住民の処理には、乱数を引いて幸福度と出発の予定を書き戻す仮の中身（`perf::rng_write`）を使う。住民の表は `World` の外に持つ。
   - `day_100k` と `day_1m`：住民 10 万人で 1 日（7,200 tick）、100 万人で 1/10 日を回し、1 tick の平均と最悪を出す。`day_ns` は 1 tick の平均から見積もった 1 日の時間である。道路を引いたあとの最初の `World::step` は経路のグラフを作り直すので、1 回進めてから測る。
-  - `max_speed_100k`：電気と水道のある格子の街（`serviced_grid_city`）を 10 万人に届くまで育て、最高速で 1 日を回す。6.1 の最高速の場面である。`total_ns` が 1 日の時間、`count` と `left` が前と後の住民の数である。育てるあいだだけ、空き家をすぐに埋めて不満で出ていく世帯をなくす（`people::testing::set_always_full`）。
+  - `max_speed_100k`：電気と水道のある格子の街（`serviced_grid_city`）を 10 万人に届くまで育て、最高速で 1 日を回す。6.1 の最高速の場面である。`total_ns` が 1 日の時間、`count` と `left` が前と後の住民の数である。育てるあいだだけ、空き家をすぐに埋めて不満で出ていく世帯をなくし（`people::testing::set_always_full`）、届いてから 1 日回して落ち着かせてから測る。
   - `movers_20k`：`city_grid_100k` で、歩く人と車を 1 万ずつ出して 300 tick 進め、1 tick の平均と最悪を出す。6.1 の細かい計算の場面の目安である。
   - `route_batch_1k` と `route_batch_100k`：`city_grid_100k` で、職場が車のリンクの約 1/100 に集まった通勤を、覚えた結果がない状態から解く。
   - `memory_bytes`：始めたとき、`day_100k` のあと、`day_1m` のあとの WASM の線形メモリの大きさ。線形メモリは縮まないので、それまでで最も大きかったときの値になる。

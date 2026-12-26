@@ -111,7 +111,7 @@ impl Shift {
     }
 }
 
-/// テストが、朝夕に車の集中する街を作るための口。このクレートのテストと、`test-util` を付けた他のクレートのテストだけで使える。
+/// 朝夕に車の集中する街や、人の多い街を作るための口。このクレートのテストと、`test-util` を付けた他のクレートのテストとベンチマークだけで使える。
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing {
     use std::cell::Cell;

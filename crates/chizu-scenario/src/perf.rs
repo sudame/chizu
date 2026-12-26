@@ -110,7 +110,8 @@ pub fn day(citizens: u32, ticks: u64, now: &dyn Fn() -> u64) -> TickStats {
 /// 住民が `citizens` 人に届くまで育てた街を、最高速で `ticks` tick 進める。設計 6.1 の最高速の場面である。
 ///
 /// 街は [`serviced_grid_city`] で、空き家をすぐに埋めて育てる。ふつうの転入では、10 万人に届くまでに
-/// ずっと長く回すことになるためである。届いたらふつうの転入と転出に戻し、そこから測る。育てる時間は測らない。
+/// ずっと長く回すことになるためである。届いたらふつうの転入と転出に戻し、
+/// 越してきたばかりの人の暮らしが落ち着くまで 1 日回してから測る。育てる時間は測らない。
 /// `count` は測り始めたとき、`left` は回し終えたときの住民の数である。
 pub fn max_speed(citizens: usize, ticks: u64, now: &dyn Fn() -> u64) -> TickStats {
     let mut w = grown_city(citizens);
@@ -131,7 +132,7 @@ pub fn max_speed(citizens: usize, ticks: u64, now: &dyn Fn() -> u64) -> TickStat
     }
 }
 
-/// 住民が `citizens` 人に届いたときの、最高速の街。
+/// 住民が `citizens` 人に届いてから、ふつうの転入と転出で 1 日回した、最高速の街。
 fn grown_city(citizens: usize) -> World {
     /// 育てるのをあきらめる日数。
     const MAX_DAYS: u64 = 15;
@@ -149,6 +150,9 @@ fn grown_city(citizens: usize) -> World {
         w.step();
     }
     set_always_full(false);
+    for _ in 0..TICKS_PER_DAY {
+        w.step();
+    }
     w
 }
 
