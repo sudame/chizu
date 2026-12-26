@@ -68,7 +68,23 @@ void main() {
   v_uv = a_corner;
 }`;
 
-const WATER_AT = `// この画素の水の濃さ。いちばん近い 4 マスの真ん中の値の間をつなぐ。
+/**
+ * なめらかな岸。GROUND_FRAGMENT がマスの水と陸だけで塗った上に、岸の線と、マスと水陸が違う画素だけを重ねる。
+ * ソフトウェアの描画では重いので、岸のかかる範囲（shore.ts の cover）にだけかけ、区画の色や模様は計算しない。
+ */
+const SHORE_FRAGMENT = `#version 300 es
+precision mediump float;
+uniform mediump usampler2D u_tiles;
+// 水の濃さ（shore.ts）
+uniform mediump sampler2D u_field;
+// CSS の 1 ピクセルが、描く画素のいくつぶんか
+uniform float u_dpr;
+uniform bool u_owned;
+uniform highp float u_size;
+uniform highp float u_hatch;
+in highp vec2 v_uv;
+out vec4 color;
+// この画素の水の濃さ。いちばん近い 4 マスの真ん中の値の間をつなぐ。
 // テクスチャの補間は 256 段しかなく、拡大すると岸がぎざぎざになるので、シェーダーで計算する
 highp float waterAt() {
   highp vec2 p = v_uv * ${CHUNK_SIDE}.0 + 0.5;
@@ -78,19 +94,32 @@ highp float waterAt() {
   highp float b = mix(texelFetch(u_field, t + ivec2(0, 1), 0).r, texelFetch(u_field, t + ivec2(1, 1), 0).r, f.x);
   return mix(a, b, f.y);
 }
-`;
+void main() {
+  // 岸の線からの距離（画面のピクセル）。水の側が正
+  highp float level = waterAt() - ${(SHORE_LEVEL / 255).toFixed(6)};
+  highp float depth = level / max(length(vec2(dFdx(level), dFdy(level))), 1e-6);
+  bool wet = depth > 0.0;
+  // 1 ピクセルほどの線を、陸と水の側へぼかす
+  float line = clamp(0.5 * u_dpr + 0.5 - abs(depth), 0.0, 1.0);
+  ivec2 t = min(ivec2(floor(v_uv * ${CHUNK_SIDE}.0)), ivec2(${CHUNK_SIDE - 1}));
+  bool tileWet = (texelFetch(u_tiles, t, 0).r & ${TILE_WATER}u) != 0u;
+  vec3 edge = u_owned ? ${vec3(SHORE_COLOR)} : ${vec3(UNOWNED_SHORE_COLOR)};
+  if (wet == tileWet) {
+    color = vec4(edge, line);
+    return;
+  }
+  // 斜線は GROUND_FRAGMENT とそろえる
+  highp float s = u_hatch + (v_uv.x + v_uv.y) * u_size;
+  bool hatch = !u_owned && mod(s, ${HATCH_PERIOD}) < ${HATCH_WIDTH};
+  vec3 c = wet
+    ? (hatch ? ${vec3(UNOWNED_SHORE_COLOR)} : u_owned ? ${vec3(WATER_COLOR)} : ${vec3(UNOWNED_WATER_COLOR)})
+    : (hatch ? ${vec3(UNOWNED_HATCH_COLOR)} : u_owned ? ${vec3(GROUND_COLOR)} : ${vec3(UNOWNED_COLOR)});
+  color = vec4(mix(c, edge, line), 1.0);
+}`;
 
-/**
- * 地面のシェーダー。岸のあるチャンクだけ、なめらかな岸を描くもの（shore）で描く。
- * 分岐で済ませると、ソフトウェアの描画では、岸のないチャンクでも岸の計算をして重くなる。
- */
-const groundFragment = (shore: boolean) => `#version 300 es
+const GROUND_FRAGMENT = `#version 300 es
 precision mediump float;
 uniform mediump usampler2D u_tiles;
-// 水の濃さ（shore.ts）
-uniform mediump sampler2D u_field;
-// CSS の 1 ピクセルが、描く画素のいくつぶんか
-uniform float u_dpr;
 uniform bool u_owned;
 uniform bool u_zonable;
 uniform highp float u_size;
@@ -121,19 +150,11 @@ bool pattern(uint zone) {
   }
   return cell.y * cellPx < 1.0;
 }
-${shore ? WATER_AT : ""}void main() {
+void main() {
   ivec2 t = min(ivec2(floor(v_uv * ${CHUNK_SIDE}.0)), ivec2(${CHUNK_SIDE - 1}));
   uint tile = texelFetch(u_tiles, t, 0).r;
   vec3 c;
-${
-  shore
-    ? `  // 岸の線からの距離（画面のピクセル）。水の側が正
-  highp float level = waterAt() - ${(SHORE_LEVEL / 255).toFixed(6)};
-  highp float depth = level / max(length(vec2(dFdx(level), dFdy(level))), 1e-6);
-  bool wet = depth > 0.0;`
-    : `  bool wet = (tile & ${TILE_WATER}u) != 0u;`
-}
-  if (wet) {
+  if ((tile & ${TILE_WATER}u) != 0u) {
     c = u_owned ? ${vec3(WATER_COLOR)} : ${vec3(UNOWNED_WATER_COLOR)};
     // 買っていない水は、買っていない土地と同じく少し暗くして斜線を引く
     highp float sw = u_hatch + (v_uv.x + v_uv.y) * u_size;
@@ -169,12 +190,6 @@ ${
       c = mix(c, ${vec3(ZONABLE_COLOR)}, ${ZONABLE_MIX});
     }
   }
-${
-  shore
-    ? `  // 岸に 1 ピクセルほどの線を引き、陸と水の側へぼかす
-  c = mix(c, u_owned ? ${vec3(SHORE_COLOR)} : ${vec3(UNOWNED_SHORE_COLOR)}, clamp(0.5 * u_dpr + 0.5 - abs(depth), 0.0, 1.0));`
-    : ""
-}
   color = vec4(c, 1.0);
 }`;
 
@@ -259,33 +274,24 @@ function uniform(gl: WebGL2RenderingContext, program: WebGLProgram, name: string
 /** チャンクの座標と、その地面。 */
 type ChunkEntry = [cx: number, cy: number, entry: Texture];
 
-/** 地面のシェーダーと uniform。 */
+/** 地面と岸のシェーダーに共通の、シェーダーと uniform。 */
 type Ground = ReturnType<typeof groundProgram>;
 
-function groundProgram(gl: WebGL2RenderingContext, shore: boolean) {
-  const program = link(gl, VERTEX, groundFragment(shore));
+function groundProgram(gl: WebGL2RenderingContext, fragment: string) {
+  const program = link(gl, VERTEX, fragment);
   gl.useProgram(program);
   gl.uniform1i(uniform(gl, program, "u_tiles"), 0);
-  gl.uniform3fv(uniform(gl, program, "u_zone"), ZONE_PALETTE);
-  if (shore) {
-    gl.uniform1i(uniform(gl, program, "u_field"), 1);
-  }
   return {
     program,
     offset: uniform(gl, program, "u_offset"),
     size: uniform(gl, program, "u_size"),
     viewport: uniform(gl, program, "u_viewport"),
-    // 岸のないシェーダーは使わない
-    dpr: shore ? uniform(gl, program, "u_dpr") : null,
     owned: uniform(gl, program, "u_owned"),
-    zonable: uniform(gl, program, "u_zonable"),
     hatch: uniform(gl, program, "u_hatch"),
-    block: uniform(gl, program, "u_block"),
-    pattern: uniform(gl, program, "u_pattern"),
   };
 }
 
-/** 1 枠で岸を作り直すチャンクの数の上限。引いて一度に多く届いたときに、枠が落ちないようにする。 */
+/** 1 枠に作った岸がこの数に届いたら、隣が届いて古くなった岸の作り直しは次の枠に回す。まだ岸のないチャンクは待たせない。 */
 const MAX_SHORE_REBUILDS = 6;
 
 type Texture = {
@@ -297,6 +303,10 @@ type Texture = {
   /** 隣のチャンクが届いたので、岸を作り直すか。 */
   stale: boolean;
   field: WebGLTexture | null;
+  /** 岸の線がかかる範囲を覆う三角形（shore.ts）と、その頂点の数。 */
+  cover: WebGLVertexArrayObject | null;
+  coverBuffer: WebGLBuffer | null;
+  coverSize: number;
 };
 
 export class MapRenderer {
@@ -312,8 +322,12 @@ export class MapRenderer {
   /** 列車。線路の上に重ねて描く。 */
   readonly trains: TrainLayer;
   readonly #textures = new Map<string, Texture>();
-  readonly #plain: Ground;
-  readonly #shored: Ground;
+  readonly #ground: Ground;
+  readonly #zonable: WebGLUniformLocation;
+  readonly #block: WebGLUniformLocation;
+  readonly #pattern: WebGLUniformLocation;
+  readonly #shore: Ground;
+  readonly #dpr: WebGLUniformLocation;
   /** 区画を塗れるマスを明るく示すか。区画の道具を選んでいるあいだだけ true にする。 */
   showZonable = false;
   /** 需要の主題図の、住宅・商業・工業・オフィスの需要の高さ（0〜1）。null なら需要の主題図を出さない。 */
@@ -337,8 +351,16 @@ export class MapRenderer {
       throw new Error("WebGL2 を使えない");
     }
     this.#gl = gl;
-    this.#plain = groundProgram(gl, false);
-    this.#shored = groundProgram(gl, true);
+    this.#ground = groundProgram(gl, GROUND_FRAGMENT);
+    const ground = this.#ground.program;
+    gl.uniform3fv(uniform(gl, ground, "u_zone"), ZONE_PALETTE);
+    this.#zonable = uniform(gl, ground, "u_zonable");
+    this.#block = uniform(gl, ground, "u_block");
+    this.#pattern = uniform(gl, ground, "u_pattern");
+    this.#shore = groundProgram(gl, SHORE_FRAGMENT);
+    const shore = this.#shore.program;
+    gl.uniform1i(uniform(gl, shore, "u_field"), 1);
+    this.#dpr = uniform(gl, shore, "u_dpr");
 
     this.#vao = gl.createVertexArray();
     gl.bindVertexArray(this.#vao);
@@ -401,6 +423,9 @@ export class MapRenderer {
         shore: null,
         stale: false,
         field: null,
+        cover: null,
+        coverBuffer: null,
+        coverSize: 0,
       };
       this.#textures.set(key, entry);
       this.#forgetShores(chunk.cx, chunk.cy);
@@ -445,6 +470,7 @@ export class MapRenderer {
       const shore = shoreOf((dx, dy) => this.#textures.get(chunkKey(cx + dx, cy + dy))?.tiles);
       entry.shore = shore.kind;
       if (shore.kind === "mixed") {
+        this.#uploadCover(entry, shore.cover);
         gl.activeTexture(gl.TEXTURE1);
         if (entry.field === null) {
           entry.field = gl.createTexture();
@@ -470,12 +496,30 @@ export class MapRenderer {
     }
   }
 
+  #uploadCover(entry: Texture, cover: Float32Array): void {
+    const gl = this.#gl;
+    if (entry.cover === null) {
+      entry.cover = gl.createVertexArray();
+      entry.coverBuffer = gl.createBuffer();
+      gl.bindVertexArray(entry.cover);
+      gl.bindBuffer(gl.ARRAY_BUFFER, entry.coverBuffer);
+      // VERTEX の a_corner
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, entry.coverBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, cover, gl.STATIC_DRAW);
+    entry.coverSize = cover.length / 2;
+  }
+
   remove(cx: number, cy: number): void {
     const key = chunkKey(cx, cy);
     const entry = this.#textures.get(key);
     if (entry !== undefined) {
       this.#gl.deleteTexture(entry.texture);
       this.#gl.deleteTexture(entry.field);
+      this.#gl.deleteVertexArray(entry.cover);
+      this.#gl.deleteBuffer(entry.coverBuffer);
       this.#textures.delete(key);
     }
     this.layers.remove(cx, cy);
@@ -494,23 +538,50 @@ export class MapRenderer {
     gl.viewport(0, 0, width, height);
     gl.clearColor(...OUTSIDE_COLOR, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.bindVertexArray(this.#vao);
     let drawn = 0;
     this.#shoreRebuilds = 0;
-    const plain: ChunkEntry[] = [];
+    const chunks: ChunkEntry[] = [];
     const shored: ChunkEntry[] = [];
     for (let cy = range.minCy; cy <= range.maxCy; cy++) {
       for (let cx = range.minCx; cx <= range.maxCx; cx++) {
         const entry = this.#textures.get(chunkKey(cx, cy));
         if (entry !== undefined) {
           this.#prepareShore(entry, cx, cy);
-          (entry.shore === "mixed" ? shored : plain).push([cx, cy, entry]);
+          chunks.push([cx, cy, entry]);
+          if (entry.shore === "mixed") {
+            shored.push([cx, cy, entry]);
+          }
           drawn++;
         }
       }
     }
-    this.#drawGround(this.#plain, plain, camera, viewport, dpr);
-    this.#drawGround(this.#shored, shored, camera, viewport, dpr);
+    // 岸を作ると、つないだ頂点の並びが替わる
+    gl.bindVertexArray(this.#vao);
+    this.#useGround(this.#ground, camera, viewport);
+    gl.uniform1i(this.#zonable, this.showZonable ? 1 : 0);
+    const weights = stageWeights(camera.zoom);
+    gl.uniform1f(this.#block, weights.blocks);
+    gl.uniform1f(this.#pattern, weights.detail);
+    for (const chunk of chunks) {
+      this.#bindChunk(this.#ground, camera, chunk);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    if (shored.length > 0) {
+      this.#useGround(this.#shore, camera, viewport);
+      gl.uniform1f(this.#dpr, dpr);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+      for (const chunk of shored) {
+        const [, , entry] = chunk;
+        this.#bindChunk(this.#shore, camera, chunk);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, entry.field);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindVertexArray(entry.cover);
+        gl.drawArrays(gl.TRIANGLES, 0, entry.coverSize);
+      }
+      gl.disable(gl.BLEND);
+    }
     gl.bindVertexArray(null);
     this.roads.draw(camera, viewport);
     this.layers.draw(camera, viewport, range);
@@ -526,41 +597,23 @@ export class MapRenderer {
     return drawn;
   }
 
-  #drawGround(
-    ground: Ground,
-    chunks: readonly ChunkEntry[],
-    camera: Camera,
-    viewport: Viewport,
-    dpr: number,
-  ): void {
-    if (chunks.length === 0) {
-      return;
-    }
+  #useGround(ground: Ground, camera: Camera, viewport: Viewport): void {
     const gl = this.#gl;
     gl.useProgram(ground.program);
-    gl.uniform1i(ground.zonable, this.showZonable ? 1 : 0);
     gl.uniform2f(ground.viewport, viewport.width, viewport.height);
     gl.uniform1f(ground.size, CHUNK_SIDE * camera.zoom);
-    gl.uniform1f(ground.dpr, dpr);
-    const weights = stageWeights(camera.zoom);
-    gl.uniform1f(ground.block, weights.blocks);
-    gl.uniform1f(ground.pattern, weights.detail);
-    for (const [cx, cy, entry] of chunks) {
-      gl.uniform2f(
-        ground.offset,
-        (cx * CHUNK_SIDE - camera.x) * camera.zoom,
-        (cy * CHUNK_SIDE - camera.y) * camera.zoom,
-      );
-      gl.uniform1i(ground.owned, entry.owned ? 1 : 0);
-      gl.uniform1f(ground.hatch, ((cx + cy) * CHUNK_SIDE * camera.zoom) % HATCH_PERIOD);
-      if (entry.field !== null) {
-        gl.activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, entry.field);
-        gl.activeTexture(gl.TEXTURE0);
-      }
-      gl.bindTexture(gl.TEXTURE_2D, entry.texture);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    }
+  }
+
+  #bindChunk(ground: Ground, camera: Camera, [cx, cy, entry]: ChunkEntry): void {
+    const gl = this.#gl;
+    gl.uniform2f(
+      ground.offset,
+      (cx * CHUNK_SIDE - camera.x) * camera.zoom,
+      (cy * CHUNK_SIDE - camera.y) * camera.zoom,
+    );
+    gl.uniform1i(ground.owned, entry.owned ? 1 : 0);
+    gl.uniform1f(ground.hatch, ((cx + cy) * CHUNK_SIDE * camera.zoom) % HATCH_PERIOD);
+    gl.bindTexture(gl.TEXTURE_2D, entry.texture);
   }
 
   #drawWash(): void {

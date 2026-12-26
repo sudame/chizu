@@ -20,9 +20,52 @@ const field = (shore: Shore) => {
 };
 
 describe("shoreOf", () => {
+  test("岸の線がかかる範囲だけを四角で覆う", () => {
+    // 岸は x が 22 の縦の線なので、20〜24 のかたまりだけにかかる
+    const shore = shoreAt(0, 0, (x) => x >= 22);
+    const cover = shore.kind === "mixed" ? [...shore.cover].map((v) => v * CHUNK_SIDE) : [];
+    expect(cover).toHaveLength(16 * 12);
+    const xs = cover.filter((_, i) => i % 2 === 0);
+    const ys = cover.filter((_, i) => i % 2 === 1);
+    expect([Math.min(...xs), Math.max(...xs)]).toEqual([20, 24]);
+    expect([Math.min(...ys), Math.max(...ys)]).toEqual([0, CHUNK_SIDE]);
+    // かたまりの境目の上の横の岸は、上下のかたまりにかかり、横につながった四角が 2 つになる
+    const edge = shoreAt(0, 0, (_, y) => y >= 56);
+    expect(edge.kind === "mixed" && edge.cover.length).toBe(2 * 12);
+  });
   test("水だけ、陸だけのチャンクは、濃さを作らない", () => {
     expect(shoreAt(0, 0, () => false)).toEqual({ kind: "land" });
     expect(shoreAt(0, 0, () => true)).toEqual({ kind: "water" });
+  });
+
+  test("四角で覆わない範囲では、濃さの水と陸がマスと食い違わない", () => {
+    const water = (x: number, y: number) => (x - 30) ** 2 + (y - 25) ** 2 < 300 || x === y + 20;
+    const shore = shoreAt(0, 0, water);
+    const at = field(shore);
+    const covered = new Set<number>();
+    const cover = shore.kind === "mixed" ? [...shore.cover].map((v) => v * CHUNK_SIDE) : [];
+    // 四角 1 つは、左上から始まり右下を 5 つめに持つ 6 つの頂点である
+    for (let i = 0; i < cover.length; i += 12) {
+      const [x0 = 0, y0 = 0] = cover.slice(i, i + 2);
+      const [x1 = 0, y1 = 0] = cover.slice(i + 8, i + 10);
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          covered.add(y * CHUNK_SIDE + x);
+        }
+      }
+    }
+    expect(covered.size).toBeLessThan(CHUNK_SIDE ** 2 / 2);
+    for (let y = 0; y < CHUNK_SIDE; y++) {
+      for (let x = 0; x < CHUNK_SIDE; x++) {
+        if (covered.has(y * CHUNK_SIDE + x)) {
+          continue;
+        }
+        // マスの中の補間が読む、まわりの 1 マスも同じ側にある
+        for (const [dx, dy] of [-1, 0, 1].flatMap((dy) => [-1, 0, 1].map((dx) => [dx, dy]))) {
+          expect(at(x + (dx ?? 0), y + (dy ?? 0)) > SHORE_LEVEL, `${x},${y}`).toBe(water(x, y));
+        }
+      }
+    }
   });
 
   test("マスの真ん中では、1 マスの池や中洲も、水と陸が入れ替わらない", () => {
