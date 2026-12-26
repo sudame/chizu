@@ -107,7 +107,7 @@ export function toolHint(tool: Tool): string {
     case "rail":
       return "始点、終点の順に押して引く。縦横と 45 度";
     case "upgrade":
-      return "変えたい道路の端を押し、なぞってもう一度押す";
+      return "道路を押すと、その区間の種類が変わる。なぞると続けて変わる";
     case "line":
       return "つなぐ駅を順に押す";
     case "zone":

@@ -2251,6 +2251,12 @@
       .theme-hatch {
         background: repeating-linear-gradient(45deg, var(--a) 0 1.5px, var(--c) 1.5px 5px);
       }
+      .theme-edged {
+        height: 10px;
+        background:
+          linear-gradient(var(--c), var(--c)) center / 100% 2px no-repeat,
+          linear-gradient(#fff, #fff) center / 100% 4px no-repeat var(--a);
+      }
       /* 段の並びは、色をつないだ 1 本の物差しにし、言葉は両端だけに添える */
       .theme-legend li:not([data-scale]) {
         flex: 1 0 100%;
@@ -2276,6 +2282,9 @@
         min-width: 36px;
         height: 10px;
         border-radius: 0;
+      }
+      .theme-legend li[data-scale] .theme-edged {
+        height: 12px;
       }
       .theme-legend li[data-scale="first"] .theme-sample {
         border-radius: 5px 0 0 5px;

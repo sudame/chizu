@@ -32,7 +32,8 @@ test("公共交通の主題図に、凡例と駅ごとの数が出る", async ({
   await game.open(TRAIN_RUNNING, 16);
   await chooseLayer(page, "transit");
   await expect(page.locator("#layers")).toHaveAttribute("data-active", "transit");
-  await expect(page.locator("#theme-legend li")).toHaveCount(4);
+  // 徒歩圏、混み具合の 4 段、駅の丸、乗りきれない駅
+  await expect(page.locator("#theme-legend li")).toHaveCount(7);
   await expect(game.map).toHaveAttribute("data-rail-stats", /^[^,]+,[^,]+$/);
 });
 
