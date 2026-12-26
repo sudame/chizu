@@ -201,6 +201,31 @@ fn cars_do_not_turn_back_at_the_outside() {
     );
 }
 
+/// 車線で引いたつながりは、並びから探したものと同じになる。着かないノードと、消えた車線では空になる。
+#[test]
+fn connectors_are_found_by_lane() {
+    let mut n = Network::new();
+    road(&mut n, (0, 0), (10, 0), RoadKind::Large);
+    road(&mut n, (10, 0), (20, 0), RoadKind::Small);
+    road(&mut n, (10, 0), (10, 10), RoadKind::Medium);
+    let cs = Connectors::try_new(&n).unwrap();
+    for (id, _) in n.lanes() {
+        for (node, _) in n.nodes() {
+            let want: Vec<_> = cs
+                .iter()
+                .copied()
+                .filter(|c| (c.node, c.from) == (node, id))
+                .collect();
+            assert_eq!(cs.from_lane(node, id), want);
+            let gone = crate::network::LaneId {
+                generation: id.generation + 1,
+                ..id
+            };
+            assert!(cs.from_lane(node, gone).is_empty());
+        }
+    }
+}
+
 #[test]
 fn every_lane_is_connected_at_the_node_it_reaches() {
     let mut n = Network::new();

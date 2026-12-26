@@ -63,6 +63,23 @@ test("道路の種類は 2 段目で選び、選ぶと帯の「道路」が押�
   await expect(road).toHaveAttribute("aria-pressed", "false");
 });
 
+test("施設を選ぶと 2 段目が閉じて街が見え、帯のボタンの絵が選んだ施設になる", async ({
+  page,
+  game,
+}) => {
+  await game.start();
+  const service = page.locator('button[data-menu="service"]');
+  await service.click();
+  await page.locator('button[data-tool="service-PowerPlant"]').click();
+  await expect(page.locator("#menu-service")).toBeHidden();
+  await expect(game.map).toHaveAttribute("data-tool", "service-PowerPlant");
+  await expect(service.locator(".tool-picture")).toBeVisible();
+  await service.click();
+  await expect(page.locator("#menu-service")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(service.locator(".tool-picture")).toHaveCount(0);
+});
+
 test("Esc を 1 回押すと、詳細の欄も 2 段目も閉じて「見る」に戻る", async ({ page, game }) => {
   await game.start();
   await page.locator("#hud-toggle").click();

@@ -133,6 +133,18 @@ fn offset(v: i64) -> LaneOffset {
 /// 交差点では、描く車の後ろの端が出ていく腕の横断歩道を抜ける所、角では道路の端である。
 /// 通り抜けの区間がなければ 0。
 pub fn clear_line(net: &Network, link: LinkId) -> LaneOffset {
+    passage(net, link).0
+}
+
+/// [`clear_line`] と [`stop_line`] の組。網が控えていればそれを返す。
+fn passage(net: &Network, link: LinkId) -> (LaneOffset, LaneOffset) {
+    net.passage(link, || {
+        let clear = find_clear_line(net, link);
+        (clear, find_stop_line(net, link, clear))
+    })
+}
+
+fn find_clear_line(net: &Network, link: LinkId) -> LaneOffset {
     let Some((from, _)) = ends(net, link) else {
         return LaneOffset::START;
     };
@@ -155,8 +167,13 @@ pub fn clear_line(net: &Network, link: LinkId) -> LaneOffset {
 /// かかるときは、四角の縁（[`box_reach`]）にする。交わる車の通る四角に、譲るかを決める前に入らないようにする
 /// ためである。2 つの交差点の四角が重なるときは、待つ車は手前の交差点の四角にかかる。
 pub fn stop_line(net: &Network, link: LinkId) -> LaneOffset {
+    passage(net, link).1
+}
+
+/// 通り抜けの区間を抜けきる所が `clear` のリンク `link` の、[`stop_line`]。
+fn find_stop_line(net: &Network, link: LinkId, clear: LaneOffset) -> LaneOffset {
     let len = link_len(net, link);
-    let clear = i64::from(clear_line(net, link).0);
+    let clear = i64::from(clear.0);
     match ends(net, link) {
         Some((_, to)) if junction::is_junction(net, to) => {
             let back =

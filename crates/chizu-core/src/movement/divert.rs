@@ -107,6 +107,7 @@ impl Trips {
                 links: done.iter().chain(&route.links).copied().collect(),
                 cost: route.cost,
             });
+            t.note_near();
             t.dest_offset = ends.1.1;
             t.walk.far_end = walk.far_end;
         }
