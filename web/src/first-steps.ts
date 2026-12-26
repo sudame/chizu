@@ -10,7 +10,7 @@ import {
   NODE_STRIDE,
   SEGMENT_STRIDE,
   serviceCode,
-  type ZoneName,
+  TILE_ZONE_SHIFT,
 } from "./protocol/messages.ts";
 
 /** 街の、最初の手順に関わる様子。 */
@@ -19,11 +19,13 @@ export type Progress = {
   road: boolean;
   power: boolean;
   water: boolean;
-  /** 住む所の区画を塗った。 */
+  /** 住む所の区画がある。 */
   homes: boolean;
-  /** 働く所の区画を塗った。 */
+  /** 働く所の区画がある。 */
   jobs: boolean;
   population: number;
+  /** 一時停止している。待つ手順では、先に解いてもらう。 */
+  paused: boolean;
 };
 
 export const NO_PROGRESS: Progress = {
@@ -33,6 +35,7 @@ export const NO_PROGRESS: Progress = {
   homes: false,
   jobs: false,
   population: 0,
+  paused: false,
 };
 
 export type StepId = "road" | "utilities" | "zones" | "wait" | "done";
@@ -40,7 +43,7 @@ export type Step = {
   id: StepId;
   title: string;
   detail: string;
-  /** 目印を付ける道具の帯のボタン（`data-menu`）か、速度のボタン（`data-speed`）。 */
+  /** 目印を付けるボタンの、属性か id のセレクター。 */
   target: string | null;
 };
 
@@ -86,6 +89,17 @@ export function currentStep(p: Progress): { index: number; step: Step } {
         detail:
           "「区画」から選び、道路沿いを引きずって塗る。住宅に人が住み、商業、工業、オフィスで働く。",
         target: '[data-menu="zone"]',
+      },
+    };
+  }
+  if (p.population === 0 && p.paused) {
+    return {
+      index: 4,
+      step: {
+        id: "wait",
+        title: "一時停止を解く",
+        detail: "時間が止まっている。左上の一時停止のボタンをもう一度押すと、建物が建ちはじめる。",
+        target: "#pause",
       },
     };
   }
@@ -157,10 +171,12 @@ export function isHighwayJoined(
 
 /** 端を画面の真ん中からずらす量。画面の短い辺に対する割合。 */
 const END_OFFSET = 0.2;
+/** 道具の帯と、その上に開いた 2 段目が覆う、画面の下からの高さ（CSS ピクセル）。余白を含む。 */
+const TOOLS_HEIGHT = 200;
 
 /**
  * 新しい街を見始める位置。高速道路の端を見せながら、街をつくる側（inside）を広く取る。
- * 下の道具の帯に隠れないよう、端は画面の真ん中の近くに置く。
+ * 端は画面の真ん中の近くに置き、背の低い画面でも、開いた道具の 2 段目に隠れない高さまで上げる。
  */
 export function startView(end: Tile, inside: Point, viewport: Viewport, zoom: number): Point {
   const from = { x: end.x + 0.5, y: end.y + 0.5 };
@@ -171,7 +187,9 @@ export function startView(end: Tile, inside: Point, viewport: Viewport, zoom: nu
     return from;
   }
   const shift = Math.min(distance, (Math.min(viewport.width, viewport.height) * END_OFFSET) / zoom);
-  return { x: from.x + (dx / distance) * shift, y: from.y + (dy / distance) * shift };
+  const at = { x: from.x + (dx / distance) * shift, y: from.y + (dy / distance) * shift };
+  const endY = viewport.height / 2 + (from.y - at.y) * zoom;
+  return { x: at.x, y: at.y + Math.max(0, endY - (viewport.height - TOOLS_HEIGHT)) / zoom };
 }
 
 const STORAGE_KEY = "chizu.first-steps";
@@ -192,8 +210,29 @@ function markFinished(storage: Storage | null): void {
   }
 }
 
-const HOMES: readonly ZoneName[] = ["Residential", "ResidentialLow"];
-const JOBS: readonly ZoneName[] = ["Commercial", "Industrial", "Office"];
+// マスのバイトに入る区画の番号。chizu-wasm の Zone の値である
+const HOMES: readonly number[] = [1, 5];
+const JOBS: readonly number[] = [2, 3, 4];
+
+/** 手元のチャンクのマスに、住む所と働く所の区画があるか。 */
+export function zonedKinds(chunks: Iterable<{ owned: boolean; tiles: Uint8Array }>): {
+  homes: boolean;
+  jobs: boolean;
+} {
+  let homes = false;
+  let jobs = false;
+  for (const { owned, tiles } of chunks) {
+    if (!owned) {
+      continue;
+    }
+    for (const tile of tiles) {
+      const zone = (tile >> TILE_ZONE_SHIFT) & 7;
+      homes ||= HOMES.includes(zone);
+      jobs ||= JOBS.includes(zone);
+    }
+  }
+  return { homes, jobs };
+}
 
 export type FirstSteps = {
   /** 街を始めた。案内を出すのは、新しく始めた街だけである。 */
@@ -201,7 +240,9 @@ export type FirstSteps = {
   /** 道路網が届いた。 */
   roads(segments: Float64Array, nodes: Float64Array): void;
   facilities(facilities: Float64Array): void;
-  zoned(zone: ZoneName): void;
+  /** 届いたチャンクで手元が変わった。 */
+  chunks(all: Iterable<{ owned: boolean; tiles: Uint8Array }>): void;
+  paused(paused: boolean): void;
   population(count: number): void;
   /** 「ここから」の印を付けるマス。印を出さないときは null。 */
   marker(): Tile | null;
@@ -230,9 +271,11 @@ export function setupFirstSteps(card: HTMLElement, storage: Storage | null): Fir
       el.removeAttribute("data-next-step");
     }
     if (target !== null) {
-      document.querySelector(`button${target}`)?.setAttribute("data-next-step", "");
+      document.querySelector(target)?.setAttribute("data-next-step", "");
     }
   };
+  // 最後の札まで進んだら、閉じるまでそのまま出す。街が育ってから施設や道路を作り直しても、前の手順へは戻らない
+  const watching = () => active && card.dataset.step !== "done";
   const render = () => {
     const { index, step } = currentStep(progress);
     card.hidden = !active;
@@ -266,17 +309,19 @@ export function setupFirstSteps(card: HTMLElement, storage: Storage | null): Fir
       progress = NO_PROGRESS;
       end = null;
       active = isNew && !isFinished(storage);
+      delete card.dataset.step;
+      shown = "";
       render();
     },
     roads(segments, nodes) {
-      if (!active) {
+      if (!watching()) {
         return;
       }
       end ??= highwayEnd(segments, nodes);
       update({ road: isHighwayJoined(segments, nodes, end) });
     },
     facilities(facilities) {
-      if (!active) {
+      if (!watching()) {
         return;
       }
       const kinds = new Set<number>();
@@ -288,15 +333,20 @@ export function setupFirstSteps(card: HTMLElement, storage: Storage | null): Fir
         water: kinds.has(serviceCode("WaterPump")),
       });
     },
-    zoned(zone) {
-      if (HOMES.includes(zone)) {
-        update({ homes: true });
-      } else if (JOBS.includes(zone)) {
-        update({ jobs: true });
+    chunks(all) {
+      if (watching()) {
+        update(zonedKinds(all));
+      }
+    },
+    paused(paused) {
+      if (watching() && progress.paused !== paused) {
+        update({ paused });
       }
     },
     population(count) {
-      update({ population: count });
+      if (watching()) {
+        update({ population: count });
+      }
     },
     marker: () => (active && !progress.road ? end : null),
   };

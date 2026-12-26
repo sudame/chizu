@@ -238,10 +238,10 @@ function send(message: MainToWorker): void {
 
 // 送ったコマンドの種類を、画面が振った番号で引く。結果の通知はこの番号で突き合わせる
 let nextCommandId = 0;
-const sentCommands = new Map<number, CommandMessage>();
+const sentCommands = new Map<number, CommandMessage["kind"]>();
 function sendCommand(command: CommandMessage): void {
   const id = nextCommandId++;
-  sentCommands.set(id, command);
+  sentCommands.set(id, command.kind);
   send({ kind: "command", id, command });
 }
 
@@ -299,6 +299,7 @@ function draw(header: SnapshotHeader): void {
     b.setAttribute("aria-pressed", String(!header.paused && Number(b.dataset.speed) === speed));
   }
   pauseButton.setAttribute("aria-pressed", String(header.paused));
+  firstSteps.paused(header.paused);
   hud.dataset.deficit = String(note !== "");
   // test:wasm が読む
   hud.dataset.tick = String(header.tick);
@@ -1781,6 +1782,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
       renderer?.upload(chunk);
       labels.setChunkTiles(chunk.cx, chunk.cy, chunk.tiles);
     }
+    firstSteps.chunks(store.all());
     return;
   }
   if (message.kind === "layer-chunks") {
@@ -1993,15 +1995,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "outcome") {
-    const sent = sentCommands.get(message.id);
-    const command = sent?.kind;
+    const command = sentCommands.get(message.id);
     sentCommands.delete(message.id);
-    if (
-      sent?.kind === "PaintZone" &&
-      (message.outcome === "Applied" || message.outcome === "AppliedPartly")
-    ) {
-      firstSteps.zoned(sent.zone);
-    }
     // 街が変わったので、施設を置けるかを問い合わせ直す
     probeSent = "";
     // 取り壊しで消えるものも、街が変わったので古い見積もりを捨てて問い合わせ直す

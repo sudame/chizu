@@ -6,9 +6,10 @@ import {
   NO_PROGRESS,
   STEP_COUNT,
   startView,
+  zonedKinds,
 } from "./first-steps.ts";
 import { HIGHWAY_CODE } from "./map/lanes.ts";
-import { NODE_STRIDE, SEGMENT_STRIDE } from "./protocol/messages.ts";
+import { NODE_STRIDE, SEGMENT_STRIDE, TILE_ZONE_SHIFT } from "./protocol/messages.ts";
 
 const SMALL = 1;
 const segments = (...rows: number[][]) =>
@@ -41,6 +42,22 @@ describe("手順の進み方", () => {
   });
 });
 
+test("時間が止まっていたら、待つ手順で一時停止を解いてもらう", () => {
+  const zoned = { ...NO_PROGRESS, road: true, power: true, water: true, homes: true, jobs: true };
+  expect(currentStep({ ...zoned, paused: true }).step.target).toBe("#pause");
+  expect(currentStep({ ...zoned, paused: true, population: 1 }).step.id).toBe("done");
+});
+
+test("区画は、買った土地のマスのバイトから数える", () => {
+  const chunk = (owned: boolean, ...zones: number[]) => ({
+    owned,
+    tiles: Uint8Array.from(zones, (z) => (z << TILE_ZONE_SHIFT) | 1),
+  });
+  expect(zonedKinds([chunk(true, 0, 0)])).toEqual({ homes: false, jobs: false });
+  expect(zonedKinds([chunk(true, 0, 5)])).toEqual({ homes: true, jobs: false });
+  expect(zonedKinds([chunk(true, 3), chunk(false, 1)])).toEqual({ homes: false, jobs: true });
+});
+
 describe("高速道路の端", () => {
   test("外の世界につながる端でないほうを返す", () => {
     expect(highwayEnd(segments(HIGHWAY), NODES)).toEqual({ x: 40, y: 127 });
@@ -71,11 +88,14 @@ describe("見始める位置", () => {
     for (const viewport of [
       { width: 1280, height: 720 },
       { width: 390, height: 664 },
+      { width: 844, height: 390 },
     ]) {
       const at = startView({ x: 40, y: 127 }, inside, viewport, 4);
       const endY = viewport.height / 2 + (127.5 - at.y) * 4;
-      expect(endY).toBeGreaterThan(viewport.height / 2);
-      expect(endY).toBeLessThan(viewport.height * 0.75);
+      expect(endY).toBeGreaterThan(viewport.height * 0.4);
+      expect(endY).toBeLessThanOrEqual(viewport.height * 0.75);
+      // 開いた道具の 2 段目に隠れない
+      expect(endY).toBeLessThan(viewport.height - 180);
     }
   });
 
