@@ -101,6 +101,8 @@ export class LabelLayer {
   #indoor: ReadonlyMap<string, number> = new Map();
   #parking: ParkingLabel[] = [];
   #parkingDirty = false;
+  /** 建物の中の台数を出すか。駐車場の主題図のあいだだけ true にする。 */
+  #parkingShown = false;
   #symbols: PlacedSymbol[] = [];
   /** 公共交通の主題図で、駅の丸の下に書く文字（徒歩圏の世帯の数）。主題図を選んでいなければ空。 */
   #transit: TransitText[] = [];
@@ -196,6 +198,13 @@ export class LabelLayer {
     if (indoorChanged(before, indoor)) {
       this.#parkingDirty = true;
     }
+  }
+
+  /** 建物の中の台数は、駐車場の主題図を選んでいるあいだだけ出す。ふだんの地図では、何の数か伝わらない。 */
+  showParking(on: boolean): void {
+    this.#parkingShown = on;
+    // 次のフレームで描き直す
+    this.#viewKey = "";
   }
 
   /** チャンクのマスが届いたときに、水があるかを覚える。変わったときだけ地区の名前を作り直す。 */
@@ -305,7 +314,13 @@ export class LabelLayer {
         this.#symbols,
         shown,
       ),
-      ...parkingCandidates(this.#parking, camera, viewport, this.#stage, measure),
+      ...parkingCandidates(
+        this.#parkingShown ? this.#parking : [],
+        camera,
+        viewport,
+        this.#stage,
+        measure,
+      ),
     ];
     // 描いている記号は、ほかのラベルを置けない範囲にする。入れ替わりの途中は、濃いほうの記号だけにする
     // （名前を置く段が切り替わる倍率 12 で、薄いほうと濃いほうが入れ替わる）。
