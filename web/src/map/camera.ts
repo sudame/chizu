@@ -53,6 +53,27 @@ export class Camera {
     this.y = anchor.y - (sy - viewport.height / 2) / this.zoom;
   }
 
+  /**
+   * 範囲（ワールド座標）が、画面から `inset`（ピクセル）を除いた所に収まるまで引き、その真ん中に置く。
+   * いまの拡大率より寄ることはしない。
+   */
+  fit(
+    bounds: { minX: number; minY: number; maxX: number; maxY: number },
+    viewport: Viewport,
+    inset: { left: number; right: number; top: number; bottom: number },
+  ): void {
+    const width = Math.max(viewport.width - inset.left - inset.right, 1);
+    const height = Math.max(viewport.height - inset.top - inset.bottom, 1);
+    const zoom = Math.min(
+      width / (bounds.maxX - bounds.minX),
+      height / (bounds.maxY - bounds.minY),
+      this.zoom,
+    );
+    this.zoom = clamp(zoom, MIN_ZOOM, MAX_ZOOM);
+    this.x = (bounds.minX + bounds.maxX) / 2 - (inset.left - inset.right) / 2 / this.zoom;
+    this.y = (bounds.minY + bounds.maxY) / 2 - (inset.top - inset.bottom) / 2 / this.zoom;
+  }
+
   /** 画面に少しでも入るチャンクの範囲。 */
   visibleChunks(viewport: Viewport): ChunkRange {
     const min = this.screenToWorld(0, 0, viewport);

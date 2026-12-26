@@ -520,7 +520,11 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
           query.kind === "tile"
             ? sim.inspect(query.x, query.y)
             : sim.inspect_target(...query.target);
-        reply({ kind: "inspect", query, info: [...info] });
+        const detail =
+          info.length === 0
+            ? []
+            : [...sim.inspect_detail(info[0] ?? 0, info.at(-2) ?? 0, info.at(-1) ?? 0)];
+        reply({ kind: "inspect", query, info: [...info], detail });
         break;
       }
       case "bulldoze-preview": {

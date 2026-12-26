@@ -713,6 +713,13 @@ impl Sim {
         crate::inspect::encode(found)
     }
 
+    /// 押したものに関わる人の内訳と線を、[`crate::inspect_detail::encode`] の形の数で返す。消えていたり読めなければ空。
+    pub fn inspect_detail(&self, kind: f64, a: f64, b: f64) -> Vec<f64> {
+        crate::inspect::decode_target(kind, a, b)
+            .map(|t| crate::inspect_detail::encode(&self.world, t))
+            .unwrap_or_default()
+    }
+
     /// 長方形を取り壊したときに消えるものを、状態を変えずに求める。範囲が世界の外なら空。
     ///
     /// 先頭から、消える道路のマスの数、施設の数、建物の数、家をなくす世帯の数、道路の区間の数、
