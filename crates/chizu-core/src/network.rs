@@ -857,6 +857,14 @@ impl Network {
         Ok(())
     }
 
+    /// 直線 `line` に道路を引くと 2 つに分かれて ID が変わる区間。網は変えない。
+    pub fn split_targets(&self, line: &Line) -> BTreeSet<SegmentId> {
+        line.tiles()
+            .filter(|t| self.node_at(*t).is_none())
+            .filter_map(|t| self.segments_through(t).first().copied())
+            .collect()
+    }
+
     /// 道路を引く。途中で既存の区間やノードに当たったら、そこで区間を分けてつなぐ。
     /// 引けないときは網を変えない。
     pub fn build_road(&mut self, line: &Line, kind: RoadKind) -> Result<(), DenyReason> {
@@ -940,7 +948,7 @@ impl Network {
     /// 見積もった区間の種類を変え、変えた区間の新しい ID を古い ID の順に返す。区間はノードを変えずに
     /// 作り直すので、区間と車線の ID が変わる。走っている移動は、呼ぶ前に
     /// [`crate::movement::Trips::note_before_change`] で控え、呼んだあとに
-    /// [`crate::movement::Trips::reroute_noted`] でいまの位置から探し直す。
+    /// [`crate::movement::Trips::reroute`] でいまの位置から探し直す。
     pub fn change_road_kind(&mut self, change: &KindChange) -> Vec<SegmentId> {
         let ids = change
             .segments
