@@ -3,7 +3,7 @@
 import { fileURLToPath } from "node:url";
 import { test as base, expect, type Locator, type Page } from "@playwright/test";
 import { preview } from "vite";
-import { zoomInTo } from "../scripts/ui.ts";
+import { drawSlowly, zoomInTo } from "../scripts/ui.ts";
 import { buildCity, type Command } from "./city.ts";
 
 export { expect };
@@ -145,6 +145,10 @@ export const test = base.extend<{ game: Game }, { previewUrl: string }>({
     { scope: "worker" },
   ],
   game: async ({ page, previewUrl }, use) => {
+    // 描画の重さを測るときは、間引くと値が変わる
+    if (process.env.CHIZU_DRAW_COST === undefined) {
+      await drawSlowly(page);
+    }
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await use(new Game(page, previewUrl));

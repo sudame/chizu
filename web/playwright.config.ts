@@ -23,8 +23,9 @@ export default defineConfig({
   outputDir: "test-results",
   // 街を共有しないので、同じファイルのテストも並べてよい
   fullyParallel: true,
-  // ページは Worker と rayon のスレッドで動く。並べすぎると描画が遅れて待ちが時間切れになる
-  workers: 4,
+  // ページは Worker と rayon のスレッドで動き、GPU のないマシンでは描画も CPU で行う。
+  // CI の 4 コアでは、4 つ並べると 1 本ずつが遅くなり、全体もかえって遅い
+  workers: 2,
   forbidOnly: ci,
   timeout: 60_000,
   expect: { timeout: 30_000 },

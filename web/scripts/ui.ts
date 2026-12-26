@@ -21,6 +21,19 @@ function menuOf(tool: string): string | null {
   return MENUS[tool.split("-")[0] ?? ""] ?? null;
 }
 
+/**
+ * これから開くページの描画を、毎秒 10 回までに間引く。
+ * GPU のないマシンでは、毎秒 60 回の描画だけで CPU を使い切り、画面の操作と Worker が何倍も遅くなる。
+ * 続きの枠を見比べる確かめでは使わない。
+ */
+export async function drawSlowly(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const draw = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (callback) => window.setTimeout(() => draw(callback), 90);
+    window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+  });
+}
+
 /** 道具を選ぶ。2 段目の中にあるものは、閉じていれば帯のボタンで開いてから押す。 */
 export async function pickTool(page: Page, tool: string): Promise<void> {
   const button = page.locator(`button[data-tool="${tool}"]`);
