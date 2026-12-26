@@ -2645,6 +2645,7 @@
         }
         #hud > * {
           margin-left: 0;
+          line-height: 20px;
         }
         #hud > #hud-clock {
           margin-left: 8px;
@@ -2705,7 +2706,7 @@
           display: none;
         }
       }
-      @media (max-width: 374px) {
+      @media (max-width: 380px) {
         #speeds button,
         #speeds button[data-speed],
         #hud-toggle {
@@ -2713,6 +2714,10 @@
         }
         #hud {
           gap: 8px;
+        }
+        /* 字の幅は端末のフォントで変わるので、ゆとりを残す */
+        #hud > * {
+          font-size: 13px;
         }
         #hud > #hud-clock {
           margin-left: 4px;
@@ -2733,6 +2738,9 @@
         }
         #hud {
           gap: 5px;
+        }
+        #hud > * {
+          font-size: 12px;
         }
         /* 額は収支の欄に任せ、黒字か赤字かの三角だけにする */
         #hud-deficit {
