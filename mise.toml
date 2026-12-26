@@ -102,9 +102,10 @@ run = "pnpm exec vitest run"
 
 [tasks."test:wasm"]
 description = "ビルドしたページをヘッドレスの Chrome で開き、スレッドつきの WASM が動くかと、保存と読み込み、朝の通勤と昼の買い物の描画、何日も回した街がネイティブと一致するかを確かめる"
-# 4 つは互いに別のサーバーと Chrome で動くので、並べて回る。
-# CI では、ビルドを別のジョブで済ませ、--skip-deps で 1 つずつ別のジョブで回す。ここに足したら ci.yml の test-wasm にも足す
-depends = ["test:wasm:city", "test:wasm:screen", "test:wasm:trains", "test:wasm:save"]
+# 1 つでも CPU を使い切り、並べると待ちが時間切れになりうるので、1 つずつ回す。
+# CI では、ビルドを別のジョブで済ませ、1 つずつ別のジョブで回す。ここに足したら ci.yml の test-wasm にも足す
+depends = ["build:web-test", "build:cli-test"]
+run = "mise run --skip-deps --jobs 1 test:wasm:city ::: test:wasm:screen ::: test:wasm:trains ::: test:wasm:save"
 
 [tasks."test:wasm:city"]
 description = "test:wasm のうち、起動、道路、区画、施設、主題図、フィードバックの再生を確かめる"

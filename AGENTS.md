@@ -51,7 +51,7 @@ mise run test:wasm:city  # test:wasm の一部だけを回す。ほかに :scree
 mise run build         # build:wasm と build:web をまとめて回す
 mise run build:wasm    # chizu-wasm をスレッドつきでビルドし、wasm-bindgen で web/wasm につなぎのコードを作る
 mise run build:web     # Vite で web/dist にビルドする
-mise run build:wasm-test  # test:wasm と lint:web が使う WASM。手元では LTO のない wasm-dev、CI では wasm-release でビルドする
+mise run build:wasm-test  # 手元の test:wasm と lint:web が使う WASM。LTO のない wasm-dev でビルドする。CI は build の結果（wasm-release）を使う
 mise run build:web-test   # test:wasm が使う。build:wasm-test の WASM で、build:web と同じく Vite で web/dist にビルドする
 mise run dev           # WASM をビルドしてから Vite の開発サーバーを立てる
 mise run play          # 遊ぶ用の開発サーバーを立てっぱなしにし、origin の main が進んだら立て直す
@@ -68,7 +68,7 @@ mise run bench:draw    # 段ごとに 1 フレームの描画の時間を測る�
 1 つの置き場所で動かせるのは 1 つだけで、2 つ動かすときは `CHIZU_PLAY_DIR` とポートを変える。
 
 `test` と `lint` は、`test:*` と `lint:*` のタスクを束ねたものである。CI はそれぞれを別のジョブで呼ぶ。
-`test:wasm` は、さらに `test:wasm:*` の 4 つを束ねたもので、手元では並べて回る。CI では 1 つずつ別のジョブで回すので、`test:wasm:*` を足したら `ci.yml` の `test-wasm` にも足す。
+`test:wasm` は、さらに `test:wasm:*` の 4 つを束ねたもので、手元では 1 つずつ順に回る。CI では 1 つずつ別のジョブで回すので、`test:wasm:*` を足したら `ci.yml` の `test-wasm` にも足す。
 CI の WASM は `build` のジョブが 1 回だけビルドし、`lint-web` と `test-wasm` に渡す。
 
 test:rust は nextest で回すので、doctest は回らない。`cargo test --workspace --doc` は cdylib と bin のクレートを外してビルドするので、依存まで別の成果物になり、ビルドし直しになる。
