@@ -1,0 +1,22 @@
+name: 感想や要望を送る
+description: 遊んだ感想、分かりにくかったところ、欲しい機能など
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        遊んでくれてありがとうございます。ひとことだけでも歓迎です。
+        ここに書いた内容は誰でも読めるので、個人の情報は書かないでください。
+  - type: textarea
+    id: feedback
+    attributes:
+      label: 感想や要望
+      description: 画面の写真があれば、この欄に貼り付けられます。
+      placeholder: 例）バスを走らせたい。税率をどこで変えるのか分かりにくかった
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: そう思った場面
+      description: どんな街で、何をしようとしていたときかが分かると、直し方を考えやすくなります。

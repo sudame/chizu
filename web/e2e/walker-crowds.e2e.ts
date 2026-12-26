@@ -2,7 +2,7 @@ import { chooseLayer, pickSpeed } from "../scripts/ui.ts";
 import { ROAD } from "./cities.ts";
 import { expect, test } from "./fixtures.ts";
 
-test("歩く人の主題図を選ぶと、地図が薄まって人数の凡例が出て、最高速では数えないことを断る", async ({
+test("歩く人の主題図を選ぶと、地図が薄まって人数の凡例が出て、48 倍以上では数えないことを断る", async ({
   page,
   game,
 }) => {
@@ -20,5 +20,5 @@ test("歩く人の主題図を選ぶと、地図が薄まって人数の凡例�
     })
     .toBe(true);
   await pickSpeed(page, 288);
-  await expect(legend.locator('li[data-kind="note"]')).toHaveText("最高速では数えない");
+  await expect(legend.locator('li[data-kind="note"]')).toHaveText("48 倍以上では数えない");
 });

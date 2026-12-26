@@ -107,14 +107,13 @@ pub fn day(citizens: u32, ticks: u64, now: &dyn Fn() -> u64) -> TickStats {
     }
 }
 
-/// 住民が `citizens` 人に届くまで育てた街を、最高速で `ticks` tick 進める。設計 6.1 の最高速の場面である。
-///
-/// 街は [`serviced_grid_city`] で、空き家をすぐに埋めて育てる。ふつうの転入では、10 万人に届くまでに
-/// ずっと長く回すことになるためである。届いたらふつうの転入と転出に戻し、
-/// 越してきたばかりの人の暮らしが落ち着くまで 1 日回してから測る。育てる時間は測らない。
+/// [`grown_city`] の街 `city` を、速度 `speed` で `ticks` tick 進める。設計 6.1 の中速と最高速の場面である。
 /// `count` は測り始めたとき、`left` は回し終えたときの住民の数である。
-pub fn max_speed(citizens: usize, ticks: u64, now: &dyn Fn() -> u64) -> TickStats {
-    let mut w = grown_city(citizens);
+pub fn city_ticks(city: &World, speed: SimSpeed, ticks: u64, now: &dyn Fn() -> u64) -> TickStats {
+    let mut w = city.clone();
+    w.apply(&Command::SetSimSpeed { speed });
+    // 計算を切り替える最初の 1 tick は、測った値に入れない。
+    w.step();
     let count = u32::try_from(w.population().citizen_count()).expect("住民が多すぎる");
     let mut worst = 0;
     let start = now();
@@ -132,7 +131,11 @@ pub fn max_speed(citizens: usize, ticks: u64, now: &dyn Fn() -> u64) -> TickStat
     }
 }
 
-/// 住民が `citizens` 人に届いてから、ふつうの転入と転出で 1 日回した、最高速の街。
+/// 住民が `citizens` 人に届くまで、最高速で育てた街。
+///
+/// 街は [`serviced_grid_city`] で、空き家をすぐに埋めて育てる。ふつうの転入では、10 万人に届くまでに
+/// ずっと長く回すことになるためである。届いたらふつうの転入と転出に戻し、
+/// 越してきたばかりの人の暮らしが落ち着くまで 1 日回す。
 fn grown_city(citizens: usize) -> World {
     /// 育てるのをあきらめる日数。
     const MAX_DAYS: u64 = 15;
@@ -407,7 +410,11 @@ pub fn run_all(now: &dyn Fn() -> u64, memory: &dyn Fn() -> Option<u64>) -> Strin
     // 100 万人は 1 日を回すと長すぎるので、1/10 日で 1 日を見積もる。
     let day_1m = day(1_000_000, TICKS_PER_DAY / 10, now);
     let mem_1m = memory();
-    let max_speed_100k = max_speed(100_000, TICKS_PER_DAY, now);
+    let city = grown_city(100_000);
+    let mid_speed = SimSpeed::new(48).expect("速度の段が範囲の外である");
+    let mid_speed_100k = city_ticks(&city, mid_speed, TICKS_PER_DAY, now);
+    let max_speed_100k = city_ticks(&city, SimSpeed::MAX, TICKS_PER_DAY, now);
+    drop(city);
     let movers_20k = movers(10_000, 300, now);
     let batch_1k = route_batch(1_000, 20, now);
     let batch_100k = route_batch(100_000, 3, now);
@@ -415,9 +422,10 @@ pub fn run_all(now: &dyn Fn() -> u64, memory: &dyn Fn() -> Option<u64>) -> Strin
     let choice_100k = rail_choice(250_000, now);
     let rebuild = rail_table_rebuild(10, now);
     format!(
-        r#"{{"day_100k":{},"day_1m":{},"max_speed_100k":{},"movers_20k":{},"route_batch_1k":{},"route_batch_100k":{},"rail_trains":{},"rail_choice_100k":{},"rail_table_rebuild":{},"memory_bytes":{{"start":{},"after_100k":{},"after_1m":{}}}}}"#,
+        r#"{{"day_100k":{},"day_1m":{},"mid_speed_100k":{},"max_speed_100k":{},"movers_20k":{},"route_batch_1k":{},"route_batch_100k":{},"rail_trains":{},"rail_choice_100k":{},"rail_table_rebuild":{},"memory_bytes":{{"start":{},"after_100k":{},"after_1m":{}}}}}"#,
         day_100k.to_json(),
         day_1m.to_json(),
+        mid_speed_100k.to_json(),
         max_speed_100k.to_json(),
         movers_20k.to_json(),
         batch_1k.to_json(),

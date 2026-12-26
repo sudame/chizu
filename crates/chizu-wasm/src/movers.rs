@@ -443,6 +443,10 @@ mod tests {
             .expect("記録が読めない");
         let mut w = World::new(0);
         replay(&mut w, &log, 30_600);
+        // 記録は中速で回っている。車線を走る車を見るので、等速にする。
+        w.apply(&Command::SetSimSpeed {
+            speed: chizu_core::SimSpeed::NORMAL,
+        });
         let view = TileRect {
             min: TilePos::new(-256, -256),
             max: TilePos::new(255, 255),

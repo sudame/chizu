@@ -89,8 +89,14 @@ fn broken_references_in_the_trips_are_found() {
 
 #[test]
 fn broken_schedules_in_the_coarse_trips_are_found() {
+    let mid = crate::command::SimSpeed::new(48).unwrap();
+    for speed in [mid, crate::command::SimSpeed::MAX] {
+        broken_schedules_are_found_at(speed);
+    }
+}
+
+fn broken_schedules_are_found_at(speed: crate::command::SimSpeed) {
     let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
-    let speed = crate::command::SimSpeed::MAX;
     w.apply(&crate::Command::SetSimSpeed { speed });
     let at = (0..2 * crate::TICKS_PER_DAY)
         .find_map(|_| {
@@ -104,7 +110,9 @@ fn broken_schedules_in_the_coarse_trips_are_found() {
         ("予定のない主体", &|t| {
             t.rows[at].as_mut().unwrap().schedule = None;
         }),
-        ("細かい計算に残った予定", &|t| t.coarse = false),
+        ("細かい計算に残った予定", &|t| {
+            t.detail = Detail::Fine
+        }),
         ("行の足りない所要時間の表", &|t| {
             t.stats.forget_rows()
         }),

@@ -211,7 +211,7 @@ const ZONE_LABELS = ["住宅", "商業", "工業", "オフィス"];
 /**
  * 主題図の凡例。交通は、引きの段では描かない「空いている」を外す。需要は、区画の種類ごとの需要の棒を出す。
  * `demand` は住宅・商業・工業・オフィスの需要（街の数字の値）である。
- * `coarse` は最高速で動いているかである。最高速では歩く人の待ちを 1 人ずつ計算しないので、溜まり場が出ないことを断る。
+ * `coarse` は、移動を 1 人ずつ動かさない速さ（48 倍と最高速）で動いているかである。そのあいだは歩く人の待ちを 1 人ずつ計算しないので、溜まり場が出ないことを断る。
  */
 export function themeLegend(
   id: ThemeId,
@@ -305,7 +305,7 @@ export function themeLegend(
       return [
         ...levelLegend(WALKER_LEVELS),
         ...(coarse
-          ? [{ label: "最高速では数えない", kind: "note", color: "transparent" } as const]
+          ? [{ label: "48 倍以上では数えない", kind: "note", color: "transparent" } as const]
           : []),
       ];
     case "noise":
