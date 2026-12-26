@@ -52,6 +52,16 @@ pub(super) struct LotFronts {
 }
 
 impl LotFronts {
+    /// 読み戻した 2 つの表の間口が合い、間口のマスがどれも `on_land` で、向きの番号が表の中にあるか。
+    pub(super) fn is_consistent(&self, on_land: impl Fn(TilePos) -> bool) -> bool {
+        self.by_zone.iter().map(BTreeSet::len).sum::<usize>() == self.fronts.len()
+            && self.fronts.iter().all(|(t, (zone, d))| {
+                on_land(*t)
+                    && usize::from(*d) < FRONT_DIRS.len()
+                    && self.by_zone[zone.kind().index()].contains(t)
+            })
+    }
+
     /// 区画の種類 `zone` に、建てる候補の間口があるか。
     pub(super) fn has_zone(&self, zone: ZoneKind) -> bool {
         !self.by_zone[zone.index()].is_empty()

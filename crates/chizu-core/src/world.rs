@@ -250,6 +250,7 @@ mod bulldoze;
 pub mod carless;
 mod catchment;
 mod commute;
+mod consistency;
 mod crossing;
 pub mod economy;
 mod errand;

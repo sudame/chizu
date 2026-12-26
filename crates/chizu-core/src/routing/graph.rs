@@ -81,7 +81,7 @@ impl fmt::Display for GraphError {
 ///
 /// [`Network::links`] や [`Network::segment_line`] は網の整合を前提にしているので、
 /// 先に区間の端のノード、区間の車線、ノードの区間を見ておく。
-fn check(net: &Network) -> Result<(), GraphError> {
+pub(crate) fn check(net: &Network) -> Result<(), GraphError> {
     for (id, seg) in net.segments() {
         segment_line(net, id)?;
         for l in &seg.lanes {
