@@ -13,17 +13,18 @@ const openShare = async (page: Page) => {
   await expect(page.locator("#share")).toHaveAttribute("data-state", "ready");
 };
 
-/** 札に出した画像の大きさと、道路の線の色（白でも地面でもない、濃い画素）の割合。 */
+/** 札に出した画像の大きさと、住宅の区画の淡い緑の画素の数。 */
 const shotOf = (page: Page, scope: "city" | "view") =>
   page.locator(`[data-shot="${scope}"] canvas`).evaluate((el) => {
     const canvas = el as HTMLCanvasElement;
     const { width, height } = canvas;
     const data = canvas.getContext("2d")?.getImageData(0, 0, width, height).data ?? [];
-    const colors = new Set<number>();
+    let homes = 0;
     for (let i = 0; i < data.length; i += 4) {
-      colors.add(((data[i] ?? 0) << 16) | ((data[i + 1] ?? 0) << 8) | (data[i + 2] ?? 0));
+      const [r = 0, g = 0, b = 0] = [data[i], data[i + 1], data[i + 2]];
+      if (r > 190 && g - r >= 5 && g - b >= 12) homes++;
     }
-    return { width, height, colors: colors.size };
+    return { width, height, homes };
   });
 
 /** 開くページの前に、画像を受け取る先（端末の共有の画面、クリップボード、新しいタブ）を控えに差し替える。 */
@@ -62,8 +63,9 @@ test("街から離れた所を見ていても、街全体と見えている画�
   const view = await shotOf(page, "view");
   expect([city.width, city.height]).toEqual([1600, 840]);
   expect(view.width / view.height).toBeCloseTo(1280 / 720, 2);
-  // 街のない所の画面より、街全体の画像のほうが、建物と区画の分だけ色が多い
-  expect(city.colors).toBeGreaterThan(view.colors);
+  // 街のない所の画面には、住宅の区画が写らない
+  expect(city.homes).toBeGreaterThan(10_000);
+  expect(view.homes).toBeLessThan(100);
   // 撮ったあとも、画面の地図は動いていない
   await page.keyboard.press("Escape");
   expect(await game.camera()).toEqual(before);
