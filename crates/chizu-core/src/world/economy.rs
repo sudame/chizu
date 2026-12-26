@@ -1,18 +1,19 @@
 //! 財政と人口のマイルストーン。
 //!
 //! - 収支：住民の賃金と職場の利益に区画の種類ごとの税率をかけた税収と、共同の駐車場の料金から、
-//!   道路、施設、鉄道の維持費を引く。
+//!   道路、施設、鉄道の維持費と、街の政策（[`crate::policy`]）の費用を引く。
 //!   1 日あたりの見込みを [`World::finances`] で出し、ゲーム内の 1 時間ごとにその 1/24 を所持金に足す。
 //!   24 で割り切れない端数は持ち越すので、何時間たっても 1 日あたりの見込みとずれない。
 //!   鉄道の運賃は、乗った tick に所持金へ入れる。見込みの運賃の行は前の日の収入で、1 時間ごとの足し引きには入れない。
 //!   所持金は負になってもよい。
 //! - マイルストーン：家のある住民の数が段階に届くと、買えるチャンクの枠と使えるもの（[`unlocks`]）が増える。一度届いた段階は人口が減っても戻らない。
 
-use super::World;
+use super::{ApplyOutcome, DenyReason, World};
 use crate::car_place::{CarPlace, fee_cap};
 use crate::clock::TICKS_PER_DAY;
 use crate::command::{ServiceKind, ZoneKind};
 use crate::network::{SegmentKind, TILE_MM, road_cost_per_tile};
+use crate::policy::Policy;
 use crate::rail::train::TRAIN_UPKEEP_PER_DAY;
 use crate::round;
 use crate::service::MAX_FACILITY_LEVEL;
@@ -94,17 +95,20 @@ pub fn chunk_slots(k: u32) -> u32 {
 pub enum Unlock {
     /// 発電所と浄水場を、この段に上げられる。
     FacilityLevel(u8),
+    /// 街の政策を入れられる。
+    Policy(Policy),
 }
 
 /// 使えるようになるものと、そのマイルストーンの段階。段階の小さい順に並ぶ。
 ///
-/// 段階そのものは、使えるものの側の表（[`ServiceKind::level`]）に書いてある。ここは一覧にするだけである。
+/// 段階そのものは、使えるものの側の表（[`ServiceKind::level`]、[`Policy::milestone`]）に書いてある。ここは一覧にするだけである。
 pub fn unlocks() -> Vec<(u32, Unlock)> {
     let mut out: Vec<(u32, Unlock)> = (2..=MAX_FACILITY_LEVEL)
         .filter_map(|l| {
             let stats = ServiceKind::PowerPlant.level(l)?;
             Some((stats.milestone, Unlock::FacilityLevel(l)))
         })
+        .chain(Policy::ALL.map(|p| (p.milestone(), Unlock::Policy(p))))
         .collect();
     out.sort_by_key(|(milestone, _)| *milestone);
     out
@@ -135,6 +139,8 @@ pub struct Finances {
     pub park_upkeep: Money,
     /// 鉄道の維持費。駅の外の線路（建設費の [`ROAD_UPKEEP_PERMILLE_PER_DAY`]）と、駅と、走っている列車の分である。
     pub rail_upkeep: Money,
+    /// 入れている街の政策の費用。添え字は [`Policy::index`]。
+    pub policies: [Money; Policy::ALL.len()],
 }
 
 impl Finances {
@@ -145,7 +151,7 @@ impl Finances {
     }
 
     pub fn expenses(&self) -> Money {
-        self.facility_upkeep.iter().fold(
+        self.facility_upkeep.iter().chain(&self.policies).fold(
             self.road_upkeep + self.parking_upkeep + self.park_upkeep + self.rail_upkeep,
             |a, b| a + *b,
         )
@@ -236,7 +242,31 @@ impl World {
                 None => f.parking_upkeep = f.parking_upkeep + upkeep,
             }
         }
+        if self.policies.any() {
+            let costs = self.policy_costs();
+            for p in Policy::ALL.into_iter().filter(|p| self.policies.is_on(*p)) {
+                f.policies[p.index()] = costs[p.index()];
+            }
+        }
         f
+    }
+
+    /// 政策ごとの、入れたときの、いまの街での 1 日の費用。入れていなくても答える。添え字は [`Policy::index`]。
+    pub fn policy_costs(&self) -> [Money; Policy::ALL.len()] {
+        let people = i64::try_from(self.housed_citizens()).expect("住民の数があふれた");
+        Policy::ALL.map(|p| Money(mul(people, p.cost_per_citizen().0)))
+    }
+
+    /// 政策を入れるか切る。環境はすぐに求め直す。切るのはいつでもできる。
+    pub(super) fn set_policy(&mut self, policy: Policy, on: bool) -> ApplyOutcome {
+        if on && self.milestone < policy.milestone() {
+            return ApplyOutcome::Denied(DenyReason::NotUnlocked);
+        }
+        if self.policies.is_on(policy) != on {
+            self.policies.set(policy, on);
+            self.refresh_environment();
+        }
+        ApplyOutcome::Applied
     }
 
     /// 1 日あたりの見込みの 1/24 を所持金に足す。端数は次の時間に持ち越す。
@@ -299,7 +329,6 @@ mod tests {
     use crate::command::{Command, RoadKind, ServiceKind};
     use crate::tile::{ChunkCoord, TilePos};
     use crate::world::people::tests::{city, run_days};
-    use crate::world::{ApplyOutcome, DenyReason};
 
     #[test]
     fn milestones_grow_without_limit() {
@@ -320,7 +349,9 @@ mod tests {
         assert!(list.is_sorted_by_key(|(m, _)| *m));
         for (m, u) in list {
             assert!(m > 0);
-            let Unlock::FacilityLevel(l) = u;
+            let Unlock::FacilityLevel(l) = u else {
+                continue;
+            };
             for kind in ServiceKind::UTILITIES {
                 assert_eq!(kind.level(l).map(|s| s.milestone), Some(m), "{kind:?}");
             }
@@ -397,6 +428,47 @@ mod tests {
         let back = World::from_snapshot(&w.to_snapshot()).unwrap();
         assert_eq!(back.facilities()[0].level, 3);
         assert_eq!(back.state_hash(), w.state_hash());
+    }
+
+    /// 政策は、マイルストーンに届くと入れられる。入れているあいだ住民の数に応じた費用がかかり、環境がすぐに変わる。
+    #[test]
+    fn policies_cost_money_per_citizen_and_take_effect_at_once() {
+        let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        run_days(&mut w, 1);
+        let set = |w: &mut World, policy, on| w.apply(&Command::SetPolicy { policy, on });
+        let clean = Policy::CleanIndustry;
+        let before = w.clone();
+        assert_eq!(
+            set(&mut w, clean, true),
+            ApplyOutcome::Denied(DenyReason::NotUnlocked)
+        );
+        // 入れていないものを切るのは、何も変えない。
+        assert_eq!(set(&mut w, clean, false), ApplyOutcome::Applied);
+        assert_eq!(w, before);
+
+        w.milestone = clean.milestone();
+        let (hash, base, version) = (w.state_hash(), w.finances(), w.environment.version());
+        assert_eq!(set(&mut w, clean, true), ApplyOutcome::Applied);
+        assert_ne!(w.state_hash(), hash);
+        assert!(w.environment.version() > version);
+        let people = w.housed_citizens() as i64;
+        assert!(people > 0);
+        let cost = Money(people * clean.cost_per_citizen().0);
+        let now = w.finances();
+        assert_eq!(now.policies, [Money::ZERO, Money::ZERO, cost]);
+        assert_eq!(now.net(), base.net() - cost);
+        // もう 1 度届いても変わらない。
+        let once = w.clone();
+        assert_eq!(set(&mut w, clean, true), ApplyOutcome::Applied);
+        assert_eq!(w, once);
+
+        let back = World::from_snapshot(&w.to_snapshot()).unwrap();
+        assert!(back.policies().is_on(clean));
+        assert_eq!(back.state_hash(), w.state_hash());
+
+        // 切れば費用は止まる。
+        assert_eq!(set(&mut w, clean, false), ApplyOutcome::Applied);
+        assert_eq!(w.finances(), base);
     }
 
     #[test]
