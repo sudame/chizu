@@ -30,6 +30,8 @@ import {
   trackLotShortage,
 } from "./growth-notice.ts";
 import { setupHudPanel, trackHeight } from "./hud-panel.ts";
+import { inspectCard, setupInspectCard } from "./inspect-card.ts";
+import { type InspectDetail, linkBounds, parseInspectDetail } from "./inspect-detail.ts";
 import { applyInspectReply, type InspectView, setupInspector } from "./inspector.ts";
 import { keyAction, PanKeys } from "./keys.ts";
 import { renderLegend } from "./legend.ts";
@@ -51,6 +53,7 @@ import {
 } from "./map/camera.ts";
 import { ChunkStore } from "./map/chunk-sync.ts";
 import { DetailCache, roofBody } from "./map/detail.ts";
+import { InspectLinks } from "./map/inspect-links.ts";
 import { LabelLayer } from "./map/label-layer.ts";
 import { landOffer } from "./map/land.ts";
 import {
@@ -635,6 +638,7 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
   updateThemeLegend();
   const drawn = renderer?.draw(camera, vp, range) ?? 0;
   labels.frame(camera, vp, performance.now());
+  inspectLinks.frame(camera, vp);
   const movers =
     header === null
       ? 0
@@ -1482,10 +1486,38 @@ function serviceChoice(service: ServiceName, { at, rotation }: FacilitySpot) {
 const INSPECT_INTERVAL_MS = 400;
 // 最初はマスで引き、答えが届いたら押したものの識別子で引く。消えたら閉じる
 let inspected: InspectQuery | null = null;
+let inspectedDetail: InspectDetail | null = null;
+const inspectorPanel = element<HTMLElement>("#inspector");
+const inspectLinks = new InspectLinks(element<SVGSVGElement>("#inspect-links"));
+const showCard = setupInspectCard(element<HTMLElement>("#inspector [data-inspector-card]"), () => {
+  if (inspectedDetail !== null) {
+    camera.fit(linkBounds(inspectedDetail), viewport(), fitInset());
+  }
+});
+/** 行き先を見渡すときに空ける、画面の端の幅。広い画面では、左の欄に隠れない所に収める。 */
+function fitInset() {
+  const box = inspectorPanel.getBoundingClientRect();
+  const beside = box.right < viewport().width / 2;
+  return {
+    left: beside ? box.right + 32 : 32,
+    right: 64,
+    top: beside ? 64 : Math.min(box.bottom, viewport().height * 0.65) + 32,
+    bottom: 112,
+  };
+}
+/** 押したものの絵と、地図の線を出す。null なら消す。 */
+function showInspected(view: InspectView | null, detail: InspectDetail | null): void {
+  inspectedDetail = view === null ? null : detail;
+  showCard(view === null ? "" : inspectCard(view, detail, stationRides(view)));
+  const home =
+    view?.kind === "building" && (view.zone === "Residential" || view.zone === "ResidentialLow");
+  inspectLinks.show(inspectedDetail, home);
+}
 const inspector = setupInspector(
-  element<HTMLElement>("#inspector"),
+  inspectorPanel,
   () => {
     inspected = null;
+    showInspected(null, null);
   },
   (command) => {
     sendCommand(command);
@@ -1507,6 +1539,7 @@ function stationRides(view: InspectView | null) {
 }
 function closeInspector(): void {
   inspected = null;
+  showInspected(null, null);
   inspector.close();
 }
 function requestInspect(): void {
@@ -2391,6 +2424,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     if (!result.stale) {
       inspected = result.query;
       inspector.show(result.view, stationRides(result.view));
+      showInspected(result.view, parseInspectDetail(message.detail));
     }
     return;
   }

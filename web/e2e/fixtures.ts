@@ -252,7 +252,7 @@ export class Game {
 
   /** いちばん初めに建った建物の、左上のマス。 */
   async firstBuilding(): Promise<{ x: number; y: number }> {
-    await expect(this.map).toHaveAttribute("data-first-building", /^\d+,\d+,/);
+    await expect(this.map).toHaveAttribute("data-first-building", /^-?\d+,-?\d+,/);
     const [x = 0, y = 0] = ((await this.map.getAttribute("data-first-building")) ?? "")
       .split(",")
       .map(Number);
