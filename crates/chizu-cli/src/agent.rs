@@ -75,7 +75,7 @@ observe の buildings.residentialByDensity: 住宅を密度で分けた数。hig
 observe の zoneTiles: 塗る区画（Residential は高密度、ResidentialLow は低密度）ごとの、painted 塗ったマスの数と、
   empty そのうち建物の建っていないマスの数。低密度は間口 1 の深い敷地を作らないので、塗った間口の端数が 1 マスの列の奥は空きのまま残る。
 observe の shortages: 主の網の余りが 0 以下で、街の成長が止まっている種類（"power"、"water"）の一覧。余りがあるときは空。lowHeadroom は余りが負だと偽になるので、止まっていることはここか main.shortage で読む。
-  余りが供給量の 1 割を切る（lowHeadroom）と、新築と段階の上昇が、余りが減るほど間を空けて鈍る。余りを使い切ると止まる。
+  余りが供給量の 1 割を切る（lowHeadroom）と、新築と段階の上昇が、余りが減るほど間を空けて鈍る。余りを使い切ると止まる。余りが 24 未満なら、入る大きさの建物がなくて止まることもある。
 observe の utilities（power と water）:
   capacity と demand 道路網をまたいだ供給量と需要の合計。この合計から余りは出さない。つながっていない施設の分まで足されて、
   主の網が足りないのに余っているように見えるからである。余りは次の 2 つに分けて読む。
@@ -88,7 +88,7 @@ observe の utilities（power と water）:
   shortage（需要があって headroom <= 0。新築と段階の上昇が止まる）、shortBy（足りない量。足りているときは 0）、
   at（網の中で需要が最も大きい建物の道路に面したマス）。
   others 主の網以外で、施設か建物のある道路網の networks（数）と capacity、demand、headroom（その差）、headroomPeople、
-    each（その網ごとの capacity、demand、headroom、headroomPeople、代表のマス at）。
+    each（その網ごとの capacity、demand、headroom、headroomPeople、lowHeadroom、shortage、代表のマス at。意味は main と同じ）。
   trend の見方: 需要の伸びから、余りが尽きるまでを見積もる。余り（供給量 − 需要）の差ではなく、1 日前の同じ時刻からの主の網の需要の伸びを使うので、
     施設を足した直後でも見積もれ、朝の建設の波を 1 日の伸びと取り違えない。
     1 日前の需要は、セッションの last-observe.json に observe のたびに足す控え（約 1 日分）から、1 日前の tick をはさむ 2 つの控えを直線でつないで求める。
@@ -2046,6 +2046,8 @@ fn observe(world: &World, before: &CarSample) -> Value {
                     "demand": c[slot].demand,
                     "headroom": headroom,
                     "headroomPeople": headroom_people(headroom, need, housed),
+                    "lowHeadroom": headroom >= 0 && c[slot].is_tight(),
+                    "shortage": c[slot].demand > 0 && headroom <= 0,
                     "at": balance.spots[i].map(|p| json!([p.x, p.y])),
                 }));
             }

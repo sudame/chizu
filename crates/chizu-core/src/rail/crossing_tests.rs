@@ -611,7 +611,7 @@ fn junction_crossing_town(trains: u8) -> World {
     junction_crossing_town_with(trains, false)
 }
 
-/// 踏切の先も詰まる街を作り始める tick。
+/// 踏切の先も詰まる街を作り始める tick。止まりきれない車が四角に残る不具合が直れば、0 に戻せる。
 const JAMMED_TOWN_START: u64 = 540;
 
 /// [`junction_crossing_town`]。`jammed_beyond` なら、踏切の北に 1 マス挟んだ (13, 6) にも交差点を置く。

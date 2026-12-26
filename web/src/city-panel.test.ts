@@ -52,6 +52,8 @@ describe("街の数字", () => {
       powerFacilityPeople: 0,
       waterFacilityPeople: 0,
       mainNetwork: 0,
+      powerTightOthers: 0,
+      waterTightOthers: 0,
       demandFactors: [[], [], [], []],
     });
     expect(formatUtilities(parseCityStats([0, 0, 0, 0, 0, 0, 0, 400, 0, 1200, 1, 2]))).toBe(
@@ -71,7 +73,7 @@ describe("街の数字", () => {
       "電気 3,600 / 需要 3,500（ほかの網 1）・水道 3,000 / 需要 3,500",
     );
     expect(utilityLowHeadroom(stats)?.reasons).toEqual([
-      "電気の余りが 2% になり、街の成長が鈍っている。発電所を足す用意をする",
+      "電気の余りが 2% になった。発電所を足す用意をする",
     ]);
   });
 
@@ -200,6 +202,14 @@ describe("街の数字", () => {
     expect(utilityLowHeadroom(stats(3600, 3000, 3100))).toBeNull();
   });
 
+  test("主の網でない網の余りが少ないときも知らせる", () => {
+    const values = [5, 0, 0, 0, 0, 0, 0, 7200, 6000, 3000, 0, 0, 0, 0, 0, 0, 3600, 6000, 2000];
+    const stats = parseCityStats([...values, 1, 1, 0, 0, 0, 0, 0, 1, 1, 0]);
+    expect(utilityLowHeadroom(stats)?.reasons).toEqual([
+      "主な道路網とつながっていない道路網のうち 1 つで、電気の余りが少ないか尽きている。その道路網に発電所を足す",
+    ]);
+  });
+
   test("電気が足りなくても、水道の余りが少ない知らせは隠れない", () => {
     // 電気は 3,000 に対して需要 3,100 で足りず、水道は 3,300 に対して余り 6% である。
     const stats = parseCityStats([5, 0, 0, 0, 0, 0, 0, 3000, 3300, 3100, 1, 0, 0, 0, 100, 0]);
@@ -207,7 +217,7 @@ describe("街の数字", () => {
     expect(shortage).not.toBeNull();
     expect(utilityNotice(stats, shortage)?.reasons).toEqual([
       ...(shortage?.reasons ?? []),
-      "水道の余りが 6% になり、街の成長が鈍っている。浄水場を足す用意をする",
+      "水道の余りが 6% になった。浄水場を足す用意をする",
     ]);
   });
 

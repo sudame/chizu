@@ -549,8 +549,14 @@ impl World {
             self.assign_car_places();
         }
         // 新しい建物は、その道路網の電気と水道に余りがあるときだけ建つ。施設のない網には数軒しか建たない。
+        // 余りの少ない網では 1 回に少しの建物しか建たないので、そうした網があれば需要の大きい区画から試す。
         let mut headroom = Headroom::of(&self.network, &self.facilities, &self.buildings);
-        for zone in ZoneKind::ALL {
+        let mut zones = ZoneKind::ALL;
+        if headroom.any_tight() {
+            let wants = demand(&stats);
+            zones.sort_by_key(|z| std::cmp::Reverse(wants[z.index()]));
+        }
+        for zone in zones {
             let pull = round::div_floor(demand(&stats)[zone.index()].max(0), SPAWN_PER_DEMAND);
             let spawns = u32::try_from(pull)
                 .unwrap_or(u32::MAX)
@@ -2411,7 +2417,7 @@ mod tests {
         for day in 0..12_u64 {
             for step in day * 240..(day + 1) * 240 {
                 for turn in [GrowthTurn::LevelUp, GrowthTurn::Build] {
-                    room.grown.fill(false);
+                    room.grown.fill(0);
                     if room.open(&w.network, link, step, turn) && room.take(&w.network, link, 6) {
                         // 1 回に通るのは 1 つだけである。
                         assert!(!room.open(&w.network, link, step, turn));

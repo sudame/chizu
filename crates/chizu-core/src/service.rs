@@ -607,8 +607,8 @@ pub(crate) struct Headroom {
     left: Vec<[i64; 2]>,
     /// `left` と同じ並びの、成長を間引きはじめる余りの境目。施設のない網では 0 で、間引かない。
     low: Vec<[i64; 2]>,
-    /// `left` と同じ並びの、間引いているこの回にもう成長したか。
-    pub(crate) grown: Vec<bool>,
+    /// `left` と同じ並びの、この回に成長した数。
+    pub(crate) grown: Vec<u64>,
 }
 
 impl Headroom {
@@ -640,17 +640,26 @@ impl Headroom {
             .map(|b| b.map(|s| to_i64(s.capacity / LOW_HEADROOM_DIVISOR)))
             .collect();
         Headroom {
-            grown: vec![false; t.balance.len()],
+            grown: vec![0; t.balance.len()],
             comps: t.comps,
             left,
             low,
         }
     }
 
+    /// 余りが 1 割を切って、成長を間引いている網があるか。
+    pub(crate) fn any_tight(&self) -> bool {
+        self.left
+            .iter()
+            .zip(&self.low)
+            .any(|(left, low)| left[0] < low[0] || left[1] < low[1])
+    }
+
     /// 出入口が `link` の網で、`step` 回めの成長に `turn` の番が回っているか。
     ///
     /// 電気と水道の余りがどちらも供給量の 1 割以上なら、いつも真である。どちらかが 1 割を切った網では、
-    /// 余りに反比例した間を空けて 1 回に 1 つだけ通す。残りに比例した速さで余りを使うので、なめらかに遅くなる。
+    /// 余りに反比例した間を空けて 1 回に 1 つだけ通す（余りが
+    /// 大きく、毎回通しても足りないときは、1 回に通す数を増やす）。残りに比例した速さで余りを使うので、なめらかに遅くなる。
     pub(crate) fn open(
         &mut self,
         network: &Network,
@@ -674,7 +683,8 @@ impl Headroom {
         let every = (GROWTH_UNIT * LOW_HEADROOM_STEPS)
             .div_ceil(left)
             .clamp(1, LOW_HEADROOM_STEPS);
-        !self.grown[c] && step.is_multiple_of(every) && (step / every) % 2 == turn as u64
+        let count = (left / (GROWTH_UNIT * LOW_HEADROOM_STEPS)).max(1);
+        self.grown[c] < count && step.is_multiple_of(every) && (step / every) % 2 == turn as u64
     }
 
     /// 出入口が `link` の網に建てられる建物の需要の上限。電気と水道の少ないほうで、余裕がなければ `None`。
@@ -705,7 +715,7 @@ impl Headroom {
         if self.left[c].iter().any(|r| *r < d) {
             return false;
         }
-        self.grown[c] = true;
+        self.grown[c] += 1;
         for r in &mut self.left[c] {
             *r -= d;
         }

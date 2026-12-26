@@ -37,7 +37,7 @@ pub const RAIL_STATS_LINE: usize = 8;
 
 /// [`Sim::city_stats`] が返す数のうち、固定の並びの個数。そのあとに需要の内訳が続く。
 /// 画面の側は `city-stats-layout.json` から読むので、変えたら `CHIZU_UPDATE_LAYOUT=1 cargo test -p chizu-wasm` で書き直す。
-pub const CITY_STATS_FIXED: usize = 27;
+pub const CITY_STATS_FIXED: usize = 29;
 
 /// 画面の側が読む、街の数字の並びと要因の番号の表。
 pub fn city_stats_layout_json() -> String {
@@ -81,7 +81,7 @@ pub struct Sim {
     /// 建物の表の版の控え。`(記録の件数, 建つ・育つが走った回数, 版)` で、前の 2 つが変わったときだけ計算し直す。
     buildings_version: Cell<Option<(usize, u64, f64)>>,
     /// 街の数字の電気と水道の分の控え。`(供給の版, 値)` で、版が変わったときだけ計算し直す。
-    utility_cache: Cell<Option<(u64, [f64; 15])>>,
+    utility_cache: Cell<Option<(u64, [f64; 17])>>,
     /// 線路と駅の版。線路や駅を変えうるコマンドを受けるたびに上げる。画面向けで、状態には入れない。
     rail_revision: u64,
 }
@@ -955,7 +955,7 @@ impl Sim {
         }
     }
 
-    /// 街の数字を次の 26 個の数で返す。建物の数、世帯の上限、雇える職場の数（税率が高いと建物の上限より少ない）、
+    /// 街の数字を次の数で返す。建物の数、世帯の上限、雇える職場の数（税率が高いと建物の上限より少ない）、
     /// 住宅・商業・工業・オフィスの需要、電気の供給量、水道の供給量、電気と水道の需要、
     /// 電気と水道のそれぞれで供給量が需要に足りない網の数、
     /// 電気と水道のそれぞれで施設のない網の数、電気と水道のそれぞれの不足量、
@@ -965,7 +965,8 @@ impl Sim {
     /// 発電所 1 基と浄水場 1 基で増える住民の数（決まらないときは 0）。
     /// 人数の求め方は `chizu_core::service::headroom_people` と `facility_people` にある。建物がまだなく主の網がないうちは、施設の供給量の合計で見る。
     /// 供給量は道路網につながった施設の合計である。余りは網をまたいで足さず、主の網で見る。
-    /// そのあとに、主の網を見分ける印（`chizu_core::service::SupplyBalance::network_mark`。主の網がなければ 0）が 1 個、
+    /// そのあとに、主の網を見分ける印（`chizu_core::service::SupplyBalance::network_mark`。主の網がなければ 0）が 1 個と、
+    /// 主の網以外で余りが 1 割を切った網の数（電気、水道の順）が 2 個、
     /// 続けて需要の内訳が続く。区画の種類ごとに、要因の数と、要因ごとの `[要因の番号, 寄与]` を並べる。
     pub fn city_stats(&self) -> Vec<f64> {
         let buildings = self.world.buildings();
@@ -983,8 +984,9 @@ impl Sim {
         let utility = self.utility_numbers();
         out.extend(&utility[..14]);
         out.extend(self.headroom_people_numbers(&utility));
-        // 最後に、主の網を見分ける印。画面が、需要の控えを別の網のものと比べないために使う
+        // 主の網を見分ける印。画面が、需要の控えを別の網のものと比べないために使う。そのあとは余りの少ないほかの網の数
         out.push(utility[14]);
+        out.extend(&utility[15..]);
         debug_assert_eq!(out.len(), CITY_STATS_FIXED);
         // 固定の並びのあとに、需要の内訳を区画の種類（住宅・商業・工業・オフィスの順）ごとに並べる。
         // 種類ごとに、要因の数、そのあとに要因ごとの `[要因の番号, 寄与]`。番号は `DemandFactorKind` の値である。
@@ -1000,7 +1002,7 @@ impl Sim {
 
     /// 街の数字のうち、余りが住民の何人分かの 3 個と、施設 1 基で増える人数の 2 個。`utility` は [`Sim::utility_numbers`] の値である。
     /// 住民の数は建物の表が変わらなくても動くので、キャッシュの外で毎回求める。
-    fn headroom_people_numbers(&self, utility: &[f64; 15]) -> [f64; 5] {
+    fn headroom_people_numbers(&self, utility: &[f64; 17]) -> [f64; 5] {
         let [
             power,
             water,
@@ -1009,6 +1011,8 @@ impl Sim {
             main_power,
             main_water,
             main_need,
+            _,
+            _,
             _,
             _,
             _,
@@ -1041,18 +1045,18 @@ impl Sim {
         }
     }
 
-    /// 街の数字のうち、電気と水道の 14 個と、主の網を見分ける印 1 個（最後）。電気の供給量、水道の供給量、需要、足りない網の数（電気、水道）、
+    /// 街の数字のうち、電気と水道の 14 個と、主の網を見分ける印 1 個と、主の網以外で余りが 1 割を切った網の数 2 個。電気の供給量、水道の供給量、需要、足りない網の数（電気、水道）、
     /// 施設のない網の数と不足量、主の網の値と、ほかの網の数。
     /// 道路と建物の全体をたどって求めるので、建物の表と道路網の版（[`crate::layers::supply_version`]）が
     /// 変わらないあいだは前の値を使い回す。
-    fn utility_numbers(&self) -> [f64; 15] {
+    fn utility_numbers(&self) -> [f64; 17] {
         let version = crate::layers::supply_version(self);
         if let Some((cached, numbers)) = self.utility_cache.get()
             && cached == version
         {
             return numbers;
         }
-        let (totals, main, gaps, mark) = crate::layers::utility_summary(&self.world);
+        let (totals, main, gaps, mark, tight) = crate::layers::utility_summary(&self.world);
         let [power, water, power_short, water_short] = totals;
         let need: u64 = self
             .world
@@ -1060,12 +1064,13 @@ impl Sim {
             .iter()
             .map(|(_, b)| building_demand(b))
             .sum();
-        let mut out = [0.0; 15];
+        let mut out = [0.0; 17];
         let values = [power, water, need, power_short, water_short]
             .into_iter()
             .chain(gaps)
             .chain(main)
-            .chain([mark]);
+            .chain([mark])
+            .chain(tight);
         for (slot, v) in out.iter_mut().zip(values) {
             *slot = v as f64;
         }
