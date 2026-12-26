@@ -7,7 +7,7 @@
 //! - 出ていく：幸福度の平均が境目より低い世帯は、1 時間ごとに、下回った点数に比例する確率で街を出ていく。
 //!   幸福度の平均は住宅の需要にも効く。
 //! - 職場：[`assign_jobs`] で割り当て、職場ができた住民に通勤の予定を立てる。
-//! - 予定：家にいる住民は朝に職場へ、職場にいる住民は夕方に家へ出発する。出発の tick は
+//! - 予定：家にいる住民は勤めの始まる前に職場へ、職場にいる住民は勤めが終わると家へ出発する。出発の tick は
 //!   出発の待ち行列に積み、時刻が来たら移動を始め（`world::commute`）、着いたら居場所を切り替える。
 //!   勤務の時間帯（[`Shift`]）は職場の区画で決まり、工場の住民は昼、夕方、夜の組に分かれる。家を出る時刻は、その頂のまわりに山の形に散らす。
 //!   帰りに出る時刻は、職場に着いた時刻に勤務の長さと残業を足して決める。
@@ -349,7 +349,7 @@ impl World {
         happiness::newcomer_happiness(tax, self.newcomer_parking())
     }
 
-    /// いま職場にいる住民の数。移動している住民と、帰りに寄った店にいる住民は数えない。
+    /// いま職場にいる住民の数。移動している住民と、店にいる住民は数えない。
     pub fn citizens_at_work(&self) -> usize {
         let p = &self.population;
         p.citizen_ids()
@@ -490,7 +490,7 @@ impl World {
                         depart_at: Some(Tick(at)),
                     }
                 }
-                // 家に着いた。職場があれば翌朝に職場へ向かう。
+                // 家に着いた。職場があれば次の勤めに向かう。
                 (_, Some(w)) => ScheduleState {
                     next: Activity::Work,
                     depart_at: Some(self.next_leave_home(id, w)),
@@ -704,6 +704,8 @@ impl World {
                     // 勤め先を乗り換えた住民が、今日まだ来ていない出発の時刻を持っているとき。
                     // 勤務帯が同じなら、その時刻をそのまま残す。違うなら新しい勤務帯で引き直すが、
                     // 引き直した時刻が翌日になるなら、元の時刻を残す。そうしないと、その日の出勤を飛ばしてしまう。
+                    // ただし、夕方や夜の組から昼の勤めへ移るように時間帯が大きくずれるなら、引き直した時刻にする。
+                    // 元の時刻のまま夜に出ると、一晩働いて帰ったすぐあとに、また朝の出勤が来るためである。
                     let (old, kept) = match before {
                         Some((Some(old), s)) if s.next == Activity::Work => {
                             (Some(old), s.depart_at.filter(|t| *t > self.tick))
@@ -713,9 +715,13 @@ impl World {
                     let today = |t: Tick| t.0 / TICKS_PER_DAY == self.tick.0 / TICKS_PER_DAY;
                     let depart_at = match (old, kept) {
                         (Some(old), Some(t)) if self.shift_at(id, old) == self.shift_at(id, w) => t,
-                        (Some(_), Some(t)) => {
+                        (Some(old), Some(t)) => {
                             let redrawn = self.next_leave_home(id, w);
-                            if today(t) && !today(redrawn) {
+                            let gap = self
+                                .shift_at(id, old)
+                                .leave_home
+                                .abs_diff(self.shift_at(id, w).leave_home);
+                            if today(t) && !today(redrawn) && gap <= DEPARTURE_SPREAD {
                                 t
                             } else {
                                 redrawn
@@ -1778,6 +1784,11 @@ pub(crate) mod tests {
 
     /// 住宅の帯 3 つと、`work` の帯 1 つの街を 5 日回し、そのあとで近くに工場の区画を足す。
     fn city_with_late_factories(work: ZoneKind) -> World {
+        city_with_late_jobs(work, ZoneKind::Industrial)
+    }
+
+    /// [`city_with_late_factories`] と同じだが、あとから塗る区画を `late` にする。
+    fn city_with_late_jobs(work: ZoneKind, late: ZoneKind) -> World {
         let zones = [
             ZoneKind::Residential,
             ZoneKind::Residential,
@@ -1789,12 +1800,11 @@ pub(crate) mod tests {
         road(&mut w, (-60, 22), (20, 22));
         for (y0, y1) in [(17, 21), (23, 27)] {
             let area = TileRect::from_corners(TilePos::new(-59, y0), TilePos::new(19, y1));
-            let zone = Some(ZoneKind::Industrial);
             apply(
                 &mut w,
                 Command::PaintZone {
                     area,
-                    zone: zone.map(Zone::from),
+                    zone: Some(Zone::from(late)),
                 },
             );
         }
@@ -1894,15 +1904,18 @@ pub(crate) mod tests {
                     if from == to || was.trip.is_some() || was.schedule.next != Activity::Work {
                         continue;
                     }
+                    // 工場の夕方と夜の組から昼の勤めへ移る住民は、次の朝まで待つ。
+                    let leaves = |b: BuildingId| w.shift_at(*id, b).leave_home;
+                    if leaves(from) > leaves(to) + DEPARTURE_SPREAD {
+                        continue;
+                    }
                     switched += 1;
                     let new = is
                         .schedule
                         .depart_at
                         .expect("乗り換えた住民に出発の時刻がない");
                     assert!(new > now && day(new) == day(now), "その日の出勤を飛ばした");
-                    let shift =
-                        |b: BuildingId| Shift::of(w.buildings().get(b).unwrap().zone.kind());
-                    if shift(from) == shift(to) {
+                    if leaves(from) == leaves(to) {
                         assert_eq!(new, t, "同じ勤務帯なのに出発の時刻が変わった");
                     } else if new != t {
                         redrawn += 1;
@@ -1916,5 +1929,34 @@ pub(crate) mod tests {
                 "{first:?}: 引き直した住民 {redrawn} 人"
             );
         }
+    }
+
+    /// 工場の夕方と夜の組からオフィスへ乗り換えた住民は、元の夜の時刻のまま出勤せず、次の朝に出る。
+    #[test]
+    fn night_workers_who_switch_to_an_office_wait_for_the_morning() {
+        let mut w = city_with_late_jobs(ZoneKind::Industrial, ZoneKind::Office);
+        let office = Shift::of(ZoneKind::Office).leave_home;
+        let mut switched = 0;
+        across_job_updates(&mut w, |w, _, before, after| {
+            let zone = |b: BuildingId| w.buildings().get(b).map(|b| b.zone.kind());
+            for (id, was) in before {
+                let late = Shift::of_worker(ZoneKind::Industrial, w.seed, *id)
+                    != Shift::of(ZoneKind::Industrial);
+                let Some(is) = after.get(id) else { continue };
+                if !late
+                    || was.workplace.and_then(zone) != Some(ZoneKind::Industrial)
+                    || is.workplace.and_then(zone) != Some(ZoneKind::Office)
+                {
+                    continue;
+                }
+                switched += 1;
+                let at = is.schedule.depart_at.expect("出発の時刻がない");
+                assert!(
+                    (at.0 % TICKS_PER_DAY).abs_diff(office) <= DEPARTURE_SPREAD / 2,
+                    "オフィスへ {at:?} に出る"
+                );
+            }
+        });
+        assert!(switched > 0, "夕方と夜の組から誰も乗り換えない");
     }
 }
