@@ -5,7 +5,7 @@
 use chizu_core::building::Building;
 use chizu_core::clock::GAME_SECONDS_PER_TICK;
 use chizu_core::happiness::{commute_time, total};
-use chizu_core::public_service::PublicService;
+use chizu_core::public_service::{PublicLevels, PublicService};
 use chizu_core::service::FacilityLevel;
 use chizu_core::world::economy::milestone_population;
 use chizu_core::{
@@ -48,8 +48,8 @@ pub struct BuildingInfo {
     pub car_places: Option<CarPlaceInfo>,
     /// 正面のマスの、騒音、汚染、公園の緑。住民の幸福度に使う値と同じである。
     pub environment: Reading,
-    /// 住宅だけ。医療の届き方の質（0〜100）。
-    pub health: Option<u8>,
+    /// 住宅だけ。公共サービスごとの届き方の質（0〜100）。
+    pub public: Option<PublicLevels>,
     pub lot: LotInfo,
 }
 
@@ -339,8 +339,7 @@ fn building_info(world: &World, id: BuildingId) -> Option<BuildingInfo> {
         residents: None,
         car_places: None,
         environment: world.environment().at(b.front),
-        health: (b.zone.kind() == ZoneKind::Residential)
-            .then(|| b.public[PublicService::Health.index()]),
+        public: (b.zone.kind() == ZoneKind::Residential).then_some(b.public),
         lot: LotInfo::of(world, id, b),
     };
     if b.zone.kind() != ZoneKind::Residential {
@@ -408,7 +407,7 @@ fn building_info(world: &World, id: BuildingId) -> Option<BuildingInfo> {
 }
 
 /// 画面に渡す数の個数。
-pub const INSPECT_LENGTH: usize = 29;
+pub const INSPECT_LENGTH: usize = 28 + PublicService::ALL.len();
 
 /// 駅の欄に並べる、止まる路線の数の上限。
 pub const STATION_LINES: usize = 10;
@@ -421,10 +420,10 @@ const STATION_WALK_AT: usize = 8 + STATION_LINES;
 /// 建物：`[1, 区画の種類, 段階, 電気, 水道, 上限, 埋まっている数, 住民の数, 幸福度, 通勤の点数,
 /// 生活サービスの点数, 暮らし向きの点数, 通勤の所要時間（時計の秒）, 自宅の枠の数, 自宅の枠を持つ世帯,
 /// 共同の駐車場の枠を借りている世帯, 車を持つ世帯のうち枠を持たない世帯, 駐車場の点数, 駐車場の平面の台数,
-/// 建物の中の台数, 平面に停めてある台数, 建物の中に停めてある台数, 環境の点数, 騒音, 汚染, 公園の緑, 医療の届き方の質]`。自宅の枠の数から枠を持たない世帯までの 4 つは
+/// 建物の中の台数, 平面に停めてある台数, 建物の中に停めてある台数, 環境の点数, 騒音, 汚染, 公園の緑, 医療の届き方の質, ゴミ処理の届き方の質]`。自宅の枠の数から枠を持たない世帯までの 4 つは
 /// 住宅だけで、ほかは -1 である。駐車場の点数は、住民のいる住宅だけで、ほかは -1 である。
 /// 環境の点数からあとの 4 つ（22〜25 番目）は、その建物の場所のいまの値（どれも 0〜100）で、住民がいなくても、住宅でなくても入る。
-/// 医療の届き方の質（26 番目）は住宅だけで、ほかは -1 である。
+/// サービスの届き方の質（26、27 番目）は住宅だけで、ほかは -1 である。
 /// 施設：`[2, 施設の種類, 供給量, 1 日の維持費, 台数, 貸した枠, 停まっている台数, 外来の車,
 /// 段, 次の段に上げる費用, その供給量, その維持費, その騒音と汚染の割合（%）, 上げられるようになる人口（もう上げられるなら 0）,
 /// 受け持っている住民の数, 受け持てる住民の数, 届く範囲, -1, ...]`。受け持ちの 3 つ（14〜16 番目）は公共サービスの施設だけである。
@@ -499,8 +498,10 @@ pub fn encode(found: Option<Found>) -> Vec<f64> {
             }
         }
         Inspected::Building(b) => {
-            if let Some(q) = b.health {
-                out[26] = f64::from(q);
+            if let Some(levels) = b.public {
+                for (slot, q) in out[26..].iter_mut().zip(levels) {
+                    *slot = f64::from(q);
+                }
             }
             out[..7].copy_from_slice(&[
                 1.0,

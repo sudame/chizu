@@ -33,7 +33,7 @@ function memoryStorage(throws = false) {
 }
 
 describe("主題図の選択", () => {
-  test("なし、交通、歩く人、電気、水道、医療、駐車場、公共交通、騒音、汚染、公園、需要の順に並び、交通だけが交通のレイヤーを Worker に頼む", () => {
+  test("なし、交通、歩く人、電気、水道、医療、ゴミ処理、駐車場、公共交通、騒音、汚染、公園、需要の順に並び、交通だけが交通のレイヤーを Worker に頼む", () => {
     expect(THEMES.map((t) => t.label)).toEqual([
       "なし",
       "交通",
@@ -41,6 +41,7 @@ describe("主題図の選択", () => {
       "電気",
       "水道",
       "医療",
+      "ゴミ処理",
       "駐車場",
       "公共交通",
       "騒音",
@@ -58,6 +59,7 @@ describe("主題図の選択", () => {
     expect(themeOf("power").layer).toBe(1);
     expect(themeOf("water").layer).toBe(2);
     expect(themeOf("health").layer).toBe(9);
+    expect(themeOf("garbage").layer).toBe(10);
     expect((["noise", "pollution", "park"] as const).map((id) => themeOf(id).layer)).toEqual([
       5, 6, 7,
     ]);

@@ -1,8 +1,8 @@
 //! 街の環境：騒音、汚染、公園の緑。
 //!
 //! 値は [`CELL_SIDE`] マス四方の区切りごとに 0〜[`ENV_MAX`] で持ち、買った土地のチャンクにだけ置く。
-//! - 騒音：工業の建物、発電所、車の多い道路から出て、[`NOISE_RADIUS`] マス先まで弱まりながら届く。
-//! - 汚染：工業の建物と発電所から出て、[`POLLUTION_RADIUS`] マス先まで弱まりながら届く。
+//! - 騒音：工業の建物、発電所、ゴミの施設、車の多い道路から出て、[`NOISE_RADIUS`] マス先まで弱まりながら届く。
+//! - 汚染：工業の建物、発電所、ゴミの施設から出て、[`POLLUTION_RADIUS`] マス先まで弱まりながら届く。
 //! - 緑：公園（[`ServiceKind::park`]）から届く。
 //!
 //! 街の政策（[`Policy`]）は、出どころの強さに割合をかけて効く。
@@ -68,9 +68,24 @@ const POINT: u32 = 1_000;
 const INDUSTRY_NOISE: u32 = POINT * 3 / 2;
 const INDUSTRY_POLLUTION: u32 = POINT;
 
-/// 発電所の 1 マスが出す騒音と汚染。
-const POWER_NOISE: u32 = 3 * POINT;
-const POWER_POLLUTION: u32 = 4 * POINT;
+/// 段階 1 の施設の 1 マスが出す騒音と汚染。何も出さない施設は `None`。
+///
+/// 埋立地は安いかわりに、広い敷地から汚染を出す。清掃工場の汚染は少ない。
+fn facility_emission(kind: ServiceKind) -> Option<[u32; 2]> {
+    match kind {
+        ServiceKind::PowerPlant => Some([3 * POINT, 4 * POINT]),
+        ServiceKind::Landfill => Some([POINT, 2 * POINT]),
+        ServiceKind::Incinerator => Some([2 * POINT, POINT]),
+        ServiceKind::WaterPump
+        | ServiceKind::ParkingLot
+        | ServiceKind::ParkingGarage
+        | ServiceKind::Station
+        | ServiceKind::SmallPark
+        | ServiceKind::LargePark
+        | ServiceKind::Clinic
+        | ServiceKind::Hospital => None,
+    }
+}
 
 /// 1 日にこの台数の車が通る道路は、区切り 1 つあたり騒音を 1 点出す。
 pub const CARS_PER_NOISE_POINT: u32 = 30;
@@ -293,14 +308,14 @@ impl Environment {
                 emit(&mut pollution, cell_of(t), p * clean / 100);
             }
         }
-        for f in facilities
-            .iter()
-            .filter(|f| f.kind == ServiceKind::PowerPlant)
-        {
+        for f in facilities {
+            let Some([n, p]) = facility_emission(f.kind) else {
+                continue;
+            };
             let share = f.stats().emission_percent * clean / 100;
             for t in crate::zone::tiles_of(f.area) {
-                emit(&mut noise, cell_of(t), POWER_NOISE * share / 100);
-                emit(&mut pollution, cell_of(t), POWER_POLLUTION * share / 100);
+                emit(&mut noise, cell_of(t), n * share / 100);
+                emit(&mut pollution, cell_of(t), p * share / 100);
             }
         }
         let quiet = policies.percent(Policy::QuietRoads);
@@ -491,6 +506,21 @@ mod tests {
         let top = read(plant);
         assert!(top.pollution * 2 < first.pollution, "{first:?} {top:?}");
         assert!(top.noise * 2 < first.noise, "{first:?} {top:?}");
+    }
+
+    /// 埋立地は、敷地の外まで汚す。清掃工場の脇は、ずっときれいである。
+    #[test]
+    fn a_landfill_pollutes_more_than_an_incinerator() {
+        let read = |kind| {
+            with(&[facility(kind, 0, 0)])
+                .at(TilePos::new(-6, 2))
+                .pollution
+        };
+        let (landfill, incinerator) = (read(ServiceKind::Landfill), read(ServiceKind::Incinerator));
+        assert!(
+            landfill >= 40 && incinerator * 3 < landfill,
+            "{landfill} {incinerator}"
+        );
     }
 
     #[test]

@@ -421,7 +421,7 @@ mod tests {
         assert_eq!(without(h(100, 0, 100, 100)), 40 - PUBLIC_WEIGHT);
         assert_eq!(
             total(HappinessParts { public: 50, ..full }),
-            100 - PUBLIC_WEIGHT / 2
+            100 - PUBLIC_WEIGHT.div_ceil(2)
         );
     }
 

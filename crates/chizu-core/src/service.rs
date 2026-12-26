@@ -29,7 +29,7 @@ use crate::units::Money;
 impl ServiceKind {
     /// 施設の一覧（`World::facilities`）に入る種類。駅（[`ServiceKind::Station`]）は線路の網に持つので入れない。
     /// 施設の種類ごとの表は、この長さで作り、[`ServiceKind::index`] で引く。
-    pub const ALL: [ServiceKind; 8] = [
+    pub const ALL: [ServiceKind; 10] = [
         ServiceKind::PowerPlant,
         ServiceKind::WaterPump,
         ServiceKind::ParkingLot,
@@ -38,6 +38,8 @@ impl ServiceKind {
         ServiceKind::LargePark,
         ServiceKind::Clinic,
         ServiceKind::Hospital,
+        ServiceKind::Landfill,
+        ServiceKind::Incinerator,
     ];
 
     /// 電気と水道を供給する施設。並びは [`ServiceKind::utility_slot`] の順である。
@@ -57,6 +59,8 @@ impl ServiceKind {
             ServiceKind::LargePark => 5,
             ServiceKind::Clinic => 6,
             ServiceKind::Hospital => 7,
+            ServiceKind::Landfill => 8,
+            ServiceKind::Incinerator => 9,
             ServiceKind::Station => ServiceKind::ALL.len(),
         }
     }
@@ -72,7 +76,9 @@ impl ServiceKind {
             | ServiceKind::SmallPark
             | ServiceKind::LargePark
             | ServiceKind::Clinic
-            | ServiceKind::Hospital => None,
+            | ServiceKind::Hospital
+            | ServiceKind::Landfill
+            | ServiceKind::Incinerator => None,
         }
     }
 
@@ -98,7 +104,9 @@ impl ServiceKind {
             | ServiceKind::ParkingGarage
             | ServiceKind::Station
             | ServiceKind::Clinic
-            | ServiceKind::Hospital => None,
+            | ServiceKind::Hospital
+            | ServiceKind::Landfill
+            | ServiceKind::Incinerator => None,
         }
     }
 
@@ -114,6 +122,8 @@ impl ServiceKind {
             ServiceKind::LargePark => Money(80_000),
             ServiceKind::Clinic => Money(25_000),
             ServiceKind::Hospital => Money(250_000),
+            ServiceKind::Landfill => Money(40_000),
+            ServiceKind::Incinerator => Money(300_000),
         }
     }
 
@@ -129,6 +139,8 @@ impl ServiceKind {
             ServiceKind::LargePark => Money(2_000),
             ServiceKind::Clinic => Money(1_800),
             ServiceKind::Hospital => Money(8_800),
+            ServiceKind::Landfill => Money(3_200),
+            ServiceKind::Incinerator => Money(12_600),
         }
     }
 
@@ -139,6 +151,8 @@ impl ServiceKind {
             ServiceKind::WaterPump | ServiceKind::ParkingLot | ServiceKind::SmallPark => (2, 2),
             ServiceKind::Clinic => (3, 3),
             ServiceKind::LargePark | ServiceKind::Hospital => (6, 6),
+            ServiceKind::Landfill => (8, 8),
+            ServiceKind::Incinerator => (5, 5),
             ServiceKind::Station => (crate::rail::STATION_FRONTAGE, crate::rail::STATION_DEPTH),
         }
     }
@@ -154,7 +168,9 @@ impl ServiceKind {
             | ServiceKind::SmallPark
             | ServiceKind::LargePark
             | ServiceKind::Clinic
-            | ServiceKind::Hospital => 0,
+            | ServiceKind::Hospital
+            | ServiceKind::Landfill
+            | ServiceKind::Incinerator => 0,
         }
     }
 
@@ -167,7 +183,9 @@ impl ServiceKind {
             | ServiceKind::SmallPark
             | ServiceKind::LargePark
             | ServiceKind::Clinic
-            | ServiceKind::Hospital => 0,
+            | ServiceKind::Hospital
+            | ServiceKind::Landfill
+            | ServiceKind::Incinerator => 0,
             ServiceKind::ParkingLot => 12,
             ServiceKind::ParkingGarage => 240,
         }

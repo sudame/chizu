@@ -12,9 +12,10 @@ import {
   type ServiceName,
   type ZoneName,
 } from "./protocol/messages.ts";
+import { PUBLIC_SERVICES } from "./public-services.ts";
 
 /** chizu-wasm の inspect が返す数の個数。 */
-export const INSPECT_LENGTH = 29;
+export const INSPECT_LENGTH = 28 + PUBLIC_SERVICES.length;
 
 /** 駅の欄に並べる、止まる路線の数の上限。chizu-wasm の inspect::STATION_LINES と同じ。 */
 export const STATION_LINES = 10;
@@ -81,8 +82,8 @@ export type BuildingView = {
   carPlaces: CarPlacesInfo | null;
   /** 建物の場所の環境。 */
   environment: EnvironmentInfo;
-  /** 住宅のときだけ。医療の届き方の質（0〜100）。 */
-  health: number | null;
+  /** 住宅のときだけ。公共サービスごとの届き方の質（0〜100）。並びは PUBLIC_SERVICES と同じ。 */
+  publicQuality: number[] | null;
   lot: LotInfo;
 };
 
@@ -268,7 +269,7 @@ export function parseInspect(numbers: ArrayLike<number>): InspectView | null {
         ? { homeSpaces: at(13), home: at(14), shared: at(15), none: at(16) }
         : null,
     environment: { score: at(22), noise: at(23), pollution: at(24), green: at(25) },
-    health: isHome(zone) ? Math.max(at(26), 0) : null,
+    publicQuality: isHome(zone) ? PUBLIC_SERVICES.map((_, i) => Math.max(at(26 + i), 0)) : null,
     lot: {
       surface: Math.max(at(18), 0),
       indoor: Math.max(at(19), 0),
@@ -295,6 +296,8 @@ const SERVICE_LABEL: Record<ServiceName, string> = {
   LargePark: "大きな公園",
   Clinic: "診療所",
   Hospital: "病院",
+  Landfill: "埋立地",
+  Incinerator: "清掃工場",
 };
 
 const n = (v: number) => v.toLocaleString("ja-JP");
@@ -457,8 +460,13 @@ export function describeInspect(view: InspectView, rides: StationRides | null = 
   }
   rows.push(...supply);
   // 住民のいない家は受け持たれないので、届き方を出さない
-  if (r !== null && view.health !== null) {
-    rows.push({ label: "医療の届き方", value: `${view.health} / ${HAPPINESS_MAX}` });
+  if (r !== null && view.publicQuality !== null) {
+    rows.push(
+      ...view.publicQuality.map((q, i) => ({
+        label: `${PUBLIC_SERVICES[i]?.label}の届き方`,
+        value: `${q} / ${HAPPINESS_MAX}`,
+      })),
+    );
   }
   if (r !== null && r.commuteSeconds !== null) {
     rows.push({ label: "通勤の所要時間", value: formatDuration(r.commuteSeconds) });
