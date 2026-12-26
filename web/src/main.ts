@@ -15,6 +15,7 @@ import {
   deficitNote,
   type Finance,
   type FinancePanel,
+  formatSigned,
   parseFinance,
   setupFinance,
 } from "./finance.ts";
@@ -254,6 +255,7 @@ function fail(message: string): void {
 }
 const hud = element<HTMLElement>("#hud");
 const hudClock = element<HTMLElement>("#hud-clock");
+const financeToggle = element<HTMLButtonElement>("#finance-toggle");
 const hudMoney = element<HTMLElement>("#hud-money");
 const hudDeficit = element<HTMLElement>("#hud-deficit");
 const speedButtons = [...document.querySelectorAll<HTMLButtonElement>("button[data-speed]")];
@@ -322,12 +324,17 @@ function alignSpeed(speed: number): void {
 function draw(header: SnapshotHeader): void {
   alignSpeed(header.speed);
   setText(hudClock, describeClock(header));
-  setText(hudMoney, `お金 ${header.money.toLocaleString("ja-JP")}`);
+  setText(hudMoney, header.money.toLocaleString("ja-JP"));
   // 収支が赤字のあいだは、所持金の横に知らせる
   const note = deficitNote(finance);
   const balance = balanceNote(finance);
-  setText(hudDeficit, balance);
-  hudDeficit.hidden = balance === "";
+  setText(hudDeficit, finance === null ? "" : formatSigned(finance.net));
+  const moneyLabel = `お金 ${header.money.toLocaleString("ja-JP")}${balance === "" ? "" : `、${balance}`}`;
+  if (financeToggle.title !== moneyLabel) {
+    financeToggle.title = moneyLabel;
+    financeToggle.setAttribute("aria-label", moneyLabel);
+  }
+  hudDeficit.hidden = finance === null || finance.net === 0;
   hudDeficit.dataset.deficit = String(note !== "");
   const speed = header.speed;
   setText(hudSpeed, header.paused ? "一時停止中" : describeSpeed(speed));

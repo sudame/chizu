@@ -22,7 +22,13 @@ test("帯は見え、たためる欄と収支の欄は閉じて始まり、画�
 
 test("帯の速度は 1、6、48 倍で、いまの速度が押した状態で出る", async ({ page, game }) => {
   await game.start();
-  await expect(page.locator("#speeds button[data-speed]")).toHaveText(["1 倍", "6 倍", "48 倍"]);
+  const speeds = page.locator("#speeds button[data-speed]");
+  await expect(speeds).toHaveCount(3);
+  // 速さは、三角の数で見分ける
+  for (const [i, label] of ["1 倍", "6 倍", "48 倍"].entries()) {
+    await expect(speeds.nth(i)).toHaveAttribute("aria-label", label);
+    await expect(speeds.nth(i).locator("path")).toHaveCount(i + 1);
+  }
   await expect(page.locator('#speeds button[data-speed="1"]')).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -144,7 +150,7 @@ test("上の帯に需要の棒と次の目標が出て、需要を押すと詳�
         .evaluate((el) => Number((el as HTMLElement).style.getPropertyValue("--v"))),
     )
     .toBeGreaterThan(0);
-  await expect(page.locator("#hud-goal")).toHaveText("/ 250");
+  await expect(page.locator("#hud-target")).toHaveText("250");
   await expect(demand).toHaveAttribute("aria-expanded", "false");
   await demand.click();
   await expect(page.locator("#hud-details")).toBeVisible();
