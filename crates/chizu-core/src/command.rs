@@ -261,6 +261,14 @@ impl SimSpeed {
     /// 最高速。1 日を 5 秒で回す。
     pub const MAX: SimSpeed = SimSpeed(288);
 
+    /// 1 秒に進める tick 数がこれを超える速さでは、移動を一括の計算で回す（`docs/design.md` の 3.1）。
+    pub const FINE_MAX_TICKS_PER_SECOND: u32 = 360;
+
+    /// 移動を一括の計算で回す速さか。
+    pub fn is_coarse(self) -> bool {
+        self.ticks_per_second() > SimSpeed::FINE_MAX_TICKS_PER_SECOND
+    }
+
     /// 等速の `multiplier` 倍。`1..=288` の外なら `None`。
     pub fn new(multiplier: u16) -> Option<SimSpeed> {
         (SimSpeed::NORMAL.0..=SimSpeed::MAX.0)

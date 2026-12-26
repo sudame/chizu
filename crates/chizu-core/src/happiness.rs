@@ -56,8 +56,9 @@ pub const SAVINGS_BONUS_MAX: i64 = 40;
 /// 暮らし向きの点数に [`SAVINGS_BONUS_MAX`] を足す蓄え。
 pub const SAVINGS_FOR_FULL_BONUS: Money = Money(100_000);
 
-/// 幸福度を足すときの、通勤・生活サービス・駐車場・暮らし向き・環境の重み。
-pub const WEIGHTS: [u64; 5] = [1, 1, 1, 4, 1];
+/// 幸福度を足すときの、通勤・生活サービス・駐車場・暮らし向き・環境の重み。渋滞を直す手が幸福度に効くよう、
+/// 通勤を暮らし向きの次に重くする。暮らし向きは全体の半分にして、税率の効きを保つ（`docs/design.md` の 1.6）。
+pub const WEIGHTS: [u64; 5] = [3, 1, 1, 6, 1];
 
 /// 共同の駐車場を借りたいのに枠がない（車を持てない）世帯の駐車場の点数。0 にしないのは、歩くことで
 /// 通勤の点がすでに下がるためである。
@@ -201,13 +202,15 @@ pub fn total(h: HappinessParts) -> u8 {
     (sum / WEIGHTS.iter().sum::<u64>()).min(cap) as u8
 }
 
-/// 職を得て、電気と水道の届く家に住み、通勤が短い、蓄えが上限の半分の働く年齢の人が越してきたときの幸福度。
-/// 移住する人は、この見込みで街を選ぶ。駐車場の点は、街の住宅の世帯の駐車場の点の平均 `parking`
+/// 職を得て、電気と水道の届く家に住む、蓄えが上限の半分の働く年齢の人が越してきたときの幸福度。
+/// 移住する人は、この見込みで街を選ぶ。通勤の点は、街の職のある住民の平均 `commute`
+/// （[`crate::world::World::newcomer_commute`]）を見込む。渋滞で通勤の長い街ほど、越してくる人が減る。
+/// 駐車場の点は、街の住宅の世帯の駐車場の点の平均 `parking`
 /// （[`crate::world::World::newcomer_parking`]）を見込む。車を持てない世帯の多い街ほど、越してくる人が減る。
 /// 環境の点も、同じく街の世帯の平均 `environment`（[`crate::world::World::newcomer_environment`]）を見込む。
-pub fn newcomer_happiness(tax_permille: u16, parking: u8, environment: u8) -> u8 {
+pub fn newcomer_happiness(tax_permille: u16, commute: u8, parking: u8, environment: u8) -> u8 {
     total(HappinessParts {
-        commute: HAPPINESS_MAX,
+        commute,
         services: HAPPINESS_MAX,
         parking,
         wealth: wealth_score(30, true, Money(SAVINGS_FOR_FULL_BONUS.0 / 2), tax_permille),
@@ -309,23 +312,30 @@ mod tests {
 
     #[test]
     fn newcomers_expect_less_under_a_high_tax() {
-        let at = |tax| newcomer_happiness(tax, HAPPINESS_MAX, CLEAN_SCORE);
-        assert_eq!([at(100), at(200), at(300)], [85, 55, 45]);
+        let at = |tax| newcomer_happiness(tax, HAPPINESS_MAX, HAPPINESS_MAX, CLEAN_SCORE);
+        assert_eq!([at(100), at(200), at(300)], [86, 56, 46]);
     }
 
     #[test]
     fn newcomers_expect_less_where_households_cannot_keep_a_car() {
-        // 街の世帯がみな車を持てなければ、見込みは 10 点下がる。
-        let at = |tax, parking| newcomer_happiness(tax, parking, CLEAN_SCORE);
-        assert_eq!(at(100, PARKING_CARLESS), 76);
-        assert_eq!(at(100, 65), 80);
+        // 街の世帯がみな車を持てなければ、見込みは 6 点下がる。
+        let at = |tax, parking| newcomer_happiness(tax, HAPPINESS_MAX, parking, CLEAN_SCORE);
+        assert_eq!(at(100, PARKING_CARLESS), 80);
+        assert_eq!(at(100, 65), 83);
         assert!(at(200, PARKING_CARLESS) < at(200, HAPPINESS_MAX));
     }
 
     #[test]
+    fn newcomers_expect_less_where_commutes_are_long() {
+        // 通勤の点が半分の街では 12 点、0 の街では 25 点下がる。
+        let at = |tax, commute| newcomer_happiness(tax, commute, HAPPINESS_MAX, CLEAN_SCORE);
+        assert_eq!([at(100, 100), at(100, 50), at(100, 0)], [86, 74, 61]);
+    }
+
+    #[test]
     fn newcomers_expect_more_where_the_town_is_green_and_quiet() {
-        let at = |environment| newcomer_happiness(100, HAPPINESS_MAX, environment);
-        assert_eq!([at(0), at(CLEAN_SCORE), at(HAPPINESS_MAX)], [77, 85, 90]);
+        let at = |environment| newcomer_happiness(100, HAPPINESS_MAX, HAPPINESS_MAX, environment);
+        assert_eq!([at(0), at(CLEAN_SCORE), at(HAPPINESS_MAX)], [81, 86, 90]);
     }
 
     #[test]
@@ -339,20 +349,41 @@ mod tests {
         };
         assert_eq!(total(h(100, 100, 100, 100)), 100);
         assert_eq!(total(h(100, 100, 100, 0)), 50);
-        assert_eq!(total(h(0, 100, 100, 100)), 87);
-        // 駐車場だけで下がるのは、通勤と同じく最大で 8 分の 1 である。環境も同じ重みである。
-        assert_eq!(total(h(100, 100, 0, 100)), 87);
-        assert_eq!(total(h(100, 100, PARKING_CARLESS, 100)), 91);
+        assert_eq!(total(h(0, 100, 100, 100)), 75);
+        // 通勤だけで下がるのは最大で 4 分の 1、駐車場だけで下がるのは最大で 12 分の 1 である。環境も同じ重みである。
+        assert_eq!(total(h(100, 100, 0, 100)), 91);
+        assert_eq!(total(h(100, 100, PARKING_CARLESS, 100)), 94);
         let dirty = HappinessParts {
             environment: 0,
             ..h(100, 100, 100, 100)
         };
-        assert_eq!(total(dirty), 87);
+        assert_eq!(total(dirty), 91);
         // 生活サービスが 0 点なら 40 点、50 点なら 70 点が上限になる。
         assert_eq!(total(h(100, 0, 100, 100)), 40);
         assert_eq!(total(h(100, 50, 100, 100)), 70);
-        assert_eq!(total(h(0, 50, 0, 0)), 18);
+        assert_eq!(total(h(0, 50, 0, 0)), 12);
         assert_eq!(total(HappinessParts::NEUTRAL), 50);
+    }
+
+    /// 職があり、税が標準で、蓄えのない住民は、通勤が 0 点だけで出ていく境目を割る。蓄えがあれば割らない。
+    /// 車を持てなければ、通勤が 25 点を下回ると割る。
+    #[test]
+    fn a_very_long_commute_alone_can_drive_a_poor_worker_away() {
+        use crate::world::people::LEAVE_BELOW;
+        let at = |commute, parking, savings| {
+            total(HappinessParts {
+                commute,
+                services: 100,
+                parking,
+                wealth: wealth_score(30, true, savings, 100),
+                environment: CLEAN_SCORE,
+            })
+        };
+        let half = Money(SAVINGS_FOR_FULL_BONUS.0 / 2);
+        assert!(at(0, 100, Money::ZERO) < LEAVE_BELOW);
+        assert!(at(0, 100, half) >= LEAVE_BELOW);
+        assert!(at(24, PARKING_CARLESS, Money::ZERO) < LEAVE_BELOW);
+        assert!(at(25, PARKING_CARLESS, Money::ZERO) >= LEAVE_BELOW);
     }
 
     #[test]
