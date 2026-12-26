@@ -12,7 +12,13 @@ type Row = Vec<((LinkId, LinkId), Option<Variants>)>;
 
 /// 手段 1 つの結果。区間の添え字と向きで引く。
 #[derive(Clone, Debug, Default)]
-struct Table(Vec<Row>);
+struct Table {
+    rows: Vec<Row>,
+    /// 結果の数。
+    len: usize,
+    /// 結果の大きさ（[`size_of`]）の和。
+    size: usize,
+}
 
 impl Table {
     fn slot(link: LinkId) -> usize {
@@ -20,32 +26,34 @@ impl Table {
     }
 
     fn get(&self, k: &Key) -> Option<&Option<Variants>> {
-        let row = self.0.get(Table::slot(k.from))?;
+        let row = self.rows.get(Table::slot(k.from))?;
         let i = row
             .binary_search_by_key(&(k.to, k.from), |(ends, _)| *ends)
             .ok()?;
         Some(&row[i].1)
     }
 
-    /// 結果を入れ、前の結果があれば返す。
-    fn insert(&mut self, k: Key, v: Option<Variants>) -> Option<Option<Variants>> {
+    /// まだ覚えていない鍵 `k` の、大きさ `size` の結果を入れる。
+    fn insert(&mut self, k: Key, v: Option<Variants>, size: usize) {
         let slot = Table::slot(k.from);
-        if self.0.len() <= slot {
-            self.0.resize_with(slot + 1, Vec::new);
+        if self.rows.len() <= slot {
+            self.rows.resize_with(slot + 1, Vec::new);
         }
-        let row = &mut self.0[slot];
+        let row = &mut self.rows[slot];
         match row.binary_search_by_key(&(k.to, k.from), |(ends, _)| *ends) {
-            Ok(i) => Some(std::mem::replace(&mut row[i].1, v)),
+            Ok(_) => debug_assert!(false, "覚えている結果をもう一度探した"),
             Err(i) => {
                 row.insert(i, ((k.to, k.from), v));
-                None
+                self.len += 1;
+                self.size += size;
             }
         }
     }
 
-    /// 結果の数と大きさの和。
+    /// 数え直した、結果の数と大きさの和。
+    #[cfg(test)]
     fn totals(&self) -> (usize, usize) {
-        self.0
+        self.rows
             .iter()
             .flatten()
             .fold((0, 0), |(n, size), (_, v)| (n + 1, size + size_of(v)))
@@ -64,13 +72,49 @@ fn size_of(v: &Option<Variants>) -> usize {
     1 + links
 }
 
+/// 捨てた表を、何回の [`Cache::sweep`] に分けて解放するか。
+const SWEEPS: usize = 32;
+
+/// 捨てた表のうち、まだ解放していない並び。何万もの経路を 1 度に解放すると 1 ステップが重くなるので、少しずつ行う。
+/// 引くことはないので、写すときは持っていかない。
+#[derive(Debug, Default)]
+struct Dropped {
+    rows: Vec<Row>,
+    /// 1 回に解放する並びの数。
+    share: usize,
+}
+
+impl Clone for Dropped {
+    fn clone(&self) -> Dropped {
+        Dropped::default()
+    }
+}
+
+impl Dropped {
+    /// 表 `t` を引き取る。前に捨てた分が残っていれば、溜め込まないようにここで解放する。
+    fn take(&mut self, t: Table) {
+        if t.rows.is_empty() {
+            return;
+        }
+        self.share = t.rows.len().div_ceil(SWEEPS);
+        self.rows = t.rows;
+    }
+
+    fn sweep(&mut self) {
+        self.rows
+            .truncate(self.rows.len().saturating_sub(self.share));
+        if self.rows.is_empty() {
+            self.rows = Vec::new();
+        }
+    }
+}
+
 /// 覚えた結果。大きさは上限を超えない。
 #[derive(Clone, Debug)]
 pub(super) struct Cache {
     car: Table,
     walk: Table,
-    len: usize,
-    size: usize,
+    dropped: [Dropped; 2],
     limit: usize,
 }
 
@@ -79,8 +123,7 @@ impl Cache {
         Cache {
             car: Table::default(),
             walk: Table::default(),
-            len: 0,
-            size: 0,
+            dropped: Default::default(),
             limit,
         }
     }
@@ -91,12 +134,12 @@ impl Cache {
 
     /// 結果の数。
     pub fn len(&self) -> usize {
-        self.len
+        self.car.len + self.walk.len
     }
 
     /// 結果の大きさの和。数え方は [`super::DEFAULT_CACHE_LIMIT`] にある。
     pub fn size(&self) -> usize {
-        self.size
+        self.car.size + self.walk.size
     }
 
     pub fn get(&self, k: &Key) -> Option<&Option<Variants>> {
@@ -111,33 +154,37 @@ impl Cache {
     /// 収まるところまでを覚え、残りは捨てる。
     pub fn extend(&mut self, fresh: Vec<(Key, Option<Variants>)>) {
         let more: usize = fresh.iter().map(|(_, v)| size_of(v)).sum();
-        if self.size + more > self.limit {
+        if self.size() + more > self.limit {
             self.clear();
         }
         for (k, v) in fresh {
             let n = size_of(&v);
-            if self.size + n > self.limit {
+            if self.size() + n > self.limit {
                 break;
             }
             let table = match k.mode {
                 LaneMode::Car => &mut self.car,
                 LaneMode::Sidewalk => &mut self.walk,
             };
-            let old = table.insert(k, v);
-            debug_assert!(old.is_none(), "覚えている結果をもう一度探した");
-            self.size += n;
-            self.len += 1;
+            table.insert(k, v, n);
         }
     }
 
     pub fn clear(&mut self) {
-        *self = Cache::new(self.limit);
+        self.dropped[1].take(core::mem::take(&mut self.walk));
+        self.forget_cars();
     }
 
     /// 車の結果だけを捨てる。
     pub fn forget_cars(&mut self) {
-        self.car = Table::default();
-        (self.len, self.size) = self.walk.totals();
+        self.dropped[0].take(core::mem::take(&mut self.car));
+    }
+
+    /// 捨てた結果を少しだけ解放する。毎ステップ呼ぶ。
+    pub fn sweep(&mut self) {
+        for d in &mut self.dropped {
+            d.sweep();
+        }
     }
 
     /// 数え直した、車の結果の数、歩く結果の数、大きさの和。
@@ -145,5 +192,34 @@ impl Cache {
     pub fn recount(&self) -> (usize, usize, usize) {
         let (car, walk) = (self.car.totals(), self.walk.totals());
         (car.0, walk.0, car.1 + walk.1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table(rows: usize) -> Table {
+        Table {
+            rows: vec![Vec::new(); rows],
+            ..Table::default()
+        }
+    }
+
+    /// 捨てた表は、決まった回数の片付けで空になる。
+    #[test]
+    fn dropped_tables_are_freed_in_a_fixed_number_of_sweeps() {
+        for n in [1, SWEEPS, SWEEPS * 10 + 1] {
+            let mut d = Dropped::default();
+            d.take(table(n));
+            assert_eq!(d.rows.len(), n);
+            // 空の表を捨てても、残りはそのままである。
+            d.take(table(0));
+            assert_eq!(d.rows.len(), n);
+            for _ in 0..SWEEPS {
+                d.sweep();
+            }
+            assert!(d.rows.is_empty());
+        }
     }
 }

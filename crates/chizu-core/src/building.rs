@@ -306,6 +306,11 @@ impl Buildings {
     }
 
     /// 建物を ID の順に返す。
+    /// 建物の添え字の数。建物ごとの値を並びで持つときの長さである。
+    pub(crate) fn slot_count(&self) -> usize {
+        self.slots.len()
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (BuildingId, &Building)> {
         self.rows.iter().enumerate().filter_map(|(slot, row)| {
             let (index, generation) = self.slots.current(slot)?;
