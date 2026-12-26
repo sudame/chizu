@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { nearestTarget, signalTargets, targetReach } from "./targets.ts";
+import { nearestTarget, signalJunctions, targetReach } from "./targets.ts";
 
 const NODES = [
   [10, 10, 3, 0, 0],
@@ -12,9 +12,12 @@ const LIGHTS = [
   [20, 10, -1, 0, 1],
 ].flat();
 
-test("信号は、道路が 3 本以上集まり、まだ信号のない交差点に置け、ある交差点から外せる", () => {
-  expect(signalTargets(NODES, LIGHTS, true)).toEqual([{ x: 10, y: 10 }]);
-  expect(signalTargets(NODES, LIGHTS, false)).toEqual([{ x: 20, y: 10 }]);
+test("道路が 3 本以上集まる交差点を、信号の有無とともに挙げる", () => {
+  const box = (x: number, y: number) => ({ min: { x, y }, max: { x, y } });
+  expect(signalJunctions(NODES, LIGHTS)).toEqual([
+    { ...box(10, 10), lit: false },
+    { ...box(20, 10), lit: true },
+  ]);
 });
 
 test("押した位置に近い候補を選び、離れすぎたものは選ばない", () => {

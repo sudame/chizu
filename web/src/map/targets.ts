@@ -4,7 +4,6 @@
 import { NODE_STRIDE, SIGNAL_STRIDE } from "../protocol/messages.ts";
 import type { Point } from "./camera.ts";
 import type { TileBox } from "./pressable.ts";
-import type { Tile } from "./roads.ts";
 
 /** 候補から離れていても選ぶ、画面での距離（ピクセル）。指はマウスより広くとる。 */
 const REACH_PX = 12;
@@ -15,31 +14,27 @@ export function targetReach(zoom: number, touch: boolean): number {
   return (touch ? TOUCH_REACH_PX : REACH_PX) / zoom;
 }
 
+/** 信号の道具が相手にする交差点。lit は、いま信号があるか。 */
+export type Junction = TileBox & { lit: boolean };
+
 /**
- * 信号を置ける交差点（on が true。3 本以上の道路が集まり、まだ信号がない）か、外せる交差点。
+ * 信号のある交差点と、信号を置ける交差点（3 本以上の道路が集まる）。
  * nodes は chizu-wasm の road_nodes、lights は signal_lights の並びである。
  */
-export function signalTargets(
-  nodes: ArrayLike<number>,
-  lights: ArrayLike<number>,
-  on: boolean,
-): Tile[] {
-  const lit = new Map<string, Tile>();
+export function signalJunctions(nodes: ArrayLike<number>, lights: ArrayLike<number>): Junction[] {
+  const lit = new Set<string>();
   for (let i = 0; i + SIGNAL_STRIDE <= lights.length; i += SIGNAL_STRIDE) {
-    const t = { x: lights[i] ?? 0, y: lights[i + 1] ?? 0 };
-    lit.set(`${t.x},${t.y}`, t);
+    lit.add(`${lights[i]},${lights[i + 1]}`);
   }
-  if (!on) {
-    return [...lit.values()];
-  }
-  const free: Tile[] = [];
+  const junctions: Junction[] = [];
   for (let i = 0; i + NODE_STRIDE <= nodes.length; i += NODE_STRIDE) {
-    const t = { x: nodes[i] ?? 0, y: nodes[i + 1] ?? 0 };
-    if ((nodes[i + 2] ?? 0) >= 3 && !lit.has(`${t.x},${t.y}`)) {
-      free.push(t);
+    const at = { x: nodes[i] ?? 0, y: nodes[i + 1] ?? 0 };
+    const isLit = lit.has(`${at.x},${at.y}`);
+    if (isLit || (nodes[i + 2] ?? 0) >= 3) {
+      junctions.push({ min: at, max: at, lit: isLit });
     }
   }
-  return free;
+  return junctions;
 }
 
 /** 点（マスの座標）にいちばん近い範囲。reach マスより離れたものは選ばず、なければ null。 */
