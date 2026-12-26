@@ -31,7 +31,11 @@ if ! [[ "$live" =~ ^[0-9a-f]{40}$ ]]; then
   exit 1
 fi
 
-relation=$(gh api "repos/${repo}/compare/${live}...${sha}" --jq .status)
+hint="main を取り出して mise run deploy で出し直すと、次からまた自動で出る"
+if ! relation=$(gh api "repos/${repo}/compare/${live}...${sha}" --jq .status); then
+  echo "公開中の ${live} と ${sha} を比べられない。${live} が GitHub にないなら、${hint}" >&2
+  exit 1
+fi
 case "$relation" in
 ahead | identical)
   echo "公開中の ${live} より古くないので、${sha} を出す"
@@ -43,7 +47,7 @@ behind)
   ;;
 *)
   # 履歴を書き換えたか、main にないコミットを手元から出している。黙って止まり続けないように落とす
-  echo "公開中の ${live} と ${sha} は、前後の関係にない（${relation}）" >&2
+  echo "公開中の ${live} と ${sha} は、前後の関係にない（${relation}）。${hint}" >&2
   exit 1
   ;;
 esac

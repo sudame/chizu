@@ -14,6 +14,9 @@ inputs:
     description: >-
       matrix で分けたジョブの名前。ビルドする依存が分けたジョブごとに違うので、target も分ける
     default: all
+  job:
+    description: target を保存したジョブの名前。ほかのジョブの target を読むときに渡す。省くと、いまのジョブ
+    default: ""
 outputs:
   target-hit:
     description: target のキャッシュがキーに完全に一致したとき true
@@ -34,12 +37,12 @@ runs:
         key: cargo-registry-${{ inputs.registry }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
         restore-keys: cargo-registry-${{ inputs.registry }}-
     # 成果物は profile、依存の feature、rustflags でも変わるので、Cargo.toml と .cargo/config.toml もキーに入れる。
-    # ci.yml と deploy.yml の actions/cache/save のキーも同じにする。
+    # ci.yml の actions/cache/save のキーも同じにする。
     # キーが外れたら、PR では前の main のキャッシュから戻し、足りない分だけビルドし直す。
     # main で戻すと、使わなくなった依存まで保存し直して増えていくので、main では空から作る
     - id: target
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: target
-        key: cargo-target-${{ github.job }}-${{ inputs.part }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
-        restore-keys: ${{ github.ref != 'refs/heads/main' && format('cargo-target-{0}-{1}-', github.job, inputs.part) || '' }}
+        key: cargo-target-${{ inputs.job || github.job }}-${{ inputs.part }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+        restore-keys: ${{ github.ref != 'refs/heads/main' && format('cargo-target-{0}-{1}-', inputs.job || github.job, inputs.part) || '' }}

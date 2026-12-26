@@ -17,10 +17,6 @@ permissions:
 env:
   MISE_AUTO_INSTALL: "false"
 
-concurrency:
-  group: deploy-production
-  cancel-in-progress: false
-
 jobs:
   deploy:
     # PR の CI でも起きるので、このリポジトリの main への push で回った CI に限る。
@@ -30,6 +26,10 @@ jobs:
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository
+    # ワークフローの側に付けると、上の if で断る走りも枠に入り、待っている公開を追い出す
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -45,13 +45,15 @@ jobs:
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           GH_TOKEN: ${{ github.token }}
       - if: steps.live.outputs.newer == 'true'
-        id: cargo-cache
+        # workflow_run の走りはキャッシュを保存できないので、同じ WASM をビルドする CI の build のものを読む
         uses: ./.github/actions/cargo-cache-restore
         with:
           registry: wasm
+          job: build
       - if: steps.live.outputs.newer == 'true'
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
+          cache_save: false
           install_args: rust github:wasm-bindgen/wasm-bindgen node pnpm npm:wrangler
       # CI の build のジョブが作る web/dist は開発用の UI を残した e2e のモードなので、使わずに本番の形でビルドする。
       # ビルドでは依存のビルドスクリプトなどが動くので、トークンは渡さない
@@ -59,11 +61,6 @@ jobs:
         run: scripts/ci-age-rust-src.sh
       - if: steps.live.outputs.newer == 'true'
         run: mise run build:web
-      - if: steps.live.outputs.newer == 'true' && steps.cargo-cache.outputs.target-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target
-          key: cargo-target-${{ github.job }}-all-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
       - if: steps.live.outputs.newer == 'true'
         run: mise run deploy:upload
         env:

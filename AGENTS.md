@@ -122,7 +122,7 @@ main に入ったコミットは、CI（`.github/workflows/ci.yml`）がすべ�
 - 公開のワークフローは、CI を通ったコミットから `mise run build:web` で本番の形をビルドし直す。CI の `build` ジョブが作る `web/dist` は e2e のモードなので使わない。`deploy:upload` は、本番のビルドでない `web/dist` を断る。
 - 応答のキャッシュは Cloudflare の既定（毎回 ETag で確かめる）に任せる。`_headers` の規則は 404 の応答にも付くので、`/assets/*` に長いキャッシュを付けると、版が入れ替わる途中の 404 をブラウザが覚えてしまう。
 - main の CI は取り消さずに 1 本ずつ走る。CI を通ったコミットは、公開中の版より古くなければ、main の先頭でなくても出す。マージが続いても公開が止まらず、古い CI を再実行しても新しい版を上書きしない。
-- 公開中のコミットは、`deploy:upload` が一緒に置く <https://chizu.sudame.net/version.txt> で分かる。前後の判定は `scripts/deploy-newer.sh` にある。
+- 公開中のコミットは、`deploy:upload` が一緒に置く <https://chizu.sudame.net/version.txt> で分かる。前後の判定は `scripts/deploy-newer.sh` にある。main にないコミットを手元から出すと、次からの公開は比べられずに落ちる。main を取り出して `mise run deploy` で出し直せば直る。
 - `deploy.yml` は `workflow_run` で起きるので、PR で変えても、main に入るまで動きは変わらない。
 - GitHub の secret に `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` が要る。アカウント ID はファイルに書かない。
 
