@@ -923,24 +923,66 @@
         gap: 4px;
         align-items: center;
       }
-      /* 施設は種類が多いので 2 列に並べ、帯が地図を隠す高さを抑える */
-      #menu-service:not([hidden]) {
-        display: grid;
-        grid-template-columns: auto auto;
-        gap: 8px 24px;
+      /* 新しく引く道路と、種類を変える道具を 1 段に並べ、地図を隠す高さを抑える */
+      #menu-road {
+        flex-direction: row;
+        gap: 0;
       }
-      .tool-menu .row > span {
-        min-width: 5em;
-        font-size: 12px;
+      #menu-road .row {
+        flex-wrap: nowrap;
+      }
+      /* 種類が多い施設は、組を横に続けて並べ、組のあいだを線で区切る */
+      #menu-service {
+        flex-flow: wrap;
+        gap: 8px 0;
+        justify-content: center;
+        max-width: 700px;
+      }
+      #menu-road .row + .row,
+      #menu-service .row + .row {
+        padding-left: 8px;
+        margin-left: 8px;
+        border-left: 1px solid var(--line);
+      }
+      /* 絵の札。絵で選び、名前は添えるだけにする */
+      .tool-card {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        align-items: center;
+        box-sizing: border-box;
+        min-width: 68px;
+        padding: 4px 4px 2px;
+        font-size: 11px;
+        white-space: nowrap;
+        background: none;
+        border: 2px solid transparent;
+        border-radius: var(--r-panel);
+        cursor: pointer;
+      }
+      .tool-card:hover {
+        background: var(--hover);
+      }
+      .tool-card[aria-pressed="true"] {
+        font-weight: 600;
+        color: var(--accent);
+        background: var(--accent-bg);
+        border-color: var(--accent);
+      }
+      .tool-picture {
+        width: 56px;
+        height: 40px;
+        border-radius: 6px;
+      }
+      .tool-price {
+        font-size: 11px;
+        font-weight: 400;
+        font-variant-numeric: tabular-nums;
         color: var(--ink-sub);
       }
-      .tool-menu .swatch {
-        display: inline-block;
-        width: 10px;
-        height: 10px;
-        margin-right: 6px;
-        border-radius: 50%;
-        vertical-align: baseline;
+      .tool-card[data-poor] .tool-price {
+        font-weight: 600;
+        color: var(--bad);
       }
 
       /* 鉄道の帯の中の路線の一覧。路線が多いときは縦にスクロールする */
@@ -1399,9 +1441,6 @@
 
       /* 幅 900px 以下では、下の道具の帯が左下と右下の部品に届くので、部品を帯の上へ上げる */
       @media (max-width: 900px) {
-        #menu-service:not([hidden]) {
-          grid-template-columns: auto;
-        }
         /* 下の部品（左下の隅の部品と道具の帯）の上までに収める */
         #overlay {
           max-height: calc(
@@ -1475,6 +1514,36 @@
       @media (max-width: 640px) {
         #toolbar .tool {
           width: 44px;
+        }
+        /* 札が何段にもならないよう、組の区切りをやめて詰める */
+        #menu-service {
+          padding: 8px;
+        }
+        #menu-service .row {
+          display: contents;
+        }
+        /* 施設の札は段が多く、上の案内まで届くので、開いているあいだは案内を隠す */
+        body:has(#menu-service:not([hidden])) #first-steps {
+          visibility: hidden;
+        }
+        /* 道路の 6 枚が 1 段に収まるようにする */
+        #menu-road {
+          padding: 8px;
+        }
+        #menu-road .row {
+          gap: 0;
+        }
+        #menu-road .row + .row {
+          padding-left: 4px;
+          margin-left: 4px;
+        }
+        #menu-road .tool-card {
+          min-width: 0;
+          padding: 4px 1px 2px;
+        }
+        #menu-road .tool-picture {
+          width: 44px;
+          height: 32px;
         }
         #toolbar .tool span {
           position: absolute;
@@ -1690,65 +1759,57 @@
       </div>
       <div id="menu-road" class="tool-menu panel" hidden>
         <div class="row">
-          <span>つくる</span>
-          <button type="button" class="chip" data-tool="road-Small" aria-pressed="false" aria-label="道路 小">小</button>
-          <button type="button" class="chip" data-tool="road-Medium" aria-pressed="false" aria-label="道路 中">中</button>
-          <button type="button" class="chip" data-tool="road-Large" aria-pressed="false" aria-label="道路 大">大</button>
+          <button type="button" class="tool-card" data-tool="road-Small" aria-pressed="false" aria-label="道路 小">小</button>
+          <button type="button" class="tool-card" data-tool="road-Medium" aria-pressed="false" aria-label="道路 中">中</button>
+          <button type="button" class="tool-card" data-tool="road-Large" aria-pressed="false" aria-label="道路 大">大</button>
         </div>
         <div class="row">
-          <span>種類を変える</span>
-          <button type="button" class="chip" data-tool="upgrade-Small" aria-pressed="false">小に変える</button>
-          <button type="button" class="chip" data-tool="upgrade-Medium" aria-pressed="false">中に変える</button>
-          <button type="button" class="chip" data-tool="upgrade-Large" aria-pressed="false">大に変える</button>
+          <button type="button" class="tool-card" data-tool="upgrade-Small" aria-pressed="false" aria-label="小に変える">小</button>
+          <button type="button" class="tool-card" data-tool="upgrade-Medium" aria-pressed="false" aria-label="中に変える">中</button>
+          <button type="button" class="tool-card" data-tool="upgrade-Large" aria-pressed="false" aria-label="大に変える">大</button>
         </div>
       </div>
       <div id="menu-zone" class="tool-menu panel" hidden>
         <div class="row">
-          <button type="button" class="chip" data-tool="zone-ResidentialLow" aria-pressed="false"><span class="swatch" style="background: #a9c24f"></span>住宅（低密度）</button>
-          <button type="button" class="chip" data-tool="zone-Residential" aria-pressed="false"><span class="swatch" style="background: #a7c18e"></span>住宅（高密度）</button>
-          <button type="button" class="chip" data-tool="zone-Commercial" aria-pressed="false"><span class="swatch" style="background: #91a9d4"></span>商業</button>
-          <button type="button" class="chip" data-tool="zone-Industrial" aria-pressed="false"><span class="swatch" style="background: #c0a462"></span>工業</button>
-          <button type="button" class="chip" data-tool="zone-Office" aria-pressed="false"><span class="swatch" style="background: #84bbc1"></span>オフィス</button>
-          <button type="button" class="chip" data-tool="zone-Clear" aria-pressed="false">区画を消す</button>
+          <button type="button" class="tool-card" data-tool="zone-ResidentialLow" aria-pressed="false">住宅（低密度）</button>
+          <button type="button" class="tool-card" data-tool="zone-Residential" aria-pressed="false">住宅（高密度）</button>
+          <button type="button" class="tool-card" data-tool="zone-Commercial" aria-pressed="false">商業</button>
+          <button type="button" class="tool-card" data-tool="zone-Industrial" aria-pressed="false">工業</button>
+          <button type="button" class="tool-card" data-tool="zone-Office" aria-pressed="false">オフィス</button>
+          <button type="button" class="tool-card" data-tool="zone-Clear" aria-pressed="false">区画を消す</button>
         </div>
       </div>
       <div id="menu-service" class="tool-menu panel" hidden>
         <div class="row">
-          <span>電気と水道</span>
-          <button type="button" class="chip" data-tool="service-PowerPlant" aria-pressed="false">発電所</button>
-          <button type="button" class="chip" data-tool="service-WaterPump" aria-pressed="false">浄水場</button>
+          <button type="button" class="tool-card" data-tool="service-PowerPlant" aria-pressed="false">発電所</button>
+          <button type="button" class="tool-card" data-tool="service-WaterPump" aria-pressed="false">浄水場</button>
         </div>
         <div class="row">
-          <span>交通</span>
-          <button type="button" class="chip" data-tool="service-ParkingLot" aria-pressed="false">平面の駐車場</button>
-          <button type="button" class="chip" data-tool="service-ParkingGarage" aria-pressed="false">駐車場ビル</button>
-          <button type="button" class="chip" data-tool="service-Station" aria-pressed="false">駅</button>
+          <button type="button" class="tool-card" data-tool="service-ParkingLot" aria-pressed="false">平面の駐車場</button>
+          <button type="button" class="tool-card" data-tool="service-ParkingGarage" aria-pressed="false">駐車場ビル</button>
+          <button type="button" class="tool-card" data-tool="service-Station" aria-pressed="false">駅</button>
         </div>
         <div class="row">
-          <span>公園</span>
-          <button type="button" class="chip" data-tool="service-SmallPark" aria-pressed="false">小さな公園</button>
-          <button type="button" class="chip" data-tool="service-LargePark" aria-pressed="false">大きな公園</button>
+          <button type="button" class="tool-card" data-tool="service-SmallPark" aria-pressed="false">小さな公園</button>
+          <button type="button" class="tool-card" data-tool="service-LargePark" aria-pressed="false">大きな公園</button>
         </div>
         <div class="row">
-          <span>医療</span>
-          <button type="button" class="chip" data-tool="service-Clinic" aria-pressed="false">診療所</button>
-          <button type="button" class="chip" data-tool="service-Hospital" aria-pressed="false">病院</button>
+          <button type="button" class="tool-card" data-tool="service-Clinic" aria-pressed="false">診療所</button>
+          <button type="button" class="tool-card" data-tool="service-Hospital" aria-pressed="false">病院</button>
         </div>
         <div class="row">
-          <span>ゴミ処理</span>
-          <button type="button" class="chip" data-tool="service-Landfill" aria-pressed="false">埋立地</button>
-          <button type="button" class="chip" data-tool="service-Incinerator" aria-pressed="false">清掃工場</button>
+          <button type="button" class="tool-card" data-tool="service-Landfill" aria-pressed="false">埋立地</button>
+          <button type="button" class="tool-card" data-tool="service-Incinerator" aria-pressed="false">清掃工場</button>
         </div>
         <div class="row">
-          <span>教育</span>
-          <button type="button" class="chip" data-tool="service-SmallSchool" aria-pressed="false">小さな学校</button>
-          <button type="button" class="chip" data-tool="service-LargeSchool" aria-pressed="false">大きな学校</button>
+          <button type="button" class="tool-card" data-tool="service-SmallSchool" aria-pressed="false">小さな学校</button>
+          <button type="button" class="tool-card" data-tool="service-LargeSchool" aria-pressed="false">大きな学校</button>
         </div>
       </div>
       <div id="menu-rail" class="tool-menu panel" hidden>
         <div class="row">
-          <button type="button" class="chip" data-tool="rail" aria-pressed="false">線路を引く</button>
-          <button type="button" class="chip" data-tool="line" aria-pressed="false">路線を引く</button>
+          <button type="button" class="tool-card" data-tool="rail" aria-pressed="false">線路を引く</button>
+          <button type="button" class="tool-card" data-tool="line" aria-pressed="false">路線を引く</button>
         </div>
       </div>
       <div id="lines-panel" class="tool-menu panel" hidden>
@@ -1756,10 +1817,10 @@
       </div>
       <div id="menu-signal" class="tool-menu panel" hidden>
         <div class="row">
-          <button type="button" class="chip" data-tool="signal-on" aria-pressed="false">信号を置く</button>
-          <button type="button" class="chip" data-tool="signal-off" aria-pressed="false">信号を外す</button>
-          <button type="button" class="chip" data-tool="crosswalk-off" aria-pressed="false">横断歩道を外す</button>
-          <button type="button" class="chip" data-tool="crosswalk-on" aria-pressed="false">横断歩道を戻す</button>
+          <button type="button" class="tool-card" data-tool="signal-on" aria-pressed="false">信号を置く</button>
+          <button type="button" class="tool-card" data-tool="signal-off" aria-pressed="false">信号を外す</button>
+          <button type="button" class="tool-card" data-tool="crosswalk-off" aria-pressed="false">横断歩道を外す</button>
+          <button type="button" class="tool-card" data-tool="crosswalk-on" aria-pressed="false">横断歩道を戻す</button>
         </div>
       </div>
       <div id="toolbar" role="toolbar" aria-label="道具">
