@@ -171,6 +171,10 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  at 待っているマス。交差点の横断歩道で待つ人は、どの腕を渡るかによらず交差点のマスに数える。
                  people 待っている人数。地図では map の --layer walkers で見る。
                  最高速（288 倍）では、待つ所を 1 人ずつ決めないので、waiting はいつも 0 になる。
+  traffic.busiestRoads  ふだんの車の多い道路の区間の上位 10 件。from と to 区間の両端のマス、carsPerDay 1 日に通る車の数、
+                 peakHour いちばん多い時間帯（0〜23）、peakCars その 1 時間の台数、peakPermille その時間帯の、混んでいるほうの
+                 向きの、流せる台数に対する千分率（500 で混み、800 で詰まる目安）。
+                 1 時間ごとに数え、1 日ごとに均した値である。まだ 1 時間たっていない街では空になる。
   traffic.trips  通勤や買い物の移動。inProgress 移動中の数（歩くのも含む）。today と yesterday は
                  ゲーム内の日ごとの結果で、arrived 着いた数、abandoned 道路が変わるなどして途中で着けなくなった数、
                  noRoute 出発のときに経路がなく始められなかった数、avgTravelTicks と avgTravelMinutes 着いた移動の平均の移動時間
@@ -1690,6 +1694,38 @@ fn rank_crowds(crowds: &BTreeMap<TilePos, u32>) -> Vec<Value> {
         .collect()
 }
 
+/// ふだんの車の多い道路の区間を並べる数の上限。
+const BUSY_ROAD_LIMIT: usize = 10;
+
+fn busiest_roads(world: &World) -> Vec<Value> {
+    let net = world.network();
+    let mut roads: Vec<_> = net
+        .segments()
+        .filter_map(|(id, _)| {
+            let hours = world.road_hours(id)?;
+            let (peak, cars) = chizu_core::peak_hour(&hours)?;
+            let day: u64 = hours.cars.iter().sum();
+            Some((std::cmp::Reverse(day), id, peak, cars, hours.busy[peak]))
+        })
+        .collect();
+    roads.sort_unstable();
+    roads
+        .into_iter()
+        .take(BUSY_ROAD_LIMIT)
+        .filter_map(|(day, id, peak, cars, busy)| {
+            let line = net.segment_line(id)?;
+            Some(json!({
+                "from": [line.start.x, line.start.y],
+                "to": [line.end().x, line.end().y],
+                "carsPerDay": day.0,
+                "peakHour": peak,
+                "peakCars": cars,
+                "peakPermille": busy,
+            }))
+        })
+        .collect()
+}
+
 fn traffic(world: &World, before: &CarSample) -> Value {
     let Traffic { today, yesterday } = world.traffic();
     let (mut crosswalks, mut midblock) = (0, 0);
@@ -1710,6 +1746,7 @@ fn traffic(world: &World, before: &CarSample) -> Value {
     let vans = world.vans();
     json!({
         "cars": cars(world, before),
+        "busiestRoads": busiest_roads(world),
         "rescues": {
             "teleported": teleported,
             "walkedInstead": walked_instead,

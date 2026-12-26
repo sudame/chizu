@@ -1293,6 +1293,56 @@
         border-left: 7px solid currentcolor;
         content: "";
       }
+      /* 時間帯ごとの車の数。高さが台数、色が混み具合 */
+      #inspector .hours .bars {
+        display: grid;
+        grid-template-columns: repeat(24, 1fr);
+        height: 64px;
+        border-bottom: 1px solid var(--line);
+      }
+      #inspector .hour {
+        --tone: var(--accent);
+        position: relative;
+        display: flex;
+        align-items: flex-end;
+        padding: 0 1px;
+      }
+      #inspector .hour.mid {
+        --tone: var(--warn);
+      }
+      #inspector .hour.bad {
+        --tone: var(--bad);
+      }
+      #inspector .hour i {
+        width: 100%;
+        background: var(--tone);
+        border-radius: 3px 3px 0 0;
+      }
+      #inspector .hour.now {
+        background: var(--accent-bg);
+      }
+      #inspector .hour.now::after {
+        position: absolute;
+        bottom: -8px;
+        left: calc(50% - 5px);
+        border: 5px solid transparent;
+        border-top-width: 0;
+        border-bottom: 6px solid var(--ink);
+        content: "";
+      }
+      #inspector .hours .ticks {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        margin-top: 8px;
+        line-height: 1;
+      }
+      #inspector .road {
+        color: #fff;
+        background: #80868b;
+      }
+      #inspector .zone-0 {
+        background: var(--hover);
+      }
       #inspector .parts {
         display: grid;
         grid-template-columns: repeat(6, 1fr);
@@ -2966,6 +3016,9 @@
         <symbol id="i-wave" viewBox="0 0 20 20"><path d="M2.5 7.5q2.5-3 5 0t5 0 5 0M2.5 13q2.5-3 5 0t5 0 5 0" /></symbol>
         <symbol id="i-overlap" viewBox="0 0 20 20"><path d="M3 3h9v9H3zM8 8h9v9H8z" /></symbol>
         <symbol id="i-rotate" viewBox="0 0 20 20"><path d="M16 10a6 6 0 11-2-4.5M16.5 2.5v4h-4" /></symbol>
+        <symbol id="i-truck" viewBox="0 0 20 20"><path d="M2 14.5V5h10v9.5zM12 8.5h3.5L18 11.5v3h-6zM5 14.5v2M15 14.5v2" /></symbol>
+        <symbol id="i-van" viewBox="0 0 20 20"><path d="M2.5 14.5V6h11L17.5 10.5v4zM7 14.5v2M14 14.5v2M5.5 8.5h4v3h-4z" /></symbol>
+        <symbol id="i-gate" viewBox="0 0 20 20"><path d="M8 3.5H3.5v13H8M8 10h9M13.5 6.5L17 10l-3.5 3.5" /></symbol>
         <symbol id="i-walk" viewBox="0 0 20 20"><circle cx="11" cy="3.8" r="1.6" /><path d="M10.5 7L9 12l3 2.2.8 3.8M9 12l-1.2 2.8L5.5 17M10.5 7L7 8.8 6.2 11.5M10.5 7l2 2.8 2.7.7" /></symbol>
         <symbol id="i-bag" viewBox="0 0 20 20"><path d="M4.5 7h11l1 10h-13zM7.2 9V6a2.8 2.8 0 015.6 0v3" /></symbol>
         <symbol id="i-key" viewBox="0 0 20 20"><circle cx="6.5" cy="10" r="3.5" /><path d="M10 10h7.5M14 10v3M17 10v2.5" /></symbol>

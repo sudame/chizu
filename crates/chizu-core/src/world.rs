@@ -277,6 +277,7 @@ pub mod happiness_causes;
 pub mod people;
 pub mod public;
 mod ride;
+pub mod road_use;
 mod site;
 mod traffic;
 

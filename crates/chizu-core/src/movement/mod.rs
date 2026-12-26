@@ -63,6 +63,7 @@ pub use commute::{CommuteRequest, Commuter, DRIVE_MIN_MM, HouseholdCar, OWNER_DR
 pub use congestion::{Congestion, classify as classify_congestion};
 pub use crowds::{CROWD_LEVELS, crowd_level};
 pub use junction::Rescues;
+pub use link_stats::RoadHours;
 pub use parking::{
     CurbWait, DailyLotMisses, Lot, LotEnd, LotId, LotMisses, PARK_RADIUS, ParkingTally,
     SHORTAGE_LOTS_FULL, SharedLot, building_spot, facility_end, facility_spot, lane_tiles, lot_end,
@@ -206,6 +207,11 @@ impl Trip {
 
     pub fn mode(&self) -> LaneMode {
         self.mode
+    }
+
+    /// いまの経路の終わりの位置。
+    pub fn destination(&self) -> SidewalkPos {
+        self.dest
     }
 
     pub fn lane(&self) -> LaneId {
@@ -1429,6 +1435,11 @@ impl Trips {
             .contains(id.index, id.generation)
             .then(|| self.rows[id.slot()].as_ref())
             .flatten()
+    }
+
+    /// 区間 `segment` の、時間帯ごとのふだんの車の交通量。状態は変えない。
+    pub fn road_hours(&self, segment: SegmentId) -> RoadHours {
+        self.stats.road_hours(segment)
     }
 
     /// 移動の主体を ID の順に返す。

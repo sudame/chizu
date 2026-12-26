@@ -37,6 +37,17 @@ const LANE_CAPACITY: u64 = HOUR_TICKS / 4;
 /// 一度も測っていないリンクで、終わりのノードを抜けるのに足す時間（ms）。
 const UNMEASURED_WAIT_MS: u64 = 4_000;
 
+/// 区間の、時間帯ごとのふだんの車の交通量。添え字は 0 時台からの時間である。
+///
+/// 1 日ごとに均した値なので、日付が変わっても 0 に戻らない。まだ 1 度も閉じていない時間帯は 0 である。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RoadHours {
+    /// 両方の向きを合わせた、1 時間に通り抜ける車の台数。
+    pub cars: [u64; HOURS],
+    /// 混んでいるほうの向きの、流せる台数に対する割合（千分率）。流せる台数より多く向かってくれば 1,000 を超える。
+    pub busy: [u64; HOURS],
+}
+
 /// リンク 1 本の行。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Row {
@@ -324,6 +335,25 @@ impl LinkStats {
         Delays::from_sorted(delays).with_busy(busy)
     }
 
+    /// 区間 `segment` の、時間帯ごとのふだんの車の交通量。
+    pub(super) fn road_hours(&self, segment: SegmentId) -> RoadHours {
+        let mut out = RoadHours::default();
+        for dir in [Dir::Forward, Dir::Backward] {
+            let link = LinkId {
+                segment,
+                dir,
+                mode: LaneMode::Car,
+            };
+            let Some(r) = self.row(link) else { continue };
+            for (hour, n) in r.usual.iter().enumerate() {
+                let n = u64::from(*n);
+                out.cars[hour] += n;
+                out.busy[hour] = out.busy[hour].max(n * 1_000 / r.capacity.max(1));
+            }
+        }
+        out
+    }
+
     /// 車のリンクが、時刻 `now` に詰まっているとみなせるか。自由に進む時間の 3 倍以上かかるときである。
     pub(super) fn is_slow(&self, segment: SegmentId, dir: Dir, now: Tick) -> bool {
         let link = LinkId {
@@ -381,6 +411,31 @@ mod tests {
     fn total(s: &LinkStats, link: LinkId) -> u64 {
         let (free, delay) = s.estimate(link, Tick(0)).unwrap();
         free + delay
+    }
+
+    #[test]
+    fn road_hours_add_both_directions_and_keep_the_busier_one() {
+        let (mut s, link) = one_road();
+        let back = LinkId {
+            dir: Dir::Backward,
+            ..link
+        };
+        for _ in 0..30 {
+            s.passed(link, 10, Tick(0));
+        }
+        for _ in 0..15 {
+            s.passed(back, 10, Tick(0));
+        }
+        s.close_hour(Tick(HOUR_TICKS), true);
+        let h = s.road_hours(link.segment);
+        assert_eq!(h.cars[0], 45);
+        assert_eq!(h.busy[0], 30 * 1_000 / LANE_CAPACITY);
+        assert!(h.cars[1..].iter().all(|n| *n == 0));
+        // 日付が変わっても、次に同じ時間帯が閉じるまで値が残る。
+        for hour in 2..=25 {
+            s.close_hour(Tick(hour * HOUR_TICKS), true);
+        }
+        assert!(s.road_hours(link.segment).cars[0] > 0);
     }
 
     #[test]

@@ -2,12 +2,14 @@
 // 線の形はマスの単位で作り、地図を動かすあいだは変換だけを書き換える。太さと破線は画面のピクセルで保つ。
 
 import { zoneIcon } from "../inspect-card.ts";
-import type { InspectDetail, InspectLink } from "../inspect-detail.ts";
+import type { InspectDetail, InspectLink, Rect } from "../inspect-detail.ts";
+import type { RoadDetail, RoadPath } from "../inspect-road.ts";
 import { patchMarkup } from "../patch-dom.ts";
 import type { Camera, Viewport } from "./camera.ts";
 
 /** 区画の番号ごとの線の色。地図の区画の色を、道路の上でも見える濃さにしたもの。 */
 const LINK_COLORS: Record<number, string> = {
+  0: "#5f6368",
   1: "#4d8a2f",
   2: "#3565c0",
   3: "#a27a16",
@@ -67,6 +69,42 @@ export function bundleLinks(
   return [...bundles.values()];
 }
 
+/** 道筋の、押した道路を抜けてから通る道と、着くまでに通る道の色。 */
+const ONWARD_COLOR = "#1a73e8";
+const COMING_COLOR = "#80868b";
+
+/** 道筋の帯の太さ（画面のピクセル）。 */
+const bandWidth = (count: number) => (count >= 10 ? 9 : count >= 3 ? 6 : 3.5);
+
+type Segment = { ax: number; ay: number; bx: number; by: number };
+const straight = (l: Segment, o: Point) =>
+  `M${fixed(l.ax - o.x)} ${fixed(l.ay - o.y)}L${fixed(l.bx - o.x)} ${fixed(l.by - o.y)}`;
+
+export type PathBundle = { color: string; width: number; onward: boolean; d: string };
+
+/** 道筋を、太さと、来る道か行く道かでまとめる。両方に使われる道は、行く道として描く。行く道が上に重なるよう後ろに置く。 */
+export function bundlePaths(paths: readonly RoadPath[], origin: Point): PathBundle[] {
+  const bundles = new Map<string, PathBundle>();
+  for (const p of paths) {
+    const onward = p.onward > 0;
+    const width = bandWidth(onward ? p.onward : p.coming);
+    const key = `${onward}|${width}`;
+    const d = straight(p, origin);
+    const bundle = bundles.get(key);
+    if (bundle === undefined) {
+      bundles.set(key, { color: onward ? ONWARD_COLOR : COMING_COLOR, width, onward, d });
+    } else {
+      bundle.d += d;
+    }
+  }
+  return [...bundles.values()].sort(
+    (a, b) => Number(a.onward) - Number(b.onward) || a.width - b.width,
+  );
+}
+
+const path = (cls: string, width: number, color: string, d: string) =>
+  `<path class="${cls}" d="${d}" stroke="${color}" stroke-width="${width}" />`;
+
 /** 地図に重ねる SVG。`show` で中身を、`frame` で毎フレームの位置を合わせる。 */
 export class InspectLinks {
   readonly #svg: SVGSVGElement;
@@ -83,31 +121,76 @@ export class InspectLinks {
   /** `fromSelf` は、押したものが家で、線がそこから出ていくか。 */
   show(detail: InspectDetail | null, fromSelf: boolean): void {
     if (detail === null) {
-      if (this.#shown !== "") {
-        this.#shown = "";
-        this.#svg.replaceChildren();
-        this.#world = null;
-        this.#ends = [];
-      }
-      this.#svg.dataset.links = "";
+      this.#clear();
       return;
     }
     const { area, links } = detail;
-    const key = JSON.stringify([area, links]);
-    if (key === this.#shown) {
+    if (!this.#changed([area, links], area)) {
       return;
+    }
+    const self = { x: (area.minX + area.maxX) / 2, y: (area.minY + area.maxY) / 2 };
+    const bundles = bundleLinks(links, self, fromSelf, this.#origin);
+    const [w, h] = [area.maxX - area.minX, area.maxY - area.minY];
+    const outline = ["halo", "outline"].map(
+      (cls) => `<rect class="${cls}" x="0" y="0" width="${w}" height="${h}" rx="0.2" />`,
+    );
+    this.#draw(
+      [
+        ...outline,
+        ...bundles.map((b) => path("halo", b.width + 3, "#fff", b.d)),
+        ...bundles.map((b) => path(b.dotted ? "dotted" : "flow", b.width, b.color, b.d)),
+      ],
+      links,
+    );
+  }
+
+  /** 道路を通る人と車の道筋を、道路に沿った帯で描く。来る道は灰色、行く道は青で、太いほど多い。 */
+  showRoad(road: RoadDetail | null): void {
+    if (road === null) {
+      this.#clear();
+      return;
+    }
+    const { area, line, paths, ends } = road;
+    if (!this.#changed([line, paths, ends], area)) {
+      return;
+    }
+    const bands = bundlePaths(paths, this.#origin);
+    const own = straight(line, this.#origin);
+    this.#draw(
+      [
+        ...bands.map((b) => path("halo", b.width + 3, "#fff", b.d)),
+        ...bands.map((b) => path(b.onward ? "onward" : "coming", b.width, b.color, b.d)),
+        path("halo", 13, "#fff", own),
+        path("picked", 9, ONWARD_COLOR, own),
+      ],
+      ends,
+    );
+  }
+
+  #clear(): void {
+    if (this.#shown !== "") {
+      this.#shown = "";
+      this.#svg.replaceChildren();
+      this.#world = null;
+      this.#ends = [];
+    }
+    this.#svg.dataset.links = "";
+  }
+
+  /** 前に描いたものと違えば、描く起点を `area` の角に移して true を返す。 */
+  #changed(content: unknown, area: Rect): boolean {
+    const key = JSON.stringify(content);
+    if (key === this.#shown) {
+      return false;
     }
     this.#shown = key;
     this.#placed = "";
     this.#origin = { x: area.minX, y: area.minY };
-    const self = { x: (area.minX + area.maxX) / 2, y: (area.minY + area.maxY) / 2 };
-    const bundles = bundleLinks(links, self, fromSelf, this.#origin);
-    const path = (cls: string, width: number, color: string, d: string) =>
-      `<path class="${cls}" d="${d}" stroke="${color}" stroke-width="${width}" />`;
-    const lines = [
-      ...bundles.map((b) => path("halo", b.width + 3, "#fff", b.d)),
-      ...bundles.map((b) => path(b.dotted ? "dotted" : "flow", b.width, b.color, b.d)),
-    ];
+    return true;
+  }
+
+  /** 線と、その先の建物の印を描く。印は、数が多ければ点にする。 */
+  #draw(lines: readonly string[], links: readonly InspectLink[]): void {
     const withIcons = links.length <= MAX_ICON_ENDS;
     // 長さ 0 の線は、丸い端だけが残って点になる
     const dots = withIcons
@@ -116,10 +199,6 @@ export class InspectLinks {
           const d = `M${fixed(l.x - this.#origin.x)} ${fixed(l.y - this.#origin.y)}h0`;
           return [path("halo", 11, "#fff", d), path("dot", 8, LINK_COLORS[l.zone] ?? "#5f6368", d)];
         });
-    const [w, h] = [area.maxX - area.minX, area.maxY - area.minY];
-    const outline = ["halo", "outline"].map(
-      (cls) => `<rect class="${cls}" x="0" y="0" width="${w}" height="${h}" rx="0.2" />`,
-    );
     const ends = withIcons
       ? links.map(
           (l) =>
@@ -130,8 +209,10 @@ export class InspectLinks {
             "</g>",
         )
       : [];
-    const markup = `<g class="world">${outline.join("")}${lines.join("")}${dots.join("")}</g>${ends.join("")}`;
-    patchMarkup(this.#svg, markup);
+    patchMarkup(
+      this.#svg,
+      `<g class="world">${lines.join("")}${dots.join("")}</g>${ends.join("")}`,
+    );
     this.#world = this.#svg.querySelector(".world");
     this.#ends = [...this.#svg.querySelectorAll<SVGGElement>(".end")].flatMap((el, i) => {
       const at = links[i];
