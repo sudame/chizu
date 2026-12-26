@@ -41,7 +41,7 @@ mise run lint          # 静的検査をすべて回す
 mise run cargo -- ...  # mise の環境（sccache を含む）で cargo を回す
 mise run test:rust     # cargo nextest run --workspace。doctest は回さない
 mise run lint:md       # markdown の検査（rumdl）
-mise run lint:actions  # ワークフローの検査（jactionlint）
+mise run lint:actions  # ワークフローの検査（arbitre）
 mise run lint:rust     # cargo fmt --check、cargo clippy、chizu-core と chizu-scenario の浮動小数点の検査、doctest がないことの検査
 mise run lint:wasm     # wasm32 のターゲットで chizu-wasm に cargo clippy
 mise run lint:web      # Biome と tsc --noEmit
