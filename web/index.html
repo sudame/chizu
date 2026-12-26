@@ -292,8 +292,9 @@
       #finance {
         font-size: 13px;
       }
+      /* 中の文が長くなっても、左端が 440px の知らせに届かない幅にする */
       #hud-details {
-        width: max-content;
+        width: 416px;
         max-width: 100%;
       }
       #finance {
@@ -350,6 +351,17 @@
       }
       #overview p {
         margin: 2px 0 0;
+      }
+      #key-help {
+        margin: 8px 0 0;
+        font-size: 12px;
+        color: var(--ink-sub);
+      }
+      /* キーボードのない画面では、キーの案内を出さない */
+      @media (hover: none) and (pointer: coarse) {
+        #key-help {
+          display: none;
+        }
       }
       #overview-parts {
         margin-top: 2px;
@@ -1381,10 +1393,10 @@
       <div id="hudbar" data-map-panel>
         <!-- お金や日数の文字が伸びてもボタンが動かないように、ボタンを先に置く。押すあいだに動くと、押したことにならない -->
         <div id="speeds" role="toolbar" aria-label="速度">
-          <button type="button" id="pause" aria-label="一時停止" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-pause" /></svg></button>
-          <button type="button" data-speed="1" aria-pressed="false">1 倍</button>
-          <button type="button" data-speed="6" aria-pressed="false">6 倍</button>
-          <button type="button" data-speed="48" aria-pressed="false">48 倍</button>
+          <button type="button" id="pause" aria-label="一時停止" title="一時停止（Space）" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-pause" /></svg></button>
+          <button type="button" data-speed="1" title="1 倍（1）" aria-pressed="false">1 倍</button>
+          <button type="button" data-speed="6" title="6 倍（2）" aria-pressed="false">6 倍</button>
+          <button type="button" data-speed="48" title="48 倍（3）" aria-pressed="false">48 倍</button>
         </div>
         <div id="history" role="toolbar" aria-label="操作の取り消し">
           <button type="button" id="undo" aria-label="取り消す" disabled><svg class="icon" aria-hidden="true"><use href="#i-undo" /></svg></button>
@@ -1413,7 +1425,7 @@
         <div id="hud-extra">
           <span class="extra-label">ほかの速度と保存</span>
           <div id="controls">
-            <button type="button" class="chip" data-speed="288" aria-pressed="false">288 倍</button>
+            <button type="button" class="chip" data-speed="288" title="288 倍（4）" aria-pressed="false">288 倍</button>
           </div>
         </div>
         <div id="city">
@@ -1435,6 +1447,7 @@
           <p id="overview-next"></p>
           <div id="overview-parts"></div>
         </details>
+        <p id="key-help">キー：Space で一時停止、1〜4 で速度、矢印か WASD で地図の移動、＋と−で拡大縮小、R で施設を回す、Esc で戻る</p>
       </div>
       <aside id="inspector" data-map-panel class="panel" hidden>
         <header>
@@ -1537,8 +1550,8 @@
         </div>
       </div>
       <div id="zoom" data-map-panel>
-        <button type="button" id="zoom-in" class="map-button" aria-label="拡大"><svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg></button>
-        <button type="button" id="zoom-out" class="map-button" aria-label="縮小"><svg class="icon" aria-hidden="true"><use href="#i-minus" /></svg></button>
+        <button type="button" id="zoom-in" class="map-button" aria-label="拡大" title="拡大（＋）"><svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg></button>
+        <button type="button" id="zoom-out" class="map-button" aria-label="縮小" title="縮小（−）"><svg class="icon" aria-hidden="true"><use href="#i-minus" /></svg></button>
       </div>
     </div>
     <div id="map-meta" data-map-panel>

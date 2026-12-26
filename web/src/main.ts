@@ -31,6 +31,7 @@ import {
 } from "./growth-notice.ts";
 import { setupHudPanel, trackHeight } from "./hud-panel.ts";
 import { applyInspectReply, type InspectView, setupInspector } from "./inspector.ts";
+import { keyAction, PanKeys } from "./keys.ts";
 import { renderLegend } from "./legend.ts";
 import { renderLines } from "./line-panel.ts";
 import {
@@ -84,6 +85,7 @@ import {
   PREVIEW_ROAD_FILL_ALPHA,
 } from "./map/palette.ts";
 import { ParkedCache, parseIndoorParked, parseParked } from "./map/parked.ts";
+import { Fingers } from "./map/pinch.ts";
 import {
   type CrossingMeshes,
   closedCrossingMeshes,
@@ -323,6 +325,10 @@ function draw(header: SnapshotHeader): void {
 const MAX_STORED_CHUNKS = 4096;
 // ホイールの 1 ピクセル分の拡大率の変わり方
 const WHEEL_ZOOM_RATE = 0.0015;
+// トラックパッドを 2 本の指でつまむと、小さな値の Ctrl つきのホイールとして届く。指の動きに合う速さにする
+const PINCH_WHEEL_ZOOM_RATE = 0.01;
+// マウスで Ctrl を押しながらホイールを回しても同じ形で届くので、1 回で飛びすぎないように切る
+const PINCH_WHEEL_MAX_PIXELS = 20;
 const WHEEL_LINE_PIXELS = 16;
 
 // 開始地点の買ってあるチャンク（-1〜1）の真ん中から見始める
@@ -755,7 +761,15 @@ function updateThemeLegend(): void {
 }
 
 function startDrawing(reader: SnapshotReader): void {
+  let last = performance.now();
   const frame = () => {
+    const now = performance.now();
+    const step = panKeys.step(now - last);
+    last = now;
+    if (step !== null) {
+      camera.pan(-step.dx, -step.dy);
+    }
+    followCursor();
     const header = reader.acquire();
     if (header !== null) {
       draw(header);
@@ -883,6 +897,8 @@ let cursorPoint: { x: number; y: number } | null = null;
 let crosswalks: CrosswalkArm[] = [];
 // プレビューで最後に見せた横断歩道の腕。押したときは、これと同じ腕を送る
 let shownCrosswalk: CrosswalkArm | null = null;
+// 押し続けて地図を動かすキー
+const panKeys = new PanKeys();
 let pointer: {
   id: number;
   x: number;
@@ -890,6 +906,24 @@ let pointer: {
   mode: "click" | "pan" | "area";
   start: Tile;
 } | null = null;
+
+// 地図の上で最後に見た、ポインターの画面での位置と、そのときのカメラ
+let hover: { x: number; y: number } | null = null;
+let hoverCamera = "";
+/** ポインターを止めたまま地図のほうが動いたとき（キーでの移動や拡大）も、指しているマスと仮の表示を合わせる。 */
+function followCursor(): void {
+  const key = `${camera.x},${camera.y},${camera.zoom}`;
+  if (hover === null || key === hoverCamera) {
+    return;
+  }
+  hoverCamera = key;
+  cursorPoint = camera.screenToWorld(hover.x, hover.y, viewport());
+  const at = screenToTile(camera, hover.x, hover.y, viewport());
+  if (cursor?.x !== at.x || cursor.y !== at.y) {
+    cursor = at;
+    updatePreview();
+  }
+}
 
 const tileAt = (event: PointerEvent): Tile => {
   const rect = mapCanvas.getBoundingClientRect();
@@ -1599,6 +1633,7 @@ window.addEventListener("keydown", (event) => {
   // 文字を打っているあいだは、道具のキーとして扱わない
   const target = event.target;
   if (
+    event.isComposing ||
     target instanceof HTMLInputElement ||
     target instanceof HTMLTextAreaElement ||
     (target instanceof HTMLElement && target.isContentEditable)
@@ -1620,14 +1655,75 @@ window.addEventListener("keydown", (event) => {
     const current = cursor !== null ? serviceChoice(tool.service, cursor).rotation : 0;
     manualRotation = (current + 1) % 4;
     updatePreview();
+  } else if (document.querySelector("dialog[open]") === null) {
+    // キーボードで選んでいる部品があれば、矢印と Space はその部品のものにする
+    const onControl =
+      target instanceof Element && target.closest("button, summary, a, [tabindex]") !== null;
+    if (onControl && (event.code === "Space" || event.code.startsWith("Arrow"))) {
+      return;
+    }
+    if (event.key === "Meta") {
+      // macOS では、⌘ を押しているあいだに離した文字のキーの keyup が届かない
+      panKeys.clear();
+    }
+    if (panKeys.press(event)) {
+      event.preventDefault();
+      return;
+    }
+    const action = event.repeat ? null : keyAction(event);
+    if (action === null) {
+      return;
+    }
+    event.preventDefault();
+    if (action.kind === "pause") {
+      setPaused(!paused);
+    } else if (action.kind === "speed") {
+      setSpeed(action.speed);
+    } else {
+      zoomByButton(action.direction > 0 ? ZOOM_BUTTON_FACTOR : 1 / ZOOM_BUTTON_FACTOR);
+    }
   }
 });
-// 押している指やボタンのポインター。2 つ目が来たら、どの操作も確定させずに取り消す
-const activePointers = new Set<number>();
+window.addEventListener("keyup", (event) => panKeys.release(event.code));
+// 押したままほかの窓へ移ると keyup が届かない
+window.addEventListener("blur", () => panKeys.clear());
+// マウスや指で押したボタンにフォーカスを残さない。残すと、次の Space がそのボタンをもう一度押す
+document.addEventListener("click", (event) => {
+  const pressed =
+    event.target instanceof Element ? event.target.closest<HTMLElement>("button, summary") : null;
+  if (event.detail > 0 && pressed !== null && pressed === document.activeElement) {
+    pressed.blur();
+  }
+});
+// 触れている指と押しているボタン。2 本目が来たら、どの操作も確定させずに取り消し、地図をつまむ操作にする
+const fingers = new Fingers();
+const fingerAt = (event: PointerEvent) => {
+  const rect = mapCanvas.getBoundingClientRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+};
+/** 離した指を忘れる。つまんだあとに 1 本残っていれば、その指で地図を動かし続ける。 */
+function liftFinger(id: number): void {
+  const pinching = fingers.count > 1;
+  fingers.up(id);
+  const rest = fingers.only();
+  if (pinching && rest !== null) {
+    const rect = mapCanvas.getBoundingClientRect();
+    const x = rest.at.x + rect.left;
+    const y = rest.at.y + rect.top;
+    pointer = {
+      id: rest.id,
+      x,
+      y,
+      mode: "pan",
+      start: screenToTile(camera, rest.at.x, rest.at.y, viewport()),
+    };
+  }
+}
 mapCanvas.addEventListener("pointerdown", (event) => {
-  activePointers.add(event.pointerId);
-  if (activePointers.size > 1) {
+  fingers.down(event.pointerId, fingerAt(event));
+  if (fingers.count > 1) {
     pointer = null;
+    mapCanvas.setPointerCapture(event.pointerId);
     updatePreview();
     return;
   }
@@ -1646,7 +1742,14 @@ mapCanvas.addEventListener("pointerdown", (event) => {
   updatePreview();
 });
 mapCanvas.addEventListener("pointermove", (event) => {
+  const pinch = fingers.move(event.pointerId, fingerAt(event));
+  if (pinch !== null) {
+    camera.pan(pinch.dx, pinch.dy);
+    camera.zoomAt(pinch.center.x, pinch.center.y, pinch.factor, viewport());
+    return;
+  }
   const at = tileAt(event);
+  hover = fingerAt(event);
   cursorPoint = pointAt(event);
   const picked =
     tool.kind === "crosswalk" && pickCrosswalk(crosswalks, cursorPoint, tool.on) !== shownCrosswalk;
@@ -1670,7 +1773,7 @@ mapCanvas.addEventListener("pointermove", (event) => {
   }
 });
 mapCanvas.addEventListener("pointerup", (event) => {
-  activePointers.delete(event.pointerId);
+  liftFinger(event.pointerId);
   if (pointer?.id !== event.pointerId) {
     return;
   }
@@ -1691,7 +1794,7 @@ mapCanvas.addEventListener("pointerup", (event) => {
   updatePreview();
 });
 mapCanvas.addEventListener("pointercancel", (event) => {
-  activePointers.delete(event.pointerId);
+  liftFinger(event.pointerId);
   if (pointer?.id === event.pointerId) {
     pointer = null;
     updatePreview();
@@ -1708,10 +1811,15 @@ mapCanvas.addEventListener(
           ? mapCanvas.clientHeight
           : 1;
     const rect = mapCanvas.getBoundingClientRect();
+    const delta = event.deltaY * pixels;
+    const zoomed = event.ctrlKey
+      ? Math.max(-PINCH_WHEEL_MAX_PIXELS, Math.min(PINCH_WHEEL_MAX_PIXELS, delta)) *
+        PINCH_WHEEL_ZOOM_RATE
+      : delta * WHEEL_ZOOM_RATE;
     camera.zoomAt(
       event.clientX - rect.left,
       event.clientY - rect.top,
-      Math.exp(-event.deltaY * pixels * WHEEL_ZOOM_RATE),
+      Math.exp(-zoomed),
       viewport(),
     );
   },
@@ -1855,9 +1963,16 @@ function zoomByButton(factor: number): void {
 zoomInButton.addEventListener("click", () => zoomByButton(ZOOM_BUTTON_FACTOR));
 zoomOutButton.addEventListener("click", () => zoomByButton(1 / ZOOM_BUTTON_FACTOR));
 
+/** 速度を変える。止めているときは、選んだ速度で動かしはじめる。 */
+function setSpeed(speed: number): void {
+  sendCommand({ kind: "SetSimSpeed", speed });
+  if (paused) {
+    setPaused(false);
+  }
+}
 for (const button of speedButtons) {
   button.addEventListener("click", () => {
-    sendCommand({ kind: "SetSimSpeed", speed: Number(button.dataset.speed) });
+    setSpeed(Number(button.dataset.speed));
   });
 }
 
