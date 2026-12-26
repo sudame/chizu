@@ -188,10 +188,15 @@ mod tests {
 
     const HEALTH: PublicService = PublicService::Health;
 
-    /// 医療を求める大きさまで育てた街。
+    /// 医療を求める大きさまで育てた街。求め始めたばかりでは、診療所 1 つの違いが平均の端数に消える。
     fn grown() -> World {
-        let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
-        while w.housed_citizens() <= HEALTH.wanted_from() + 200 {
+        // 商業も塗ると、工業のすぐ隣の家が減り、幸福度が足りて住宅が上の段階まで育つ。
+        let mut w = city(&[
+            ZoneKind::Residential,
+            ZoneKind::Commercial,
+            ZoneKind::Industrial,
+        ]);
+        while w.housed_citizens() <= HEALTH.wanted_from() + 500 {
             run_days(&mut w, 1);
             assert!(w.tick().0 < 20 * crate::clock::TICKS_PER_DAY, "育たない");
         }

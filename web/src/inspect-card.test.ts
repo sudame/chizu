@@ -16,6 +16,7 @@ const HOME: BuildingView = {
   carPlaces: null,
   environment: { score: 50, noise: 0, pollution: 0, green: 0 },
   publicQuality: null,
+  nextLevelHappiness: null,
   lot: { surface: 3, indoor: 0, surfaceParked: 1, indoorParked: 0 },
 };
 

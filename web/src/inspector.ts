@@ -16,7 +16,7 @@ import {
 import { PUBLIC_SERVICES } from "./public-services.ts";
 
 /** chizu-wasm の inspect が返す数の個数。 */
-export const INSPECT_LENGTH = 28 + PUBLIC_SERVICES.length;
+export const INSPECT_LENGTH = 29 + PUBLIC_SERVICES.length;
 
 /** 駅の欄に並べる、止まる路線の数の上限。chizu-wasm の inspect::STATION_LINES と同じ。 */
 export const STATION_LINES = 10;
@@ -85,6 +85,8 @@ export type BuildingView = {
   environment: EnvironmentInfo;
   /** 住宅のときだけ。公共サービスごとの届き方の質（0〜100）。並びは PUBLIC_SERVICES と同じ。 */
   publicQuality: number[] | null;
+  /** 次の段階に上がるのに要る、住む人の幸福度。住宅でないか、上がりきっていれば null。 */
+  nextLevelHappiness: number | null;
   lot: LotInfo;
 };
 
@@ -302,6 +304,8 @@ export function parseInspect(numbers: ArrayLike<number>): InspectView | null {
         : null,
     environment: { score: at(22), noise: at(23), pollution: at(24), green: at(25) },
     publicQuality: isHome(zone) ? PUBLIC_SERVICES.map((_, i) => Math.max(at(26 + i), 0)) : null,
+    nextLevelHappiness:
+      at(26 + PUBLIC_SERVICES.length) >= 0 ? at(26 + PUBLIC_SERVICES.length) : null,
     lot: {
       surface: Math.max(at(18), 0),
       indoor: Math.max(at(19), 0),
@@ -490,6 +494,12 @@ export function describeInspect(view: InspectView): InspectText {
       { label: "　駐車場", value: String(r.parking) },
       { label: "　暮らし向き", value: String(r.wealth) },
     );
+  }
+  if (view.nextLevelHappiness !== null) {
+    rows.push({
+      label: `段階 ${view.level + 1} に育つ幸福度`,
+      value: `${view.nextLevelHappiness} 以上`,
+    });
   }
   rows.push(...supply);
   // 住民のいない家は受け持たれないので、届き方を出さない

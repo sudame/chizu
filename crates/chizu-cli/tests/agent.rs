@@ -1393,7 +1393,7 @@ fn observe_shows_a_shortage_when_supply_is_positive() {
         fresh["highway"]["end"][1].as_i64().unwrap(),
     ];
     let inward = -fresh["highway"]["outward"][0].as_i64().unwrap();
-    let (a, b) = (x + inward, x + 90 * inward);
+    let (a, b) = (x + inward, x + 150 * inward);
     let cmds = write(
         &dir.join("c.json"),
         &serde_json::json!([

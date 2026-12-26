@@ -26,6 +26,12 @@ pub use parking::{
 /// 建物の段階の上限。
 pub const MAX_LEVEL: u8 = 5;
 
+/// 住宅が段階 2〜5 に上がるのに要る、住む人の幸福度の平均。並びは段階の順である。
+///
+/// 段階 2 は、世帯が出ていき始める境目（`world::people::LEAVE_BELOW`）と同じで、ふつうの家なら越える。
+/// 上の段階ほど、騒音や汚染を避けた場所、短い通勤、職、街が大きくなってからは公共サービスが要る。
+pub const LEVEL_HAPPINESS: [u8; MAX_LEVEL as usize - 1] = [52, 64, 68, 72];
+
 /// 区画に建つ建物の、間口と奥行きの上限（マス）。
 pub const MAX_LOT_SIDE: u64 = 4;
 
@@ -85,6 +91,12 @@ impl Building {
             ZoneKind::Residential => (self.tile_count() * u64::from(self.level)).div_ceil(4),
             _ => 0,
         }
+    }
+
+    /// 次の段階に上がるのに要る、住む人の幸福度の平均。住宅でないか、上がりきっていれば `None` である。
+    pub fn next_level_happiness(&self) -> Option<u8> {
+        (self.zone.kind() == ZoneKind::Residential && self.level < self.zone.max_level())
+            .then(|| LEVEL_HAPPINESS[usize::from(self.level) - 1])
     }
 
     /// 職場の数の上限。住宅なら 0 である。
