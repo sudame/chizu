@@ -29,8 +29,11 @@ export type CitySave = {
   commands: number[];
 };
 
-/** tick 0 でコマンドを適用した街の保存データを作る。1 つでも断られたら、テストの前提が崩れているので止める。 */
-export function buildCity(commands: Command[]): CitySave {
+/**
+ * tick 0 でコマンドを適用し、ticks だけ進めた街の保存データを作る。
+ * 1 つでも断られたら、テストの前提が崩れているので止める。記録は次の tick の頭で適用されるので、ticks は 1 以上にする。
+ */
+export function buildCity(commands: Command[], ticks: number): CitySave {
   const root = mkdtempSync(join(tmpdir(), "chizu-e2e-"));
   try {
     const dir = join(root, "city");
@@ -42,8 +45,7 @@ export function buildCity(commands: Command[]): CitySave {
     if (refused.length > 0) {
       throw new Error(`街を作るコマンドが断られた：${JSON.stringify(refused)}`);
     }
-    // 記録は次の tick の頭で適用される
-    chizuCli(["agent", "advance", dir, "1"]);
+    chizuCli(["agent", "advance", dir, String(ticks)]);
     const state: { tick: number; money: string; stateHash: string } = JSON.parse(
       readFileSync(join(dir, "state.json"), "utf8"),
     );

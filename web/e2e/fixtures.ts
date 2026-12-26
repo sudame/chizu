@@ -1,10 +1,14 @@
 // e2e のテストが共有する土台。テストは `game.open(コマンドの列)` で、それぞれ自分の街から始める。
 
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test as base, expect, type Locator, type Page } from "@playwright/test";
 import { preview } from "vite";
-import { drawSlowly, zoomInTo } from "../scripts/ui.ts";
+import { chooseLayer, drawSlowly, pickTool, zoomInTo } from "../scripts/ui.ts";
 import { buildCity, type Command } from "./city.ts";
+import { colorDistance, type Rgba } from "./colors.ts";
 
 export { expect };
 
@@ -20,13 +24,19 @@ export class Game {
     this.map = page.locator("#map");
   }
 
-  /** コマンドの列から作った街を、時間を止め、指した倍率まで寄った状態で開く。 */
-  async open(commands: Command[], zoom: number): Promise<void> {
+  /** 新しい街を開く。時間は動いている。 */
+  async start(): Promise<void> {
+    await this.page.goto(this.url);
+    await expect(this.page.locator("#status")).toHaveAttribute("data-state", "running");
+    await expect(this.page.locator("#hud")).toHaveAttribute("data-tick", /./);
+  }
+
+  /** コマンドの列から作って ticks だけ進めた街を、時間を止め、指した倍率まで寄った状態で開く。 */
+  async open(commands: Command[], zoom: number, ticks = 1): Promise<void> {
     const { page } = this;
-    const save = buildCity(commands);
+    const save = buildCity(commands, ticks);
     // 一度開いて保存先を作らせてから書く
-    await page.goto(this.url);
-    await expect(page.locator("#status")).toHaveAttribute("data-state", "running");
+    await this.start();
     await page.evaluate(
       ({ meta, commands }) =>
         new Promise<void>((resolve, reject) => {
@@ -101,6 +111,139 @@ export class Game {
     await this.page.mouse.move(p.x, p.y, { steps: 3 });
   }
 
+  /** マスの長方形を、左上から右下へ引きずる。 */
+  async dragTiles(from: [number, number], to: [number, number]): Promise<void> {
+    await this.hoverTile(...from);
+    await this.page.mouse.down();
+    await this.hoverTile(...to);
+    await this.page.mouse.up();
+  }
+
+  /** 「見る」の道具で地図を引きずり、カメラをマスの座標 (x, y) へ動かす。 */
+  async panTo(x: number, y: number): Promise<void> {
+    await pickTool(this.page, "none");
+    const size = this.page.viewportSize() ?? { width: 1280, height: 720 };
+    const center = { x: size.width / 2, y: size.height / 2 };
+    const limit = { x: center.x - 20, y: center.y - 20 };
+    for (let i = 0; i < 40; i++) {
+      const target = await this.screenOf(x, y);
+      const dx = Math.max(-limit.x, Math.min(limit.x, center.x - target.x));
+      const dy = Math.max(-limit.y, Math.min(limit.y, center.y - target.y));
+      // これより短い動きは、引きずりではなく押したとみなされ、地図が動かない（main.ts の CLICK_SLOP_PX）
+      if (Math.hypot(dx, dy) <= 4) {
+        return;
+      }
+      const from = await this.camera();
+      await this.page.mouse.move(center.x, center.y);
+      await this.page.mouse.down();
+      await this.page.mouse.move(center.x + dx, center.y + dy, { steps: 4 });
+      await this.page.mouse.up();
+      // 引きずる途中の枠を着いたとみなすと、次の動きの量を誤るので、着くはずの位置まで待つ
+      await expect
+        .poll(async () => {
+          const to = await this.camera();
+          return Math.hypot((to.x - from.x) * from.zoom + dx, (to.y - from.y) * from.zoom + dy);
+        })
+        .toBeLessThan(0.5);
+    }
+    throw new Error(`カメラを (${x}, ${y}) へ動かせない`);
+  }
+
+  async camera(): Promise<{ x: number; y: number; zoom: number }> {
+    const d = await this.map.evaluate((el) => ({ ...(el as HTMLElement).dataset }));
+    return { x: Number(d.cameraX), y: Number(d.cameraY), zoom: Number(d.zoom) };
+  }
+
+  /** 見えているチャンクがすべて届いて描かれるまで待ち、その枚数を返す。 */
+  async waitAllDrawn(): Promise<number> {
+    const chunks = () =>
+      this.map.evaluate((el) => {
+        const { drawnChunks, visibleChunks } = (el as HTMLElement).dataset;
+        return drawnChunks === visibleChunks ? Number(drawnChunks ?? 0) : 0;
+      });
+    await expect.poll(chunks).toBeGreaterThan(0);
+    return chunks();
+  }
+
+  /** 地図の色を、主題図を重ねずに見られるようにする。 */
+  async hideTheme(): Promise<void> {
+    await chooseLayer(this.page, "none");
+    await this.page.keyboard.press("Escape");
+  }
+
+  /** act で送ったコマンドの結果が画面に出るのを待って返す。 */
+  async outcomeOf(
+    act: () => Promise<void>,
+  ): Promise<{ command: string | null; outcome: string | null; text: string }> {
+    const message = this.page.locator("#tool-message");
+    const count = async () => Number((await message.getAttribute("data-count")) ?? 0);
+    const before = await count();
+    await act();
+    await expect.poll(count).toBeGreaterThan(before);
+    return {
+      command: await message.getAttribute("data-command"),
+      outcome: await message.getAttribute("data-outcome"),
+      text: (await message.textContent()) ?? "",
+    };
+  }
+
+  async tick(): Promise<number> {
+    return Number(await this.page.locator("#hud").getAttribute("data-tick"));
+  }
+
+  async money(): Promise<number> {
+    return Number(await this.page.locator("#hud").getAttribute("data-money"));
+  }
+
+  /** マスの座標（小数でもよい）の点の色を、同じ 1 枠からまとめて読む。 */
+  async colorsAt(points: [number, number][]): Promise<Rgba[]> {
+    return this.map.evaluate((el, at) => {
+      const canvas = el as HTMLCanvasElement;
+      const gl = canvas.getContext("webgl2");
+      const dpr = window.devicePixelRatio;
+      const { width, height } = canvas.getBoundingClientRect();
+      const { cameraX, cameraY, zoom } = canvas.dataset;
+      return at.map(([wx, wy]): [number, number, number, number] => {
+        const x = width / 2 + (wx - Number(cameraX)) * Number(zoom);
+        const y = height / 2 + (wy - Number(cameraY)) * Number(zoom);
+        const out = new Uint8Array(4);
+        gl?.readPixels(
+          Math.floor(x * dpr),
+          canvas.height - 1 - Math.floor(y * dpr),
+          1,
+          1,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          out,
+        );
+        return [out[0] ?? 0, out[1] ?? 0, out[2] ?? 0, out[3] ?? 0];
+      });
+    }, points);
+  }
+
+  async colorAt(x: number, y: number): Promise<Rgba> {
+    const [color = [0, 0, 0, 0]] = await this.colorsAt([[x, y]]);
+    return color as Rgba;
+  }
+
+  /** マスの座標の点が、色の表の値（`#rrggbb`）に近い色になるまで待つ。 */
+  async expectColor(x: number, y: number, hex: string, tolerance: number): Promise<void> {
+    await expect
+      .poll(async () => colorDistance(await this.colorAt(x, y), hex), {
+        message: `(${x}, ${y}) が ${hex} で描かれる（値は色の差の最大）`,
+      })
+      .toBeLessThanOrEqual(tolerance);
+  }
+
+  /** いちばん初めに建った建物の、左上のマス。 */
+  async firstBuilding(): Promise<{ x: number; y: number }> {
+    await expect(this.map).toHaveAttribute("data-first-building", /^\d+,\d+,/);
+    const [x = 0, y = 0] = ((await this.map.getAttribute("data-first-building")) ?? "")
+      .split(",")
+      .map(Number);
+    return { x, y };
+  }
+
   /** 点を中心にした正方形（1 辺は半径 r の 2 倍、CSS ピクセル）のうち、色 rgb に近い画素の数と、同じ瞬間の data-* を返す。 */
   countPixels(center: { x: number; y: number }, r: number, rgb: [number, number, number]) {
     return this.map.evaluate(
@@ -126,10 +269,20 @@ export class Game {
   }
 }
 
-export const test = base.extend<{ game: Game }, { previewUrl: string }>({
-  previewUrl: [
+export const test = base.extend<{ game: Game }, { previewUrl: string; feedbackDir: string }>({
+  feedbackDir: [
     // biome-ignore lint/correctness/noEmptyPattern: Playwright は、使う fixture を分割代入の形から読む
     async ({}, use) => {
+      const dir = mkdtempSync(join(tmpdir(), "chizu-feedback-"));
+      await use(dir);
+      rmSync(dir, { recursive: true, force: true });
+    },
+    { scope: "worker" },
+  ],
+  previewUrl: [
+    async ({ feedbackDir }, use) => {
+      // preview はこの値を読んでから立ち上がる
+      process.env.CHIZU_FEEDBACK_DIR = feedbackDir;
       const server = await preview({
         root: fileURLToPath(new URL("..", import.meta.url)),
         logLevel: "warn",
