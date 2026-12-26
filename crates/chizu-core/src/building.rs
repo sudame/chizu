@@ -262,6 +262,21 @@ impl Buildings {
         self.slots.live_count()
     }
 
+    /// 読み戻した表の行と索引が食い違っていないか。
+    pub(crate) fn is_consistent(&self) -> bool {
+        self.slots.is_consistent()
+            && self.rows.len() == self.slots.len()
+            && self
+                .rows
+                .iter()
+                .enumerate()
+                .all(|(slot, row)| row.is_some() == self.slots.is_live(slot))
+            && self.by_front.len() == self.len()
+            && self
+                .iter()
+                .all(|(id, b)| self.by_front.contains(&(b.front.y, b.front.x, id)))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }

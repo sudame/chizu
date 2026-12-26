@@ -14,6 +14,8 @@ mod car_pace;
 mod car_tests;
 mod commute;
 mod congestion;
+#[cfg(test)]
+mod consistency_tests;
 pub mod crossing;
 #[cfg(test)]
 mod crossing_tests;
@@ -265,6 +267,41 @@ impl Trip {
 
     pub fn link(&self) -> LinkId {
         self.route.links[self.leg as usize]
+    }
+
+    /// 読み戻した主体の経路、位置、車線が、網 `net` と合うか。
+    fn is_consistent(&self, net: &Network, synced: bool) -> bool {
+        let Some(rest) = self.route.links.get(self.leg as usize..) else {
+            return false;
+        };
+        let Some(link) = rest.first() else {
+            return false;
+        };
+        let ends = |l: LinkId| {
+            let s = net.segment(l.segment)?;
+            Some(match l.dir {
+                Dir::Forward => (s.a, s.b),
+                Dir::Backward => (s.b, s.a),
+            })
+        };
+        // 区間が消えたリンクは、探し直すまでのあいだだけあってよい。
+        let here = match pos::link_geometry(net, *link) {
+            Some((start, step, len)) => {
+                (self.start, self.step, self.link_len) == (start, step, len)
+                    && net.link_lanes(*link).any(|l| l == self.lane)
+            }
+            None => !synced,
+        };
+        // 横断歩道を渡っている人は、リンクの終わりを越えた位置で表す。
+        here && (self.offset <= self.link_len || self.across.is_some())
+            && self.route.links.iter().all(|l| l.mode == self.mode)
+            && rest
+                .iter()
+                .all(|l| !synced || net.segment(l.segment).is_some())
+            && rest.windows(2).all(|w| match (ends(w[0]), ends(w[1])) {
+                (Some((_, a)), Some((b, _))) => a == b,
+                _ => !synced,
+            })
     }
 
     /// いまのリンクの始まりからの距離。
@@ -1169,6 +1206,11 @@ impl Trips {
         std::mem::take(&mut self.boarding)
     }
 
+    /// 休ませている移動の数。
+    pub(crate) fn suspended_count(&self) -> usize {
+        self.slots.live_count() - self.rows.iter().flatten().count()
+    }
+
     /// 移動 `id` が、駅で休ませている移動か。
     pub fn is_suspended(&self, id: TripId) -> bool {
         self.slots.contains(id.index, id.generation) && self.rows[id.slot()].is_none()
@@ -1449,6 +1491,25 @@ impl Trips {
         };
         arrived.sort_unstable();
         arrived
+    }
+
+    /// 読み戻した移動の表、経路、車線、通勤の表のあいだの参照が食い違っていないか。`synced` は、網を変えた
+    /// あとの探し直しが済んでいるかで、済んでいなければ、残りの経路に消えた区間があってもよい。
+    pub(crate) fn is_consistent(&self, net: &Network, synced: bool) -> bool {
+        if !(self.slots.is_consistent() && self.rows.len() == self.slots.len()) {
+            return false;
+        }
+        // 行のない使用中の番号は、駅で待つか列車に乗って休ませている移動である。
+        let rows = self.rows.iter().enumerate().all(|(slot, row)| {
+            row.as_ref()
+                .is_none_or(|t| self.slots.is_live(slot) && t.is_consistent(net, synced))
+        });
+        rows && self
+            .commuters
+            .is_consistent(|id| self.slots.contains(id.index, id.generation))
+            && self
+                .parking
+                .covers(self.rows.iter().flatten().filter_map(|t| t.then.lot()))
     }
 
     /// 網が変わったあとに呼ぶ。残りの経路に消えたリンクがある主体を、いまの位置から探し直す。

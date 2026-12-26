@@ -323,6 +323,135 @@ impl Rail {
         }
     }
 
+    /// 読み戻した線路の網、駅、路線、列車、乗る人のあいだの参照が食い違っていないか。
+    pub(crate) fn is_consistent(&self) -> bool {
+        self.nodes.is_consistent()
+            && self.tracks.is_consistent()
+            && self.stations.is_consistent()
+            && self.lines.is_consistent()
+            && self.trains.is_consistent()
+            && self.riders.is_consistent()
+            && self.net_is_consistent()
+            && self.lines_are_consistent()
+            && self.riders_are_consistent()
+    }
+
+    fn net_is_consistent(&self) -> bool {
+        let mut on_tiles = 0;
+        let tracks = self.tracks.iter().all(|(id, t)| {
+            let ends = [t.a, t.b].map(|n| self.nodes.get(n));
+            let [Some(a), Some(b)] = ends else {
+                return false;
+            };
+            let Ok(line) = Line::straight(a.tile, b.tile) else {
+                return false;
+            };
+            // 壊れた座標の長い線をたどらないよう、マスの索引より長い線は先に断る。
+            if line.len >= self.tiles.len() as u64 || line.checked_length().is_none() {
+                return false;
+            }
+            on_tiles += line.tiles().count();
+            t.a != t.b
+                && a.tracks.contains(&id)
+                && b.tracks.contains(&id)
+                && line
+                    .tiles()
+                    .all(|t| self.tiles.get(&t).is_some_and(|l| l.contains(&id)))
+                && t.station
+                    .is_none_or(|s| self.stations.get(s).is_some_and(|s| s.track == id))
+        });
+        tracks
+            && on_tiles == self.tiles.values().map(SmallVec::len).sum::<usize>()
+            && 2 * self.tracks.iter().count()
+                == self
+                    .nodes
+                    .iter()
+                    .map(|(_, n)| n.tracks.len())
+                    .sum::<usize>()
+            && self.stations.iter().all(|(id, s)| {
+                self.tracks
+                    .get(s.track)
+                    .is_some_and(|t| t.station == Some(id))
+            })
+    }
+
+    fn lines_are_consistent(&self) -> bool {
+        let lines = self.lines.iter().all(|(_, l)| {
+            let len = l.path.len();
+            let stops = l.path.iter().filter(|s| s.is_stop()).count();
+            u32::try_from(len).is_ok()
+                && stops > 0
+                && l.seg_ticks.len() == stops
+                && l.departed.keys().all(|i| (*i as usize) < len)
+                // 止まった路線の進路には、取り壊した線路と駅が残る。
+                && l.path.iter().all(|s| {
+                    s.len > 0
+                        && (!s.is_stop() || s.station.is_some())
+                        && (l.stopped
+                            || (self.track_line(s.track).is_some_and(|t| t.length().0 == s.len)
+                                && s.station.is_none_or(|s| self.stations.get(s).is_some())
+                                && s.junction.is_none_or(|n| self.nodes.get(n).is_some())))
+                })
+        });
+        lines
+            && self.trains.iter().all(|(_, t)| {
+                self.lines.get(t.line).is_some_and(|l| {
+                    l.path.get(t.pos as usize).is_some_and(|s| {
+                        (0..=s.len).contains(&t.offset)
+                            && (t.ahead as usize) < l.path.len()
+                            // 折り返しを終えると、先に押さえた要素へ 1 つ進む。
+                            && (t.ahead > 0 || !matches!(t.state, TrainState::Turnback { .. }))
+                    })
+                })
+            })
+            && self.last_stop.iter().all(|(id, (k, _))| {
+                self.trains.get(*id).is_some_and(|t| {
+                    self.lines
+                        .get(t.line)
+                        .is_some_and(|l| *k < l.seg_ticks.len())
+                })
+            })
+    }
+
+    fn riders_are_consistent(&self) -> bool {
+        let riders = self
+            .riders
+            .iter()
+            .all(|(id, r)| self.by_trip.get(&r.trip) == Some(&id));
+        let queued = self.queues.iter().all(|(key, q)| {
+            q.iter().all(|id| {
+                self.riders
+                    .get(*id)
+                    .is_some_and(|r| r.train.is_none() && r.queue_key() == *key)
+            })
+        });
+        let aboard = self.aboard.iter().all(|(train, list)| {
+            self.trains.get(*train).is_some()
+                && list.iter().all(|id| {
+                    self.riders
+                        .get(*id)
+                        .is_some_and(|r| r.train == Some(*train))
+                })
+        });
+        // どの人も待ち行列か列車のどちらかに 1 度だけいる。
+        let mut listed: Vec<RiderId> = self
+            .queues
+            .values()
+            .flatten()
+            .chain(self.aboard.values().flatten())
+            .copied()
+            .collect();
+        let count = listed.len();
+        listed.sort_unstable();
+        listed.dedup();
+        riders
+            && queued
+            && aboard
+            && listed.len() == count
+            && count == self.rider_count()
+            && count == self.by_trip.len()
+    }
+
     /// 線路も駅も一度も置いていないか。置いて取り壊したあとは偽である（ID の使い回しの順が変わるため）。
     /// 状態ハッシュは、これが真のとき鉄道の欄を書かない。
     pub fn is_unused(&self) -> bool {
