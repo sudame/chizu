@@ -8,7 +8,6 @@
 // フィードバックを送ると、保存した記録を chizu-cli で再生して同じ状態ハッシュになることも確かめる。
 // Chrome は mise の tools で入れた chrome-headless-shell を PATH から探す。
 
-import { execFileSync } from "node:child_process";
 import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright-core";
 import { preview } from "vite";
 import { stageWeights } from "../src/map/stages.ts";
+import { chizuCli } from "./cli.ts";
 import { chooseLayer, pickSpeed, pickTool, zoomInTo } from "./ui.ts";
 
 const TIMEOUT_MS = 30_000;
@@ -76,7 +76,7 @@ function check(ok: boolean, label: string): void {
 }
 
 // 引数でグループの名前を渡すと、そのグループだけを確かめる。渡さなければすべて確かめる。
-// グループは互いに別のページで動くので、CI では別々のプロセスで並べて回す
+// グループは互いに別のページで動くので、別々のプロセスで回せる
 const GROUPS = ["city", "screen", "trains"] as const;
 type Group = (typeof GROUPS)[number];
 const isGroup = (arg: string): arg is Group => GROUPS.some((g) => g === arg);
@@ -2761,24 +2761,7 @@ async function checkCity(page: Page, pageUrl: string): Promise<void> {
       typeof fb.camera?.zoom === "number",
     "書いた文とカメラの位置が保存される",
   );
-  const replayed = execFileSync(
-    "cargo",
-    [
-      "run",
-      "--quiet",
-      "-p",
-      "chizu-cli",
-      "--",
-      join(saved, "commands.rec"),
-      fb.seed,
-      String(fb.tick),
-    ],
-    {
-      cwd: fileURLToPath(new URL("../..", import.meta.url)),
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "inherit"],
-    },
-  ).trim();
+  const replayed = chizuCli([join(saved, "commands.rec"), fb.seed, String(fb.tick)]).trim();
   check(
     replayed === fb.stateHash,
     `保存した記録を chizu-cli で再生すると同じ状態ハッシュになる（${replayed} と ${fb.stateHash}、tick ${fb.tick}）`,

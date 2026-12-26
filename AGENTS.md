@@ -68,7 +68,8 @@ mise run bench:draw    # 段ごとに 1 フレームの描画の時間を測る�
 1 つの置き場所で動かせるのは 1 つだけで、2 つ動かすときは `CHIZU_PLAY_DIR` とポートを変える。
 
 `test` と `lint` は、`test:*` と `lint:*` のタスクを束ねたものである。CI はそれぞれを別のジョブで呼ぶ。
-`test:wasm` は、さらに `test:wasm:*` の 4 つを束ねたもので、手元でも CI でも並べて回る。CI では `parallel` で 1 つのジョブの中のステップとして並べるので、`test:wasm:*` を足したら `ci.yml` にも足す。
+`test:wasm` は、さらに `test:wasm:*` の 4 つを束ねたもので、手元では並べて回る。CI では 1 つずつ別のジョブで回すので、`test:wasm:*` を足したら `ci.yml` の `test-wasm` にも足す。
+CI の WASM は `build` のジョブが 1 回だけビルドし、`lint-web` と `test-wasm` に渡す。
 
 test:rust は nextest で回すので、doctest は回らない。`cargo test --workspace --doc` は cdylib と bin のクレートを外してビルドするので、依存まで別の成果物になり、ビルドし直しになる。
 そのため、いまは doctest を置かず、lint:rust の `scripts/check-no-doctest.sh` で doctest になるコードのブロックを断る。doctest を足すときは、test:rust に `cargo test --workspace --doc` を足し、この検査を外す。
