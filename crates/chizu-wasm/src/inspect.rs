@@ -433,7 +433,7 @@ pub fn encode(found: Option<Found>) -> Vec<f64> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::sim::Sim;
     use chizu_core::world::growth::GROWTH_INTERVAL;
@@ -493,7 +493,7 @@ mod tests {
         sim
     }
 
-    fn town(commercial: bool) -> Sim {
+    pub(crate) fn town(commercial: bool) -> Sim {
         let mut sim = new_town(commercial);
         sim.advance((TICKS_PER_DAY * 3) as u32);
         sim
