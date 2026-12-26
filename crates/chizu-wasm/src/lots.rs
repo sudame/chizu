@@ -166,9 +166,14 @@ pub fn lot_shape(net: &Network, b: &Building, seed: u64) -> Option<LotShape> {
                 } else {
                     (col, col + SLOT_DEPTH, direction(1, 0))
                 };
-                // 面は枠の並びの長さだけにする。マスの端までの余りは、建物の庭に残す
+                // 面は枠の並びの長さだけにする。奥まで満ちた列は敷地の端まで延ばし、奥に細い切れ端を残さない
                 let length = n as f64 * SLOT_WIDTH;
-                shape.faces.push(rect(col, 0.0, col + 1.0, length));
+                let face_end = if n == rows * SLOTS_PER_TILE {
+                    depth
+                } else {
+                    length
+                };
+                shape.faces.push(rect(col, 0.0, col + 1.0, face_end));
                 shape.strips.push(Strip {
                     rect: rect(u0, 0.0, u1, length),
                     open,
@@ -470,10 +475,19 @@ mod tests {
                     shape.strips.iter().map(|s| s.count).sum::<u64>(),
                     layout.surface
                 );
-                // 面積は、前面の帯なら枠の数ぶん、脇の駐車場なら枠の数ぶんに通路を足したものになる
+                // 面積は、前面の帯なら枠の数ぶん、脇の駐車場なら枠の数ぶんに通路と、奥まで満ちた列の余りを足したものになる
                 let expect = match layout.cut {
                     ParkingCut::FrontStrip { slots } => slots as f64 * SLOT_WIDTH * SLOT_DEPTH,
-                    ParkingCut::Side { .. } => layout.surface as f64 * SLOT_WIDTH,
+                    ParkingCut::Side { .. } => {
+                        let rows = if b.toward_road.0 == 0 {
+                            b.area.max.y - b.area.min.y + 1
+                        } else {
+                            b.area.max.x - b.area.min.x + 1
+                        } as u64;
+                        let full = layout.surface / (rows * SLOTS_PER_TILE);
+                        let rest = rows as f64 * (1.0 - SLOTS_PER_TILE as f64 * SLOT_WIDTH);
+                        layout.surface as f64 * SLOT_WIDTH + full as f64 * rest
+                    }
                     ParkingCut::Lane { houses } => houses as f64 * SLOT_WIDTH * SLOT_DEPTH,
                     ParkingCut::None => unreachable!(),
                 };
