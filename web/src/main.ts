@@ -228,6 +228,8 @@ import { GaveUpWindow, RecentRides, railNotices } from "./rail-notice.ts";
 import { parseRoadProbe, RoadProbeGate, roadProbeText } from "./road-probe.ts";
 import { setupSaves } from "./save/main-side.ts";
 import { setupScaleBar } from "./scale-bar.ts";
+import { SHARE_ADDRESS, type ShareImages, setupShare } from "./share.ts";
+import { cityBox, cityShot, composeImage, type Shot, viewFrame, viewShot } from "./share-image.ts";
 import { BAR_SPEEDS, describeSpeed, isCoarseSpeed, nearestSpeed } from "./speed.ts";
 import { drawToolPictures, markUnaffordable } from "./tool-pictures.ts";
 import { movedText, setupUndo } from "./undo.ts";
@@ -363,6 +365,13 @@ const WHEEL_LINE_PIXELS = 16;
 
 // 開始地点の買ってあるチャンク（-1〜1）の真ん中から見始める
 const START_CENTER = { x: CHUNK_SIDE / 2, y: CHUNK_SIDE / 2 };
+// 何も建てていない街をシェアするときに写す範囲
+const START_BOX = {
+  minX: -CHUNK_SIDE,
+  minY: -CHUNK_SIDE,
+  maxX: 2 * CHUNK_SIDE,
+  maxY: 2 * CHUNK_SIDE,
+};
 const camera = new Camera(START_CENTER.x, START_CENTER.y, 4);
 // 最初の手順の案内と、高速道路の端に付ける青い印
 const firstSteps = setupFirstSteps(element<HTMLElement>("#first-steps"), themeStorage());
@@ -392,6 +401,10 @@ const labels = new LabelLayer(element<HTMLCanvasElement>("#labels"));
 let roads: RoadMeshes | null = null;
 let buildings: BuildingMeshes | null = null;
 let signals: Geometry | null = null;
+// 最後に届いた建物、施設、線路の表。シェアする画像に街全体を収めるのに使う
+let cityBuildings: ArrayLike<number> = [];
+let cityFacilities: ArrayLike<number> = [];
+let cityTracks: ArrayLike<number> = [];
 // 最後に届いた線路と駅
 let rail: RailMeshes | null = null;
 // 最後に届いた踏切。閉じている踏切は枠ごとに届くので、マスから形を引けるようにしておく
@@ -604,7 +617,7 @@ const inRange = (r: ChunkRange, cx: number, cy: number) =>
 
 let sentRange = "";
 // 見えているチャンクの範囲が変わったときだけ、その範囲と捨てたチャンクを Worker に伝える
-function sendView(range: ChunkRange): void {
+function sendView(range: ChunkRange, camera: Camera): void {
   const movers = moverArea(range, camera.zoom);
   const key = `${range.minCx},${range.maxCx},${range.minCy},${range.maxCy},${movers !== null}`;
   if (key === sentRange) {
@@ -638,17 +651,112 @@ function rebuildClosedCrossings(closed: Int32Array): void {
 }
 let trainDrawMs = 0;
 let mapDrawMs = 0;
+
+// シェアする画像を求められているあいだの、撮りかけの画像。街全体のチャンクがそろうのを枠ごとに待つ
+type PendingShare = {
+  city: Shot;
+  view: Shot;
+  viewImage: HTMLCanvasElement | null;
+  start: number;
+  resolve: (images: ShareImages) => void;
+  reject: (error: Error) => void;
+};
+let pendingShare: PendingShare | null = null;
+/** 街全体のチャンクを待つ時間の上限と、車と人を写す倍率で移動体が届くのを待つ時間（ミリ秒）。 */
+const SHARE_WAIT_MS = 5000;
+const SHARE_MOVERS_MS = 400;
+
+/** シェアする画像を求める。signal で取り消すと、画面のチャンクを頼む形にすぐ戻る。 */
+function captureShare(signal: AbortSignal): Promise<ShareImages> {
+  const box = cityBox(cityBuildings, cityFacilities, roadSegments, cityTracks) ?? START_BOX;
+  return new Promise((resolve, reject) => {
+    const share: PendingShare = {
+      city: cityShot(box),
+      view: viewShot(camera, viewport()),
+      viewImage: null,
+      start: performance.now(),
+      resolve,
+      reject,
+    };
+    pendingShare = share;
+    const giveUp = (reason: string) => {
+      if (pendingShare === share) {
+        pendingShare = null;
+      }
+      reject(new Error(reason));
+    };
+    signal.addEventListener("abort", () => giveUp("取り消した"));
+    // 地図を描き始めていないときは、枠ごとの待ちの上限が働かない
+    setTimeout(() => giveUp("地図を描けていない"), SHARE_WAIT_MS * 2);
+  });
+}
+
+/** 地図の canvas に shot を描いて写し取る。同じ枠の中で画面を描き直すので、画面には出ない。 */
+function drawShot(shot: Shot, reader: SnapshotReader, header: SnapshotHeader | null) {
+  if (renderer === null) {
+    throw new Error(mapError ?? "地図を描けない");
+  }
+  const { camera: cam, viewport: vp, dpr } = shot;
+  rebuildTraffic(cam);
+  rebuildDetail(vp, cam);
+  rebuildParked(vp, cam);
+  renderer.draw(cam, vp, cam.visibleChunks(vp), dpr);
+  if (header !== null) {
+    const now = performance.now();
+    renderer.movers.draw(cam, vp, header, reader.movers(header.moverCount), now, moverPaths);
+    renderer.trains.draw(cam, vp, header, reader.cars(header.trainCarCount), now);
+  }
+  return composeImage(mapCanvas, labels.image(cam, vp, dpr), SHARE_ADDRESS);
+}
+
+/** 求められていれば、シェアする画像を進める。街全体のチャンクを待っているあいだは true を返す。 */
+function advanceShare(reader: SnapshotReader, header: SnapshotHeader | null): boolean {
+  const share = pendingShare;
+  if (share === null) {
+    return false;
+  }
+  try {
+    // 見えている画面は、車と人が画面のぶんだけ届いている 1 枠目で写す
+    share.viewImage ??= drawShot(share.view, reader, header);
+    const { camera: cam, viewport: vp } = share.city;
+    const range = cam.visibleChunks(vp);
+    sendView(range, cam);
+    const waited = performance.now() - share.start;
+    const ready =
+      waited > (moverArea(range, cam.zoom) === null ? 0 : SHARE_MOVERS_MS) &&
+      chunksByDistance(range, cam).every(
+        ([cx, cy]) => store.get(cx, cy) !== undefined && renderer?.layers.ready(cx, cy) !== false,
+      );
+    if (!ready && waited < SHARE_WAIT_MS) {
+      return true;
+    }
+    pendingShare = null;
+    share.resolve({
+      images: { city: drawShot(share.city, reader, header), view: share.viewImage },
+      frame: viewFrame(share.city, share.view),
+    });
+  } catch (error) {
+    pendingShare = null;
+    share.reject(error instanceof Error ? error : new Error(String(error)));
+  }
+  return false;
+}
+
 function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
+  const sharing = advanceShare(reader, header);
   const drawStart = performance.now();
   const vp = viewport();
   const range = camera.visibleChunks(vp);
-  sendView(range);
-  rebuildTraffic();
+  // 街全体のチャンクを待つあいだは、画面のぶんを頼み直さない
+  if (!sharing) {
+    sendView(range, camera);
+  }
+  rebuildTraffic(camera);
   if (header !== null) {
     rebuildClosedCrossings(reader.closedCrossings(header.closedCrossingCount));
   }
-  rebuildDetail(vp);
-  rebuildParked(vp);
+  rebuildDetail(vp, camera);
+  rebuildParked(vp, camera);
   updateThemeLegend();
   const drawn = renderer?.draw(camera, vp, range) ?? 0;
   labels.frame(camera, vp, performance.now());
@@ -730,7 +838,7 @@ function drawFirstSteps(vp: Viewport): void {
 }
 
 /** 寄りの段に入っていて、台数か駐車場の形が変わったか、画面が前に作った範囲を出たら、停まっている車の頂点を作り直す。 */
-function rebuildParked(vp: Viewport): void {
+function rebuildParked(vp: Viewport, camera: Camera): void {
   const min = camera.screenToWorld(0, 0, vp);
   const max = camera.screenToWorld(vp.width, vp.height, vp);
   const started = performance.now();
@@ -751,7 +859,7 @@ function rebuildParked(vp: Viewport): void {
 }
 
 /** 寄りか細部の段に入っていて、画面が前に作った範囲を出たか、形が変わっていれば、描き足すものの頂点を作り直す。 */
-function rebuildDetail(vp: Viewport): void {
+function rebuildDetail(vp: Viewport, camera: Camera): void {
   const min = camera.screenToWorld(0, 0, vp);
   const max = camera.screenToWorld(vp.width, vp.height, vp);
   const view = { minX: min.x, minY: min.y, maxX: max.x, maxY: max.y };
@@ -778,7 +886,7 @@ function rebuildDetail(vp: Viewport): void {
 }
 
 /** 交通の値か道路網が変わっていれば、交通の主題図の線を作り直す。毎フレームは作らない。 */
-function rebuildTraffic(): void {
+function rebuildTraffic(camera: Camera): void {
   const meshes = trafficLines.take(showsFine(camera.zoom));
   if (meshes === undefined) {
     return;
@@ -2009,6 +2117,13 @@ if (DEV_TOOLS) {
   });
 }
 
+setupShare({
+  isPaused: () => paused,
+  setPaused,
+  capture: captureShare,
+  population: () => overview?.population ?? 0,
+});
+
 const devWalks = DEV_TOOLS
   ? setupDevWalks({
       button: element<HTMLButtonElement>(`button[data-tool="${DEV_WALK_TOOL}"]`),
@@ -2192,6 +2307,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "rail") {
+    cityTracks = message.tracks;
     const tracks = parseTracks(message.tracks);
     const stations = parseStations(message.stations);
     rail = railMeshes(tracks, stations);
@@ -2274,6 +2390,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   }
   if (message.kind === "buildings") {
     buildings = buildingMeshes(message.buildings, message.facilities, message.lots);
+    cityBuildings = message.buildings;
+    cityFacilities = message.facilities;
     firstSteps.facilities(message.facilities);
     facilitySites = [];
     for (let i = 0; i + FACILITY_STRIDE <= message.facilities.length; i += FACILITY_STRIDE) {
