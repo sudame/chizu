@@ -34,7 +34,7 @@ runs:
         key: cargo-registry-${{ inputs.registry }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
         restore-keys: cargo-registry-${{ inputs.registry }}-
     # 成果物は profile、依存の feature、rustflags でも変わるので、Cargo.toml と .cargo/config.toml もキーに入れる。
-    # ci.yml の actions/cache/save のキーも同じにする。
+    # ci.yml と deploy.yml の actions/cache/save のキーも同じにする。
     # キーが外れたら、PR では前の main のキャッシュから戻し、足りない分だけビルドし直す。
     # main で戻すと、使わなくなった依存まで保存し直して増えていくので、main では空から作る
     - id: target
