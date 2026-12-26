@@ -93,8 +93,9 @@ test("時間が進んで数が変わっても、通勤の帯のボタンは同�
   const card = page.locator("[data-inspector-card]");
   const fit = await card.locator("[data-inspect-fit]").elementHandle();
   const before = await card.innerHTML();
+  // 速さを選ぶと、止めていた時計も動き出す
   await page.locator("#speeds button[data-speed]").last().click();
-  await game.resume();
+  await expect(page.locator("#hud")).toHaveAttribute("data-paused", "false");
   await expect.poll(() => card.innerHTML()).not.toBe(before);
   expect(await fit?.evaluate((el) => el.isConnected)).toBe(true);
 });
