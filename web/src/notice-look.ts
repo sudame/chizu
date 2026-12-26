@@ -1,6 +1,6 @@
 // 知らせの絵。何が困っているかの絵と、直す道具を決める。一覧は、文を読まなくても、困りごとと次の手が分かるようにする。
 
-import type { Notice } from "./notice-center.ts";
+import type { Notice, Target } from "./notice-center.ts";
 
 export type NoticeLook = {
   /** bad は止まっている、届かない。low はこのままだと困る。 */
@@ -62,11 +62,26 @@ export function noticeLook({ id, key, details }: Pick<Notice, "id" | "key" | "de
     }
     case "parking":
       return look("low", ["i-parking"], []);
-    case "carless":
-      return look("low", ["i-car"], ["service-ParkingLot"]);
+    case "carless": {
+      // 駐車場はあるのに道路に面していなければ、先に道路を引く
+      const noRoad = details.join("").includes("駐車場の前に道路を引く");
+      return look("low", ["i-car"], [...(noRoad ? ["road-Small"] : []), "service-ParkingLot"]);
+    }
     case "cut":
       return look("bad", ["i-road"], ["road-Small"]);
     default:
       return RAIL[id] ?? look("low", ["i-bell"], []);
   }
+}
+
+/** 直す道具で移る先。前に移った先がその道具で直せるなら留まり、なければ直せる最初の所にする。 */
+export function fixTarget(
+  tool: string,
+  targets: readonly (Target & { lacks?: number })[],
+  last: Target | null,
+): Target | null {
+  // 止まっている区画は、足りないものが道路網ごとに違う（電気が 1、水道が 2 の和）
+  const bit = tool === "service-PowerPlant" ? 1 : tool === "service-WaterPump" ? 2 : 0;
+  const fits = targets.filter(({ lacks }) => lacks === undefined || bit === 0 || lacks & bit);
+  return fits.find((t) => t.x === last?.x && t.y === last.y) ?? fits[0] ?? null;
 }

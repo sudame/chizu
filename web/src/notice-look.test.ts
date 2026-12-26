@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { growthNotices, type Isolated } from "./growth-notice.ts";
-import { noticeLook } from "./notice-look.ts";
+import { fixTarget, noticeLook } from "./notice-look.ts";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const block = (blocked: number, noPower: number, noWater: number) => ({
@@ -60,5 +60,21 @@ describe("noticeLook", () => {
         expect(html).toContain(`data-tool="${tool}"`);
       }
     }
+  });
+});
+
+describe("fixTarget", () => {
+  const targets = [
+    { x: 1, y: 1, lacks: 2 },
+    { x: 2, y: 2, lacks: 1 },
+    { x: 3, y: 3, lacks: 3 },
+  ];
+  test("その道具で直せる所へ移り、もう見に来ていれば留まる", () => {
+    expect(fixTarget("service-PowerPlant", targets, null)).toMatchObject({ x: 2 });
+    expect(fixTarget("service-WaterPump", targets, null)).toMatchObject({ x: 1 });
+    expect(fixTarget("service-PowerPlant", targets, { x: 3, y: 3 })).toMatchObject({ x: 3 });
+    expect(fixTarget("service-PowerPlant", targets, { x: 1, y: 1 })).toMatchObject({ x: 2 });
+    expect(fixTarget("road-Small", [{ x: 9, y: 9 }], null)).toMatchObject({ x: 9 });
+    expect(fixTarget("road-Small", [], null)).toBeNull();
   });
 });

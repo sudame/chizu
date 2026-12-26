@@ -43,6 +43,7 @@ test("知らせの道具の絵を押すと、困っている所へ移り、直�
   await notice(page, "stall").getByRole("button", { name: "発電所の道具を持つ" }).click();
   await expect(game.map).toHaveAttribute("data-tool", "service-PowerPlant");
   await expect.poll(async () => (await game.camera()).x).toBeLessThan(60);
+  await expect(page.locator("#notice-panel")).toBeHidden();
 });
 
 test("閉じた知らせは一覧と数の印から消えて戻らず、フォーカスは一覧か鐘に残る", async ({

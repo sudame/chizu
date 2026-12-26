@@ -1,5 +1,5 @@
 import { pickNext, pickStall } from "./growth-notice.ts";
-import { type NoticeLook, noticeLook } from "./notice-look.ts";
+import { fixTarget, type NoticeLook, noticeLook } from "./notice-look.ts";
 import { toolPictureOf } from "./tool-pictures.ts";
 
 // 通知センター。警告の知らせを、画面の隅の鐘の印と数の印、押すと開く一覧にまとめる。
@@ -168,9 +168,12 @@ function tiles(icons: string[], level: NoticeLook["level"]): HTMLElement {
   return row;
 }
 
-/** 道具の帯にある、その道具のボタン。 */
-const toolButton = (tool: string) =>
-  document.querySelector<HTMLButtonElement>(`#toolstack button[data-tool="${tool}"]`);
+/** 道具の帯に書いてある、道具の名前。 */
+function toolName(tool: string): string {
+  const button = document.querySelector(`#toolstack button[data-tool="${tool}"]`);
+  const text = [...(button?.childNodes ?? [])].find((node) => node instanceof Text);
+  return button?.getAttribute("aria-label") ?? text?.textContent ?? "";
+}
 
 type Item = {
   li: HTMLLIElement;
@@ -202,6 +205,7 @@ export function setupNoticeCenter(
   open: () => void,
   isOpen: () => boolean,
   now: () => number,
+  pickTool: (tool: string) => void,
 ): NoticeCenter {
   const bell = document.querySelector<HTMLElement>("#notice-bell");
   const badge = document.querySelector<HTMLElement>("#notice-count");
@@ -248,7 +252,8 @@ export function setupNoticeCenter(
     close.append(icon("i-close"));
     row.append(jumpButton);
     const marks = tiles([], "low");
-    li.append(marks, more, close, row);
+    // 閉じる印は、見た目では見出しの右、並びでは最後に置く。一覧に入ったフォーカスが、閉じる印から始まらないようにする
+    li.append(marks, more, row, close);
     const item: Item = {
       li,
       tiles: marks,
@@ -277,9 +282,13 @@ export function setupNoticeCenter(
     row.addEventListener("click", (event) => {
       const tool = (event.target as Element).closest<HTMLElement>("[data-fix]")?.dataset.fix;
       if (tool !== undefined) {
-        // 困っている所を見せてから、道具を持たせる
-        go();
-        toolButton(tool)?.click();
+        // 困っている所を見せてから、道具を持たせる。ピンの印で見に来ていれば、そこに留まる
+        const at = fixTarget(tool, item.targets, item.last);
+        if (at !== null) {
+          item.last = { x: at.x, y: at.y };
+          jump(at.x, at.y);
+        }
+        pickTool(tool);
       }
     });
     close.addEventListener("click", () => {
@@ -299,24 +308,36 @@ export function setupNoticeCenter(
     const next = tiles(look.icons, look.level);
     item.tiles.replaceWith(next);
     item.tiles = next;
-    for (const old of item.row.querySelectorAll("[data-fix]")) {
-      old.remove();
-    }
+    // 残る道具のボタンは作り直さない。作り直すと、フォーカスと押している途中の操作が外れる
+    const old = new Map(
+      [...item.row.querySelectorAll<HTMLButtonElement>("[data-fix]")].map((b) => [
+        b.dataset.fix,
+        b,
+      ]),
+    );
     const buttons = look.tools.map((tool) => {
+      const kept = old.get(tool);
+      if (kept !== undefined) {
+        old.delete(tool);
+        return kept;
+      }
       const button = document.createElement("button");
       button.type = "button";
       button.className = "notice-fix";
       button.dataset.fix = tool;
-      const name =
-        toolButton(tool)
-          ?.textContent?.replace(/[\d,\s]+$/, "")
-          .trim() ?? "";
-      button.title = `${name}の道具を持つ`;
+      button.title = `${toolName(tool)}の道具を持つ`;
       button.setAttribute("aria-label", button.title);
       button.append(toolPictureOf(tool));
       return button;
     });
-    item.row.prepend(...buttons);
+    for (const gone of old.values()) {
+      gone.remove();
+    }
+    buttons.forEach((button, i) => {
+      if (item.row.children[i] !== button) {
+        item.row.insertBefore(button, item.row.children[i] ?? null);
+      }
+    });
   };
 
   const refresh = () => {
