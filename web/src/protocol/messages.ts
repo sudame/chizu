@@ -332,11 +332,6 @@ export type WorkerToMain =
    */
   | { kind: "rail-stats"; tick: number; stats: Float64Array }
   /**
-   * 日が変わった tick の、乗り降りの積み上げ（chizu-wasm の rail_tally）。「今日の乗り降り」の起点になる。
-   * rail-stats は約 1 秒ごとなので、その値を起点にすると日の頭の数秒が抜ける。tick は日の頭ちょうどである。
-   */
-  | { kind: "rail-day"; tick: number; tally: Float64Array }
-  /**
    * probe-rail の答え。x0〜y1 は問い合わせの写しで、reason は引けない理由の文（引けるなら null）、
    * cost は建設費（直線の形が正しくないときは 0）。
    */
@@ -365,8 +360,11 @@ export type WorkerToMain =
       lines: Float64Array;
       crossings: Float64Array;
     }
-  /** inspect の答え。query は問い合わせの写しで、info は chizu-wasm の inspect の数。何もなければ空。 */
-  | { kind: "inspect"; query: InspectQuery; info: number[] }
+  /**
+   * inspect の答え。query は問い合わせの写しで、info は chizu-wasm の inspect の数。何もなければ空。
+   * detail は、押したものに関わる人の内訳と線（inspect_detail）。
+   */
+  | { kind: "inspect"; query: InspectQuery; info: number[]; detail: number[] }
   /** bulldoze-preview の答え。x0〜y1 は問い合わせの写しで、info は chizu-wasm の bulldoze_preview の数。 */
   | { kind: "bulldoze-preview"; x0: number; y0: number; x1: number; y1: number; info: number[] }
   /** フィードバックの状態を返せなかった。 */
@@ -626,13 +624,12 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
       );
     case "rail-stats":
       return Number.isInteger(v.tick) && v.stats instanceof Float64Array;
-    case "rail-day":
-      return Number.isInteger(v.tick) && v.tally instanceof Float64Array;
     case "inspect":
       return (
         isInspectQuery(v.query) &&
-        Array.isArray(v.info) &&
-        v.info.every((n) => typeof n === "number")
+        [v.info, v.detail].every(
+          (list) => Array.isArray(list) && list.every((n) => typeof n === "number"),
+        )
       );
     case "rail":
       return (

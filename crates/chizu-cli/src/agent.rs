@@ -421,7 +421,7 @@ observe の rail（線路と駅）:
     長いほうで、乗り降りが 400 人を超えると延びる。
     待ち行列の先頭で 600 tick より長く待った人は、歩いて行き先へ向かう。
   stations の waiting 待っている人（乗り換えを待つ人も含む）、boarded と alighted 始まりからの乗った数と降りた数
-    （乗り換えも 1 回ずつ数える）、transfers 始まりからこの駅で乗り換えた数、transferWaiting この駅で乗り換えを待つ人、
+    （乗り換えも 1 回ずつ数える）、last24h 直近 24 時間に乗った数と降りた数、transfers 始まりからこの駅で乗り換えた数、transferWaiting この駅で乗り換えを待つ人、
     households と carless 駅の徒歩圏（出入口のマスから 64 マス以内に、家の正面のマスがある）の世帯の数と、そのうち
     車を持てない世帯の数（出入口がない駅は null）、sharedHouseholds そのうち、ほかの駅の徒歩圏にも入る世帯の数、
     workers 同じ徒歩圏に職場のある住民の数（職場の建物の正面のマスで数える。働き口の空きは含まない）。households が 0 の職場側の
@@ -436,7 +436,7 @@ observe の rail（線路と駅）:
     leftBehindStops 直前に出た列車に乗りきれず人が残った（駅、向き）の数、loadPermille いちばん混んだ列車の乗車率（‰）。
   trains の riders 乗っている人。
   fare 運賃（1 回の乗車の額。乗り換えても 1 回分。SetFare で決める。始めは 5）。運賃は乗ったときに所持金に入り、
-    世帯の蓄えからは引かない。financesPerDay.fares は前の日の運賃の収入。
+    世帯の蓄えからは引かない。financesPerDay.fares は直近 24 時間の運賃の収入。
   riders 乗る人の数。waiting 駅で待っている人、aboard 列車に乗っている人、boarded と alighted 始まりからの乗った数と
     降りた数、gaveUp 待ちきれず歩いた人、evicted 路線、駅、列車がなくなって途中で歩きに戻った人、fares 始まりからの
     運賃の収入、avgWaitTicks 乗った人が駅で待った平均の tick（乗った人がいなければ null）、transfers 始まりからの
@@ -2651,6 +2651,7 @@ fn rail(world: &World) -> Value {
                 json!([tile(a), tile(b)])
             });
             let (boarded, alighted) = rides.station_counts.get(&id).copied().unwrap_or((0, 0));
+            let last_day = rides.station_last_day(id, world.tick());
             let walks = rides.station_walks.get(&id).copied().unwrap_or_default();
             json!({
                 "id": {"index": id.index, "generation": id.generation},
@@ -2661,6 +2662,7 @@ fn rail(world: &World) -> Value {
                 "waiting": waiting_at.get(&id).copied().unwrap_or(0),
                 "boarded": boarded,
                 "alighted": alighted,
+                "last24h": {"boarded": last_day.0, "alighted": last_day.1},
                 "transfers": rides.station_transfers.get(&id).copied().unwrap_or(0),
                 "transferWaiting": transfer_waiting_at.get(&id).copied().unwrap_or(0),
                 "door": door.map(tile),
@@ -2885,7 +2887,7 @@ fn overlap_permille(shared: u32, households: u32) -> Option<u64> {
 const RECENT_RIDE_DAYS: u64 = 3;
 
 /// observe の駅に `recentBoarded`（直近 [`RECENT_RIDE_DAYS`] 日に乗った人の数）と `recentDays` を足す。
-/// 中核が持つのは始まりからの積み上げだけなので、その日数前の街との差を取る。
+/// 中核が持つのは始まりからの積み上げと直近 24 時間の数だけなので、その日数前の街との差を取る。
 /// セッションでは、その日数前（日の変わり目）の街を `replay-cache-past.bin` に置き、次からはそこから続きを再生する。
 /// 再生の長さは前の observe からの間隔で決まり、記録の長さには比例しない。セッションでない（人間のフィードバックなど）ときは何も書かず、先頭から再生する。
 /// 街がまだその日数たっていないか、その駅がまだなかったときは `recentBoarded` が null になる。駅がなければ再生しない。

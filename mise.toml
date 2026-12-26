@@ -189,11 +189,13 @@ depends = ["build:web"]
 run = [{ task = "deploy:upload" }]
 
 [tasks."deploy:upload"]
-description = "ビルドずみの web/dist を wrangler deploy で出す。CI はトークンを依存のビルドに渡さないよう、build:web と分けて呼ぶ"
+description = "ビルドずみの web/dist を wrangler deploy で出す。deploy.yml はトークンを依存のビルドに渡さないよう、build:web と分けて呼ぶ"
 env = { WRANGLER_SEND_METRICS = "false" }
 run = [
   # 開発用の UI を残した e2e のモードのビルドを、本番に出さない
   "grep -q 'id=\"dev-notice\"' web/dist/index.html || { echo 'web/dist が本番のビルドではない。mise run build:web で作り直す' >&2; exit 1; }",
+  # 公開中のコミットを残す。deploy のワークフローが、古い版で上書きしないために読む
+  "git rev-parse HEAD > web/dist/version.txt",
   "wrangler deploy",
 ]
 

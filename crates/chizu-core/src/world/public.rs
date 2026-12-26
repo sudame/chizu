@@ -122,6 +122,20 @@ impl World {
         self.allot_public(service, &self.residents()).served
     }
 
+    /// [`World::facilities`] の `index` 番目の公共サービスの施設が受け持つ住宅と、そのうち受け持つ住民の数。
+    /// 近い住宅から順に並ぶ。公共サービスの施設でなければ空。いまの状態から求める。
+    pub fn public_homes(&self, index: usize) -> Vec<(crate::id::BuildingId, u64)> {
+        let Some(p) = self.facilities.get(index).and_then(|f| f.kind.public()) else {
+            return Vec::new();
+        };
+        self.allot_public(p.service, &self.residents())
+            .pairs
+            .into_iter()
+            .filter(|(i, _, _)| *i == index)
+            .map(|(_, home, n)| (home, n))
+            .collect()
+    }
+
     /// サービス `service` の街全体の集計。いまの状態から求める。
     pub fn public_summary(&self, service: PublicService) -> PublicSummary {
         let residents = self.residents();
@@ -196,6 +210,20 @@ mod tests {
             .iter()
             .map(|(id, b)| (id, b.public[HEALTH.index()]))
             .collect()
+    }
+
+    /// 施設ごとの家の並びは、受け持つ住民の数と合い、公共サービスの施設でなければ空である。
+    #[test]
+    fn the_homes_of_a_site_add_up_to_its_load() {
+        let mut w = grown();
+        place(&mut w, ServiceKind::Clinic, 0);
+        let loads = w.public_loads(HEALTH);
+        assert!(loads.iter().any(|(_, n)| *n > 0), "どの家にも届かない");
+        for i in 0..w.facilities.len() {
+            let sum: u64 = w.public_homes(i).iter().map(|(_, n)| n).sum();
+            let load = loads.iter().find(|(k, _)| *k == i).map_or(0, |(_, n)| *n);
+            assert_eq!(sum, load);
+        }
     }
 
     #[test]

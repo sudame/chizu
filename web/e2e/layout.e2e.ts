@@ -89,7 +89,7 @@ function fillNotices(page: Page): Promise<void> {
       const li = document.createElement("li");
       li.className = "notice-item";
       li.innerHTML =
-        "<strong>電気の余裕がなく、新築が止まっている区画がある（住宅 4・商業 2 間口）</strong><div>発電所を置くか、発電所のある道路網につなぐ</div><div class='notice-actions'><button type='button' class='chip'>止まっている区画へ移る（押すたびに次の道路網）</button><button type='button' class='chip'>閉じる</button></div>";
+        "<span class='notice-tiles' data-level='bad'><span class='tile'></span><span class='tile'></span></span><details><summary class='notice-more'><strong class='notice-head'>電気の余裕がなく、新築が止まっている区画がある（住宅 4・商業 2 間口）</strong></summary></details><button type='button' class='notice-close' aria-label='閉じる'></button><div class='notice-actions'><button type='button' class='notice-fix'></button><button type='button' class='notice-jump'></button></div>";
       list.append(li);
     }
   });

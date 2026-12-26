@@ -3,6 +3,7 @@
 pub mod car_path;
 pub mod command_input;
 pub mod inspect;
+pub mod inspect_detail;
 pub mod layers;
 pub mod lots;
 pub mod movers;
@@ -254,6 +255,11 @@ impl Simulation {
         self.0.inspect_target(kind, a, b)
     }
 
+    /// 押したものに関わる人の内訳と、地図に引く線。識別子は `inspect_target` と同じで、並びは `inspect_detail::encode` にある。
+    pub fn inspect_detail(&self, kind: f64, a: f64, b: f64) -> Vec<f64> {
+        self.0.inspect_detail(kind, a, b)
+    }
+
     /// 線路と駅の版。変わったときだけ線路と駅の形を読み直す。
     pub fn rail_revision(&self) -> f64 {
         self.0.rail_revision() as f64
@@ -282,11 +288,6 @@ impl Simulation {
     /// 駅と路線の読み取り用の数。並びは `Sim::rail_stats` のとおりである。
     pub fn rail_stats(&self) -> Vec<f64> {
         self.0.rail_stats()
-    }
-
-    /// 日の変わり目に控える、乗り降りの積み上げ。並びは `Sim::rail_tally` のとおりである。
-    pub fn rail_tally(&self) -> Vec<f64> {
-        self.0.rail_tally()
     }
 
     /// 駅を間口のマス (x, y) に置いたときの、向き 0〜3 ごとの `[出入口の x, y, 徒歩圏の世帯, 車を持てない世帯]`。

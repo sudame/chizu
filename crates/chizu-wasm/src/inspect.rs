@@ -143,7 +143,7 @@ pub struct ParkingInfo {
 pub struct StationInfo {
     /// 駅で待っている人。
     pub waiting: u64,
-    /// 始まりからの乗った人と降りた人。1 日の数は画面が日の変わり目の差で求める。
+    /// 直近 24 時間に乗った人と降りた人。
     pub boarded: u64,
     pub alighted: u64,
     /// 出入口の徒歩圏の世帯の数、そのうち車を持てない世帯の数、職場が徒歩圏にある住民の数。出入口がなければ `None`。
@@ -235,12 +235,7 @@ fn facility_info(world: &World, f: &chizu_core::service::Facility) -> Found {
 fn station_info(world: &World, id: StationId) -> Option<Found> {
     let rail = world.rail();
     rail.station(id)?;
-    let (boarded, alighted) = rail
-        .ride_tally()
-        .station_counts
-        .get(&id)
-        .copied()
-        .unwrap_or((0, 0));
+    let (boarded, alighted) = rail.ride_tally().station_last_day(id, world.tick());
     let catchment = world
         .station_door(id)
         .and_then(|door| world.catchments(&[door]).pop())

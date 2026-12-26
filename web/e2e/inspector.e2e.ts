@@ -1,4 +1,5 @@
-import { UNTIL_HOMES, WITH_UTILITIES } from "./cities.ts";
+import { pickTool } from "../scripts/ui.ts";
+import { CONNECTED, UNTIL_HOMES, WITH_UTILITIES } from "./cities.ts";
 import { expect, test } from "./fixtures.ts";
 
 test("住宅を押すと様子の欄が出て、何もないところを押すと閉じる", async ({ page, game }) => {
@@ -59,4 +60,89 @@ test("検査の欄の右の透明な所では、地図を押せる", async ({ pa
     };
   });
   expect(beside).toEqual({ inside: true, hit: "map" });
+});
+
+test("住民のいる家を押すと、住民と、職場への線が出て、閉じると消える", async ({ page, game }) => {
+  await game.open(CONNECTED, 8, 3 * 7200);
+  const { x, y } = await game.firstBuilding();
+  await game.panTo(x + 20, y);
+  await game.clickTile(x, y);
+  const inspector = page.locator("#inspector");
+  await expect(inspector.locator(".person")).not.toHaveCount(0);
+  const links = page.locator("#inspect-links");
+  await expect(links).toHaveAttribute("data-links", /^[1-9]/);
+  await expect(links.locator("path.flow")).not.toHaveCount(0);
+  await inspector.locator("[data-inspector-close]").click();
+  await expect(links.locator("path")).toHaveCount(0);
+});
+
+test("通勤の帯を押すと、行き先がすべて画面に入るまで地図を引く", async ({ page, game }) => {
+  await game.open(CONNECTED, 32, 3 * 7200);
+  const { x, y } = await game.firstBuilding();
+  await game.panTo(x, y);
+  const before = (await game.camera()).zoom;
+  await game.clickTile(x, y);
+  await page.locator("[data-inspect-fit]").click();
+  await expect.poll(async () => (await game.camera()).zoom).toBeLessThan(before);
+});
+
+test("時間が進んで数が変わっても、通勤の帯のボタンは同じ要素のまま残る", async ({ page, game }) => {
+  await game.open(CONNECTED, 16, 3 * 7200 + 2000);
+  const { x, y } = await game.firstBuilding();
+  await game.panTo(x, y);
+  await game.clickTile(x, y);
+  const card = page.locator("[data-inspector-card]");
+  const fit = await card.locator("[data-inspect-fit]").elementHandle();
+  const before = await card.innerHTML();
+  // 速さを選ぶと、止めていた時計も動き出す
+  await page.locator("#speeds button[data-speed]").last().click();
+  await expect(page.locator("#hud")).toHaveAttribute("data-paused", "false");
+  await expect.poll(() => card.innerHTML()).not.toBe(before);
+  expect(await fit?.evaluate((el) => el.isConnected)).toBe(true);
+});
+
+test("「見る」では、押せるものの上だけ指のカーソルになり、道具を持つと道具のカーソルのまま", async ({
+  page,
+  game,
+}) => {
+  await game.open(WITH_UTILITIES, 1);
+  const cursor = () => game.map.evaluate((el) => getComputedStyle(el).cursor);
+  await game.hoverTile(54, 34);
+  await expect.poll(cursor).toBe("pointer");
+  await game.hoverTile(20, 50);
+  await expect.poll(cursor).toBe("grab");
+  // 地図を動かしているあいだは、つかむ形になる
+  await page.mouse.down();
+  await page.mouse.move(700, 500, { steps: 4 });
+  await expect.poll(cursor).toBe("grabbing");
+  await page.mouse.up();
+  await expect.poll(cursor).toBe("grab");
+  await pickTool(page, "bulldoze");
+  await game.hoverTile(54, 34);
+  await expect.poll(cursor).toBe("crosshair");
+  // 地図から出たあとに地図が動いても、押せる印は戻らない
+  await page.keyboard.press("Escape");
+  await game.hoverTile(54, 34);
+  await expect(game.map).toHaveAttribute("data-pressable");
+  await page.locator("#zoom-out").click();
+  await expect(game.map).not.toHaveAttribute("data-pressable");
+});
+
+test("ボタンは、どれも指のカーソルになり、乗せると地の色が変わる", async ({ page, game }) => {
+  await game.start();
+  await page.locator("#hud-toggle").click();
+  const wrong = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("button, summary, a[href], label:has(input)")]
+      .filter((el) => {
+        const { cursor } = getComputedStyle(el);
+        const off = el instanceof HTMLButtonElement && el.disabled;
+        return cursor !== (off ? "not-allowed" : "pointer");
+      })
+      .map((el) => el.id || el.className || el.textContent),
+  );
+  expect(wrong).toEqual([]);
+  for (const id of ["#pause", "#hud-toggle", "#layers-open", "#zoom-in"]) {
+    await page.locator(id).hover();
+    await expect(page.locator(id)).toHaveCSS("background-image", /gradient/);
+  }
 });

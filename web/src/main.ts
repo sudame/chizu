@@ -6,6 +6,7 @@ import {
   utilityNotices,
 } from "./city-panel.ts";
 import { setupCoach } from "./coach.ts";
+import { type Chip, costChip, EMPTY_TAG, lossChips, setupCursorTag } from "./cursor-tag.ts";
 import { DEV_TOOLS } from "./dev-tools.ts";
 import { DEV_WALK_TOOL, setupDevWalks } from "./dev-walks.ts";
 import { closeEscapePanels, closeWithEscape, escapeStep, handlesEscape } from "./escape.ts";
@@ -15,6 +16,7 @@ import {
   deficitNote,
   type Finance,
   type FinancePanel,
+  formatSigned,
   parseFinance,
   setupFinance,
 } from "./finance.ts";
@@ -31,6 +33,8 @@ import {
   trackLotShortage,
 } from "./growth-notice.ts";
 import { setupHudPanel, trackHeight } from "./hud-panel.ts";
+import { inspectCard, setupInspectCard } from "./inspect-card.ts";
+import { type InspectDetail, parseInspectDetail } from "./inspect-detail.ts";
 import { applyInspectReply, type InspectView, setupInspector } from "./inspector.ts";
 import { keyAction, PanKeys } from "./keys.ts";
 import { renderLegend } from "./legend.ts";
@@ -53,6 +57,7 @@ import {
 } from "./map/camera.ts";
 import { ChunkStore } from "./map/chunk-sync.ts";
 import { DetailCache, roofBody } from "./map/detail.ts";
+import { InspectLinks } from "./map/inspect-links.ts";
 import { LabelLayer } from "./map/label-layer.ts";
 import { landOffer } from "./map/land.ts";
 import {
@@ -80,6 +85,7 @@ import {
   HINT_EDGE_COLOR,
   HINT_FILL_COLOR,
   hex,
+  PRESS_FILL_COLOR,
   PREVIEW_BAD_COLOR,
   PREVIEW_BAD_EDGE_COLOR,
   PREVIEW_LINE_COLOR,
@@ -89,6 +95,7 @@ import {
 } from "./map/palette.ts";
 import { ParkedCache, parseIndoorParked, parseParked } from "./map/parked.ts";
 import { Fingers } from "./map/pinch.ts";
+import { pressableAt, type TileBox } from "./map/pressable.ts";
 import {
   type CrossingMeshes,
   closedCrossingMeshes,
@@ -144,6 +151,7 @@ import {
   saveTheme,
   setupThemePanel,
   type ThemeId,
+  themeDot,
   themeLegend,
   themeOf,
   themeStorage,
@@ -187,7 +195,6 @@ import {
   householdsText,
   parseRailStats,
   type RailStats,
-  RideDays,
   transitMeshes,
   transitTexts,
 } from "./map/transit.ts";
@@ -234,7 +241,6 @@ import { BAR_SPEEDS, describeSpeed, isCoarseSpeed, nearestSpeed } from "./speed.
 import { drawToolPictures, markUnaffordable } from "./tool-pictures.ts";
 import { movedText, setupUndo } from "./undo.ts";
 import { canUpgradeAt } from "./unlocks.ts";
-import { TICKS_PER_DAY } from "./utility-trend.ts";
 
 function element<T extends Element>(selector: string): T {
   const found = document.querySelector<T>(selector);
@@ -254,6 +260,7 @@ function fail(message: string): void {
 }
 const hud = element<HTMLElement>("#hud");
 const hudClock = element<HTMLElement>("#hud-clock");
+const financeToggle = element<HTMLButtonElement>("#finance-toggle");
 const hudMoney = element<HTMLElement>("#hud-money");
 const hudDeficit = element<HTMLElement>("#hud-deficit");
 const speedButtons = [...document.querySelectorAll<HTMLButtonElement>("button[data-speed]")];
@@ -263,6 +270,7 @@ renderLegend(element<HTMLElement>("#legend-body"));
 const pauseButton = element<HTMLButtonElement>("#pause");
 const toolInfo = element<HTMLElement>("#tool-info");
 const toolMessage = element<HTMLElement>("#tool-message");
+const cursorTag = setupCursorTag(element<HTMLElement>("#cursor-tag"));
 const toolButtons = [...document.querySelectorAll<HTMLButtonElement>("button[data-tool]")];
 drawToolPictures(toolButtons, null);
 
@@ -322,12 +330,17 @@ function alignSpeed(speed: number): void {
 function draw(header: SnapshotHeader): void {
   alignSpeed(header.speed);
   setText(hudClock, describeClock(header));
-  setText(hudMoney, `お金 ${header.money.toLocaleString("ja-JP")}`);
+  setText(hudMoney, header.money.toLocaleString("ja-JP"));
   // 収支が赤字のあいだは、所持金の横に知らせる
   const note = deficitNote(finance);
   const balance = balanceNote(finance);
-  setText(hudDeficit, balance);
-  hudDeficit.hidden = balance === "";
+  setText(hudDeficit, finance === null ? "" : formatSigned(finance.net));
+  const moneyLabel = `お金 ${header.money.toLocaleString("ja-JP")}${balance === "" ? "" : `、${balance}`}`;
+  if (financeToggle.title !== moneyLabel) {
+    financeToggle.title = moneyLabel;
+    financeToggle.setAttribute("aria-label", moneyLabel);
+  }
+  hudDeficit.hidden = finance === null || finance.net === 0;
   hudDeficit.dataset.deficit = String(note !== "");
   const speed = header.speed;
   setText(hudSpeed, header.paused ? "一時停止中" : describeSpeed(speed));
@@ -418,14 +431,12 @@ let railLines: RailLineInfo[] = [];
 let lineMeshesLast: { far: Geometry; near: Geometry } | null = null;
 // 最後に届いた、駅と路線の読み取り用の数。公共交通の主題図、駅の検査の欄、鉄道の知らせが読む
 let railStats: RailStats | null = null;
-const rideDays = new RideDays();
 const gaveUpWindow = new GaveUpWindow();
 const recentRides = new RecentRides();
-// 別の街になるので、駅の乗り降りと歩いた人の控えは前の街のものを捨てる
+// 別の街になるので、駅の乗った人と歩いた人の控えは前の街のものを捨てる
 setupSaves(worker, element<HTMLElement>("#controls"), (isNew) => {
   firstSteps.begin(isNew);
   frameStart = isNew;
-  rideDays.reset();
   gaveUpWindow.reset();
   recentRides.reset();
   railStats = null;
@@ -500,6 +511,11 @@ const noticeCenter = setupNoticeCenter(
   () => noticePopover.open(),
   () => noticePopover.isOpen(),
   () => latestTick,
+  (name) => {
+    // 一覧は狭い画面で置く所を覆うので、道具を持ったら閉じる
+    noticePopover.close();
+    document.querySelector<HTMLElement>(`#toolstack button[data-tool="${name}"]`)?.click();
+  },
 );
 const toolGroups = [...document.querySelectorAll<HTMLButtonElement>("button[data-menu]")].map(
   (toggle) => ({ toggle, menu: element<HTMLElement>(`#menu-${toggle.dataset.menu}`) }),
@@ -539,15 +555,21 @@ function applyTheme(): void {
   updateDemandTheme();
   rebuildTransit();
   updateThemeLegend();
+  // 凡例を隠していても、いま何を見ているかが分かるように、レイヤーのボタンに主題図の絵を重ねる
+  const button = element<HTMLElement>("#layers-open");
+  button.querySelector(".layer-dot")?.remove();
+  const shown = themeOf(theme);
+  button.title = shown.id === "none" ? "レイヤー" : `レイヤー（${shown.label}）`;
+  if (shown.id !== "none") {
+    button.append(themeDot(shown));
+  }
 }
 /** 公共交通の主題図を選んでいるあいだだけ、徒歩圏の円、路線、駅と、駅の下の世帯の数を作り直して渡す。 */
 function rebuildTransit(): void {
   const on = theme === "transit";
   if (renderer !== null) {
     renderer.transit = on;
-    renderer.roads.setTransit(
-      on ? transitMeshes(railLines, railStations, railStats, (s) => rideDays.today(s)) : null,
-    );
+    renderer.roads.setTransit(on ? transitMeshes(railLines, railStations, railStats) : null);
   }
   labels.setTransit(on ? transitTexts(railStations, railStats) : []);
 }
@@ -760,6 +782,7 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
   updateThemeLegend();
   const drawn = renderer?.draw(camera, vp, range) ?? 0;
   labels.frame(camera, vp, performance.now());
+  inspectLinks.frame(camera, vp);
   const movers =
     header === null
       ? 0
@@ -908,7 +931,7 @@ function updateThemeLegend(): void {
   }
   themeLegendShown = key;
   for (const container of themeLegendElements) {
-    renderThemeLegend(container, items);
+    renderThemeLegend(container, items, container.id === "theme-legend");
     // test:wasm が読む
     container.dataset.theme = theme;
   }
@@ -1119,6 +1142,7 @@ function updatePreview(): void {
   let geometry: Geometry | null = null;
   let info = "";
   let infoText = "";
+  let tag = EMPTY_TAG;
   if (tool.kind === "upgrade" && cursor !== null) {
     const { from, to } = roadEndpoints(
       roadIndex,
@@ -1147,6 +1171,13 @@ function updatePreview(): void {
           : plan.segments.length === 0
             ? "道路はもうその種類になっている"
             : `区間 ${plan.segments.length} 本・費用 ${plan.cost.toLocaleString("ja-JP")}`;
+      // 始点を押した直後は、まだ何も断らない
+      if (from.x !== to.x || from.y !== to.y) {
+        tag =
+          plan.segments.length === 0
+            ? { refused: info, chips: [] }
+            : { refused: short ? "所持金が足りない" : null, chips: [costChip(plan.cost, money)] };
+      }
       mapCanvas.dataset.previewCost = String(plan.cost);
       if (plan.segments.length > 0) {
         info += roadProbeSuffix(upgradeRoadCommand(tool.road, from, to));
@@ -1180,6 +1211,10 @@ function updatePreview(): void {
         answer?.reason == null
           ? `長さ ${length} マス${cost}`
           : `引けない：${answer.reason}・長さ ${length} マス${cost}`;
+      tag = {
+        refused: answer?.reason ?? null,
+        chips: answer === null || answer.cost === 0 ? [] : [costChip(answer.cost, money)],
+      };
       // test:wasm が読む
       mapCanvas.dataset.railPlaceable = String(ok);
       mapCanvas.dataset.previewCost = String(answer?.cost ?? 0);
@@ -1237,8 +1272,15 @@ function updatePreview(): void {
       info = `${refused === null ? "" : `引けない：${refused}・`}長さ ${length} マス・費用 ${cost.toLocaleString("ja-JP")}`;
       // test:wasm が読む
       mapCanvas.dataset.roadPlaceable = String(refused === null);
+      if (length > 0) {
+        tag = { refused, chips: [costChip(cost, money)] };
+      }
       if (refused === null && isDisconnected(roadIndex, from, to)) {
         info += `・${DISCONNECTED_NOTICE}`;
+        // 引けるが、電気も水道も届かない
+        if (length > 0) {
+          tag.chips.push({ icon: "i-bolt", text: "×", tone: "bad" });
+        }
       }
       info += roadProbeSuffix(buildRoadCommand(tool.road, from, to));
       mapCanvas.dataset.previewCost = String(cost);
@@ -1277,6 +1319,16 @@ function updatePreview(): void {
           footprintOutline(geometry, s.from, s.to, BULLDOZE_EDGE_COLOR, AREA_EDGE_PX);
         }
         infoText = bulldozeSummary(preview);
+        tag = {
+          refused: null,
+          chips: lossChips([
+            ["i-road", preview.roadTiles],
+            ["i-rail", preview.railTiles],
+            ["i-office", preview.buildings.length],
+            ["i-service", preview.facilities.length + preview.stations.length],
+            ["i-people", preview.displacedHouseholds],
+          ]),
+        };
         // test:wasm が読む
         mapCanvas.dataset.bulldozeRoadTiles = String(preview.roadTiles);
         mapCanvas.dataset.bulldozeBuildings = String(preview.buildings.length);
@@ -1379,26 +1431,33 @@ function updatePreview(): void {
     // test:wasm が読む
     mapCanvas.dataset.serviceBlocked = String(site?.blocked.length ?? "");
     mapCanvas.dataset.serviceDemolishes = String(site?.buildings.length ?? "");
+    const chips: Chip[] = [costChip(info.cost, money)];
     let cost = `費用 ${info.cost.toLocaleString("ja-JP")}・R で回す`;
     if (tool.service === "Station") {
       const near =
         stationDoor === null
           ? ""
           : `・${householdsText({ households: stationDoor[2] ?? 0, carless: stationDoor[3] ?? 0 })}`;
+      if (stationDoor !== null) {
+        chips.push({ icon: "i-people", text: (stationDoor[2] ?? 0).toLocaleString("ja-JP") });
+      }
       cost = `徒歩圏 ${STATION_WALK_RADIUS} マス${near}・${cost}`;
       // test:wasm が読む
       mapCanvas.dataset.stationCatchment = stationDoor === null ? "" : stationDoor.join(",");
     }
     if (isPark(tool.service)) {
       cost = `${parkRangeNote(tool.service)}・${cost}`;
+      chips.push({ icon: "i-face-good" });
     }
     if (info.people > 0) {
       cost = `${publicReachNote(info)}・${cost}`;
+      chips.push({ icon: "i-people", text: info.people.toLocaleString("ja-JP") });
     }
     if (parking) {
       const fresh = probe?.service === tool.service && probe.x === at.x && probe.y === at.y;
       const carless = fresh && probe !== null ? probe.carless : null;
       cost = `${parkingRangeNote(carless, info.spaces)}・${cost}`;
+      chips.push({ icon: "i-parking", text: info.spaces.toLocaleString("ja-JP") });
       // test:wasm が読む
       mapCanvas.dataset.parkingCarless = String(carless ?? "");
     }
@@ -1406,6 +1465,15 @@ function updatePreview(): void {
     if (choice.placeable && demolishes !== "") {
       cost = `${demolishes}・${cost}`;
     }
+    chips.push(
+      ...lossChips([
+        ["i-office", site?.buildings.length ?? 0],
+        ["i-people", site?.displacedHouseholds ?? 0],
+      ]),
+      { icon: "i-rotate", text: "R", tone: "soft" },
+    );
+    // 答えが届くまでは、断らない
+    tag = { refused: siteFresh && !choice.placeable ? choice.reason : null, chips };
     infoText = choice.placeable ? cost : `置けない：${choice.reason}・${cost}`;
     // test:wasm が読む
     mapCanvas.dataset.serviceRotation = String(choice.rotation);
@@ -1461,10 +1529,35 @@ function updatePreview(): void {
         );
       }
       info = offer.text;
+      if (offer.state !== "owned" && overview !== null) {
+        tag = {
+          refused: offer.state === "denied" ? offer.text.replace("買えない：", "") : null,
+          chips: [costChip(overview.chunkPrice, money)],
+        };
+      }
     }
   }
+  let pressable: TileBox | null = null;
+  if (tool.kind === "none" && cursor !== null && pointer?.mode !== "pan") {
+    pressable = pressableAt(cursor, {
+      buildings: cityBuildings,
+      facilities: cityFacilities,
+      stations: railStations,
+    });
+    if (pressable !== null) {
+      // 押せるものを薄く縁取り、押しているあいだは濃くする
+      const { min, max } = pressable;
+      const pressed = pointer?.mode === "click";
+      geometry = new Geometry(min);
+      geometry.rect(min, max, pressed ? PRESS_FILL_COLOR : HINT_FILL_COLOR);
+      geometry.outline(min.x, min.y, max.x + 1, max.y + 1, HINT_EDGE_COLOR, AREA_EDGE_PX);
+    }
+  }
+  mapCanvas.toggleAttribute("data-pressable", pressable !== null);
+  mapCanvas.toggleAttribute("data-panning", pointer?.mode === "pan");
   renderer?.roads.setPreview(geometry);
   toolInfo.textContent = infoText || info || toolHint(tool);
+  cursorTag.show(tag);
 }
 
 /** 買った土地や値段、所持金が変わったら、土地の道具の文と枠を書き直す。 */
@@ -1639,31 +1732,47 @@ function serviceChoice(service: ServiceName, { at, rotation }: FacilitySpot) {
 const INSPECT_INTERVAL_MS = 400;
 // 最初はマスで引き、答えが届いたら押したものの識別子で引く。消えたら閉じる
 let inspected: InspectQuery | null = null;
+let inspectedDetail: InspectDetail | null = null;
+const inspectorPanel = element<HTMLElement>("#inspector");
+const inspectLinks = new InspectLinks(element<SVGSVGElement>("#inspect-links"));
+const showCard = setupInspectCard(element<HTMLElement>("#inspector [data-inspector-card]"), () => {
+  if (inspectedDetail !== null) {
+    camera.fit(inspectedDetail.bounds, viewport(), fitInset());
+  }
+});
+/** 行き先を見渡すときに空ける、画面の端の幅。広い画面では、左の欄に隠れない所に収める。 */
+function fitInset() {
+  const box = inspectorPanel.getBoundingClientRect();
+  const beside = box.right < viewport().width / 2;
+  return {
+    left: beside ? box.right + 32 : 32,
+    right: 64,
+    top: beside ? 64 : Math.min(box.bottom, viewport().height * 0.65) + 32,
+    bottom: 112,
+  };
+}
+/** 押したものの絵と、地図の線を出す。null なら消す。 */
+function showInspected(view: InspectView | null, detail: InspectDetail | null): void {
+  inspectedDetail = view === null ? null : detail;
+  showCard(view === null ? "" : inspectCard(view, detail));
+  const home =
+    view?.kind === "building" && (view.zone === "Residential" || view.zone === "ResidentialLow");
+  inspectLinks.show(inspectedDetail, home);
+}
 const inspector = setupInspector(
-  element<HTMLElement>("#inspector"),
+  inspectorPanel,
   () => {
     inspected = null;
+    showInspected(null, null);
   },
   (command) => {
     sendCommand(command);
     requestInspect();
   },
 );
-/** 検査の欄に出す駅は、その日の乗り降りを添える。駅以外は null。 */
-function stationRides(view: InspectView | null) {
-  if (view === null || view.kind !== "station") {
-    return null;
-  }
-  const stat = railStats?.stations.find(
-    (s) => s.index === view.target[1] && s.generation === view.target[2],
-  );
-  if (stat === undefined) {
-    return null;
-  }
-  return { ...rideDays.today(stat), fullDay: rideDays.fullDay };
-}
 function closeInspector(): void {
   inspected = null;
+  showInspected(null, null);
   inspector.close();
 }
 closeWithEscape({ isOpen: () => inspected !== null, close: closeInspector });
@@ -1739,6 +1848,7 @@ function showToolMessage(text: string): void {
 }
 
 function cancelTool(): void {
+  cursorTag.clear();
   roadStart = null;
   chained.clear();
   lineDraft = EMPTY_DRAFT;
@@ -2000,6 +2110,11 @@ mapCanvas.addEventListener("pointerdown", (event) => {
   const area = tool.kind === "bulldoze" || tool.kind === "zone";
   const mode = event.button === 1 ? "pan" : area ? "area" : "click";
   pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, mode, start: tileAt(event) };
+  cursorTag.move(fingerAt(event));
+  if (tool.kind === "none") {
+    // 指で触ると、動かさないかぎり pointermove が来ない
+    cursor = tileAt(event);
+  }
   cursorPoint = pointAt(event);
   mapCanvas.setPointerCapture(event.pointerId);
   updatePreview();
@@ -2013,6 +2128,7 @@ mapCanvas.addEventListener("pointermove", (event) => {
   }
   const at = tileAt(event);
   hover = fingerAt(event);
+  cursorTag.move(hover);
   cursorPoint = pointAt(event);
   const picked =
     tool.kind === "crosswalk" && pickCrosswalk(crosswalks, cursorPoint, tool.on) !== shownCrosswalk;
@@ -2028,6 +2144,7 @@ mapCanvas.addEventListener("pointermove", (event) => {
   const dy = event.clientY - pointer.y;
   if (pointer.mode === "click" && Math.hypot(dx, dy) > CLICK_SLOP_PX) {
     pointer.mode = "pan";
+    updatePreview();
   }
   if (pointer.mode === "pan") {
     camera.pan(dx, dy);
@@ -2055,6 +2172,18 @@ mapCanvas.addEventListener("pointerup", (event) => {
     );
   }
   updatePreview();
+});
+mapCanvas.addEventListener("pointerleave", (event) => {
+  // 指は離すと地図から出る。仮の表示と同じく、触った所に残す
+  if (event.pointerType !== "touch") {
+    cursorTag.move(null);
+  }
+  // 押せるものの縁取りは、指しているあいだだけ出す
+  if (tool.kind === "none") {
+    cursor = null;
+    hover = null;
+    updatePreview();
+  }
 });
 mapCanvas.addEventListener("pointercancel", (event) => {
   liftFinger(event.pointerId);
@@ -2184,6 +2313,21 @@ const DONE: Record<CommandMessage["kind"], string> = {
   UpgradeFacility: "施設を改良した",
   SetPolicy: "政策を変えた",
 };
+/** 地図を押して送るコマンド。断られたら、カーソルのそばで知らせる。 */
+const MAP_COMMANDS: ReadonlySet<CommandMessage["kind"]> = new Set([
+  "BuildRoad",
+  "BuildRail",
+  "CreateLine",
+  "ExtendLine",
+  "InsertLineStation",
+  "UpgradeRoad",
+  "Bulldoze",
+  "BuyChunk",
+  "PaintZone",
+  "PlaceBuilding",
+  "SetSignal",
+  "SetCrosswalk",
+]);
 function showOutcome(command: CommandMessage["kind"], outcome: Outcome, reason?: string): void {
   const text: Record<Outcome, string> = {
     Applied: reason === undefined ? DONE[command] : `${DONE[command]}（${reason}）`,
@@ -2193,6 +2337,9 @@ function showOutcome(command: CommandMessage["kind"], outcome: Outcome, reason?:
     NotImplemented: "まだ使えない",
   };
   showToolMessage(text[outcome]);
+  if (MAP_COMMANDS.has(command)) {
+    cursorTag.settle(outcome === "Denied" || outcome === "Rejected" ? (reason ?? "") : null);
+  }
   // test:wasm が読む
   toolMessage.dataset.command = command;
   toolMessage.dataset.outcome = outcome;
@@ -2210,10 +2357,6 @@ const undoHistory = setupUndo({
 /** 取り消しかやり直しで街が移った。引きかけの操作は、なくなった道路や駅を指しうるので捨てる。 */
 function showMoved(move: HistoryMove): void {
   cancelTool();
-  // 日をまたいで移ると、日の変わり目の積み上げが届かないので、今日の乗り降りは移った時点から数え直す
-  if (Math.floor(move.from / TICKS_PER_DAY) !== Math.floor(move.to / TICKS_PER_DAY)) {
-    rideDays.reset();
-  }
   // tick が戻ると、前に問い合わせた tick からの間が空かなくなるので、すぐ問い合わせ直せるようにする
   probeAskedTick = Number.NEGATIVE_INFINITY;
   bulldozeAskedTick = Number.NEGATIVE_INFINITY;
@@ -2313,6 +2456,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     rail = railMeshes(tracks, stations);
     renderer?.roads.setRail(rail);
     railStations = stations;
+    if (tool.kind === "none" && cursor !== null) {
+      updatePreview();
+    }
     const crossings = parseCrossings(message.crossings);
     crossingBase = crossingMeshes(crossings);
     detail.setCrossings(crossings.map((c) => c.at));
@@ -2348,13 +2494,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     mapCanvas.dataset.railRevision = String(message.revision);
     return;
   }
-  if (message.kind === "rail-day") {
-    rideDays.markDay(message.tick, message.tally);
-    return;
-  }
   if (message.kind === "rail-stats") {
     railStats = parseRailStats(message.tick, message.stats);
-    rideDays.update(railStats);
     gaveUpWindow.update(railStats.tick, railStats.gaveUp);
     recentRides.update(railStats);
     rebuildTransit();
@@ -2392,6 +2533,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     buildings = buildingMeshes(message.buildings, message.facilities, message.lots);
     cityBuildings = message.buildings;
     cityFacilities = message.facilities;
+    if (tool.kind === "none" && cursor !== null) {
+      updatePreview();
+    }
     firstSteps.facilities(message.facilities);
     facilitySites = [];
     for (let i = 0; i + FACILITY_STRIDE <= message.facilities.length; i += FACILITY_STRIDE) {
@@ -2552,7 +2696,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     const result = applyInspectReply(inspected, message.query, message.info);
     if (!result.stale) {
       inspected = result.query;
-      inspector.show(result.view, stationRides(result.view));
+      inspector.show(result.view);
+      showInspected(result.view, parseInspectDetail(message.detail));
     }
     return;
   }

@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use crate::movement::Trips;
 use crate::tile::TilePos;
 use crate::units::{Mm, WorldPos};
-use crate::{LaneMode, TripId};
+use crate::{CitizenId, LaneMode, TripId};
 
 /// 1 日ぶんの、通勤の移動の結果。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,6 +175,18 @@ pub struct CommuteTimes {
     pub over_full: u64,
 }
 
+/// 住民 1 人のいま居る場所。分け方は [`CitizenPlaces`] の欄と同じである。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CitizenPlace {
+    Home,
+    Work,
+    Shop,
+    Walking,
+    Driving,
+    Riding,
+    Homeless,
+}
+
 /// 住民の居場所ごとの人数。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CitizenPlaces {
@@ -328,37 +340,48 @@ impl World {
         }
     }
 
+    /// 住民 `id` のいま居る場所。住民がいなければ `None`。状態は変えない。
+    pub fn citizen_place(&self, id: CitizenId) -> Option<CitizenPlace> {
+        let p = &self.population;
+        let row = p.citizen(id)?;
+        if let Some(t) = row.trip.and_then(|t| self.trips.get(t)) {
+            return Some(match t.mode() {
+                LaneMode::Car => CitizenPlace::Driving,
+                LaneMode::Sidewalk => CitizenPlace::Walking,
+            });
+        }
+        if row.trip.is_some_and(|t| self.rail.rider_of(t).is_some()) {
+            return Some(CitizenPlace::Riding);
+        }
+        if p.home(row.household).flatten().is_none() {
+            return Some(CitizenPlace::Homeless);
+        }
+        let at_shop = self.errands.at_shop(id).is_some();
+        let at_work = row.workplace.is_some();
+        let going_out = self.errands.leaves_home(id);
+        Some(match row.schedule.next {
+            Activity::Work => CitizenPlace::Home,
+            Activity::Home if at_shop => CitizenPlace::Shop,
+            Activity::Shop if going_out => CitizenPlace::Home,
+            Activity::Home | Activity::Shop if at_work => CitizenPlace::Work,
+            Activity::Home | Activity::Shop => CitizenPlace::Home,
+        })
+    }
+
     /// 住民の居場所ごとの人数。状態は変えない。
     pub fn citizen_places(&self) -> CitizenPlaces {
-        let p = &self.population;
         let mut out = CitizenPlaces::default();
-        for id in p.citizen_ids() {
-            let row = p.citizen(id).expect("いる住民の行がない");
-            if let Some(t) = row.trip.and_then(|t| self.trips.get(t)) {
-                match t.mode() {
-                    LaneMode::Car => out.driving += 1,
-                    LaneMode::Sidewalk => out.walking += 1,
-                }
-                continue;
-            }
-            if row.trip.is_some_and(|t| self.rail.rider_of(t).is_some()) {
-                out.riding += 1;
-                continue;
-            }
-            if p.home(row.household).flatten().is_none() {
-                out.homeless += 1;
-                continue;
-            }
-            let at_shop = self.errands.at_shop(id).is_some();
-            let at_work = row.workplace.is_some();
-            let going_out = self.errands.leaves_home(id);
-            match row.schedule.next {
-                Activity::Work => out.at_home += 1,
-                Activity::Home if at_shop => out.at_shop += 1,
-                Activity::Shop if going_out => out.at_home += 1,
-                Activity::Home | Activity::Shop if at_work => out.at_work += 1,
-                Activity::Home | Activity::Shop => out.at_home += 1,
-            }
+        for id in self.population.citizen_ids() {
+            let count = match self.citizen_place(id).expect("いる住民の行がない") {
+                CitizenPlace::Home => &mut out.at_home,
+                CitizenPlace::Work => &mut out.at_work,
+                CitizenPlace::Shop => &mut out.at_shop,
+                CitizenPlace::Walking => &mut out.walking,
+                CitizenPlace::Driving => &mut out.driving,
+                CitizenPlace::Riding => &mut out.riding,
+                CitizenPlace::Homeless => &mut out.homeless,
+            };
+            *count += 1;
         }
         out
     }
