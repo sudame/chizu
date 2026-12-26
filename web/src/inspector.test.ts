@@ -83,7 +83,7 @@ describe("parseInspect", () => {
   });
 
   it("発電所は段を題に出し、次の段の値と費用を添えて改良のボタンを出す", () => {
-    const facility = [2, 1, 5400, 2000, -1, -1, -1, -1, 2, 150_000, 7200, 3600, 40, 0];
+    const facility = [2, 1, 10_800, 3600, -1, -1, -1, -1, 2, 220_000, 25_200, 7200, 40, 0];
     const view = parseInspect([
       ...facility,
       ...Array<number>(INSPECT_LENGTH - facility.length - 2).fill(-1),
@@ -92,22 +92,22 @@ describe("parseInspect", () => {
     ]);
     expect(describeInspect(view as NonNullable<typeof view>).title).toBe("発電所（段 2）");
     expect(upgradeOffer(view)).toEqual({
-      note: "段 3：供給量 7,200、維持費 3,600 / 日。騒音と汚染が 60% 減る",
-      button: "150,000 で段 3 に改良する",
+      note: "段 3：供給量 25,200、維持費 7,200 / 日。騒音と汚染が 60% 減る",
+      button: "220,000 で段 3 に改良する",
       command: { kind: "UpgradeFacility", x: 16, y: -8, level: 3 },
     });
   });
 
   it("人口が足りないあいだは改良のボタンを押せず、上げきった施設と公園には出さない", () => {
     const locked = parseInspect(
-      pad([2, 2, 3000, 600, -1, -1, -1, -1, 1, 19_000, 4500, 1000, 100, 600]),
+      pad([2, 2, 3000, 600, -1, -1, -1, -1, 1, 50_000, 9000, 1800, 100, 600]),
     );
     expect(upgradeOffer(locked)).toEqual({
-      note: "段 2：供給量 4,500、維持費 1,000 / 日",
+      note: "段 2：供給量 9,000、維持費 1,800 / 日",
       button: "人口 600 人で改良できる",
       command: null,
     });
-    expect(upgradeOffer(parseInspect(pad([2, 2, 6000, 1600, -1, -1, -1, -1, 3])))).toBeNull();
+    expect(upgradeOffer(parseInspect(pad([2, 2, 21_000, 3600, -1, -1, -1, -1, 3])))).toBeNull();
     expect(upgradeOffer(parseInspect(pad([2, 6, 0, 150])))).toBeNull();
     expect(upgradeOffer(null)).toBeNull();
   });
@@ -448,7 +448,7 @@ describe("setupInspector", () => {
     // 改良できる発電所を見ているあいだだけボタンが出て、押すとコマンドを送る
     const plant = (population: number) =>
       parseInspect(
-        pad([2, 1, 3600, 1200, -1, -1, -1, -1, 1, 45_000, 5400, 2000, 100, population]),
+        pad([2, 1, 3600, 1200, -1, -1, -1, -1, 1, 120_000, 10_800, 3600, 100, population]),
       ) as NonNullable<ReturnType<typeof parseInspect>>;
     inspector.show(plant(600));
     expect([upgrade.hidden, button.disabled]).toEqual([false, true]);
