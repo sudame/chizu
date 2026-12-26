@@ -867,18 +867,71 @@
         gap: 4px;
         align-items: center;
       }
-      #finance .finance-row > span:first-child {
+      .finance-name {
         flex: 1;
+        white-space: nowrap;
+      }
+      svg.finance-icon {
+        width: 16px;
+        height: 16px;
+        color: var(--ink-sub);
+      }
+      #finance .finance-zero {
+        color: var(--ink-sub);
+      }
+      #finance .finance-zero > .finance-icon {
+        opacity: 0.45;
+      }
+      .finance-balance {
+        display: grid;
+        gap: 4px;
+        padding-bottom: 4px;
+      }
+      .finance-side {
+        display: grid;
+        grid-template-columns: 2.5em 1fr minmax(5em, auto);
+        gap: 8px;
+        align-items: center;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+        --bar: var(--good);
+      }
+      .finance-side[data-sign="minus"] {
+        --bar: var(--bad);
+      }
+      .finance-sign {
+        font-size: 12px;
+        font-weight: 400;
+        color: var(--ink-sub);
+        text-align: left;
+      }
+      .finance-bar {
+        height: 12px;
+        background: linear-gradient(var(--bar), var(--bar)) 0 0 / calc(var(--v, 0) * 100%) 100%
+          no-repeat var(--hover);
+        border-radius: 6px;
       }
       #finance .finance-rate {
         min-width: 3.5em;
         text-align: center;
         font-variant-numeric: tabular-nums;
       }
+      /* 金額の下に、いちばん大きい行をいっぱいにした棒を敷く。収入は緑、支出は赤 */
       #finance .finance-amount {
+        box-sizing: border-box;
         min-width: 5em;
+        padding: 0 2px 3px;
         text-align: right;
         font-variant-numeric: tabular-nums;
+        background: linear-gradient(var(--bar, transparent), var(--bar, transparent)) 100% 100% /
+          calc(var(--v, 0) * 100%) 3px no-repeat;
+      }
+      #finance .finance-amount[data-sign="plus"] {
+        --bar: var(--good);
+      }
+      #finance .finance-amount[data-sign="minus"] {
+        --bar: var(--bad);
       }
       #finance .finance-net {
         justify-content: space-between;
@@ -2211,17 +2264,44 @@
       #finance .finance-effect {
         margin: 0 0 2px;
       }
+      /* 政策の入り切りは、つまみの動くスイッチで見せる。文字は読み上げに残す */
       #finance .finance-policy button {
-        width: auto;
-        min-width: 32px;
+        position: relative;
+        width: 40px;
+        height: 24px;
+        overflow: hidden;
+        text-indent: 100px;
+        white-space: nowrap;
+        background: #bdc1c6;
+        border: 0;
+        border-radius: 12px;
+      }
+      #finance .finance-policy button::after {
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 20px;
+        height: 20px;
+        background: #fff;
+        border-radius: 50%;
+        transition: left 0.12s;
+        content: "";
       }
       #finance .finance-policy button[aria-pressed="true"] {
-        font-weight: 600;
-        color: var(--accent);
-        background: var(--accent-bg);
+        background: var(--accent);
+      }
+      #finance .finance-policy button[aria-pressed="true"]::after {
+        left: 18px;
       }
       #finance .finance-policy button:disabled {
-        color: var(--ink-sub);
+        opacity: 0.4;
+      }
+      #finance .finance-policy .finance-amount {
+        display: flex;
+        gap: 2px;
+        align-items: center;
+        justify-content: flex-end;
+        margin-right: 6px;
       }
       #finance .finance-policy.off .finance-amount {
         color: var(--ink-sub);
