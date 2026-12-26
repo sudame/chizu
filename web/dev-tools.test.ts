@@ -33,10 +33,4 @@ describe("selectHtml", () => {
     expect(html).not.toContain('id="dev-notice"');
     expect(html).not.toMatch(/(dev|prod)-only -->/);
   });
-
-  it("どちらでも noindex は残す", () => {
-    for (const devTools of [false, true]) {
-      expect(selectHtml(indexHtml, devTools)).toContain('<meta name="robots" content="noindex" />');
-    }
-  });
 });

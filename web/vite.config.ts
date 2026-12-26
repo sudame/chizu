@@ -40,15 +40,19 @@ function devToolsHtmlPlugin(devTools: boolean): Plugin {
   };
 }
 
-export default defineConfig(({ command, mode }) => ({
-  plugins: [
-    devToolsHtmlPlugin(devToolsEnabled(command, mode)),
-    feedbackPlugin(),
-    playVersionPlugin(process.env.CHIZU_PLAY_VERSION),
-  ],
-  server: { headers: crossOriginIsolation },
-  preview: { headers: crossOriginIsolation },
-  // wasm-bindgen-rayon は Worker の中からモジュールの Worker を起こすので、Worker も ES モジュールで出す
-  worker: { format: "es" },
-  build: { target: "es2022" },
-}));
+export default defineConfig(({ command, mode }) => {
+  const devTools = devToolsEnabled(command, mode);
+  return {
+    define: { __CHIZU_DEV_TOOLS__: JSON.stringify(devTools) },
+    plugins: [
+      devToolsHtmlPlugin(devTools),
+      feedbackPlugin(),
+      playVersionPlugin(process.env.CHIZU_PLAY_VERSION),
+    ],
+    server: { headers: crossOriginIsolation },
+    preview: { headers: crossOriginIsolation },
+    // wasm-bindgen-rayon は Worker の中からモジュールの Worker を起こすので、Worker も ES モジュールで出す
+    worker: { format: "es" },
+    build: { target: "es2022" },
+  };
+});

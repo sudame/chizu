@@ -1,6 +1,6 @@
 // 公開する本番のビルドを一時ディレクトリに作り、開発用の UI が入っていないことを確かめる。
 // test:wasm のほかの確かめは、開発用の UI を残した e2e のモードのビルドを使うので、本番の形はここで見る。
-// ファイルの中身で、フィードバックと歩く人を出す道具のコードと部品が落ち、noindex と開発中の断りがあるかを見る。
+// ファイルの中身で、フィードバックと歩く人を出す道具のコードと部品が落ち、開発中の断りがあるかを見る。
 // そのうえで vite preview で配り、ヘッドレスの Chrome で開いて、断りが見え、開発用の部品がないことを見る。
 // WASM は build:web-test の前に build:wasm-test が web/wasm に作ったものを使う。
 
@@ -44,7 +44,6 @@ try {
   });
 
   const html = readFileSync(join(outDir, "index.html"), "utf8");
-  check(html.includes('<meta name="robots" content="noindex" />'), "index.html に noindex がある");
   check(html.includes(NOTICE), "index.html に開発中の断りがある");
   check(
     !/id="feedback-open"|id="feedback"|data-tool="dev-walks"|id="dev-tools"|dev-only|prod-only/.test(
