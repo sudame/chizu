@@ -57,7 +57,7 @@ export type Finance = {
   parkingUpkeep: number;
   /** 鉄道の維持費。駅と、駅の外の線路の分である。 */
   railUpkeep: number;
-  /** 公園の維持費。 */
+  /** 公園と名所の維持費。 */
   parkUpkeep: number;
   /** 公共サービスの施設の維持費。並びは PUBLIC_SERVICES と同じ。 */
   publicUpkeep: number[];
@@ -274,7 +274,7 @@ export function financeRows(finance: Finance): {
       { label: "浄水場の維持費", value: formatSigned(-finance.waterUpkeep) },
       { label: "駐車場の維持費", value: formatSigned(-finance.parkingUpkeep) },
       { label: "鉄道の維持費", value: formatSigned(-finance.railUpkeep) },
-      { label: "公園の維持費", value: formatSigned(-finance.parkUpkeep) },
+      { label: "公園と名所の維持費", value: formatSigned(-finance.parkUpkeep) },
       ...PUBLIC_SERVICES.map(({ upkeepLabel }, i) => ({
         label: upkeepLabel,
         value: formatSigned(-(finance.publicUpkeep[i] ?? 0)),

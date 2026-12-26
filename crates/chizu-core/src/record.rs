@@ -1002,8 +1002,8 @@ mod tests {
         assert!(CommandLog::decode(&single(0, 0, &trains(16))).is_ok());
         assert!(invalid_command(&trains(17)));
         assert!(invalid(&[
-            4, 18, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
-        ])); // 施設の種類 18
+            4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        ])); // 施設の種類 20
         // 線路は道路と同じく、縦横か 45 度の斜めの直線だけを読む。
         let rail = |to: (i64, i64)| {
             let mut c = vec![12];

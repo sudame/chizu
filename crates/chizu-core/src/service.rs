@@ -26,10 +26,19 @@ use crate::state_hash::{StateHash, StateHasher};
 use crate::tile::{TilePos, TileRect};
 use crate::units::Money;
 
+/// 名所。人口のマイルストーンに届くと、街に 1 つだけ建てられる。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Landmark {
+    /// 建てられるようになる、人口のマイルストーンの段階。
+    pub milestone: u32,
+    /// 街にあるあいだの、店の売り上げの割合（%）。商業の税収にかかる。ほかの名所の分とは掛け合わせる。
+    pub shop_sales_percent: i64,
+}
+
 impl ServiceKind {
     /// 施設の一覧（`World::facilities`）に入る種類。駅（[`ServiceKind::Station`]）は線路の網に持つので入れない。
     /// 施設の種類ごとの表は、この長さで作り、[`ServiceKind::index`] で引く。
-    pub const ALL: [ServiceKind; 16] = [
+    pub const ALL: [ServiceKind; 18] = [
         ServiceKind::PowerPlant,
         ServiceKind::WaterPump,
         ServiceKind::ParkingLot,
@@ -46,6 +55,8 @@ impl ServiceKind {
         ServiceKind::FireStation,
         ServiceKind::PoliceBox,
         ServiceKind::PoliceStation,
+        ServiceKind::BotanicalGarden,
+        ServiceKind::ObservationTower,
     ];
 
     /// 電気と水道を供給する施設。並びは [`ServiceKind::utility_slot`] の順である。
@@ -73,6 +84,8 @@ impl ServiceKind {
             ServiceKind::FireStation => 13,
             ServiceKind::PoliceBox => 14,
             ServiceKind::PoliceStation => 15,
+            ServiceKind::BotanicalGarden => 16,
+            ServiceKind::ObservationTower => 17,
             ServiceKind::Station => ServiceKind::ALL.len(),
         }
     }
@@ -96,7 +109,9 @@ impl ServiceKind {
             | ServiceKind::FireHouse
             | ServiceKind::FireStation
             | ServiceKind::PoliceBox
-            | ServiceKind::PoliceStation => None,
+            | ServiceKind::PoliceStation
+            | ServiceKind::BotanicalGarden
+            | ServiceKind::ObservationTower => None,
         }
     }
 
@@ -116,11 +131,47 @@ impl ServiceKind {
                 green: 100,
                 radius: 32,
             }),
+            ServiceKind::BotanicalGarden => Some(Park {
+                green: 100,
+                radius: 80,
+            }),
             ServiceKind::PowerPlant
             | ServiceKind::WaterPump
             | ServiceKind::ParkingLot
             | ServiceKind::ParkingGarage
             | ServiceKind::Station
+            | ServiceKind::Clinic
+            | ServiceKind::Hospital
+            | ServiceKind::Landfill
+            | ServiceKind::Incinerator
+            | ServiceKind::SmallSchool
+            | ServiceKind::LargeSchool
+            | ServiceKind::FireHouse
+            | ServiceKind::FireStation
+            | ServiceKind::PoliceBox
+            | ServiceKind::PoliceStation
+            | ServiceKind::ObservationTower => None,
+        }
+    }
+
+    /// 名所の効き目。名所でなければ `None`。
+    pub fn landmark(self) -> Option<Landmark> {
+        match self {
+            ServiceKind::BotanicalGarden => Some(Landmark {
+                milestone: 6,
+                shop_sales_percent: 100,
+            }),
+            ServiceKind::ObservationTower => Some(Landmark {
+                milestone: 7,
+                shop_sales_percent: 200,
+            }),
+            ServiceKind::PowerPlant
+            | ServiceKind::WaterPump
+            | ServiceKind::ParkingLot
+            | ServiceKind::ParkingGarage
+            | ServiceKind::Station
+            | ServiceKind::SmallPark
+            | ServiceKind::LargePark
             | ServiceKind::Clinic
             | ServiceKind::Hospital
             | ServiceKind::Landfill
@@ -154,6 +205,8 @@ impl ServiceKind {
             ServiceKind::FireStation => Money(240_000),
             ServiceKind::PoliceBox => Money(15_000),
             ServiceKind::PoliceStation => Money(260_000),
+            ServiceKind::BotanicalGarden => Money(600_000),
+            ServiceKind::ObservationTower => Money(1_000_000),
         }
     }
 
@@ -177,6 +230,8 @@ impl ServiceKind {
             ServiceKind::FireStation => Money(9_000),
             ServiceKind::PoliceBox => Money(1_300),
             ServiceKind::PoliceStation => Money(9_800),
+            ServiceKind::BotanicalGarden => Money(10_000),
+            ServiceKind::ObservationTower => Money(10_000),
         }
     }
 
@@ -195,6 +250,8 @@ impl ServiceKind {
             ServiceKind::FireStation => (6, 5),
             ServiceKind::PoliceBox => (2, 2),
             ServiceKind::PoliceStation => (6, 5),
+            ServiceKind::BotanicalGarden => (10, 8),
+            ServiceKind::ObservationTower => (4, 4),
             ServiceKind::Station => (crate::rail::STATION_FRONTAGE, crate::rail::STATION_DEPTH),
         }
     }
@@ -218,7 +275,9 @@ impl ServiceKind {
             | ServiceKind::FireHouse
             | ServiceKind::FireStation
             | ServiceKind::PoliceBox
-            | ServiceKind::PoliceStation => 0,
+            | ServiceKind::PoliceStation
+            | ServiceKind::BotanicalGarden
+            | ServiceKind::ObservationTower => 0,
         }
     }
 
@@ -239,7 +298,9 @@ impl ServiceKind {
             | ServiceKind::FireHouse
             | ServiceKind::FireStation
             | ServiceKind::PoliceBox
-            | ServiceKind::PoliceStation => 0,
+            | ServiceKind::PoliceStation
+            | ServiceKind::BotanicalGarden
+            | ServiceKind::ObservationTower => 0,
             ServiceKind::ParkingLot => 12,
             ServiceKind::ParkingGarage => 240,
         }

@@ -16,6 +16,7 @@ import {
 } from "./map/roads.ts";
 import type { ServiceInfo } from "./map/tools.ts";
 import { SERVICE_NAMES, type ServiceName, serviceCode } from "./protocol/messages.ts";
+import { lockedUntil } from "./unlocks.ts";
 
 /** 絵の幅と高さ。 */
 const W = 56;
@@ -323,7 +324,32 @@ export function drawToolPictures(
   }
 }
 
-/** 所持金で買えない札に印を付ける。 */
+/** まだ建てられない名所の札に、費用の代わりに要る人口を出す。milestone は街の人口のマイルストーンの段階である。 */
+export function markLocked(buttons: Iterable<HTMLButtonElement>, milestone: number): void {
+  for (const button of buttons) {
+    const known = SERVICE_NAMES.find((s) => button.dataset.tool === `service-${s}`);
+    const price = button.querySelector<HTMLElement>(".tool-price");
+    if (known === undefined || price === null) {
+      continue;
+    }
+    const population = lockedUntil(known, milestone);
+    const locked = population !== null;
+    if (button.hasAttribute("data-locked") === locked) {
+      continue;
+    }
+    button.toggleAttribute("data-locked", locked);
+    if (locked) {
+      const text = population.toLocaleString("ja-JP");
+      price.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#i-people" /></svg>${text}`;
+      button.title = `人口が ${text} 人になると建てられる`;
+    } else {
+      price.textContent = Number(button.dataset.cost).toLocaleString("ja-JP");
+      button.title = button.hasAttribute("data-poor") ? "所持金が足りない" : "";
+    }
+  }
+}
+
+/** 所持金で買えない札に印を付ける。まだ建てられない札の説明は変えない。 */
 export function markUnaffordable(buttons: Iterable<HTMLButtonElement>, money: number): void {
   for (const button of buttons) {
     const { cost } = button.dataset;
@@ -331,7 +357,9 @@ export function markUnaffordable(buttons: Iterable<HTMLButtonElement>, money: nu
       const poor = Number(cost) > money;
       if (button.hasAttribute("data-poor") !== poor) {
         button.toggleAttribute("data-poor", poor);
-        button.title = poor ? "所持金が足りない" : "";
+        if (!button.hasAttribute("data-locked")) {
+          button.title = poor ? "所持金が足りない" : "";
+        }
       }
     }
   }

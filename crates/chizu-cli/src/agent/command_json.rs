@@ -108,7 +108,9 @@ mirror_enum!(
         FireHouse,
         FireStation,
         PoliceBox,
-        PoliceStation
+        PoliceStation,
+        BotanicalGarden,
+        ObservationTower
     }
 );
 

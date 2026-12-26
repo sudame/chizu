@@ -145,10 +145,12 @@ pub enum DenyReason {
     NotUnlocked = 34,
     /// 料金を決めるマスに、共同の駐車場がない。
     NoSharedLot = 35,
+    /// 名所は街に 1 つだけで、もう建っている。
+    AlreadyBuilt = 36,
 }
 
 impl DenyReason {
-    pub const ALL: [DenyReason; 36] = [
+    pub const ALL: [DenyReason; 37] = [
         DenyReason::NotOwned,
         DenyReason::Water,
         DenyReason::NotEnoughMoney,
@@ -185,6 +187,7 @@ impl DenyReason {
         DenyReason::NoFacilityToUpgrade,
         DenyReason::NotUnlocked,
         DenyReason::NoSharedLot,
+        DenyReason::AlreadyBuilt,
     ];
 
     pub fn index(self) -> usize {
@@ -1461,10 +1464,11 @@ mod tests {
             | DenyReason::LineStarvesSelf
             | DenyReason::NoFacilityToUpgrade
             | DenyReason::NotUnlocked
-            | DenyReason::NoSharedLot => DenyReason::ALL.contains(&r),
+            | DenyReason::NoSharedLot
+            | DenyReason::AlreadyBuilt => DenyReason::ALL.contains(&r),
         };
         assert!(DenyReason::ALL.into_iter().all(listed));
-        assert_eq!(DenyReason::ALL.len(), 36);
+        assert_eq!(DenyReason::ALL.len(), 37);
     }
     use crate::command::MAX_TAX_PERMILLE;
 

@@ -365,7 +365,9 @@ impl ServiceKind {
             | ServiceKind::ParkingGarage
             | ServiceKind::Station
             | ServiceKind::SmallPark
-            | ServiceKind::LargePark => return None,
+            | ServiceKind::LargePark
+            | ServiceKind::BotanicalGarden
+            | ServiceKind::ObservationTower => return None,
         };
         Some(PublicFacility {
             service,

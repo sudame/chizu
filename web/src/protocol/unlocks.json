@@ -3,5 +3,7 @@
   { "milestone": 2, "kind": "facilityLevel", "level": 2 },
   { "milestone": 3, "kind": "policy", "policy": "QuietRoads" },
   { "milestone": 5, "kind": "facilityLevel", "level": 3 },
-  { "milestone": 6, "kind": "policy", "policy": "CleanIndustry" }
+  { "milestone": 6, "kind": "policy", "policy": "CleanIndustry" },
+  { "milestone": 6, "kind": "landmark", "service": "BotanicalGarden", "population": 10000 },
+  { "milestone": 7, "kind": "landmark", "service": "ObservationTower", "population": 20000 }
 ]

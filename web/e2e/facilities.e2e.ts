@@ -149,3 +149,12 @@ test("共同の駐車場を置く前に、届く範囲と、車を持てない�
     "範囲 32 マスの中で車を持てない世帯 0・12 台",
   );
 });
+
+test("名所の札は、人口が足りないあいだ、費用の代わりに要る人口を出す", async ({ page, game }) => {
+  await game.open(WITH_ROAD, 1);
+  const garden = page.locator('[data-tool="service-BotanicalGarden"]');
+  await expect(garden).toHaveAttribute("data-locked", "");
+  await expect(garden.locator(".tool-price")).toHaveText("10,000");
+  await hoverService(page, game, "BotanicalGarden", [54, 33], false);
+  await expect(page.locator("#tool-info")).toContainText("人口がまだ少なく");
+});

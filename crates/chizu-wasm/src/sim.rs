@@ -71,6 +71,10 @@ pub fn unlocks_json() -> String {
                     format!("\"kind\": \"facilityLevel\", \"level\": {level}")
                 }
                 Unlock::Policy(p) => format!("\"kind\": \"policy\", \"policy\": \"{p:?}\""),
+                Unlock::Landmark(k) => format!(
+                    "\"kind\": \"landmark\", \"service\": \"{k:?}\", \"population\": {}",
+                    milestone_population(milestone)
+                ),
             };
             format!("  {{ \"milestone\": {milestone}, {what} }}")
         })
@@ -1499,6 +1503,7 @@ pub fn deny_text(reason: DenyReason) -> &'static str {
         DenyReason::NoFacilityToUpgrade => "ここには、その段に改良できる施設がない",
         DenyReason::NotUnlocked => "人口がまだ少なく、使えない",
         DenyReason::NoSharedLot => "ここには、共同の駐車場がない",
+        DenyReason::AlreadyBuilt => "名所は街に 1 つだけで、もう建っている",
     }
 }
 

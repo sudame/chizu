@@ -284,6 +284,8 @@ export function parseServiceTable(table: ArrayLike<number>): Record<ServiceName,
     FireStation: info(14),
     PoliceBox: info(15),
     PoliceStation: info(16),
+    BotanicalGarden: info(17),
+    ObservationTower: info(18),
   };
 }
 
@@ -342,13 +344,19 @@ export function parkingRangeNote(carless: number | null, spaces: number): string
     : `${range}の中で車を持てない世帯 ${carless.toLocaleString("ja-JP")}・${lot}`;
 }
 
-/** 公園の緑が届く範囲（マス）。敷地の真ん中から測る。chizu-core の ServiceKind::park と同じ。 */
-export const PARK_RADIUS = { SmallPark: 16, LargePark: 32 } as const;
+/** 公園と植物園の緑が届く範囲（マス）。敷地の真ん中から測る。chizu-core の ServiceKind::park と同じ。 */
+export const PARK_RADIUS = { SmallPark: 16, LargePark: 32, BotanicalGarden: 80 } as const;
 
 /** 公園を置く前に出す、届く範囲と効き目の説明。 */
 export function parkRangeNote(service: keyof typeof PARK_RADIUS): string {
   return `範囲 ${PARK_RADIUS[service]} マスの住宅の幸福度（環境）を上げる`;
 }
+
+/** 展望タワーがあるあいだの、店の売り上げの倍率。chizu-core の ServiceKind::landmark と同じ。 */
+export const TOWER_SALES = 2;
+
+/** 展望タワーの効き目の説明。 */
+export const TOWER_NOTE = `見物の客で、街じゅうの店の売り上げが ${TOWER_SALES} 倍になる`;
 
 /** 中核に問い合わせた、向き 0〜3 ごとの置けるか。置けるなら null、置けないなら理由の文。 */
 export type ServiceProbe = (string | null)[];

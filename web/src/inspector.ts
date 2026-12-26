@@ -3,7 +3,7 @@
 
 import { formatFee, PendingFee } from "./finance.ts";
 import { lineName } from "./map/lines.ts";
-import { PARK_RADIUS } from "./map/tools.ts";
+import { PARK_RADIUS, TOWER_SALES } from "./map/tools.ts";
 import {
   type InspectQuery,
   type InspectTarget,
@@ -340,6 +340,8 @@ const SERVICE_LABEL: Record<ServiceName, string> = {
   FireStation: "消防署",
   PoliceBox: "交番",
   PoliceStation: "警察署",
+  BotanicalGarden: "植物園",
+  ObservationTower: "展望タワー",
 };
 
 const n = (v: number) => v.toLocaleString("ja-JP");
@@ -448,6 +450,12 @@ export function describeInspect(view: InspectView): InspectText {
       return {
         title: SERVICE_LABEL[view.service],
         rows: [{ label: "緑の届く範囲", value: `${PARK_RADIUS[view.service]} マス` }, upkeep],
+      };
+    }
+    if (view.service === "ObservationTower") {
+      return {
+        title: SERVICE_LABEL[view.service],
+        rows: [{ label: "店の売り上げ", value: `街じゅうで ${TOWER_SALES} 倍` }, upkeep],
       };
     }
     if (view.public !== null) {

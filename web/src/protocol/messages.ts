@@ -21,7 +21,9 @@ export type ServiceName =
   | "FireHouse"
   | "FireStation"
   | "PoliceBox"
-  | "PoliceStation";
+  | "PoliceStation"
+  | "BotanicalGarden"
+  | "ObservationTower";
 /** 施設の種類の順（ServiceKind の値は 1 から数える）。 */
 export const SERVICE_NAMES: readonly ServiceName[] = [
   "PowerPlant",
@@ -41,13 +43,17 @@ export const SERVICE_NAMES: readonly ServiceName[] = [
   "FireStation",
   "PoliceBox",
   "PoliceStation",
+  "BotanicalGarden",
+  "ObservationTower",
 ];
 /** 共同の駐車場か。 */
 export const isParking = (service: ServiceName): boolean =>
   service === "ParkingLot" || service === "ParkingGarage";
-/** 公園か。 */
-export const isPark = (service: ServiceName): service is "SmallPark" | "LargePark" =>
-  service === "SmallPark" || service === "LargePark";
+/** 緑を広げる施設（公園と植物園）か。 */
+export const isPark = (
+  service: ServiceName,
+): service is "SmallPark" | "LargePark" | "BotanicalGarden" =>
+  service === "SmallPark" || service === "LargePark" || service === "BotanicalGarden";
 /** 施設の種類の値（ServiceKind の値）。 */
 export const serviceCode = (service: ServiceName): number => SERVICE_NAMES.indexOf(service) + 1;
 /** 街の政策。chizu-core の Policy の名前で、並びも同じである。 */

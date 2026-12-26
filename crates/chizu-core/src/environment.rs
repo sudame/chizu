@@ -89,7 +89,9 @@ fn facility_emission(kind: ServiceKind) -> Option<[u32; 2]> {
         | ServiceKind::FireHouse
         | ServiceKind::FireStation
         | ServiceKind::PoliceBox
-        | ServiceKind::PoliceStation => None,
+        | ServiceKind::PoliceStation
+        | ServiceKind::BotanicalGarden
+        | ServiceKind::ObservationTower => None,
     }
 }
 
@@ -630,6 +632,24 @@ mod tests {
         let r = ServiceKind::LargePark.park().unwrap().radius as i64;
         assert_eq!(large.at(TilePos::new(4 + r / 2 - 4, 4)).green, ENV_MAX);
         assert!(large.at(TilePos::new(4 + r - 6, 4)).green > 0);
+    }
+
+    /// 植物園の緑は、隣のチャンクの先まで届く。
+    #[test]
+    fn the_garden_reaches_beyond_the_next_chunk() {
+        let mut e = Environment::default();
+        e.refresh(
+            &Buildings::with_seed(1),
+            &[facility(ServiceKind::BotanicalGarden, 54, 1)],
+            Policies::default(),
+            (0..=2).map(|cx| ChunkCoord::new(cx, 0)),
+        );
+        let (_, depth) = ServiceKind::BotanicalGarden.size();
+        let at = |x| e.at(TilePos::new(x, 1 + depth as i64 / 2)).green;
+        // 敷地の真ん中から、半分の 40 マスまではそのまま、80 マスで 0 になる。
+        assert_eq!(at(59 + 32), ENV_MAX);
+        assert!(at(59 + 72) > 0);
+        assert_eq!(at(59 + 88), 0);
     }
 
     #[test]

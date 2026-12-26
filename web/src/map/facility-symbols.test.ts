@@ -74,6 +74,8 @@ describe("施設の記号の見た目", () => {
     for (const kind of [16, 17]) {
       expect(FACILITY_STYLES[kind]).toMatchObject({ circle: "#1a73e8", glyph: "badge" });
     }
+    expect(FACILITY_STYLES[18]).toMatchObject({ circle: "#c2185b", glyph: "flower" });
+    expect(FACILITY_STYLES[19]).toMatchObject({ circle: "#c2185b", glyph: "tower" });
     expect(Object.keys(GLYPH_PATHS).sort()).toEqual([
       "badge",
       "bin",
@@ -81,8 +83,10 @@ describe("施設の記号の見た目", () => {
       "cross",
       "drop",
       "flame",
+      "flower",
       "parking",
       "school",
+      "tower",
       "train",
       "tree",
     ]);

@@ -1,6 +1,13 @@
 import { describe, expect, test } from "vitest";
 import table from "./protocol/unlocks.json" with { type: "json" };
-import { canUpgradeAt, POLICIES, unlocksBetween } from "./unlocks.ts";
+import {
+  canUpgradeAt,
+  LANDMARKS,
+  lockedUntil,
+  POLICIES,
+  unlockGifts,
+  unlocksBetween,
+} from "./unlocks.ts";
 
 test("改良は、最初の段が使えるようになる段階から勧められる", () => {
   expect([canUpgradeAt(0), canUpgradeAt(1), canUpgradeAt(2), canUpgradeAt(5)]).toEqual([
@@ -14,6 +21,18 @@ test("改良は、最初の段が使えるようになる段階から勧めら�
 test("一覧にある政策は、どれも画面に名前がある", () => {
   const listed = table.flatMap((u) => ("policy" in u ? [u.policy] : []));
   expect([...listed].sort()).toEqual(POLICIES.map((p) => p.policy).sort());
+});
+
+test("名所は、どれも名前と絵があり、段階に届くまでは要る人口を示す", () => {
+  const listed = table.flatMap((u) => ("service" in u ? [u.service] : []));
+  expect(listed).toEqual(Object.keys(LANDMARKS));
+  expect(lockedUntil("BotanicalGarden", 5)).toBe(10_000);
+  expect(lockedUntil("BotanicalGarden", 6)).toBeNull();
+  expect(lockedUntil("ObservationTower", 6)).toBe(20_000);
+  expect(lockedUntil("LargePark", 0)).toBeNull();
+  expect(unlockGifts(6, 7)).toEqual([
+    { icons: ["i-tower"], note: "", text: "名所「展望タワー」を建てられる" },
+  ]);
 });
 
 describe("unlocksBetween", () => {
