@@ -47,6 +47,7 @@ test("隣のチャンクを買うと、値段の分だけ所持金が減り、�
   const money = await game.money();
   expect(await buy(page, game, 2, 0)).toMatchObject({ command: "BuyChunk", outcome: "Applied" });
   await expect(page.locator("#hud")).toHaveAttribute("data-money", String(money - 50_000));
+  await expect(page.locator("#tool-info")).toHaveText("もう買ってある土地");
   await expect.poll(owned).toBeGreaterThan(0);
 });
 
@@ -56,6 +57,7 @@ test("買った土地に接していないチャンクは、理由つきで断�
   const result = await buy(page, game, 3, 1);
   expect(result.outcome).toBe("Denied");
   expect(result.text).toContain("接していない");
+  await expect(page.locator("#tool-info")).toHaveText("買えない：買った土地に接していない");
 });
 
 test("所持金が足りないチャンクは、理由つきで断られる", async ({ page, game }) => {
@@ -65,4 +67,21 @@ test("所持金が足りないチャンクは、理由つきで断られる", as
   const result = await buy(page, game, 4, 0);
   expect(result.outcome).toBe("Denied");
   expect(result.text).toContain("所持金");
+  await expect(page.locator("#tool-info")).toHaveText(
+    "買えない：所持金が足りない・値段 150,000・買える土地の残り 2",
+  );
+});
+
+test("止めたまま購入を取り消すと、カーソルを動かさなくても、値段と買えるかが書き直される", async ({
+  page,
+  game,
+}) => {
+  await game.open([ROAD, buyChunk(2, 0), buyChunk(3, 0), buyChunk(2, 1)], 1);
+  await game.panTo(200, 32);
+  expect((await buy(page, game, 3, 1)).outcome).toBe("Applied");
+  expect((await buy(page, game, 4, 0)).outcome).toBe("Denied");
+  const info = page.locator("#tool-info");
+  await expect(info).toContainText("所持金が足りない・値段 150,000");
+  await page.keyboard.press("Control+z");
+  await expect(info).toHaveText("押すと買う：値段 125,000・買える土地の残り 3");
 });

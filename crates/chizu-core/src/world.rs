@@ -958,6 +958,11 @@ impl World {
         CHUNK_BASE_PRICE + Money(CHUNK_PRICE_STEP.0 * i64::from(self.chunks_bought))
     }
 
+    /// 買ったチャンクの数。始めたときに買ってあるチャンクは数えない。
+    pub fn chunks_bought(&self) -> u32 {
+        self.chunks_bought
+    }
+
     /// まだ買っておらず、買った土地と辺を接するチャンクか。
     pub fn can_buy_chunk(&self, coord: ChunkCoord) -> bool {
         self.check_buy_chunk(coord).is_ok()
