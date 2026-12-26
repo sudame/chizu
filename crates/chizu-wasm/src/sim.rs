@@ -9,6 +9,7 @@ use chizu_core::record::RecordError;
 use chizu_core::service::building_demand;
 use chizu_core::world::economy::{Unlock, chunk_slots, milestone_population, unlocks};
 use chizu_core::world::growth::GROWTH_INTERVAL;
+use chizu_core::world::happiness_causes::HappinessCause;
 use chizu_core::zone::ZONE_DEPTH;
 use chizu_core::{
     ApplyOutcome, CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Command, CommandLog, DenyReason, GameTime,
@@ -40,15 +41,20 @@ pub const RAIL_STATS_LINE: usize = 8;
 /// 画面の側は `city-stats-layout.json` から読むので、変えたら `CHIZU_UPDATE_LAYOUT=1 cargo test -p chizu-wasm` で書き直す。
 pub const CITY_STATS_FIXED: usize = 29;
 
-/// 画面の側が読む、街の数字の並びと要因の番号の表。
+/// 画面の側が読む、街の数字の並びと、需要の要因と幸福度が下がる理由の番号の表。
 pub fn city_stats_layout_json() -> String {
     let kinds: Vec<String> = DemandFactorKind::ALL
         .iter()
         .map(|k| format!("    \"{}\": {}", k.name(), *k as u8))
         .collect();
+    let causes: Vec<String> = HappinessCause::ALL
+        .iter()
+        .map(|c| format!("    \"{}\": {}", c.name(), *c as u8))
+        .collect();
     format!(
-        "{{\n  \"fixedLength\": {CITY_STATS_FIXED},\n  \"zones\": 4,\n  \"factorKinds\": {{\n{}\n  }}\n}}\n",
-        kinds.join(",\n")
+        "{{\n  \"fixedLength\": {CITY_STATS_FIXED},\n  \"zones\": 4,\n  \"factorKinds\": {{\n{}\n  }},\n  \"happinessCauses\": {{\n{}\n  }}\n}}\n",
+        kinds.join(",\n"),
+        causes.join(",\n")
     )
 }
 
@@ -1298,6 +1304,25 @@ impl Sim {
         out
     }
 
+    /// 幸福度が満点から下がっている理由。先頭は家のある住民の数と、通勤の長い住民の通勤の時間の平均（時計の分。
+    /// いなければ -1）で、そのあとに [`HappinessCause`] の番号の順に
+    /// `[街の幸福度を下げている点, 当てはまる住民の数]` を並べる。点が負なら、幸福度を上げている。
+    pub fn happiness_causes(&self) -> Vec<f64> {
+        let causes = self.world.happiness_causes();
+        let minutes = causes.mean_long_commute.map_or(-1.0, |t| {
+            (t * u64::from(chizu_core::clock::GAME_SECONDS_PER_TICK)) as f64 / 60.0
+        });
+        [causes.housed as f64, minutes]
+            .into_iter()
+            .chain(
+                causes
+                    .effects
+                    .iter()
+                    .flat_map(|e| [e.centi as f64 / 100.0, e.citizens as f64]),
+            )
+            .collect()
+    }
+
     /// いまの状態を三重バッファに書く。
     ///
     /// 設計書 2.1 は最高速では移動体を送らないとするが、粗い計算が入るまではどの速度でも細かい計算で
@@ -1905,6 +1930,26 @@ mod tests {
         // 駐車場と環境の点数は、ほかの要素と同じく中立の値から始まる
         assert_eq!(o[PARKING_AT..OVERVIEW_LENGTH], [50.0, 50.0]);
         assert!(o[OVERVIEW_LENGTH..].is_empty());
+    }
+
+    #[test]
+    fn happiness_causes_follow_the_core() {
+        let empty = Sim::new(0).happiness_causes();
+        assert_eq!(empty[..2], [0.0, -1.0]);
+        assert!(empty[2..].iter().all(|v| *v == 0.0), "{empty:?}");
+        let mut sim = crate::inspect::tests::town(false);
+        sim.advance(600);
+        let core = sim.world().happiness_causes();
+        let got = sim.happiness_causes();
+        assert_eq!(got.len(), 2 + 2 * HappinessCause::ALL.len());
+        for c in HappinessCause::ALL {
+            let at = 2 + 2 * c as usize;
+            let e = core.of(c);
+            assert_eq!(got[at], e.centi as f64 / 100.0, "{c:?}");
+            assert_eq!(got[at + 1], e.citizens as f64, "{c:?}");
+        }
+        assert!(got[0] > 0.0, "{got:?}");
+        assert!(got[2..].iter().any(|v| *v > 0.0), "{got:?}");
     }
 
     #[test]
