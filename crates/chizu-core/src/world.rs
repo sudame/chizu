@@ -192,6 +192,9 @@ impl DenyReason {
 /// 300 の倍数の tick を避け、時間帯の真ん中にする。
 const DELAY_PHASE: u64 = BAND_TICKS / 2;
 
+/// 一括の計算で、住民の組を 1 つ見直すたびに空ける tick 数。1 人あたりゲーム内の約 1 時間 40 分に 1 回になる。
+const COARSE_BUCKET_TICKS: u64 = 8;
+
 /// 街全体の状態の入れ物。
 ///
 /// 状態を変えるのは [`World::apply`] と [`World::step`] だけである。
@@ -1132,21 +1135,30 @@ impl World {
         let (car_places, facilities, parking_fee) =
             (&self.car_places, &self.facilities[..], self.parking_fee);
         let environment = &self.environment;
-        self.population
-            .update_bucket(bucket_at(tick), |population, id, row| {
-                let ctx = CitizenContext {
-                    seed,
-                    tick,
-                    population,
-                    buildings,
-                    tax_permille,
-                    car_places,
-                    facilities,
-                    parking_fee,
-                    environment,
-                };
-                update(&ctx, id, row)
-            });
+        // 点数は 1 日に少しずつしか動かないので、一括の計算では住民 1 人を見直す間を空ける。
+        let bucket = if !coarse {
+            Some(bucket_at(tick))
+        } else {
+            let turn = tick.0.is_multiple_of(COARSE_BUCKET_TICKS);
+            turn.then(|| bucket_at(Tick(tick.0 / COARSE_BUCKET_TICKS)))
+        };
+        if let Some(bucket) = bucket {
+            self.population
+                .update_bucket(bucket, |population, id, row| {
+                    let ctx = CitizenContext {
+                        seed,
+                        tick,
+                        population,
+                        buildings,
+                        tax_permille,
+                        car_places,
+                        facilities,
+                        parking_fee,
+                        environment,
+                    };
+                    update(&ctx, id, row)
+                });
+        }
         if tick.0 % BAND_TICKS == DELAY_PHASE {
             // 遅れを見積もると、抜けた車の数え上げが 0 に戻るので、その前に読む。
             self.count_road_traffic();

@@ -191,6 +191,34 @@ pub struct Population {
     pub(crate) departures: DepartureQueue,
 }
 
+/// 和をスレッドに分けるときの、1 つの仕事の行の数。1 行は数十ナノ秒なので、これより小さいと分ける手間のほうが重い。
+/// 単体テストでは、小さな街でも分けて回るように小さくする。
+#[cfg(feature = "parallel")]
+const SUM_CHUNK: usize = if cfg!(test) { 16 } else { 4_096 };
+
+/// 行 `0..len` の、数の組の和。
+fn sum_slots<const N: usize>(
+    len: usize,
+    one: impl Fn(usize) -> Option<[u64; N]> + Sync,
+) -> [u64; N] {
+    let add = |mut a: [u64; N], b: [u64; N]| {
+        for (a, b) in a.iter_mut().zip(b) {
+            *a += b;
+        }
+        a
+    };
+    #[cfg(feature = "parallel")]
+    if len > SUM_CHUNK {
+        use rayon::prelude::*;
+        return (0..len)
+            .into_par_iter()
+            .with_min_len(SUM_CHUNK)
+            .filter_map(&one)
+            .reduce(|| [0; N], add);
+    }
+    (0..len).filter_map(one).fold([0; N], add)
+}
+
 impl Population {
     pub fn citizen_count(&self) -> usize {
         self.citizens.slots.live_count()
@@ -267,6 +295,30 @@ impl Population {
         (0..slots.len()).filter_map(|slot| {
             let (index, generation) = slots.current(slot)?;
             Some(CitizenId { index, generation })
+        })
+    }
+
+    /// いる住民それぞれの数の組 `f` の和。人数が多ければスレッドに分ける。整数の和なので、分け方で結果は変わらない。
+    pub(crate) fn sum_citizens<const N: usize>(
+        &self,
+        f: impl Fn(CitizenId, &CitizenRow) -> [u64; N] + Sync,
+    ) -> [u64; N] {
+        let slots = &self.citizens.slots;
+        sum_slots(slots.len(), |slot| {
+            let (index, generation) = slots.current(slot)?;
+            Some(f(CitizenId { index, generation }, &self.citizens.row(slot)))
+        })
+    }
+
+    /// いる世帯それぞれの数の組 `f` の和。[`Self::sum_citizens`] と同じである。
+    pub(crate) fn sum_households<const N: usize>(
+        &self,
+        f: impl Fn(HouseholdId) -> [u64; N] + Sync,
+    ) -> [u64; N] {
+        let slots = &self.households.slots;
+        sum_slots(slots.len(), |slot| {
+            let (index, generation) = slots.current(slot)?;
+            Some(f(HouseholdId { index, generation }))
         })
     }
 
