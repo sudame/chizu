@@ -11,7 +11,7 @@ import {
   SYMBOL_BORDER,
   symbolLook,
 } from "./facility-symbols.ts";
-import { homeCount, homeRects, siteOf } from "./lots.ts";
+import { detachedBody, homeCount, homeRects, type Lot, siteOf } from "./lots.ts";
 import {
   chunkOf,
   districtName,
@@ -720,16 +720,17 @@ export function facilityCandidates(
 
 // ---- 建物の中の駐車場 ----
 
-/** 建物の中に車を停めてある建物。座標は建物の敷地の中心（マス）。 */
+/** 建物の中に車を停めてある建物。座標は建物の敷地（駐車場を分けて置く建物では本体）の中心（マス）。 */
 export type ParkingLabel = { key: string; x: number; y: number; count: number };
 
 /**
  * 建物の中の駐車場に停めてある台数（chizu-wasm の parked を parseIndoorParked で直したもの）を、
- * 建物の表（chizu-wasm の buildings）の位置に結ぶ。
+ * 建物の表（chizu-wasm の buildings）の位置に結ぶ。`lots` は parseLots で直した駐車場の表である。
  */
 export function parkingLabels(
   buildings: ArrayLike<number>,
   indoor: ReadonlyMap<string, number>,
+  lots: ReadonlyMap<string, Lot> = new Map(),
 ): ParkingLabel[] {
   const out: ParkingLabel[] = [];
   if (indoor.size === 0) return out;
@@ -744,7 +745,8 @@ export function parkingLabels(
     // 世帯ごとに棟へ割った低密度の家は、中心が棟のあいだの隙間に入るので、最初の棟の中心に置く
     const site = siteOf(x0, y0, x1, y1);
     const homes = homeCount(buildings[i + 4] ?? 0, buildings[i + 5] ?? 1, site, undefined);
-    const r = homeRects(site, homes)[0] ?? site;
+    const body = homes === 1 ? detachedBody(site, lots.get(key)) : null;
+    const r = body ?? homeRects(site, homes)[0] ?? site;
     out.push({ key, x: (r.x0 + r.x1) / 2, y: (r.y0 + r.y1) / 2, count });
   }
   return out;

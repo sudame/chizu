@@ -1,4 +1,4 @@
-// 三重バッファの移動体の枠を読み、WebGL2 で描く。歩く人は赤紫の丸、車は向きに沿った小さな長方形にする。
+// 三重バッファの移動体の枠を読み、WebGL2 で描く。歩く人は赤紫の丸、車は向きに沿った小さな角丸の長方形にする。
 // 移動体の座標は枠の基準のチャンクの原点からのマスの数なので、カメラからの相対は基準の原点だけを
 // CPU で求めて渡す。遠くの座標でも f32 の桁が足りるようにするためで、道路の描き方と同じである。
 
@@ -25,6 +25,8 @@ const SHADOW_SHIFT_PX = 1;
 // 前の窓を後ろの窓より広くして、どちらへ進むかを示す。屋根は車の色を白へ 15% 寄せる
 export const CAR_FRONT_WINDOW = [0.2, 0.6] as const;
 export const CAR_REAR_WINDOW = [-0.72, -0.5] as const;
+// 車の角の半径。車の幅の半分に対する割合で、幅の 35% にする
+const CAR_CORNER = "0.7";
 const CAR_WINDOW_SIDE = "0.72";
 const CAR_ROOF_LIGHTEN = "0.15";
 // 細部の段の、人の肩の楕円の半径（進む向き、横）と、頭の丸の半径。人の四角の中の座標で書く
@@ -85,7 +87,7 @@ void main() {
 // 縁と窓は、画面で描ける大きさのときだけ描く。
 // 細部の段（u_fine）では、車に後ろの窓と、少し明るい屋根を描き足す。窓は前を広くする。
 // 人は、白い縁の丸から、進む向きに直角な肩の楕円と、その上の頭の丸の形に移す。
-// 車の影は、車の四角の外の、右下へずらした四角に入る所だけを影の色で塗る。
+// 車は角を丸める。車の影は、車の外の、右下へずらした角丸の四角に入る所だけを影の色で塗る。
 // 影のために描く回を分けると、ソフトウェアの描画で 1 フレームが数 ms 重くなるので、同じ回で描く
 const FRAGMENT = `#version 300 es
 precision mediump float;
@@ -98,22 +100,34 @@ uniform float u_alpha;
 // 頂点のシェーダーと同じ精度にそろえる（そろえないと、つなぐときに断られる）
 uniform highp float u_fine;
 out vec4 color;
+bool inCorner(vec2 p, vec2 half_px) {
+  vec2 q = abs(p) - half_px + ${CAR_CORNER} * half_px.y;
+  return q.x > 0.0 && q.y > 0.0;
+}
+float roundedBox(vec2 p, vec2 half_px) {
+  float r = ${CAR_CORNER} * half_px.y;
+  vec2 q = abs(p) - half_px + r;
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
 void main() {
   vec2 v_corner = v_local / v_half_px;
   if (v_kind == ${KIND_CAR}u) {
-    if (abs(v_corner.x) > 1.0 || abs(v_corner.y) > 1.0) {
-      vec2 s = abs(v_local - v_shadow);
-      if (s.x > v_half_px.x || s.y > v_half_px.y) {
-        discard;
-      }
-      color = vec4(${glslVec3(SHADOW_RGB)}, ${CAR_SHADOW_COLOR[3]} * u_fine * u_alpha);
-      return;
+    // 角丸の長方形の縁までの距離（画面のピクセル）。内側で負になる
+    float sd = roundedBox(v_local, v_half_px);
+    // 角の丸みだけを、縁の 1 ピクセルでなめらかに抜く。まっすぐな辺は四角の端で切れる
+    bool outside = abs(v_corner.x) > 1.0 || abs(v_corner.y) > 1.0;
+    float cover = outside ? 0.0 : inCorner(v_local, v_half_px) ? clamp(0.5 - sd, 0.0, 1.0) : 1.0;
+    float shade = u_fine > 0.0 && cover < 1.0 && roundedBox(v_local - v_shadow, v_half_px) <= 0.0
+      ? ${CAR_SHADOW_COLOR[3]} * u_fine
+      : 0.0;
+    float alpha = cover + shade * (1.0 - cover);
+    if (alpha <= 0.0) {
+      discard;
     }
-    vec2 d = (1.0 - abs(v_corner)) * v_half_px;
     vec3 c = v_color;
     vec3 coarse = c;
     vec3 fine = c;
-    if (v_half_px.y >= 2.0 && min(d.x, d.y) < 0.75) {
+    if (v_half_px.y >= 2.0 && sd > -0.75) {
       coarse = c * 0.7;
       fine = coarse;
     } else {
@@ -132,7 +146,8 @@ void main() {
         }
       }
     }
-    color = vec4(mix(coarse, fine, u_fine), u_alpha);
+    vec3 body = mix(coarse, fine, u_fine);
+    color = vec4(mix(${glslVec3(SHADOW_RGB)}, body, cover / alpha), alpha * u_alpha);
     return;
   }
   float r = length(v_corner);

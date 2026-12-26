@@ -2,6 +2,7 @@
 //!
 //! 押された 1 つについてだけ集計し、毎 tick 全体を集計することはしない。
 
+use chizu_core::building::Building;
 use chizu_core::clock::GAME_SECONDS_PER_TICK;
 use chizu_core::happiness::{commute_time, total};
 use chizu_core::{BuildingId, CarPlace, StationId, TilePos, TileRect, World, Zone, ZoneKind};
@@ -40,6 +41,29 @@ pub struct BuildingInfo {
     pub residents: Option<Residents>,
     /// 住宅だけ。車を置く枠の様子。
     pub car_places: Option<CarPlaceInfo>,
+    pub lot: LotInfo,
+}
+
+/// 建物の駐車場の台数と、停めてある台数。平面の枠を先に埋めるものとして分ける。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LotInfo {
+    pub surface: u64,
+    pub indoor: u64,
+    pub surface_parked: u64,
+    pub indoor_parked: u64,
+}
+
+impl LotInfo {
+    fn of(world: &World, id: BuildingId, b: &Building) -> LotInfo {
+        let layout = b.parking_layout(world.seed());
+        let parked = u64::from(world.trips().lot(id).parked);
+        LotInfo {
+            surface: layout.surface,
+            indoor: layout.indoor,
+            surface_parked: parked.min(layout.surface),
+            indoor_parked: parked.saturating_sub(layout.surface).min(layout.indoor),
+        }
+    }
 }
 
 /// 住宅の車を置く枠の様子。
@@ -261,6 +285,7 @@ fn building_info(world: &World, id: BuildingId) -> Option<BuildingInfo> {
         occupied: 0,
         residents: None,
         car_places: None,
+        lot: LotInfo::of(world, id, b),
     };
     if b.zone.kind() != ZoneKind::Residential {
         info.capacity = b.workplaces_at(world.tax_permille(b.zone.kind()));
@@ -340,6 +365,7 @@ const STATION_WALK_AT: usize = 8 + STATION_LINES;
 /// 生活サービスの点数, 暮らし向きの点数, 通勤の所要時間（時計の秒）, 自宅の枠の数, 自宅の枠を持つ世帯,
 /// 共同の駐車場の枠を借りている世帯, 枠を持たない世帯, 駐車場の点数]`。自宅の枠の数から枠を持たない世帯までの 4 つは
 /// 住宅だけで、ほかは -1 である。駐車場の点数は、住民のいる住宅だけで、ほかは -1 である。
+/// そのあとに、駐車場の平面の台数、建物の中の台数、平面に停めてある台数、建物の中に停めてある台数が続く。
 /// 施設：`[2, 施設の種類, 供給量, 1 日の維持費, 台数, 貸した枠, 停まっている台数, 外来の車, -1, ...]`。
 /// 台数からあとの 4 つは共同の駐車場だけで、ほかの施設は -1 である。
 /// 駅：`[3, 待っている人, 乗った人（積み上げ）, 降りた人（積み上げ）, 徒歩圏の世帯（出入口がなければ -1）, そのうち車を持てない世帯,
@@ -419,6 +445,12 @@ pub fn encode(found: Option<Found>) -> Vec<f64> {
             } else if b.zone.kind() == ZoneKind::Residential {
                 out[7] = 0.0;
             }
+            out[18..22].copy_from_slice(&[
+                b.lot.surface as f64,
+                b.lot.indoor as f64,
+                b.lot.surface_parked as f64,
+                b.lot.indoor_parked as f64,
+            ]);
             if let Some(c) = b.car_places {
                 out[13..17].copy_from_slice(&[
                     c.home_spaces as f64,
@@ -741,6 +773,41 @@ pub(crate) mod tests {
             decode_target(2.0, -3.0, 4.0),
             Some(Target::Facility(TilePos::new(-3, 4)))
         );
+    }
+
+    /// 平面と建物の中の台数の和は建物の台数で、停めてある台数の和は中核の台数と同じになる。
+    #[test]
+    fn a_building_shows_its_lot_and_parked_cars() {
+        use chizu_core::{CommandLog, replay};
+        // 14 日目の昼まで再生すると、職場の建物の中の駐車場にも車が停まっている。
+        let log = CommandLog::decode(include_bytes!("../tests/fixtures/town.rec"))
+            .expect("記録が読めない");
+        let mut world = World::new(0);
+        replay(&mut world, &log, 104_400);
+        let mut parked = [0; 2];
+        for (id, b) in world.buildings().iter() {
+            let lot = building_info(&world, id).unwrap().lot;
+            assert_eq!(lot.surface + lot.indoor, b.parking_spaces(world.seed()));
+            assert!(lot.surface_parked <= lot.surface && lot.indoor_parked <= lot.indoor);
+            assert_eq!(
+                lot.surface_parked + lot.indoor_parked,
+                u64::from(world.trips().lot(id).parked)
+            );
+            let encoded = encode(inspect(&world, b.area.min));
+            assert_eq!(
+                encoded[18..22],
+                [
+                    lot.surface,
+                    lot.indoor,
+                    lot.surface_parked,
+                    lot.indoor_parked
+                ]
+                .map(|v| v as f64)
+            );
+            parked[0] += lot.surface_parked;
+            parked[1] += lot.indoor_parked;
+        }
+        assert!(parked.iter().all(|n| *n > 0), "{parked:?}");
     }
 
     /// 住宅は、自宅の枠の数と、枠を持つ世帯、共同の駐車場を借りた世帯、枠のない世帯の数を出す。

@@ -50,6 +50,13 @@ pub const LANE_MIN_DEPTH: u64 = 3;
 /// 敷地の 2/3 より小さくしない。
 const SURFACE_SHARE: u64 = 3;
 
+/// この段階からの建物は、平面を [`COMPACT_SURFACE_SHARE`] 分の 1 までに抑え、残りを建物の中に持つ。
+/// 低密度の住宅は段階 2 で止まるので、当てはまらない。
+const COMPACT_LEVEL: u8 = 3;
+
+/// 段階が [`COMPACT_LEVEL`] 以上の建物が、平面の駐車場に使えるマスの割合（切り捨て。1 マスは使える）。
+const COMPACT_SURFACE_SHARE: u64 = 6;
+
 /// これ以下のマスの建物は、道路に面した側の帯を平面の駐車場にする。
 const STRIP_MAX_TILES: u64 = 2;
 
@@ -173,7 +180,7 @@ impl Building {
             let slots = needed.min(frontage * SLOTS_PER_TILE);
             (slots, ParkingCut::FrontStrip { slots })
         } else {
-            let slots = needed.min(tiles / SURFACE_SHARE * SLOTS_PER_TILE);
+            let slots = needed.min(self.surface_tiles() * SLOTS_PER_TILE);
             let cut_tiles = slots.div_ceil(SLOTS_PER_TILE);
             let cut = ParkingCut::Side {
                 columns: cut_tiles.div_ceil(depth),
@@ -195,6 +202,16 @@ impl Building {
             surface,
             indoor,
             cut,
+        }
+    }
+
+    /// 3 マス以上の建物が、平面の駐車場に使えるマスの数。
+    fn surface_tiles(&self) -> u64 {
+        let tiles = self.tile_count();
+        if self.level >= COMPACT_LEVEL {
+            (tiles / COMPACT_SURFACE_SHARE).max(1)
+        } else {
+            tiles / SURFACE_SHARE
         }
     }
 
@@ -361,26 +378,39 @@ mod tests {
                 }
             )
         );
-        // 4×4 の集合住宅の段階 5 は 20 世帯で、自宅の枠は世帯の 0.5 倍の 10 台。平面に収まり、4 マスを 1 列で切り欠く。
+        // 4×4 の集合住宅の段階 5 は 20 世帯で、自宅の枠は世帯の 0.5 倍の 10 台。平面は 2 マス 6 台までで、残りは建物の中。
         assert_eq!(
             layout(Residential, (4, 4), 5),
             (
                 10,
-                10,
-                0,
+                6,
+                4,
                 Side {
                     columns: 1,
-                    tiles: 4
+                    tiles: 2
                 }
             )
         );
-        // 4×4 のオフィスの段階 5 は職場 80 で 40 台。平面は 15 台までで、残りの 25 台は建物の中。
+        // 4×4 のオフィスの段階 5 は職場 80 で 40 台。平面は 6 台までで、残りの 34 台は建物の中。
         assert_eq!(
             layout(Office, (4, 4), 5),
             (
                 40,
+                6,
+                34,
+                Side {
+                    columns: 1,
+                    tiles: 2
+                }
+            )
+        );
+        // 段階 2 までは敷地の 1/3 まで使う。4×4 のオフィスの段階 2 は 16 台で、平面は 5 マス 15 台。
+        assert_eq!(
+            layout(Office, (4, 4), 2),
+            (
+                16,
                 15,
-                25,
+                1,
                 Side {
                     columns: 2,
                     tiles: 5
@@ -400,25 +430,33 @@ mod tests {
                 }
             )
         );
-        // 工業の 4×3 の段階 3 は職場 27 で 27 台。平面は 4 マス 12 台、奥行き 3 の列 2 本。
+        // 工業の 4×3 の段階 3 は職場 27 で 27 台。平面は 2 マス 6 台。
         assert_eq!(
             layout(Industrial, (4, 3), 3),
             (
                 27,
-                12,
-                15,
+                6,
+                21,
                 Side {
-                    columns: 2,
-                    tiles: 4
+                    columns: 1,
+                    tiles: 2
                 }
             )
+        );
+        // 段階 3 以上でも、3 マスあれば 1 マスは平面に使う。
+        assert_eq!(
+            layout(Industrial, (3, 1), 5).3,
+            Side {
+                columns: 1,
+                tiles: 1
+            }
         );
     }
 
     #[test]
     fn the_depth_follows_the_side_facing_the_road() {
         // 4×3 のオフィスは 4 マスを切り欠く。道路が南なら奥行き 3 で 2 列、東なら奥行き 4 で 1 列になる。
-        let mut wide = building(Office, (4, 3), 5);
+        let mut wide = building(Office, (4, 3), 2);
         assert_eq!(
             wide.parking_layout(seed()).cut,
             Side {
@@ -497,19 +535,12 @@ mod tests {
                                 let frontage = if road.0 == 0 { w } else { h };
                                 frontage.unsigned_abs() * SLOTS_PER_TILE
                             } else {
-                                b.tile_count() / SURFACE_SHARE * SLOTS_PER_TILE
+                                (b.tile_count() / COMPACT_SURFACE_SHARE).max(1) * SLOTS_PER_TILE
                             };
                             assert_eq!(l.surface, homes.min(room), "{at}");
                         }
                     }
                 }
-            }
-        }
-        // 区画に建つ大きさ（1 辺 4 マスまで）で縦か横の道路に面していれば、どれも平面に収まる。
-        for w in 1..=4_i64 {
-            for h in 1..=4_i64 {
-                let l = building(Residential, (w, h), 5).parking_layout(seed());
-                assert_eq!(l.indoor, 0, "{w}×{h}");
             }
         }
     }
