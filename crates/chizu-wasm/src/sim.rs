@@ -7,7 +7,9 @@ use chizu_core::building::{DemandFactorKind, demand_factors};
 use chizu_core::policy::Policy;
 use chizu_core::record::RecordError;
 use chizu_core::service::building_demand;
-use chizu_core::world::economy::{Unlock, chunk_slots, milestone_population, unlocks};
+use chizu_core::world::economy::{
+    Unlock, chunk_slots, milestone_population, milestone_rewards, unlocks,
+};
 use chizu_core::world::growth::GROWTH_INTERVAL;
 use chizu_core::world::happiness_causes::HappinessCause;
 use chizu_core::zone::ZONE_DEPTH;
@@ -21,11 +23,11 @@ use crate::snapshot::{Header, Mover, TripleBuffer};
 use crate::undo::{History, Moved, Step};
 
 /// [`Sim::overview`] が返す数のうち、固定の並びの個数。そのあとに止まっている道路網の並びが続く。画面の側の `OVERVIEW_LENGTH` と合わせる。
-pub const OVERVIEW_LENGTH: usize = 26;
+pub const OVERVIEW_LENGTH: usize = 28;
 
 /// [`Sim::overview`] のうち、駐車場の点数の平均の位置。次が環境の点数で、そのあとに土地の値段、買ったチャンクの数、公共サービスの点数が続く。
 #[cfg(test)]
-const PARKING_AT: usize = OVERVIEW_LENGTH - 5;
+const PARKING_AT: usize = OVERVIEW_LENGTH - 7;
 
 /// [`Sim::carless`] が返す数のうち、固定の並びの個数。そのあとに世帯の多い区切りの並びが続く。画面の側の `CARLESS_FIXED` と合わせる。
 pub const CARLESS_FIXED: usize = 6;
@@ -1355,7 +1357,8 @@ impl Sim {
     /// 次の段階に届く人口、いまの段階までで買える枠の数、次の段階で買える枠の数。
     /// そのあとに、住宅・商業・工業・オフィスの順で、区画ごとに
     /// 電気か水道の余裕がなくて新築が止まっている間口の数、そのうち電気、水道の余裕がない間口の数を並べる。
-    /// 最後に、駐車場の点数の平均、環境の点数の平均、次に買うチャンクの値段、買ったチャンクの数、公共サービスの点数の平均を置く
+    /// 最後に、駐車場の点数の平均、環境の点数の平均、次に買うチャンクの値段、買ったチャンクの数、公共サービスの点数の平均、
+    /// いまの段階までに受け取った祝い金の合計、次の段階までの祝い金の合計を置く
     /// （あとから足した要素なので、ほかの要素の位置を変えないよう末尾にした）。
     /// 建物の表が変わらなくても動く値なので、街の数字（[`Sim::city_stats`]）とは別に返す。
     pub fn overview(&self) -> Vec<f64> {
@@ -1380,6 +1383,7 @@ impl Sim {
         out.push(self.world.next_chunk_price().0 as f64);
         out.push(f64::from(self.world.chunks_bought()));
         out.push(f64::from(parts.public));
+        out.extend([step, step + 1].map(|k| milestone_rewards(k) as f64));
         // 最初の [`OVERVIEW_LENGTH`] 個のあとに、新築が止まっている道路網ごとの `[x, y, 足りない資源]` を並べる。
         // `x, y` は網の中で止まっている間口のうち座標が最小のマス、足りない資源は電気が 1、水道が 2 の和である。
         // 網は中核が決めた順に並ぶ。
@@ -2017,7 +2021,7 @@ mod tests {
         // 駐車場と環境の点数は、ほかの要素と同じく中立の値から始まる。公共サービスは求められていないので満点である
         assert_eq!(
             o[PARKING_AT..OVERVIEW_LENGTH],
-            [50.0, 50.0, 50_000.0, 0.0, 100.0]
+            [50.0, 50.0, 50_000.0, 0.0, 100.0, 0.0, 10_000.0]
         );
         assert!(o[OVERVIEW_LENGTH..].is_empty());
     }

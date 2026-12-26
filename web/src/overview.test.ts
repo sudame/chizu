@@ -13,8 +13,9 @@ import {
 // 区画ごとの数（4 種類 × 3）。駐車場と環境の点数はそのあとにある
 const blocks = Array<number>(12).fill(0);
 
-// 人口、幸福度、通勤、生活サービス、暮らし向き、段階、次の人口、いまの枠、次の枠、区画ごとの数、駐車場、環境、土地の値段、買った数、公共サービス
-const at = (population: number, milestone: number, slots: number) =>
+// 人口、幸福度、通勤、生活サービス、暮らし向き、段階、次の人口、いまの枠、次の枠、区画ごとの数、駐車場、環境、土地の値段、買った数、公共サービス、
+// 受け取った祝い金、次の段階までの祝い金
+const at = (population: number, milestone: number, slots: number, rewards = 0) =>
   parseOverview([
     population,
     64,
@@ -31,12 +32,18 @@ const at = (population: number, milestone: number, slots: number) =>
     75_000,
     1,
     95,
+    rewards,
+    rewards + 20_000,
   ]);
 
 describe("overview", () => {
   test("overview の並びを読む", () => {
     expect(
-      parseOverview([300, 64, 80, 90, 41, 1, 600, 9, 13, ...blocks, 70, 55, 75_000, 1, 95]),
+      parseOverview([
+        ...[300, 64, 80, 90, 41, 1, 600, 9, 13],
+        ...blocks,
+        ...[70, 55, 75_000, 1, 95, 10_000, 30_000],
+      ]),
     ).toEqual({
       population: 300,
       happiness: 64,
@@ -50,6 +57,8 @@ describe("overview", () => {
       nextPopulation: 600,
       slots: 9,
       nextSlots: 13,
+      rewards: 10_000,
+      nextRewards: 30_000,
       chunkPrice: 75_000,
       bought: 1,
     });
@@ -78,14 +87,18 @@ describe("overview", () => {
   });
 
   test("次の段階で増える枠を出す", () => {
-    expect(formatNextMilestone(parseOverview([100, 50, 0, 0, 0, 0, 250, 6, 9]))).toBe(
-      "250 人に届くと、買える土地の枠が 3 増える。政策「公園の手入れ」を収支のパネルで入れられるようになる",
+    expect(
+      formatNextMilestone(
+        parseOverview([100, 50, 0, 0, 0, 0, 250, 6, 9, ...Array(18).fill(0), 10_000]),
+      ),
+    ).toBe(
+      "250 人に届くと、祝い金 10,000 を受け取り、買える土地の枠が 3 増える。政策「公園の手入れ」を収支のパネルで入れられるようになる",
     );
   });
 
   test("次の段階で使えるようになるものも出す", () => {
     expect(formatNextMilestone(at(300, 1, 9))).toBe(
-      "600 人に届くと、買える土地の枠が 4 増える。発電所と浄水場を段 2 に改良できるようになる",
+      "600 人に届くと、祝い金 20,000 を受け取り、買える土地の枠が 4 増える。発電所と浄水場を段 2 に改良できるようになる",
     );
   });
 
@@ -110,10 +123,11 @@ describe("MilestoneTracker", () => {
     const t = new MilestoneTracker();
     expect(t.observe(at(240, 0, 6))).toBeNull();
     expect(t.observe(at(240, 0, 6))).toBeNull();
-    expect(t.observe(at(251, 1, 9))).toMatchObject({
+    expect(t.observe(at(251, 1, 9, 10_000))).toMatchObject({
       headline: "人口が段階 1 に届いた",
       detail:
-        "買える土地の枠が 3 増えて 9 になった。政策「公園の手入れ」を収支のパネルで入れられるようになった",
+        "祝い金 10,000 を受け取った。買える土地の枠が 3 増えて 9 になった。政策「公園の手入れ」を収支のパネルで入れられるようになった",
+      reward: 10_000,
       slots: 3,
       gifts: [{ icons: ["i-leaf"], note: "" }],
     });
@@ -124,8 +138,8 @@ describe("MilestoneTracker", () => {
   test("一度に何段階も進んだら、増えた枠をまとめて知らせる", () => {
     const t = new MilestoneTracker();
     t.observe(at(10, 0, 6));
-    expect(t.observe(at(1_300, 3, 18))?.detail).toBe(
-      "買える土地の枠が 12 増えて 18 になった。政策「公園の手入れ」を収支のパネルで入れられるようになった。発電所と浄水場を段 2 に改良できるようになった。政策「静かな舗装」を収支のパネルで入れられるようになった",
+    expect(t.observe(at(1_300, 3, 18, 60_000))?.detail).toBe(
+      "祝い金 60,000 を受け取った。買える土地の枠が 12 増えて 18 になった。政策「公園の手入れ」を収支のパネルで入れられるようになった。発電所と浄水場を段 2 に改良できるようになった。政策「静かな舗装」を収支のパネルで入れられるようになった",
     );
   });
 
