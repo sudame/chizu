@@ -11,8 +11,8 @@ use chizu_core::world::growth::GROWTH_INTERVAL;
 use chizu_core::zone::ZONE_DEPTH;
 use chizu_core::{
     ApplyOutcome, CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Command, CommandLog, DenyReason, GameTime,
-    Layer, Line, NodeControl, SegmentKind, ServiceKind, StateHasher, TerrainTiles, Tick, TilePos,
-    TileRect, TileUse, World, terrain,
+    Layer, Line, NodeControl, SegmentKind, ServiceKind, SiteBlock, SitePreview, StateHasher,
+    TerrainTiles, Tick, TilePos, TileRect, TileUse, World, terrain,
 };
 
 use crate::snapshot::{Header, Mover, TripleBuffer};
@@ -91,6 +91,8 @@ pub struct Sim {
 pub struct Report {
     pub seq: u64,
     pub outcome: ApplyOutcome,
+    /// 画面に添える文。断った理由か、塗り残しの理由か、施設を置いて消えた建物の数。
+    pub note: Option<String>,
 }
 
 impl Sim {
@@ -155,6 +157,11 @@ impl Sim {
         command.validate().map_err(RecordError::Invalid)?;
         let seq = self.log.record(self.world.tick(), command)?;
         let touched = self.lines_touched_by(&command);
+        let site = if let Command::PlaceBuilding { kind, at, rotation } = command {
+            Some(self.world.site_preview(kind, at, rotation))
+        } else {
+            None
+        };
         let outcome = self.world.apply_recorded(seq, &command);
         if matches!(
             command,
@@ -188,7 +195,15 @@ impl Sim {
             }
         }
         self.note_edge_changes();
-        self.reports.push(Report { seq, outcome });
+        let site = site.unwrap_or_default();
+        let note = match outcome {
+            ApplyOutcome::Applied => demolished_text(&site),
+            ApplyOutcome::Denied(reason) | ApplyOutcome::AppliedPartly(reason) => {
+                Some(deny_text_on(reason, &site))
+            }
+            ApplyOutcome::Rejected | ApplyOutcome::NotImplemented => None,
+        };
+        self.reports.push(Report { seq, outcome, note });
         Ok(seq)
     }
 
@@ -542,9 +557,40 @@ impl Sim {
         crate::lots::encode_parked(&self.world)
     }
 
-    /// 施設を `at` に置けるかを、向き 0〜3 のそれぞれについて中核の判定で調べる。状態は変えない。
-    pub fn service_probe(&self, kind: ServiceKind, at: TilePos) -> [Result<(), DenyReason>; 4] {
-        [0, 1, 2, 3].map(|r| self.world.check_service(kind, at, r).map(|_| ()))
+    /// 施設を `at` に置く敷地の様子を、向き 0〜3 の順に返す。状態は変えない。向きごとに
+    /// `[家をなくす世帯の数, 置けないマスの数, 消える建物の数, 置けないマスごとの x, y, 消える建物ごとの min の x, y, max の x, y]`。
+    pub fn service_sites(&self, kind: ServiceKind, at: TilePos) -> [Vec<f64>; 4] {
+        [0, 1, 2, 3].map(|r| {
+            let site = self.world.site_preview(kind, at, r);
+            let mut out = vec![
+                site.displaced_households as f64,
+                site.blocked.len() as f64,
+                site.buildings.len() as f64,
+            ];
+            out.extend(
+                site.blocked
+                    .iter()
+                    .flat_map(|(t, _)| [t.x as f64, t.y as f64]),
+            );
+            for b in &site.buildings {
+                out.extend([b.min.x, b.min.y, b.max.x, b.max.y].map(|v| v as f64));
+            }
+            out
+        })
+    }
+
+    /// 施設を `at` に置けない理由の文を、向き 0〜3 の順に返す。置ける向きは `None`。状態は変えない。
+    pub fn service_deny_texts(&self, kind: ServiceKind, at: TilePos) -> [Option<String>; 4] {
+        [0, 1, 2, 3].map(|r| {
+            let reason = self.world.check_service(kind, at, r).err()?;
+            // 何と重なるかを書くときだけ、敷地を調べる。
+            let site = if reason == DenyReason::Occupied {
+                self.world.site_preview(kind, at, r)
+            } else {
+                SitePreview::default()
+            };
+            Some(deny_text_on(reason, &site))
+        })
     }
 
     /// マス `at` にある建物か施設の様子を、[`crate::inspect::encode`] の形の数で返す。何もなければ空。
@@ -1320,6 +1366,41 @@ pub fn deny_text_at(reason: DenyReason, detail: Option<chizu_core::CrossingDenia
     )
 }
 
+/// `deny_text` を、施設の敷地で何に重なったかまで書いた文にする。重なりで断ったのでなければ `deny_text` と同じである。
+pub fn deny_text_on(reason: DenyReason, site: &SitePreview) -> String {
+    let kinds: std::collections::BTreeSet<SiteBlock> = site.blocked.iter().map(|b| b.1).collect();
+    let names: Vec<&str> = kinds
+        .into_iter()
+        .filter_map(|b| match b {
+            SiteBlock::NotOwned | SiteBlock::Water => None,
+            SiteBlock::Road => Some("道路"),
+            SiteBlock::Rail => Some("線路"),
+            SiteBlock::Crossing => Some("踏切"),
+            SiteBlock::Facility => Some("ほかの施設"),
+            SiteBlock::Station => Some("駅"),
+        })
+        .collect();
+    if reason != DenyReason::Occupied || names.is_empty() {
+        return deny_text(reason).to_string();
+    }
+    format!("{}と重なる", names.join("と"))
+}
+
+/// 施設を置いて消えた建物の文。消えていなければ `None`。
+fn demolished_text(site: &SitePreview) -> Option<String> {
+    if site.buildings.is_empty() {
+        return None;
+    }
+    let homeless = match site.displaced_households {
+        0 => String::new(),
+        n => format!("。{n} 世帯が家をなくした"),
+    };
+    Some(format!(
+        "敷地の建物 {} 棟を取り壊した{homeless}",
+        site.buildings.len()
+    ))
+}
+
 fn rect_contains(r: TileRect, t: TilePos) -> bool {
     (r.min.x..=r.max.x).contains(&t.x) && (r.min.y..=r.max.y).contains(&t.y)
 }
@@ -1789,7 +1870,7 @@ mod tests {
     }
 
     #[test]
-    fn service_probe_does_not_count_the_highway_as_a_road() {
+    fn service_texts_do_not_count_the_highway_as_a_road() {
         // 高速道路が東へ出ていく種を選び、その先のチャンクを買って高速道路の脇に置けるようにする
         let seed = (0..256)
             .find(|s| {
@@ -1811,15 +1892,63 @@ mod tests {
             outcomes.iter().all(|o| *o == ApplyOutcome::Applied),
             "{seed} {a} {outcomes:?}"
         );
-        let probe = sim.service_probe(ServiceKind::WaterPump, TilePos::new(131, a + 1));
+        let probe = sim.service_deny_texts(ServiceKind::WaterPump, TilePos::new(131, a + 1));
         // 0（北の高速道路に向く）は置けず、1（東の普通の道路に向く）は置ける
-        assert!(probe[0].is_err());
-        assert_eq!(probe[1], Ok(()));
+        assert!(probe[0].is_some());
+        assert_eq!(probe[1], None);
         // 高速道路にしか面していないマスには、どの向きでも置けない。高速道路には歩道がないので、
         // 北に向けると「道路に面していない」になる
-        let lonely = sim.service_probe(ServiceKind::WaterPump, TilePos::new(150, a + 1));
-        assert_eq!(lonely[0], Err(DenyReason::NoRoadAccess));
-        assert!(lonely.iter().all(Result::is_err), "{lonely:?}");
+        let lonely = sim.service_deny_texts(ServiceKind::WaterPump, TilePos::new(150, a + 1));
+        assert_eq!(
+            lonely[0].as_deref(),
+            Some(deny_text(DenyReason::NoRoadAccess))
+        );
+        assert!(lonely.iter().all(Option::is_some), "{lonely:?}");
+    }
+
+    /// 施設を置けないときは何に重なったかを、置いて建物が消えたときは棟の数を、画面へ送る。
+    #[test]
+    fn placing_a_facility_tells_what_is_in_the_way_and_what_it_removed() {
+        let mut sim = crate::inspect::tests::town(false);
+        let place = |x: i64, y: i64| Command::PlaceBuilding {
+            kind: ServiceKind::WaterPump,
+            at: TilePos::new(x, y),
+            rotation: 0,
+        };
+        sim.take_reports();
+        sim.submit(place(20, 10)).unwrap();
+        let denied = sim.take_reports().remove(0);
+        assert_eq!(denied.outcome, ApplyOutcome::Denied(DenyReason::Occupied));
+        assert_eq!(denied.note.as_deref(), Some("道路と重なる"));
+        let texts = sim.service_deny_texts(ServiceKind::WaterPump, TilePos::new(20, 10));
+        assert_eq!(texts[0].as_deref(), Some("道路と重なる"));
+        let blocked = &sim.service_sites(ServiceKind::WaterPump, TilePos::new(20, 10))[0];
+        assert_eq!((blocked[1], blocked[4]), (2.0, 10.0), "{blocked:?}");
+
+        let home = sim
+            .world()
+            .buildings()
+            .iter()
+            .next()
+            .expect("建物がない")
+            .1
+            .front;
+        let site = sim.service_sites(ServiceKind::WaterPump, home)[0].clone();
+        assert!(site[2] >= 1.0, "{site:?}");
+        assert_eq!(site.len(), 3 + 2 * site[1] as usize + 4 * site[2] as usize);
+        let before = sim.world().buildings().iter().count();
+        sim.submit(place(home.x, home.y)).unwrap();
+        let done = sim.take_reports().remove(0);
+        assert_eq!(done.outcome, ApplyOutcome::Applied);
+        assert_eq!(
+            before - sim.world().buildings().iter().count(),
+            site[2] as usize
+        );
+        let note = done.note.expect("消えた建物の文がない");
+        assert!(
+            note.starts_with(&format!("敷地の建物 {} 棟を取り壊した", site[2])),
+            "{note}"
+        );
     }
 
     #[test]

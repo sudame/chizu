@@ -27,7 +27,7 @@ link_tool() { # mise.toml の名前、版、実行ファイル
   mkdir -p "$dir/bin" && ln -sfn "$3" "$dir/bin/${3##*/}" && mise link -f "$1@$2" "$dir"
 }
 
-# conda-forge にまだ版がなければ、crates.io からビルドする。shellcheck は crates.io にないので、そのときは入らない
+# conda-forge にまだ版がなければ、crates.io からビルドする
 from_conda_or_cargo() { # mise.toml の名前、パッケージの名前、実行ファイルの名前
   local v root
   v=$(version_of "$1")
@@ -56,6 +56,17 @@ from_pypi() { # mise.toml の名前（パッケージと実行ファイルも同
     link_tool "$1" "$v" "$root/bin/$1"
 }
 
+# 実行ファイルを同梱した wheel が PyPI にあり、conda-forge より早く新しい版が出る。版の末尾には wheel の番号が付く。
+# wheel がないときは GitHub から取ろうとするので、wheel だけを使う
+shellcheck_from_pypi() {
+  local v root
+  v=$(version_of shellcheck)
+  root="$tools/shellcheck-$v"
+  python3 -m venv "$root" &&
+    "$root/bin/pip" install -q --disable-pip-version-check --only-binary :all: "shellcheck-py==$v.*" &&
+    link_tool shellcheck "$v" "$root/bin/shellcheck"
+}
+
 step() {
   echo "== $*"
   "$@" || failed+=("$*")
@@ -72,11 +83,11 @@ step mise settings auto_install false
 step from_npm pnpm pnpm
 step from_npm biome @biomejs/biome
 step from_pypi rumdl
-step from_pypi jactionlint
+step from_pypi arbitre
 step from_conda_or_cargo aqua:nextest-rs/nextest/cargo-nextest cargo-nextest cargo-nextest
 step from_conda_or_cargo ripgrep ripgrep rg
 step from_conda_or_cargo sccache sccache sccache
-step from_conda_or_cargo shellcheck shellcheck shellcheck
+step shellcheck_from_pypi
 step from_conda_or_cargo github:wasm-bindgen/wasm-bindgen wasm-bindgen-cli wasm-bindgen
 # node、rust、chrome-headless-shell は配布元から直接取れる
 step mise install

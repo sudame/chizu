@@ -31,9 +31,9 @@ use chizu_core::{
     ApplyOutcome, BuildingId, CHUNK_SIDE, CarPlace, CarSample, Carless, CarlessReason, ChunkCoord,
     CitizenPlaces, Command, CommandLog, CommuteDistances, CommuteTimes, DailyLotMisses, DayTraffic,
     DenyReason, GameTime, HappinessParts, Heading, Layer, Line, LotMisses, MigrationOutlook,
-    MigrationTotals, NodeControl, NodeId, ParkingTally, Rescues, ServiceKind, SharedLot,
-    TICKS_PER_DAY, TILE_MM, TilePos, TileRect, TileUse, Traffic, World, Zone, ZoneKind,
-    carless_areas, replay,
+    MigrationTotals, NodeControl, NodeId, ParkingTally, Rescues, ServiceKind, SharedLot, SiteBlock,
+    SitePreview, TICKS_PER_DAY, TILE_MM, TilePos, TileRect, TileUse, Traffic, World, Zone,
+    ZoneKind, carless_areas, replay,
 };
 use serde_json::{Map, Value, json};
 
@@ -608,6 +608,10 @@ act の結果:
     roadTiles 消えた道路のマスの数、railTiles 消えた線路のマスの数（駅の中を含む）、facilities 消えた施設の数、
     stations 消えた駅の数、buildings 消えた建物の数、
     displacedHouseholds 住んでいた建物が消えて家をなくした世帯の数。
+  PlaceBuilding の Applied で、敷地にあった建物が消えたときは demolished が付く。
+    buildings 消えた建物の数、displacedHouseholds 家をなくした世帯の数。
+  PlaceBuilding の reason が Occupied のときは blockedBy も付き、敷地で当たったものを種類ごとに示す。
+    kind 種類（road、rail、crossing、facility、station）、count 当たったマスの数、tiles そのマス（先頭の 16 個まで）。
   reason が CrossingNearJunction か CrossingTooClose のときは crossingNear も付く。
     crossing 踏切になるはずだったマス、near 近い交差点か曲がり角のマス（nearKind が junction）か、
     近いほかの踏切のマス（nearKind が crossing）。BuildRoad で既にある踏切の近くに交差点を作る場合の crossing は、既にある踏切のマスである。
@@ -957,6 +961,11 @@ fn act(world: &mut World, log: &mut CommandLog, commands: &[Value], verbose: boo
             }
             let before_bulldoze = matches!(command, Command::Bulldoze { .. })
                 .then(|| BulldozeSnapshot::take(world));
+            let site = if let Command::PlaceBuilding { kind, at, rotation } = command {
+                Some(world.site_preview(kind, at, rotation))
+            } else {
+                None
+            };
             let before_lines = line_states(world);
             let before_crossings: Option<std::collections::BTreeSet<TilePos>> = matches!(
                 command,
@@ -969,6 +978,12 @@ fn act(world: &mut World, log: &mut CommandLog, commands: &[Value], verbose: boo
                 ApplyOutcome::Applied => {
                     if let Some(before) = &before_bulldoze {
                         out["bulldozed"] = before.removed(world);
+                    }
+                    if let Some(site) = site.as_ref().filter(|s| !s.buildings.is_empty()) {
+                        out["demolished"] = json!({
+                            "buildings": site.buildings.len(),
+                            "displacedHouseholds": site.displaced_households,
+                        });
                     }
                     if let Some(before) = &before_crossings {
                         let made: Vec<Value> = world
@@ -996,6 +1011,11 @@ fn act(world: &mut World, log: &mut CommandLog, commands: &[Value], verbose: boo
                     out["reason"] = json!(format!("{reason:?}"));
                     if reason == DenyReason::NotOwned {
                         out["notOwned"] = not_owned(world, &command);
+                    }
+                    if reason == DenyReason::Occupied
+                        && let Some(site) = &site
+                    {
+                        out["blockedBy"] = blocked_by(site);
                     }
                     if let Some(near) = crossing_near(world, &command, reason) {
                         out["crossingNear"] = near;
@@ -1220,6 +1240,33 @@ fn not_owned(world: &World, command: &Command) -> Value {
         "chunks": list(buyable),
         "chunksNotAdjacent": list(later),
     })
+}
+
+/// `Occupied` で断られた施設の敷地で、当たったものの種類ごとのマス。
+fn blocked_by(site: &SitePreview) -> Value {
+    let mut by_kind = std::collections::BTreeMap::<SiteBlock, Vec<TilePos>>::new();
+    for (t, block) in &site.blocked {
+        by_kind.entry(*block).or_default().push(*t);
+    }
+    by_kind
+        .into_iter()
+        .map(|(block, tiles)| {
+            let kind = match block {
+                SiteBlock::NotOwned => "notOwned",
+                SiteBlock::Water => "water",
+                SiteBlock::Road => "road",
+                SiteBlock::Rail => "rail",
+                SiteBlock::Crossing => "crossing",
+                SiteBlock::Facility => "facility",
+                SiteBlock::Station => "station",
+            };
+            json!({
+                "kind": kind,
+                "count": tiles.len(),
+                "tiles": tiles.iter().take(NOT_OWNED_LIST).map(|t| json!([t.x, t.y])).collect::<Vec<_>>(),
+            })
+        })
+        .collect()
 }
 
 /// `CrossingNearJunction` と `CrossingTooClose` で断られたコマンドの、踏切になるはずだったマスと、近い交差点（曲がり角）か踏切のマス。
@@ -1525,7 +1572,7 @@ fn day_traffic(d: Option<DayTraffic>) -> Value {
         drove,
         rode,
     } = d;
-    let avg = (arrived > 0).then(|| travel_ticks as f64 / arrived as f64);
+    let avg = (arrived > 0).then_some(travel_ticks as f64 / arrived as f64);
     json!({
         "day": day + 1,
         "arrived": arrived,

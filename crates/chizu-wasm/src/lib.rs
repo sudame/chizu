@@ -128,10 +128,8 @@ impl Simulation {
                     ApplyOutcome::Denied(_) => "Denied",
                 };
                 set(&o, "outcome", JsValue::from_str(outcome));
-                if let ApplyOutcome::Denied(reason) | ApplyOutcome::AppliedPartly(reason) =
-                    r.outcome
-                {
-                    set(&o, "reason", JsValue::from_str(sim::deny_text(reason)));
+                if let Some(note) = r.note {
+                    set(&o, "reason", JsValue::from_str(&note));
                 }
                 JsValue::from(o)
             })
@@ -190,12 +188,26 @@ impl Simulation {
         let at = chizu_core::TilePos::new(coord(x)?, coord(y)?);
         Ok(self
             .0
-            .service_probe(kind, at)
+            .service_deny_texts(kind, at)
             .iter()
-            .map(|r| match r {
-                Ok(()) => JsValue::NULL,
-                Err(reason) => JsValue::from_str(sim::deny_text(*reason)),
-            })
+            .map(|r| r.as_deref().map_or(JsValue::NULL, JsValue::from_str))
+            .collect())
+    }
+
+    /// 施設を間口のマス (x, y) に置く敷地の様子を、向き 0〜3 の順に返す。並びは `sim::Sim::service_sites` にある。
+    pub fn service_sites(&self, service: u8, x: f64, y: f64) -> Result<js_sys::Array, JsError> {
+        let kind = ServiceKind::from_code(service).ok_or_else(|| JsError::new("知らない施設"))?;
+        let coord = |v: f64| {
+            (v.fract() == 0.0 && v.abs() <= 9_007_199_254_740_991.0)
+                .then_some(v as i64)
+                .ok_or_else(|| JsError::new("マスの座標が整数でない"))
+        };
+        let at = chizu_core::TilePos::new(coord(x)?, coord(y)?);
+        Ok(self
+            .0
+            .service_sites(kind, at)
+            .iter()
+            .map(|v| JsValue::from(js_sys::Float64Array::from(v.as_slice())))
             .collect())
     }
 
