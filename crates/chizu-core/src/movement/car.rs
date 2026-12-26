@@ -1188,6 +1188,8 @@ fn look(
 /// 交差点 `node` で `next` のリンクへ入る車 `t` が入る車線と、先の車線に交差点を抜けきるだけの空きが
 /// ありそうか。先の車線の最後尾（停止線を越えてその車線へ向かう車を含む）がこの tick も同じ速さで進むとして決める。
 /// ただし、最後尾がまだ交差点の中にいれば、`t` が交差点を抜けきる所に着くまで同じ速さで進むとして決める（[`roomy`]）。
+/// さらに、先の車線の車がみな停止線か踏切の手前から並んで止まっても抜けきれるときだけ、空きがあるとする
+/// （[`LaneFit::queue_fits`]）。
 /// 空きがなければ、車は停止線で止まる。
 #[allow(clippy::too_many_arguments)]
 fn exit_lane(
@@ -1217,11 +1219,7 @@ fn exit_lane(
             stop,
             need,
         };
-        let tail = st.tails.get(l);
-        fit.queue_fits(tail, i64::MAX, stop)
-            && crossing_line(net, rail, next)
-                .is_none_or(|(near, line)| fit.queue_fits(tail, near, line))
-            && fit.roomy(tail, crossing_wall(net, rail, next, tail, stop))
+        fit.has_room(net, rail, next, st.tails.get(l))
     };
     let to_lane = junction_lane(net, conn, st, t, node, next, after, room);
     (to_lane, room(&to_lane))
@@ -1280,6 +1278,20 @@ struct LaneFit {
 }
 
 impl LaneFit {
+    /// リンク `next` の、車 `tail` のいる車線に、入る車が交差点を抜けきる空きがありそうか。
+    fn has_room(
+        &self,
+        net: &Network,
+        rail: &RailCrossings,
+        next: LinkId,
+        tail: Option<&Tail>,
+    ) -> bool {
+        self.queue_fits(tail, i64::MAX, self.stop)
+            && crossing_line(net, rail, next)
+                .is_none_or(|(near, line)| self.queue_fits(tail, near, line))
+            && self.roomy(tail, crossing_wall(net, rail, next, tail, self.stop))
+    }
+
     /// 車線の車 `tail` のうち `near` までにいる車がみな、先頭が `line` で止まる列に並んでも、入る車がその後ろで
     /// 交差点を抜けきれるか。
     ///
@@ -1287,9 +1299,14 @@ impl LaneFit {
     /// 中に残る。信号や踏切の先が詰まると前の車はいつでも止まりうるので、並べる台数を超えては入れない。リンクが短く、
     /// `line` が抜けきる所より手前なら、前に車がいないときだけ入れる。
     fn queue_fits(&self, tail: Option<&Tail>, near: i64, line: i64) -> bool {
-        let n = tail.map_or(0, |t| t.0.partition_point(|c| c.0 <= near));
-        let queue = i64::try_from(n).expect("車が多すぎる") * i64::from(SPACING);
-        line - queue >= self.clear.min(line)
+        let cars = tail.map_or(&[][..], |t| &t.0[..t.0.partition_point(|c| c.0 <= near)]);
+        let spacing = i64::from(SPACING);
+        // 列の次の車が止まれる位置。`line` をもう越えた車は、いまの位置でふさぐ。
+        let free = cars.iter().rev().fold(line, |free, &(at, _)| {
+            let stops = if at > line { at } else { free };
+            free.min(stops - spacing)
+        });
+        free >= self.clear.min(line)
     }
 
     /// 車線の車 `tail` に、出ていく腕の先の閉じたかもうすぐ閉じる踏切の手前で止まった車 `wall` を足して、入る車が
@@ -1642,10 +1659,7 @@ pub(super) fn step(
                 stop,
                 need,
             };
-            if !fit.roomy(
-                last.get(&lane),
-                crossing_wall(net, rail, next, last.get(&lane), stop),
-            ) {
+            if !fit.has_room(net, rail, next, last.get(&lane)) {
                 (t.offset, t.speed) = (LaneOffset(line), MmPerTick::ZERO);
                 continue;
             }

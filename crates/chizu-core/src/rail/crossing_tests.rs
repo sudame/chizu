@@ -753,7 +753,7 @@ fn a_jam_beyond_the_crossing_keeps_cars_out_of_the_junction_box() {
             .max()
             .unwrap_or(0);
         assert!(
-            longest <= 3,
+            longest <= 3 && boxed.len() <= 5,
             "列車 {trains} 本、北の信号 {signal}：交差点の四角の中で止まった車 {boxed:?}（踏切の手前で止まった延べ {held}）"
         );
         assert!(
