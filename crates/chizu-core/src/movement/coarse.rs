@@ -1,0 +1,390 @@
+//! 最高速で使う、一括の計算。
+//!
+//! 移動の主体を車線や歩道の上で動かさず、区切り（歩く、車で走る）を始めたときに、経路のリンクの所要時間
+//! （`link_stats`）を足して、リンクごとの抜ける tick と着く tick を決める。1 tick の仕事は、その tick に着く主体を
+//! 次の区切りへ進めることだけなので、費用は動いている主体の数によらない。駐車場、世帯の車、鉄道の待ち行列は、
+//! 細かい計算と同じ処理（`parking`、`commute`）を通る。
+//!
+//! 主体のいまの位置は状態に持たず、要るとき（画面に描くとき、網を変えるとき、細かい計算へ戻すとき）に、
+//! リンクを抜ける tick から按分して求める。
+
+use serde::{Deserialize, Serialize};
+
+use super::link_stats::{HOUR_TICKS, MS_PER_TICK};
+use super::{SidewalkPos, Trip, Trips, crossing, pos};
+use crate::network::{LaneMode, LinkId, Network};
+use crate::routing::{AstarRouter, Delays, WALK_SPEED};
+use crate::state_hash::{StateHash, StateHasher};
+use crate::units::{LaneOffset, MmPerTick, Tick};
+
+/// 一括の計算での、いまの区切りの予定。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Schedule {
+    /// 主体の `leg` と `offset` にいた tick。
+    since: Tick,
+    /// `leg` から先のリンクを抜ける tick。最後は、着く tick である。
+    ends: Vec<Tick>,
+}
+
+impl StateHash for Schedule {
+    fn write_state(&self, h: &mut StateHasher) {
+        h.write(&self.since);
+        h.write_len(self.ends.len());
+        for t in &self.ends {
+            h.write(t);
+        }
+    }
+}
+
+impl Schedule {
+    fn arrival(&self) -> Tick {
+        *self.ends.last().expect("予定にリンクがない")
+    }
+
+    /// tick `now` までに抜けたリンクの数。最後のリンクは抜けない。
+    fn passed(&self, now: Tick) -> usize {
+        self.ends[..self.ends.len() - 1].partition_point(|t| *t <= now)
+    }
+}
+
+/// 台数の見込みを数える先の長さの上限。1 日ぶんの時間帯を使い回しているので、1 周する手前までにする。
+const EXPECT_TICKS: u64 = 23 * HOUR_TICKS;
+
+impl Trip {
+    /// 予定のうち、台数の見込みに数えるリンクと抜ける tick。細かい計算で測るのと同じく、途中から入ったリンクと
+    /// 着くリンクは数えない。歩く人は数えない。
+    fn counted(&self) -> impl Iterator<Item = (LinkId, Tick)> + '_ {
+        let car = self.schedule.iter().filter(|_| self.mode == LaneMode::Car);
+        car.flat_map(|s| {
+            let links = self.route.links[self.leg as usize..].iter().copied();
+            links
+                .zip(s.ends.iter().copied())
+                .take(s.ends.len() - 1)
+                .skip(usize::from(self.entered.is_none()))
+                .filter(|(_, at)| at.0 < s.since.0 + EXPECT_TICKS)
+        })
+    }
+
+    /// tick `now` にいるリンクの、経路の中での番号と、その始まりからの距離。リンクの長さが分からなければ `None`。
+    fn spot_at(&self, net: &Network, now: Tick) -> Option<(usize, LaneOffset)> {
+        let Some(s) = &self.schedule else {
+            return Some((self.leg as usize, self.offset));
+        };
+        let k = s.passed(now);
+        let leg = self.leg as usize + k;
+        let (from, since) = if k == 0 {
+            (self.offset.0, s.since)
+        } else {
+            (0, s.ends[k - 1])
+        };
+        let to = if leg + 1 == self.route.links.len() {
+            self.dest_offset.0
+        } else if k == 0 {
+            self.link_len.0
+        } else {
+            pos::link_geometry(net, self.route.links[leg])?.2.0
+        };
+        let whole = s.ends[k].0.saturating_sub(since.0).max(1);
+        let gone = now.0.saturating_sub(since.0).min(whole);
+        let step = u64::from(to.saturating_sub(from)) * gone / whole;
+        Some((
+            leg,
+            LaneOffset(from + u32::try_from(step).expect("リンクの長さを超えた")),
+        ))
+    }
+
+    /// 一括の計算の主体を、tick `now` にいるリンクと位置まで進める。着く tick は変えない。
+    pub(super) fn catch_up(&mut self, net: &Network, now: Tick) {
+        let Some((leg, offset)) = self.spot_at(net, now) else {
+            return;
+        };
+        let Some(mut s) = self.schedule.take() else {
+            return;
+        };
+        let k = s.passed(now);
+        if now > s.since && self.walk.jay.take().is_some() {
+            // 歩き出す前の横切りは、すぐに済ませたものとする。
+            self.walk.far = !self.walk.far;
+        }
+        while (self.leg as usize) < leg {
+            // 歩く人は、交差点ごとに、細かい計算と同じ決まりで歩道の側を変える。
+            let far = (self.mode == LaneMode::Sidewalk).then(|| self.departure(net).0);
+            self.across = None;
+            self.leg += 1;
+            self.enter(net, LaneOffset::START, None);
+            self.blend = None;
+            if let Some(far) = far {
+                self.walk.far = far;
+            }
+        }
+        if k > 0 {
+            self.entered = Some(s.ends[k - 1]);
+            s.ends.drain(..k);
+        }
+        self.offset = offset;
+        s.since = now;
+        self.schedule = Some(s);
+    }
+}
+
+impl Trips {
+    /// 一括の計算で動かしているか。
+    pub fn is_coarse(&self) -> bool {
+        self.coarse
+    }
+
+    /// いまの時間帯に各リンクを抜けた車の台数。通った車のないリンクは載せない。一括の計算では、
+    /// この時間帯に抜ける見込みの台数である。
+    pub fn link_volumes(&self) -> Vec<(LinkId, u32)> {
+        self.stats.volumes(self.clock)
+    }
+
+    /// tick `now` の頭で呼ぶ。計算を `coarse` に合わせて切り替え、所要時間の表の時間帯を進める。
+    /// 一括の計算で、経路の費用に足す遅れが変わったら、その遅れを返す。
+    pub(crate) fn begin_tick(&mut self, net: &Network, now: Tick, coarse: bool) -> Option<Delays> {
+        self.stats.sync(net);
+        let new_hour = now.0.is_multiple_of(HOUR_TICKS) && now > Tick::ZERO;
+        if new_hour {
+            if self.switched_at.0 <= now.0 - HOUR_TICKS {
+                self.stats.close_hour(now, !self.coarse);
+            } else {
+                self.stats.drop_hour(now);
+            }
+        }
+        let switched = coarse != self.coarse;
+        if switched {
+            self.stats.forget_counts();
+            (self.clock, self.switched_at) = (now, now);
+            if coarse {
+                self.enter_coarse(net);
+            } else {
+                self.leave_coarse(net);
+            }
+        }
+        self.clock = now;
+        (coarse && (switched || new_hour)).then(|| self.stats.delays(now))
+    }
+
+    /// 細かい計算の主体を、いまの位置から先の予定に置き換える。
+    fn enter_coarse(&mut self, net: &Network) {
+        self.coarse = true;
+        for i in 0..self.rows.len() {
+            let Some(t) = self.rows[i].as_mut() else {
+                continue;
+            };
+            (t.waiting, t.rejoining, t.bound, t.across) = (false, false, None, None);
+            (t.waited, t.yielded, t.stalled) = (0, 0, 0);
+            t.walk.hold = false;
+            t.offset = t.offset.min(t.link_len);
+            self.schedule(net, i);
+        }
+    }
+
+    /// 予定で動いていた主体を、いまの位置に置く。車は、道路の途中で車線に戻るのを待つ車として置き、
+    /// 空いた車線に順に入れる。
+    fn leave_coarse(&mut self, net: &Network) {
+        self.coarse = false;
+        self.due.clear();
+        self.exits.clear();
+        (self.counted_since, self.counted_version) = (self.clock, net.version());
+        for t in self.rows.iter_mut().flatten() {
+            t.catch_up(net, self.clock);
+            t.schedule = None;
+            if t.mode == LaneMode::Car {
+                (t.speed, t.waiting, t.rejoining) = (MmPerTick::ZERO, true, true);
+            }
+        }
+    }
+
+    /// 網を変える前に呼ぶ。一括の計算の主体を、いまの位置まで進めておく。網が変わったあとでは、
+    /// 通ってきたリンクが消えていて位置を求められないことがあるためである。
+    pub(crate) fn catch_up(&mut self, net: &Network) {
+        let now = self.clock;
+        for t in self.rows.iter_mut().flatten() {
+            t.catch_up(net, now);
+        }
+    }
+
+    /// 行 `i` の主体の、いまの位置から先のリンクを抜ける tick を決め、着く tick に積む。
+    pub(super) fn schedule(&mut self, net: &Network, i: usize) {
+        self.unschedule(i);
+        let now = self.clock;
+        let t = self.rows[i].as_mut().expect("予定を立てる主体がない");
+        let n = t.route.links.len();
+        let mut ms = now.0 * MS_PER_TICK;
+        if t.walk.jay.is_some() {
+            let width = u64::from(crossing::width(net, t.link().segment));
+            ms += width * MS_PER_TICK / u64::from(WALK_SPEED.0.unsigned_abs());
+        }
+        let mut ends = Vec::with_capacity(n - t.leg as usize);
+        let mut far = 0_u64;
+        for k in t.leg as usize..n {
+            let link = t.route.links[k];
+            let len = pos::link_geometry(net, link)
+                .expect("経路のリンクがない")
+                .2
+                .0;
+            let from = if k == t.leg as usize { t.offset.0 } else { 0 };
+            let last = k + 1 == n;
+            let to = if last { t.dest_offset.0 } else { len };
+            let part = u64::from(to.saturating_sub(from));
+            let (free, delay) = self
+                .stats
+                .estimate(link, Tick(ms / MS_PER_TICK))
+                .expect("所要時間の表にリンクがない");
+            // 待ちはリンクの終わりで起きるので、途中から入っても全部かかり、途中で着くならかからない。
+            ms += free * part / u64::from(len.max(1)) + if last { 0 } else { delay };
+            far += part;
+            ends.push(Tick(ms.div_ceil(MS_PER_TICK).max(now.0 + 1)));
+        }
+        let s = Schedule { since: now, ends };
+        let arrival = s.arrival();
+        let speed = far / (arrival.0 - now.0);
+        t.speed = MmPerTick(i32::try_from(speed).expect("速さがあふれた"));
+        t.blend = None;
+        t.schedule = Some(s);
+        for (link, at) in t.counted() {
+            self.stats.expect(link, at);
+        }
+        self.due.insert((arrival, row_id(i)));
+    }
+
+    /// 行 `i` の主体の、着く tick を外す。これから抜けるはずだったリンクの台数の見込みも取り消す。
+    pub(super) fn unschedule(&mut self, i: usize) {
+        let Some(t) = &self.rows[i] else {
+            return;
+        };
+        if let Some(s) = &t.schedule {
+            self.due.remove(&(s.arrival(), row_id(i)));
+        }
+        for (link, at) in t.counted().filter(|(_, at)| *at > self.clock) {
+            self.stats.unexpect(link, at);
+        }
+    }
+
+    /// tick `now` までに区切りの終わりに着く主体の行を、番号の順に取り出す。
+    pub(super) fn take_due(&mut self, net: &Network, now: Tick) -> Vec<usize> {
+        let mut out = Vec::new();
+        while let Some(&(at, i)) = self.due.first() {
+            if at > now {
+                break;
+            }
+            self.due.pop_first();
+            let i = i as usize;
+            let t = self.rows[i].as_mut().expect("着いた主体がない");
+            t.schedule = None;
+            t.leg = u32::try_from(t.route.links.len() - 1).expect("経路が長すぎる");
+            t.enter(net, t.dest_offset, None);
+            t.blend = None;
+            t.walk.jay = None;
+            out.push(i);
+        }
+        out.sort_unstable();
+        out
+    }
+
+    /// tick `until` より前に区切りの終わりに着く主体の行。
+    pub(super) fn due_before(&self, until: Tick) -> Vec<usize> {
+        self.due
+            .iter()
+            .take_while(|(at, _)| *at < until)
+            .map(|(_, i)| *i as usize)
+            .collect()
+    }
+
+    /// 読み戻した主体が、一括の計算のときだけ予定を持ち、予定が残りのリンクと合うか。
+    pub(super) fn schedules_are_consistent(&self) -> bool {
+        self.rows.iter().flatten().all(|t| match &t.schedule {
+            None => !self.coarse,
+            Some(s) => {
+                self.coarse
+                    && s.ends.len() == t.route.links.len().saturating_sub(t.leg as usize)
+                    && s.ends.is_sorted()
+                    && s.ends.last().is_some_and(|end| *end > s.since)
+            }
+        })
+    }
+
+    /// 着く tick の並びを、主体の予定から作り直す。読み戻した街に使う。
+    pub(crate) fn restore_due(&mut self) {
+        self.due = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| Some((t.as_ref()?.schedule.as_ref()?.arrival(), row_id(i))))
+            .collect();
+    }
+
+    /// 主体 `t` を、いまの位置に進めた写し。細かい計算の主体は、そのままの写しになる。
+    pub(crate) fn placed(&self, net: &Network, t: &Trip) -> Trip {
+        let mut t = t.clone();
+        t.catch_up(net, self.clock);
+        t
+    }
+
+    /// 主体 `t` の、いまの位置。
+    pub(crate) fn position_of(&self, net: &Network, t: &Trip) -> SidewalkPos {
+        let placed = || {
+            t.schedule.as_ref()?;
+            let (leg, offset) = t.spot_at(net, self.clock)?;
+            let (start, step, _) = pos::link_geometry(net, t.route.links[leg])?;
+            Some(SidewalkPos::along(start, step, offset))
+        };
+        placed().unwrap_or_else(|| t.position())
+    }
+
+    /// 1 tick 進め、区切りの終わりに着いた行を返す。
+    pub(super) fn advance_coarse(&mut self, net: &Network, router: &AstarRouter) -> Vec<usize> {
+        debug_assert_eq!(
+            router.version(),
+            net.version(),
+            "経路探索が古い網のままである"
+        );
+        self.lights = super::signal::Lights {
+            now: self.clock,
+            ..Default::default()
+        };
+        self.take_due(net, self.clock)
+    }
+}
+
+fn row_id(i: usize) -> u32 {
+    u32::try_from(i).expect("行の番号が u32 に収まらない")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command::RoadKind;
+    use crate::network::Line;
+    use crate::tile::TilePos;
+
+    /// 取りやめた車の見込みは残らず、探し直した車は 2 回数えない。
+    #[test]
+    fn cancelled_cars_leave_no_expected_traffic() {
+        let mut net = Network::new();
+        for x in [0, 20, 40] {
+            let line = Line::between(TilePos::new(x, 0), TilePos::new(x + 20, 0)).unwrap();
+            net.build_road(&line, RoadKind::Small).unwrap();
+            let side = Line::between(TilePos::new(x + 20, 0), TilePos::new(x + 20, 5)).unwrap();
+            net.build_road(&side, RoadKind::Small).unwrap();
+        }
+        let mut router = AstarRouter::new(&net);
+        let mut trips = Trips::default();
+        let at = |x| SidewalkPos {
+            tile: TilePos::new(x, 0),
+            step: (1, 0),
+            along: LaneOffset(1),
+        };
+        trips.begin_tick(&net, Tick(0), true);
+        let id = trips.spawn_drives(&net, &mut router, &[(at(2), at(58))], Tick(0))[0].unwrap();
+        let total = |t: &Trips| t.link_volumes().iter().map(|v| v.1).sum::<u32>();
+        // 途中から入った最初のリンクと、着くリンクは数えない。
+        assert_eq!(total(&trips), 1);
+        trips.schedule(&net, id.slot());
+        assert_eq!(total(&trips), 1);
+        trips.remove(id);
+        assert_eq!(total(&trips), 0);
+        assert!(trips.due.is_empty());
+    }
+}

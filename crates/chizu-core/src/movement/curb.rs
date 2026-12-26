@@ -159,6 +159,14 @@ impl Trips {
             parking::Then::Base
         };
         let (from, here) = (lane_shift::curb(net, t.link(), t.step), t.offset.0);
+        if self.coarse {
+            // 一括の計算では車線の空きを見ない。
+            t.waiting = false;
+            self.rows[id.slot()] = Some(t);
+            self.schedule(net, id.slot());
+            self.curb.remove(&id);
+            return LeaveCurb::Left;
+        }
         let mut ix = car::LaneIndex::of(&self.rows, net);
         let zones = crossing::jay_zones(net, &self.rows);
         let entering = car::Entering::of(&self.rows, net, router.connectors());

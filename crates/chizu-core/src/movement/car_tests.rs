@@ -819,19 +819,19 @@ fn stalled_cars_stay_stalled_when_the_road_is_split() {
     for _ in 0..150 {
         step_with_lead_pinned(&mut c, lead);
     }
-    let before = CarSample::of(&c.trips);
+    let before = CarSample::of(&c.trips, &c.net);
     assert_eq!(before.len(), 4);
     // 先頭の車に追いついて止まっている。動いている車は 1 台もない。
     for _ in 0..20 {
         step_with_lead_pinned(&mut c, lead);
     }
-    let still = CarSample::of(&c.trips);
+    let still = CarSample::of(&c.trips, &c.net);
     assert_eq!(still.unmoved_since(&before), 4, "詰まった車が動いている");
     // 道路の始まりに 2 台を同時に出すと、後の 1 台は車線に出られず路肩で待つ。止まっている車とは別に数える。
     c.drive(at(0, 0, (1, 0), 0), at(59, 0, (1, 0), 0));
     let late = c.drive(at(0, 0, (1, 0), 0), at(59, 0, (1, 0), 0));
     assert!(c.trips.get(late).unwrap().waiting_to_depart());
-    let curb = CarSample::of(&c.trips);
+    let curb = CarSample::of(&c.trips, &c.net);
     assert_eq!(curb.waiting_at_curb(), 1);
     assert_eq!(curb.stopped_on_road_since(&still), 4);
 
@@ -852,7 +852,7 @@ fn stalled_cars_stay_stalled_when_the_road_is_split() {
         .map(|id| c.trips.get(*id).unwrap().lane())
         .collect();
     assert_ne!(lanes, after, "区間が分けられても車線が変わらない");
-    let later = CarSample::of(&c.trips);
+    let later = CarSample::of(&c.trips, &c.net);
     assert_eq!(
         later.unmoved_since(&before),
         4,

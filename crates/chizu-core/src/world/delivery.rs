@@ -339,7 +339,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::Command;
+    use crate::command::{Command, SimSpeed};
     use crate::movement::curb::CURB_CLEAR_MM;
     use crate::movement::{VehicleKind, stop_line};
     use crate::network::LaneMode;
@@ -439,5 +439,34 @@ mod tests {
         assert!(w.trips().curb_stops().all(|(i, _)| i != id));
         assert!(w.van_rounds().all(|(i, _)| i != id));
         assert!(World::from_snapshot(&w.to_snapshot()).expect("読み戻せない") == w);
+    }
+
+    /// 最高速の一括の計算でも、車は家を回って帰る。途中で速度を変えても、書き出しても、移動と予定は食い違わない。
+    #[test]
+    fn vans_go_round_at_max_speed_and_survive_switching() {
+        let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        let set = |w: &mut World, speed| w.apply(&Command::SetSimSpeed { speed });
+        set(&mut w, SimSpeed::MAX);
+        run_days(&mut w, 3);
+        let (mut stops, mut homeward) = (0, 0);
+        for k in 0..TICKS_PER_DAY {
+            w.step();
+            stops += w.vans().stopped;
+            homeward += w.van_rounds().filter(|(_, r)| r.returning).count();
+            if k % 500 == 0 {
+                set(
+                    &mut w,
+                    if k % 1_000 == 0 {
+                        SimSpeed::NORMAL
+                    } else {
+                        SimSpeed::MAX
+                    },
+                );
+                assert!(World::from_snapshot(&w.to_snapshot()).expect("読み戻せない") == w);
+            }
+        }
+        assert!(stops > 0, "停まらない");
+        assert!(homeward > 0, "帰る車がない");
+        assert_eq!(w.vans(), VanCounts::default());
     }
 }

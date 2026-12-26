@@ -490,6 +490,11 @@ pub fn zoned_grid_city(seed: u64) -> World {
     grid_city(seed, 3, false)
 }
 
+/// [`zoned_grid_city`] を 5×5 チャンクに縮めた街。何日か続けて回すテストに使う。
+pub fn small_grid_city(seed: u64) -> World {
+    grid_city(seed, 2, false)
+}
+
 /// [`zoned_grid_city`] を 11×11 チャンクに広げ、5 列に 1 列の街区を区画にせず発電所と浄水場で埋めた街。
 /// 住民が 10 万人を超えるだけの土地と、そのぶんの電気と水道がある。
 pub fn serviced_grid_city(seed: u64) -> World {

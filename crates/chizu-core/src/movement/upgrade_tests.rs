@@ -256,7 +256,7 @@ fn cars_pushed_off_a_narrowed_road_count_as_stopped_on_the_road() {
     assert!(!off.is_empty(), "車線を外れた車がいない");
     // 区間の途中で車線に戻るのを待つ車は、建物の前から出発を待つ車ではない。
     assert!(off.iter().all(|t| t.rejoining && !t.waiting_to_depart()));
-    let before = CarSample::of(&c.trips);
+    let before = CarSample::of(&c.trips, &c.net);
     assert_eq!(before.waiting_at_curb(), 0);
     assert!(before.stopped_on_road_since(&before) >= off.len());
     // 止まっている車として、道路の遅れにも数える。

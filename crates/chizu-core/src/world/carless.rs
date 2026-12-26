@@ -608,7 +608,8 @@ mod tests {
     }
 
     /// 越してくる人が見込む駐車場の点は、家のある世帯の点の世帯ごとの平均である。家のある世帯がいなければ満点で、
-    /// みな車を持てなければ 30 になり、共同の駐車場を置くと上がる。見込みの幸福度はこの点と税率から決まる。
+    /// みな車を持てなければ 30 になり、共同の駐車場を置くと上がる。見込みの幸福度は、この点と税率、通勤と環境の
+    /// 見込みから決まる。
     #[test]
     fn newcomers_expect_the_parking_of_the_households_in_town() {
         use crate::happiness::PARKING_CARLESS;
@@ -644,10 +645,11 @@ mod tests {
         let want = by_household.values().sum::<u64>() / by_household.len() as u64;
         assert_eq!(u64::from(w.newcomer_parking()), want);
         assert!(w.newcomer_parking() > PARKING_CARLESS);
-        // 見込みの幸福度は 7 点で 1 点しか動かないので、少し借りただけでは同じこともある
+        // 見込みの幸福度は 12 点で 1 点しか動かないので、少し借りただけでは同じこともある
         let tax = w.tax_permille[ZoneKind::Residential.index()];
         let expect = crate::happiness::newcomer_happiness(
             tax,
+            w.newcomer_commute(),
             w.newcomer_parking(),
             w.newcomer_environment(),
         );

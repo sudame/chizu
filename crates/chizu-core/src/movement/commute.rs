@@ -231,7 +231,7 @@ pub struct CommuteRequest {
 
 impl CommuteRequest {
     /// 世帯の枠のある駐車場。住宅の駐車場は、その建物の自宅の枠を持つ世帯の車だけが使える。
-    fn own_lot(&self) -> Option<LotId> {
+    pub(super) fn own_lot(&self) -> Option<LotId> {
         CarPlace::lot(self.place, self.home)
     }
 }
@@ -542,6 +542,19 @@ impl Trips {
             }
         }
         out
+    }
+
+    /// 依頼 `r` の移動が車で出るとしたら、車を取りに行く駐車場。歩く見込みなら `None`。空きや鉄道との比べ方は
+    /// 見ないので、[`Trips::start_commutes_with_rides`] の選び方と違うことがある。
+    pub(super) fn expected_lot(&self, r: &CommuteRequest, buildings: &Buildings) -> Option<LotId> {
+        let own = r.own_lot()?;
+        let lot = match self.commuters.cars.get(&r.who.household) {
+            Some(HouseholdCar::Parked { lot, by }) if *lot == own || *by == r.who.citizen => *lot,
+            Some(_) => return None,
+            None => LotId::Building(r.from),
+        };
+        let fetch = r.who.to == Activity::Home && lot != own;
+        (fetch || far_enough(buildings, r.from, r.to, r.owns_car)).then_some(lot)
     }
 
     /// 移動が終わった主体 `id` の住民を返し、覚えていた分を消す。通勤でなければ `None`。

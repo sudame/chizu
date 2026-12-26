@@ -218,6 +218,9 @@ impl RailCrossings {
     }
 
     /// 進めたあとの車と歩く人から、中に車か人がいる踏切と、閉じた踏切の手前で止まっている車の数を求める。
+    ///
+    /// 一括の計算の車と人は数えない。踏切で待つ時間はリンクの所要時間に入っていて、閉じた踏切を通るかどうかは
+    /// 1 台ごとに決めないので、列車を止める理由にしない。
     pub fn traffic(&self, trips: &Trips) -> (BTreeSet<TilePos>, u64) {
         let mut inside = BTreeSet::new();
         let mut waits = 0_u64;
@@ -227,7 +230,7 @@ impl RailCrossings {
         let half = i64::from(CAR_LENGTH / 2);
         for (_, t) in trips.iter() {
             let link = t.link();
-            if !self.spans.contains_key(&link.segment) {
+            if t.schedule.is_some() || !self.spans.contains_key(&link.segment) {
                 continue;
             }
             let len = t.link_len.0;
