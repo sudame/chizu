@@ -17,6 +17,7 @@ use crate::id::{BuildingId, CitizenId, TripId};
 use crate::movement::{Mover, SidewalkPos, Trips};
 use crate::network::{Line, Network, TILE_MM, road_cost};
 use crate::policy::{Policies, Policy};
+use crate::public_service::PublicState;
 use crate::rail::{LineId, Rail, rail_cost};
 use crate::rng::{RngPurpose, mix_words};
 use crate::routing::{AstarRouter, BAND_TICKS, Delays, GraphError};
@@ -212,6 +213,8 @@ pub struct World {
     parking_fee: u16,
     /// 入れている街の政策。
     policies: Policies,
+    /// 公共サービスの求められ方。
+    public: PublicState,
     /// メモリに置いているチャンク。いまは買った土地だけを置く。
     chunks: BTreeMap<ChunkCoord, Chunk>,
     /// 始めてから買ったチャンクの数。最初から買ってあるチャンクは数えない。
@@ -266,6 +269,7 @@ pub mod freight;
 pub mod growth;
 pub mod happiness_causes;
 pub mod people;
+pub mod public;
 mod ride;
 mod site;
 mod traffic;
@@ -373,6 +377,7 @@ impl World {
             tax_permille: [INITIAL_TAX_PERMILLE; 4],
             parking_fee: INITIAL_PARKING_FEE,
             policies: Policies::default(),
+            public: PublicState::default(),
             chunks,
             chunks_bought: 0,
             milestone: 0,
@@ -808,6 +813,7 @@ impl World {
         self.refresh_buildings();
         if cleared > 0 {
             self.refresh_environment();
+            self.refresh_public();
         }
         ApplyOutcome::Applied
     }
@@ -1137,6 +1143,7 @@ impl World {
         let (car_places, facilities, parking_fee) =
             (&self.car_places, &self.facilities[..], self.parking_fee);
         let environment = &self.environment;
+        let public_need = self.public.need;
         // 点数は 1 日に少しずつしか動かないので、一括の計算では住民 1 人を見直す間を空ける。
         let bucket = if !coarse {
             Some(bucket_at(tick))
@@ -1157,6 +1164,7 @@ impl World {
                         facilities,
                         parking_fee,
                         environment,
+                        public_need,
                     };
                     update(&ctx, id, row)
                 });
@@ -1170,6 +1178,7 @@ impl World {
         }
         if tick.0 % REFRESH_TICKS == DELAY_PHASE {
             self.refresh_environment();
+            self.refresh_public();
         }
         if coarse {
             // 一括の計算の車は、出発のときに着く tick まで決めるので、途中で経路を見直さない。
@@ -1242,6 +1251,7 @@ impl World {
             tax_permille: self.tax_permille,
             parking_fee: self.parking_fee,
             policies: self.policies,
+            public: self.public,
             chunks: self.chunks.clone(),
             chunks_bought: self.chunks_bought,
             milestone: self.milestone,
@@ -1307,6 +1317,11 @@ impl StateHash for World {
             for p in Policy::ALL {
                 h.write(&self.policies.is_on(p));
             }
+        }
+        // 公共サービスを求めたことのない、小さい街も同じである。
+        if self.uses_public() {
+            h.write(&4_u8);
+            self.write_public(h);
         }
     }
 }

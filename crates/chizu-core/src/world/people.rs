@@ -220,6 +220,8 @@ pub struct MigrationOutlook {
     pub newcomer_parking: u8,
     /// 越してくる人が見込む環境の点数（[`World::newcomer_environment`]）。
     pub newcomer_environment: u8,
+    /// 越してくる人が見込む公共サービスの点数（[`World::newcomer_public`]）。
+    pub newcomer_public: u8,
 }
 
 /// 始まりからの転入と転出の積み上げ。読み取り用で、状態ハッシュには入れない。
@@ -300,12 +302,12 @@ impl World {
         s
     }
 
-    /// 家のある住民の幸福度の平均と、通勤・生活サービス・駐車場・暮らし向き・環境の点数の平均。端数は切り捨てる。
+    /// 家のある住民の幸福度の平均と、通勤・生活サービス・駐車場・暮らし向き・環境・公共サービスの点数の平均。端数は切り捨てる。
     /// 幸福度は [`CityStats::happiness`] と同じく、住民ごとに [`happiness::total`] を出してから平均する。
     /// 家のある住民がいなければ中立の値である。画面に出すだけで、状態には混ぜない。
     pub fn happiness_summary(&self) -> (u8, HappinessParts) {
         let p = &self.population;
-        let (mut sum, mut total, mut housed) = ([0_u64; 5], 0_u64, 0_u64);
+        let (mut sum, mut total, mut housed) = ([0_u64; 6], 0_u64, 0_u64);
         for id in p.citizen_ids() {
             let row = p.citizen(id).expect("いる住民の行がない");
             let home = p.home(row.household).flatten();
@@ -316,6 +318,7 @@ impl World {
                 sum[2] += u64::from(h.parking);
                 sum[3] += u64::from(h.wealth);
                 sum[4] += u64::from(h.environment);
+                sum[5] += u64::from(h.public);
                 total += u64::from(happiness::total(h));
                 housed += 1;
             }
@@ -335,6 +338,7 @@ impl World {
                 parking: avg(sum[2]),
                 wealth: avg(sum[3]),
                 environment: avg(sum[4]),
+                public: avg(sum[5]),
             },
         )
     }
@@ -374,6 +378,7 @@ impl World {
             facilities: &self.facilities,
             parking_fee: self.parking_fee,
             environment: &self.environment,
+            public_need: self.public.need,
         };
         let [sum, housed] = p.sum_households(|h| {
             let home = p.home(h).flatten().and_then(|b| self.buildings.get(b));
@@ -404,7 +409,8 @@ impl World {
     }
 
     /// 越してくる人の見込みの幸福度（[`happiness::newcomer_happiness`]）。住宅の税率と
-    /// [`Self::newcomer_commute`]、[`Self::newcomer_parking`]、[`Self::newcomer_environment`] で決まる。
+    /// [`Self::newcomer_commute`]、[`Self::newcomer_parking`]、[`Self::newcomer_environment`]、
+    /// [`Self::newcomer_public`] で決まる。
     pub fn newcomer_happiness(&self) -> u8 {
         let tax = self.tax_permille[ZoneKind::Residential.index()];
         happiness::newcomer_happiness(
@@ -412,6 +418,7 @@ impl World {
             self.newcomer_commute(),
             self.newcomer_parking(),
             self.newcomer_environment(),
+            self.newcomer_public(),
         )
     }
 
@@ -471,6 +478,7 @@ impl World {
             facilities: &self.facilities,
             parking_fee: self.parking_fee,
             environment: &self.environment,
+            public_need: self.public.need,
         };
         let leaves = |h: &HouseholdId| {
             let members = p.members(*h).expect("世帯がない");
@@ -747,6 +755,7 @@ impl World {
             newcomer_commute: self.newcomer_commute(),
             newcomer_parking: self.newcomer_parking(),
             newcomer_environment: self.newcomer_environment(),
+            newcomer_public: self.newcomer_public(),
         }
     }
 
@@ -1673,6 +1682,7 @@ pub(crate) mod tests {
                 parking: 0,
                 wealth: 0,
                 environment: 0,
+                public: HAPPINESS_MAX,
             };
             w.population_mut().apply_change(
                 id,
@@ -1824,6 +1834,7 @@ pub(crate) mod tests {
                     parking: hi,
                     wealth: hi,
                     environment: hi,
+                    public: HAPPINESS_MAX,
                 }
             } else {
                 HappinessParts {
@@ -1832,6 +1843,7 @@ pub(crate) mod tests {
                     parking: lo,
                     wealth: lo,
                     environment: lo,
+                    public: HAPPINESS_MAX,
                 }
             };
             w.population_mut().apply_change(

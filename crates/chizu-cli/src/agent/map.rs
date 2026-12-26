@@ -9,8 +9,8 @@ use chizu_core::network::{NodeControl, SegmentKind};
 use chizu_core::rail::choice::{STATION_WALK_RADIUS, in_walk_range};
 use chizu_core::tile::local_index;
 use chizu_core::{
-    CHUNK_SIDE, CROWD_LEVELS, Congestion, Reading, ServiceKind, TilePos, TileRect, World, Zone,
-    ZoneKind, crowd_level, is_water,
+    CHUNK_SIDE, CROWD_LEVELS, Congestion, PublicService, Reading, ServiceKind, TilePos, TileRect,
+    World, Zone, ZoneKind, crowd_level, is_water,
 };
 
 /// 1 回の出力に載せる文字（セル）の数の上限。始めに買ってある 192×192 マスが、縮尺 2 でちょうど収まる。
@@ -27,6 +27,7 @@ pub const LEGEND: &str = "\
 凡例（重なったときは上のものを出す）
   P W L G  公共施設（P 発電所、W 浄水場、L 平面の共同の駐車場、G 駐車場ビル）
   g V      公園（g 小さな公園、V 大きな公園）
+  m h      医療（m 診療所、h 病院）
   E        駅（駅の中の線路のマスも E にする）
   F        踏切（道路と線路が交わるマス。交差点と道路より先に出す）
   S s      信号のある交差点（s は横断歩道を外した腕がある。--layer traffic では混み具合の文字を先に出す）
@@ -105,6 +106,8 @@ pub enum MapLayer {
     Pollution,
     /// 建物や空きマスを、公園の緑の強さの段階で出す。
     Park,
+    /// 住宅を、医療の届き方の質の段階で出す。
+    Health,
     /// 渡るのを待っている歩く人の溜まり場を、人数の段階で出す。
     Walkers,
 }
@@ -118,9 +121,10 @@ impl MapLayer {
             "noise" => Ok(MapLayer::Noise),
             "pollution" => Ok(MapLayer::Pollution),
             "park" => Ok(MapLayer::Park),
+            "health" => Ok(MapLayer::Health),
             "walkers" => Ok(MapLayer::Walkers),
             _ => Err(format!(
-                "--layer {name:?} は知らない層。traffic、parking、rail、noise、pollution、park、walkers のどれかを使う"
+                "--layer {name:?} は知らない層。traffic、parking、rail、noise、pollution、park、health、walkers のどれかを使う"
             )),
         }
     }
@@ -243,6 +247,8 @@ fn facility_letter(k: ServiceKind) -> char {
         ServiceKind::Station => 'E',
         ServiceKind::SmallPark => 'g',
         ServiceKind::LargePark => 'V',
+        ServiceKind::Clinic => 'm',
+        ServiceKind::Hospital => 'h',
     }
 }
 
@@ -551,6 +557,7 @@ pub fn render(
         | MapLayer::Traffic
         | MapLayer::Parking
         | MapLayer::Rail
+        | MapLayer::Health
         | MapLayer::Walkers => None,
     };
     if let Some(pick) = pick {
@@ -567,6 +574,14 @@ pub fn render(
             grid.each_tile_in(area, |cell, t| {
                 let (lx, ly) = t.local();
                 cell.environment = cell.environment.max(pick(&readings[local_index(lx, ly)]));
+            });
+        }
+    }
+    if layer == MapLayer::Health {
+        for (_, b) in world.buildings().iter() {
+            let quality = b.public[PublicService::Health.index()];
+            grid.each_tile_in(b.area, |cell, _| {
+                cell.environment = cell.environment.max(quality);
             });
         }
     }
@@ -755,12 +770,13 @@ fn text(grid: &Grid, layer: MapLayer) -> String {
             out.push('\n');
             out.push_str(&walkers_legend());
         }
-        MapLayer::Noise | MapLayer::Pollution | MapLayer::Park => {
+        MapLayer::Noise | MapLayer::Pollution | MapLayer::Park | MapLayer::Health => {
             out.push_str(LEGEND);
             out.push('\n');
             out.push_str(&environment_legend(match layer {
                 MapLayer::Noise => "騒音",
                 MapLayer::Pollution => "汚染",
+                MapLayer::Health => "住宅への医療の届き方",
                 _ => "公園の緑",
             }));
         }

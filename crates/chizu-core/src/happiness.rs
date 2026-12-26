@@ -1,7 +1,8 @@
 //! 住民の幸福度。
 //!
-//! 住民ごとに通勤・生活サービス・駐車場・暮らし向き・環境の 5 つの点数（`0..=HAPPINESS_MAX`）を持ち、組ごとの更新で
-//! [`update_citizen`] が書き直す。5 つを重みを付けて足し、生活サービスに応じた上限で抑えたものを幸福度とする
+//! 住民ごとに通勤・生活サービス・駐車場・暮らし向き・環境・公共サービスの 6 つの点数（`0..=HAPPINESS_MAX`）を持ち、組ごとの更新で
+//! [`update_citizen`] が書き直す。初めの 5 つを重みを付けて足し、生活サービスに応じた上限で抑え、
+//! 公共サービスの足りない分を引いたものを幸福度とする
 //! （[`total`]）。
 //! - 通勤：家を出てから職場に着くまでにかかった時間を均した値（[`CitizenRow::commute`]）。歩きも車も、
 //!   待ちや渋滞を含めて同じ物差しで測る。いまの家と職場でまだ着いたことがなければ、[`commute_seconds`] で
@@ -10,6 +11,7 @@
 //! - 駐車場：世帯が車を置く枠を持てたか、借りた共同の駐車場が遠くないか、料金が高くないか（[`parking_score`]）。
 //! - 暮らし向き：職があるか（働く年齢でなければ問わない）、世帯の蓄え、住宅の税率。
 //! - 環境：家のまわりの騒音と汚染、公園の緑（[`Reading::score`](crate::environment::Reading::score)）。
+//! - 公共サービス：街の大きさに応じて求められるサービスが、家に届いているか（[`crate::public_service::score`]）。
 
 use crate::building::{Building, Buildings};
 use crate::car_place::{CarPlace, CarPlaces, fee_cap};
@@ -20,6 +22,7 @@ use crate::command::ZoneKind;
 use crate::environment::{CLEAN_SCORE, Environment};
 use crate::id::{CitizenId, HouseholdId};
 use crate::network::TILE_MM;
+use crate::public_service::{self, PUBLIC_WEIGHT, PublicLevels};
 use crate::round;
 use crate::service::Facility;
 use crate::tile::TilePos;
@@ -92,6 +95,8 @@ pub struct CitizenContext<'a> {
     pub parking_fee: u16,
     /// 街の環境。
     pub environment: &'a Environment,
+    /// 公共サービスの、求められている割合。
+    pub public_need: PublicLevels,
 }
 
 /// 家から職場までの所要時間（秒）の見積もり。まだ通勤していない住民に使う。出入口のマスの直線距離を [`STRAIGHT_LINE_MM_PER_SECOND`] で割る。
@@ -183,10 +188,13 @@ pub fn parking_score(
     }
 }
 
-/// 5 つの点数を [`WEIGHTS`] で重みを付けて平均した幸福度（`0..=HAPPINESS_MAX`）。
+/// 初めの 5 つの点数を [`WEIGHTS`] で重みを付けて平均した幸福度（`0..=HAPPINESS_MAX`）。
 ///
 /// 生活サービスの点数に応じて上限を設け、0 点なら [`SERVICELESS_CAP`]、満点なら上限なしとし、そのあいだは
 /// 一様に上げる。重みを付けて足すだけでは、電気も水道もない街でも職のある世帯が出ていかないためである。
+///
+/// 公共サービスは平均に混ぜず、足りない分を最大 [`PUBLIC_WEIGHT`] 点だけ最後に引く。サービスを求めない小さい街の
+/// 幸福度を変えず、足りないことの効きが、ほかの点や種類の数で薄まらないようにするためである。
 pub fn total(h: HappinessParts) -> u8 {
     let parts = [h.commute, h.services, h.parking, h.wealth, h.environment];
     let sum: u64 = parts
@@ -197,7 +205,11 @@ pub fn total(h: HappinessParts) -> u8 {
     let max = u64::from(HAPPINESS_MAX);
     let floor = u64::from(SERVICELESS_CAP);
     let cap = floor + (max - floor) * u64::from(h.services) / max;
-    (sum / WEIGHTS.iter().sum::<u64>()).min(cap) as u8
+    // 端数を 2 度切り捨てないよう、重みの和と満点の積を分母にして、最後に 1 回だけ割る。
+    let weights = WEIGHTS.iter().sum::<u64>();
+    let base = sum.min(cap * weights) * max;
+    let lack = u64::from(PUBLIC_WEIGHT) * (max - u64::from(h.public)) * weights;
+    (base.saturating_sub(lack) / (weights * max)) as u8
 }
 
 /// 職を得て、電気と水道の届く家に住む、蓄えが上限の半分の働く年齢の人が越してきたときの幸福度。
@@ -206,13 +218,21 @@ pub fn total(h: HappinessParts) -> u8 {
 /// 駐車場の点は、街の住宅の世帯の駐車場の点の平均 `parking`
 /// （[`crate::world::World::newcomer_parking`]）を見込む。車を持てない世帯の多い街ほど、越してくる人が減る。
 /// 環境の点も、同じく街の世帯の平均 `environment`（[`crate::world::World::newcomer_environment`]）を見込む。
-pub fn newcomer_happiness(tax_permille: u16, commute: u8, parking: u8, environment: u8) -> u8 {
+/// 公共サービスの点も同じである（[`crate::world::World::newcomer_public`]）。
+pub fn newcomer_happiness(
+    tax_permille: u16,
+    commute: u8,
+    parking: u8,
+    environment: u8,
+    public: u8,
+) -> u8 {
     total(HappinessParts {
         commute,
         services: HAPPINESS_MAX,
         parking,
         wealth: wealth_score(30, true, Money(SAVINGS_FOR_FULL_BONUS.0 / 2), tax_permille),
         environment,
+        public,
     })
 }
 
@@ -234,7 +254,7 @@ pub fn household_parking(ctx: &CitizenContext, household: HouseholdId, home: &Bu
     parking_score(place, home.front, lot, ctx.parking_fee, savings)
 }
 
-/// 住民 1 人の 5 つの点数。
+/// 住民 1 人の 6 つの点数。
 pub fn parts_of(ctx: &CitizenContext, row: &CitizenRow) -> HappinessParts {
     let home = ctx
         .population
@@ -264,6 +284,10 @@ pub fn parts_of(ctx: &CitizenContext, row: &CitizenRow) -> HappinessParts {
         wealth: wealth_score(row.age, work.is_some(), savings, tax),
         // 家のない世帯は、環境のよしあしのない所にいるものとみなす。
         environment: home.map_or(CLEAN_SCORE, |b| ctx.environment.at(b.front).score()),
+        // 家のない世帯には、届いていないことを問わない。
+        public: home.map_or(HAPPINESS_MAX, |b| {
+            public_service::score(ctx.public_need, b.public)
+        }),
     }
 }
 
@@ -314,14 +338,24 @@ mod tests {
 
     #[test]
     fn newcomers_expect_less_under_a_high_tax() {
-        let at = |tax| newcomer_happiness(tax, HAPPINESS_MAX, HAPPINESS_MAX, CLEAN_SCORE);
+        let at = |tax| {
+            newcomer_happiness(
+                tax,
+                HAPPINESS_MAX,
+                HAPPINESS_MAX,
+                CLEAN_SCORE,
+                HAPPINESS_MAX,
+            )
+        };
         assert_eq!([at(100), at(200), at(300)], [86, 56, 46]);
     }
 
     #[test]
     fn newcomers_expect_less_where_households_cannot_keep_a_car() {
         // 街の世帯がみな車を持てなければ、見込みは 6 点下がる。
-        let at = |tax, parking| newcomer_happiness(tax, HAPPINESS_MAX, parking, CLEAN_SCORE);
+        let at = |tax, parking| {
+            newcomer_happiness(tax, HAPPINESS_MAX, parking, CLEAN_SCORE, HAPPINESS_MAX)
+        };
         assert_eq!(at(100, PARKING_CARLESS), 80);
         assert_eq!(at(100, 65), 83);
         assert!(at(200, PARKING_CARLESS) < at(200, HAPPINESS_MAX));
@@ -330,13 +364,23 @@ mod tests {
     #[test]
     fn newcomers_expect_less_where_commutes_are_long() {
         // 通勤の点が半分の街では 12 点、0 の街では 25 点下がる。
-        let at = |tax, commute| newcomer_happiness(tax, commute, HAPPINESS_MAX, CLEAN_SCORE);
+        let at = |tax, commute| {
+            newcomer_happiness(tax, commute, HAPPINESS_MAX, CLEAN_SCORE, HAPPINESS_MAX)
+        };
         assert_eq!([at(100, 100), at(100, 50), at(100, 0)], [86, 74, 61]);
     }
 
     #[test]
     fn newcomers_expect_more_where_the_town_is_green_and_quiet() {
-        let at = |environment| newcomer_happiness(100, HAPPINESS_MAX, HAPPINESS_MAX, environment);
+        let at = |environment| {
+            newcomer_happiness(
+                100,
+                HAPPINESS_MAX,
+                HAPPINESS_MAX,
+                environment,
+                HAPPINESS_MAX,
+            )
+        };
         assert_eq!([at(0), at(CLEAN_SCORE), at(HAPPINESS_MAX)], [81, 86, 90]);
     }
 
@@ -348,6 +392,7 @@ mod tests {
             parking,
             wealth,
             environment: 100,
+            public: 100,
         };
         assert_eq!(total(h(100, 100, 100, 100)), 100);
         assert_eq!(total(h(100, 100, 100, 0)), 50);
@@ -365,6 +410,15 @@ mod tests {
         assert_eq!(total(h(100, 50, 100, 100)), 70);
         assert_eq!(total(h(0, 50, 0, 0)), 12);
         assert_eq!(total(HappinessParts::NEUTRAL), 50);
+        // 公共サービスは、ほかの点によらず、足りない分をそのまま引く。上限で止まったあとでも引く。
+        let without = |h| total(HappinessParts { public: 0, ..h });
+        let full = h(100, 100, 100, 100);
+        assert_eq!(without(full), 100 - PUBLIC_WEIGHT);
+        assert_eq!(without(h(100, 0, 100, 100)), 40 - PUBLIC_WEIGHT);
+        assert_eq!(
+            total(HappinessParts { public: 50, ..full }),
+            100 - PUBLIC_WEIGHT / 2
+        );
     }
 
     /// 職があり、税が標準で、蓄えのない住民は、通勤が 0 点だけで出ていく境目を割る。蓄えがあれば割らない。
@@ -379,6 +433,7 @@ mod tests {
                 parking,
                 wealth: wealth_score(30, true, savings, 100),
                 environment: CLEAN_SCORE,
+                public: 100,
             })
         };
         let half = Money(SAVINGS_FOR_FULL_BONUS.0 / 2);

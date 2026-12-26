@@ -506,6 +506,7 @@ mod tests {
             facilities: &w.facilities,
             parking_fee: w.parking_fee,
             environment: &w.environment,
+            public_need: w.public.need,
         };
         let p = w.population();
         p.citizen_ids()
@@ -652,6 +653,7 @@ mod tests {
             w.newcomer_commute(),
             w.newcomer_parking(),
             w.newcomer_environment(),
+            w.newcomer_public(),
         );
         assert_eq!(w.newcomer_happiness(), expect);
         assert!(w.newcomer_happiness() >= carless);

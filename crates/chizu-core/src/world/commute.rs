@@ -1127,6 +1127,7 @@ mod commute_time_tests {
             facilities: &w.facilities,
             parking_fee: w.parking_fee,
             environment: &w.environment,
+            public_need: w.public.need,
         };
         let p = &w.population;
         let mut measured = 0;

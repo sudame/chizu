@@ -10,6 +10,7 @@ use crate::command::{Zone, ZoneKind};
 use crate::happiness::REFERENCE_TAX_PERMILLE;
 use crate::id::{BuildingId, Slots};
 use crate::network::LinkId;
+use crate::public_service::PublicLevels;
 use crate::service::Supply;
 use crate::state_hash::{StateHash, StateHasher};
 use crate::tile::{TilePos, TileRect};
@@ -64,6 +65,8 @@ pub struct Building {
     pub leveled_at: Tick,
     /// 電気と水道が届いているか。供給の判定のたびに書き換える。
     pub supply: Supply,
+    /// 公共サービスの届き方の質。住民のいない住宅と、住宅でない建物は 0 である。
+    pub public: PublicLevels,
     /// 敷地の形。
     pub form: LotForm,
 }
@@ -122,6 +125,7 @@ impl Building {
 }
 
 impl StateHash for Building {
+    // 公共サービスの届き方は、サービスを求める街でだけ `World` がまとめて書く。
     fn write_state(&self, h: &mut StateHasher) {
         h.write(&(self.zone as u8));
         h.write(&self.area.min.x);
@@ -285,6 +289,20 @@ impl Buildings {
             return None;
         }
         self.rows[id.slot()].as_mut()
+    }
+
+    /// 行の数。消した建物の行も含む。
+    pub(crate) fn slots(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// 建物の ID の添え字ごとの、公共サービスの届き方を書き込む。
+    pub(crate) fn set_public(&mut self, levels: &[PublicLevels]) {
+        for (row, level) in self.rows.iter_mut().zip(levels) {
+            if let Some(b) = row {
+                b.public = *level;
+            }
+        }
     }
 
     /// 建物を ID の順に返す。
@@ -772,6 +790,7 @@ mod tests {
             level: 1,
             leveled_at: Tick(0),
             supply: Supply::default(),
+            public: Default::default(),
             form: crate::building::LotForm::Street,
         };
         // 職場が 1 つの建物（1 マス）と 2 つの建物（4 マス）を並べる。

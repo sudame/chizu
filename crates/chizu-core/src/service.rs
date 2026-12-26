@@ -29,13 +29,15 @@ use crate::units::Money;
 impl ServiceKind {
     /// 施設の一覧（`World::facilities`）に入る種類。駅（[`ServiceKind::Station`]）は線路の網に持つので入れない。
     /// 施設の種類ごとの表は、この長さで作り、[`ServiceKind::index`] で引く。
-    pub const ALL: [ServiceKind; 6] = [
+    pub const ALL: [ServiceKind; 8] = [
         ServiceKind::PowerPlant,
         ServiceKind::WaterPump,
         ServiceKind::ParkingLot,
         ServiceKind::ParkingGarage,
         ServiceKind::SmallPark,
         ServiceKind::LargePark,
+        ServiceKind::Clinic,
+        ServiceKind::Hospital,
     ];
 
     /// 電気と水道を供給する施設。並びは [`ServiceKind::utility_slot`] の順である。
@@ -53,6 +55,8 @@ impl ServiceKind {
             ServiceKind::ParkingGarage => 3,
             ServiceKind::SmallPark => 4,
             ServiceKind::LargePark => 5,
+            ServiceKind::Clinic => 6,
+            ServiceKind::Hospital => 7,
             ServiceKind::Station => ServiceKind::ALL.len(),
         }
     }
@@ -66,7 +70,9 @@ impl ServiceKind {
             | ServiceKind::ParkingGarage
             | ServiceKind::Station
             | ServiceKind::SmallPark
-            | ServiceKind::LargePark => None,
+            | ServiceKind::LargePark
+            | ServiceKind::Clinic
+            | ServiceKind::Hospital => None,
         }
     }
 
@@ -90,7 +96,9 @@ impl ServiceKind {
             | ServiceKind::WaterPump
             | ServiceKind::ParkingLot
             | ServiceKind::ParkingGarage
-            | ServiceKind::Station => None,
+            | ServiceKind::Station
+            | ServiceKind::Clinic
+            | ServiceKind::Hospital => None,
         }
     }
 
@@ -104,6 +112,8 @@ impl ServiceKind {
             ServiceKind::Station => Money(25_000),
             ServiceKind::SmallPark => Money(6_000),
             ServiceKind::LargePark => Money(80_000),
+            ServiceKind::Clinic => Money(25_000),
+            ServiceKind::Hospital => Money(250_000),
         }
     }
 
@@ -117,6 +127,8 @@ impl ServiceKind {
             ServiceKind::Station => Money(400),
             ServiceKind::SmallPark => Money(150),
             ServiceKind::LargePark => Money(2_000),
+            ServiceKind::Clinic => Money(1_800),
+            ServiceKind::Hospital => Money(8_800),
         }
     }
 
@@ -125,7 +137,8 @@ impl ServiceKind {
         match self {
             ServiceKind::PowerPlant | ServiceKind::ParkingGarage => (4, 4),
             ServiceKind::WaterPump | ServiceKind::ParkingLot | ServiceKind::SmallPark => (2, 2),
-            ServiceKind::LargePark => (6, 6),
+            ServiceKind::Clinic => (3, 3),
+            ServiceKind::LargePark | ServiceKind::Hospital => (6, 6),
             ServiceKind::Station => (crate::rail::STATION_FRONTAGE, crate::rail::STATION_DEPTH),
         }
     }
@@ -139,7 +152,9 @@ impl ServiceKind {
             | ServiceKind::ParkingGarage
             | ServiceKind::Station
             | ServiceKind::SmallPark
-            | ServiceKind::LargePark => 0,
+            | ServiceKind::LargePark
+            | ServiceKind::Clinic
+            | ServiceKind::Hospital => 0,
         }
     }
 
@@ -150,7 +165,9 @@ impl ServiceKind {
             | ServiceKind::WaterPump
             | ServiceKind::Station
             | ServiceKind::SmallPark
-            | ServiceKind::LargePark => 0,
+            | ServiceKind::LargePark
+            | ServiceKind::Clinic
+            | ServiceKind::Hospital => 0,
             ServiceKind::ParkingLot => 12,
             ServiceKind::ParkingGarage => 240,
         }
@@ -531,13 +548,13 @@ fn tally(network: &Network, facilities: &[Facility], buildings: &Buildings) -> T
 
 /// 区間の上の点。区間の `a` の端からの道のり（mm）で表す。
 #[derive(Clone, Copy)]
-struct OnSegment {
-    segment: SegmentId,
-    from_a: u64,
+pub(crate) struct OnSegment {
+    pub(crate) segment: SegmentId,
+    pub(crate) from_a: u64,
 }
 
 /// 区間ごとの、両端のノードの添え字と長さ（mm）。
-struct Roads {
+pub(crate) struct Roads {
     /// 区間の添え字で引く。
     ends: Vec<Option<(SegmentId, usize, usize, u64)>>,
     /// ノードの添え字ごとの、隣のノードの添え字と区間の長さ。
@@ -545,7 +562,7 @@ struct Roads {
 }
 
 impl Roads {
-    fn of(network: &Network, nodes: usize) -> Roads {
+    pub(crate) fn of(network: &Network, nodes: usize) -> Roads {
         let mut ends = Vec::new();
         let mut adjacent = vec![Vec::new(); nodes];
         for (id, s) in network.segments() {
@@ -564,9 +581,14 @@ impl Roads {
     }
 
     /// 区間の両端のノードの添え字と長さ。
-    fn segment(&self, id: SegmentId) -> Option<(usize, usize, u64)> {
+    pub(crate) fn segment(&self, id: SegmentId) -> Option<(usize, usize, u64)> {
         let (found, a, b, len) = (*self.ends.get(id.index as usize)?)?;
         (found == id).then_some((a, b, len))
+    }
+
+    /// ノード `node` の隣のノードの添え字と、そこまでの区間の長さ。
+    pub(crate) fn neighbors(&self, node: usize) -> &[(usize, u64)] {
+        &self.adjacent[node]
     }
 
     /// 始点の集まりから各ノードまでの最短の道のり。届かないノードは `None`。
@@ -614,7 +636,7 @@ impl Roads {
 }
 
 /// 建物の出入口の位置。
-fn building_point(network: &Network, b: &Building) -> Option<OnSegment> {
+pub(crate) fn building_point(network: &Network, b: &Building) -> Option<OnSegment> {
     let len = u64::try_from(network.segment_line(b.entrance.segment)?.length().0).ok()?;
     let at = u64::from(b.entrance_at.0).min(len);
     let from_a = match b.entrance.dir {
@@ -628,7 +650,7 @@ fn building_point(network: &Network, b: &Building) -> Option<OnSegment> {
 }
 
 /// 施設の入口の位置。間口の端のマスの前の道路のマスにする。
-fn facility_point(network: &Network, f: &Facility) -> Option<OnSegment> {
+pub(crate) fn facility_point(network: &Network, f: &Facility) -> Option<OnSegment> {
     let segment = f.entrance?.segment;
     let line = network.segment_line(segment)?;
     let road = TilePos::new(f.front.x + f.toward_road.0, f.front.y + f.toward_road.1);

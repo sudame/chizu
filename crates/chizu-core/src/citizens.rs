@@ -55,7 +55,7 @@ pub struct ScheduleState {
     pub depart_at: Option<Tick>,
 }
 
-/// 幸福度の 5 つの要素。重みを付けて足すのは世帯の属性が要るので、ここでは要素の点数だけを持つ。
+/// 幸福度の 6 つの要素。重みを付けて足すのは世帯の属性が要るので、ここでは要素の点数だけを持つ。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HappinessParts {
     pub commute: u8,
@@ -65,6 +65,8 @@ pub struct HappinessParts {
     pub wealth: u8,
     /// 家のまわりの騒音、汚染、公園の緑。
     pub environment: u8,
+    /// 求められている公共サービスが届いているか。小さい街では満点である。
+    pub public: u8,
 }
 
 impl HappinessParts {
@@ -74,6 +76,7 @@ impl HappinessParts {
         parking: HAPPINESS_MAX / 2,
         wealth: HAPPINESS_MAX / 2,
         environment: HAPPINESS_MAX / 2,
+        public: HAPPINESS_MAX,
     };
 }
 
@@ -542,6 +545,7 @@ impl StateHash for ScheduleState {
 }
 
 impl StateHash for HappinessParts {
+    // 公共サービスの点は、サービスを求める街でだけ `World` がまとめて書く。
     fn write_state(&self, h: &mut StateHasher) {
         h.write(&[
             self.commute,

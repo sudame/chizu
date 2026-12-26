@@ -1,6 +1,6 @@
 //! 幸福度が満点から下がっている理由の内訳。
 //!
-//! 住民ごとの 5 つの点数（[`crate::happiness::parts_of`]）が満点から下がった分を理由に分け、重みを付けて足す。
+//! 住民ごとの点数（[`crate::happiness::parts_of`]）が満点から下がった分を理由に分け、重みを付けて足す。
 //! いまの状態から求めるので、組ごとの更新で書いた点数とは少しずれることがある。
 //! 画面と chizu-cli に出すだけの読み取りで、状態には混ぜない。
 
@@ -16,6 +16,7 @@ use crate::happiness::{
     parking_far_penalty, parking_fee_penalty, wealth_score,
 };
 use crate::id::HouseholdId;
+use crate::public_service::{PublicLevels, PublicService, shortfall};
 use crate::units::Money;
 
 /// 幸福度の点が満点から下がる理由。値は画面に渡す番号である。
@@ -48,10 +49,15 @@ pub enum HappinessCause {
     Noise = 11,
     /// 汚染がある。
     Pollution = 12,
+    /// 求められている医療が、家に十分届いていない。
+    LittleHealthcare = 13,
 }
 
 /// [`HappinessCause`] の数。
-pub const CAUSES: usize = 13;
+pub const CAUSES: usize = 14;
+
+/// [`HappinessCause::part`] の、公共サービスの番号。
+const PUBLIC_PART: usize = WEIGHTS.len();
 
 /// 1 人の住民の、理由ごとに下がった点。
 type Losses = [i64; CAUSES];
@@ -72,6 +78,7 @@ impl HappinessCause {
         Self::LittleGreen,
         Self::Noise,
         Self::Pollution,
+        Self::LittleHealthcare,
     ];
 
     /// 画面と chizu-cli に出す名前。
@@ -90,10 +97,11 @@ impl HappinessCause {
             Self::LittleGreen => "littleGreen",
             Self::Noise => "noise",
             Self::Pollution => "pollution",
+            Self::LittleHealthcare => "littleHealthcare",
         }
     }
 
-    /// この理由で下がる点の、[`WEIGHTS`] の添え字（通勤、生活サービス、駐車場、暮らし向き、環境の順）。
+    /// この理由で下がる点の番号。通勤、生活サービス、駐車場、暮らし向き、環境は [`WEIGHTS`] の添え字で、公共サービスは 5 である。
     pub fn part(self) -> usize {
         match self {
             Self::LongCommute => 0,
@@ -101,6 +109,14 @@ impl HappinessCause {
             Self::Carless | Self::FarParking | Self::ParkingFee => 2,
             Self::Jobless | Self::NotWorkingAge | Self::LowSavings | Self::Tax => 3,
             Self::LittleGreen | Self::Noise | Self::Pollution => 4,
+            Self::LittleHealthcare => PUBLIC_PART,
+        }
+    }
+
+    /// サービス `service` が十分に届いていないことの理由。
+    fn of_public(service: PublicService) -> Self {
+        match service {
+            PublicService::Health => Self::LittleHealthcare,
         }
     }
 }
@@ -184,12 +200,22 @@ fn environment_losses(l: &mut Losses, r: Reading) {
     set(l, HappinessCause::Pollution, down - green - noise);
 }
 
+/// 公共サービスで下がった点。サービスごとの足りない割合（%）に、満額で下がる点をかけた値で持つ。
+fn public_losses(l: &mut Losses, need: PublicLevels, home: &Building) {
+    for s in PublicService::ALL {
+        let i = s.index();
+        let lack = shortfall(need[i], home.public[i]) * u64::from(s.weight());
+        set(l, HappinessCause::of_public(s), lack.cast_signed());
+    }
+}
+
 /// 下がった点に重みを付ける。電気か水道が欠けて幸福度が上限（[`crate::happiness::total`]）で止まった分は、
 /// 欠けているものに分けて足す。答えの和は、幸福度が満点から下がった分に重みの和を掛けたものになる。
 fn weigh(l: &Losses) -> Losses {
     let mut out = *l;
     for (cause, v) in HappinessCause::ALL.into_iter().zip(&mut out) {
-        *v *= WEIGHTS[cause.part()].cast_signed();
+        // 公共サービスの分は、上限で止めたあとに引くので、下で足す。
+        *v *= WEIGHTS.get(cause.part()).map_or(0, |w| w.cast_signed());
     }
     let (power, water) = (
         l[HappinessCause::NoPower as usize],
@@ -204,6 +230,12 @@ fn weigh(l: &Losses) -> Losses {
         let to_power = over * power / lack;
         out[HappinessCause::NoPower as usize] += to_power;
         out[HappinessCause::NoWater as usize] += over - to_power;
+    }
+    let full = WEIGHTS.iter().sum::<u64>().cast_signed();
+    for (cause, v) in HappinessCause::ALL.into_iter().zip(l) {
+        if cause.part() == PUBLIC_PART {
+            out[cause as usize] = v * full / i64::from(HAPPINESS_MAX);
+        }
     }
     out
 }
@@ -232,6 +264,7 @@ impl World {
             ),
         }
         environment_losses(&mut l, self.environment.at(home.front));
+        public_losses(&mut l, self.public.need, home);
         l
     }
 
@@ -289,8 +322,8 @@ mod tests {
     use crate::happiness::{CitizenContext, parts_of, total};
     use crate::world::people::tests::{city, run_days};
 
-    fn by_part(l: &Losses) -> [i64; 5] {
-        let mut out = [0; 5];
+    fn by_part(l: &Losses) -> [i64; 6] {
+        let mut out = [0; 6];
         for (cause, v) in HappinessCause::ALL.into_iter().zip(l) {
             out[cause.part()] += v;
         }
@@ -353,13 +386,14 @@ mod tests {
                     set(&mut l, HappinessCause::NoPower, power);
                     set(&mut l, HappinessCause::NoWater, water);
                     set(&mut l, HappinessCause::LowSavings, poor);
-                    let [c, s, p, w, e] = by_part(&l).map(|v| (100 - v) as u8);
+                    let [c, s, p, w, e, _] = by_part(&l).map(|v| (100 - v) as u8);
                     let want = total(HappinessParts {
                         commute: c,
                         services: s,
                         parking: p,
                         wealth: w,
                         environment: e,
+                        public: 100,
                     });
                     let sum: i64 = weigh(&l).iter().sum();
                     // 幸福度は端数を切り捨てる
@@ -385,6 +419,7 @@ mod tests {
             facilities: &w.facilities,
             parking_fee: w.parking_fee,
             environment: &w.environment,
+            public_need: w.public.need,
         };
         let p = &w.population;
         let (mut points, mut housed, mut jobless, mut dark) = ([0_i64; 5], 0, 0, 0);

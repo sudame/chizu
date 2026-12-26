@@ -963,8 +963,8 @@ mod tests {
         assert!(CommandLog::decode(&single(0, 0, &trains(16))).is_ok());
         assert!(invalid_command(&trains(17)));
         assert!(invalid(&[
-            4, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
-        ])); // 施設の種類 8
+            4, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        ])); // 施設の種類 10
         // 線路は道路と同じく、縦横か 45 度の斜めの直線だけを読む。
         let rail = |to: (i64, i64)| {
             let mut c = vec![12];
@@ -1274,7 +1274,7 @@ mod tests {
             rect.clone().prop_map(|area| Command::Bulldoze { area }),
             (small_rect, proptest::option::of(paint_zone))
                 .prop_map(|(area, zone)| Command::PaintZone { area, zone }),
-            (1_u8..=5, tile, any::<u8>()).prop_map(|(k, at, rotation)| Command::PlaceBuilding {
+            (1_u8..=9, tile, any::<u8>()).prop_map(|(k, at, rotation)| Command::PlaceBuilding {
                 kind: ServiceKind::from_code(k).unwrap(),
                 at,
                 rotation,

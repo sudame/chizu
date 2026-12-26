@@ -496,7 +496,7 @@ pub fn small_grid_city(seed: u64) -> World {
 }
 
 /// [`zoned_grid_city`] を 11×11 チャンクに広げ、5 列に 1 列の街区を区画にせず発電所と浄水場で埋めた街。
-/// 住民が 10 万人を超えるだけの土地と、そのぶんの電気と水道がある。
+/// 住民が 10 万人を超えるだけの土地と、そのぶんの電気と水道と病院がある。
 pub fn serviced_grid_city(seed: u64) -> World {
     grid_city(seed, 5, true)
 }
@@ -568,8 +568,13 @@ fn grid_city(seed: u64, radius: i32, serviced: bool) -> World {
                     }
                 };
                 // 区画を塗らず、北と南の辺に施設を並べる。3 つに 1 つは浄水場だけ、残りは発電所 2 つと浄水場 1 つにする。
+                // 病院は、街のどこにも届くよう、ところどころの浄水場だけの街区の北の辺に置く。
                 for (dy, rotation) in [(1, 0), (step - 1, 2)] {
-                    if by % 3 == 0 {
+                    if by % 12 == 6 && bx % 15 == 0 && rotation == 0 {
+                        w.apply(&place(ServiceKind::Hospital, 1, dy, rotation));
+                        w.apply(&place(ServiceKind::WaterPump, 7, dy, rotation));
+                        w.apply(&place(ServiceKind::WaterPump, 9, dy, rotation));
+                    } else if by % 3 == 0 {
                         for dx in [1, 3, 5, 7, 9] {
                             w.apply(&place(ServiceKind::WaterPump, dx, dy, rotation));
                         }

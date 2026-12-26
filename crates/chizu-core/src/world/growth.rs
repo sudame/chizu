@@ -673,6 +673,7 @@ impl World {
             level: 1,
             leveled_at: self.tick,
             supply: Supply::default(),
+            public: Default::default(),
             form,
         });
         self.write_occupancy(tiles.into_iter().map(|t| (t, TileUse::Building)));
@@ -801,6 +802,9 @@ impl World {
         // 置いた公園や発電所の効き目を、次の見直しを待たずに見せる。
         if used == TileUse::Facility {
             self.refresh_environment();
+            if kind.public().is_some() {
+                self.refresh_public();
+            }
         }
         ApplyOutcome::Applied
     }
@@ -2005,6 +2009,7 @@ mod tests {
                 level: MAX_LEVEL,
                 leveled_at: Tick::ZERO,
                 supply: Supply::default(),
+                public: Default::default(),
                 form: crate::building::LotForm::Street,
             });
         }
@@ -2101,6 +2106,7 @@ mod tests {
             level,
             leveled_at: Tick::ZERO,
             supply: Supply::default(),
+            public: Default::default(),
             form: crate::building::LotForm::Street,
         })
     }
