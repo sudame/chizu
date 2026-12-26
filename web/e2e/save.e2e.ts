@@ -46,7 +46,6 @@ function editSlot1(page: Page, change: { dropState?: true; stateHash?: string })
           const tx = open.result.transaction("saves", "readwrite");
           // put が成功しても、確定する前にページを読み直すと、書き換えは取り消される
           tx.oncomplete = () => resolve();
-          tx.onerror = () => reject(tx.error);
           tx.onabort = () => reject(tx.error);
           const store = tx.objectStore("saves");
           const get = store.get("manual-1");

@@ -150,7 +150,8 @@
         box-sizing: border-box;
         min-height: 40px;
         max-width: 100%;
-        padding: 0 16px 0 8px;
+        /* 1 行のときも折り返したときも、ボタンを同じ高さに保つ */
+        padding: 6px 16px 6px 8px;
         background: var(--panel);
         border-radius: var(--r-top);
         box-shadow: var(--shadow);
@@ -1178,7 +1179,7 @@
           white-space: nowrap;
         }
         #hudbar {
-          padding: 4px 12px 4px 8px;
+          padding: 6px 12px 6px 8px;
           border-radius: var(--r-bar);
         }
         /* 帯が折り返すので、速度の文字をボタンの行に出し、行が増えないようにする */
