@@ -264,6 +264,8 @@ jobs:
           install_args: rust github:wasm-bindgen/wasm-bindgen node pnpm
       - run: scripts/ci-age-rust-src.sh
       - run: mise run build
+      # test-wasm は開発用の UI を押して確かめるので、同じ WASM で、渡す web/dist だけを e2e のモードで作り直す
+      - run: mise run --skip-deps build:web-test
       # lint-web と test-wasm がこの結果を使う。artifact ではなく cache で渡し、鍵を実行の番号にして、ほかの実行のものを使わないようにする
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

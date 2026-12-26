@@ -255,6 +255,17 @@
         font-weight: 600;
         color: var(--bad);
       }
+      /* 公開する本番のビルドだけに出す、開発中であることの断り。道具の 2 段目と地図のボタンに重ならない幅で折り返す */
+      #dev-notice {
+        box-sizing: border-box;
+        max-width: 164px;
+        margin: 0;
+        padding: 2px 8px;
+        font-size: 11px;
+        color: var(--ink-sub);
+        background: rgb(255 255 255 / 85%);
+        border-radius: var(--r-button);
+      }
       #dev-flag {
         margin: 0;
         font-size: 12px;
@@ -1380,11 +1391,16 @@
       </div>
     </div>
     <div id="map-meta" data-map-panel>
+      <!-- dev-only -->
       <div id="dev-tools">
         <p id="dev-flag" hidden>開発用の操作あり：再現不可</p>
         <button type="button" class="chip" data-tool="dev-walks" aria-pressed="false" hidden>歩く人を出す</button>
         <p id="dev-info"></p>
       </div>
+      <!-- /dev-only -->
+      <!-- prod-only -->
+      <p id="dev-notice">開発中のため、保存したデータは予告なく消えることがある</p>
+      <!-- /prod-only -->
       <p id="status" data-state="loading">WASM を読み込んでいる</p>
       <div id="scale">
         <div data-scale-label>100 m</div>
@@ -1393,13 +1409,16 @@
     </div>
     <div id="corner">
       <button type="button" id="notice-bell" data-map-panel data-count="0" aria-label="知らせ" title="知らせ" aria-controls="notice-panel" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-bell" /></svg><span id="notice-count" aria-hidden="true" hidden></span></button>
+      <!-- dev-only -->
       <button type="button" id="feedback-open" data-map-panel aria-label="フィードバック" title="フィードバック" hidden><svg class="icon" aria-hidden="true"><use href="#i-chat" /></svg></button>
+      <!-- /dev-only -->
     </div>
     <div id="notice-panel" data-map-panel class="panel" hidden>
       <h2>知らせ</h2>
       <p id="notice-empty">いまの知らせはない</p>
       <ul id="notice-list"></ul>
     </div>
+    <!-- dev-only -->
     <dialog id="feedback">
       <form method="dialog">
         <p>気づいたことを書く。画面、状態、これまでの操作の記録と一緒に保存する。</p>
@@ -1409,6 +1428,7 @@
         <button type="submit" class="chip" value="close" formnovalidate>閉じる</button>
       </form>
     </dialog>
+    <!-- /dev-only -->
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

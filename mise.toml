@@ -166,10 +166,10 @@ description = "test:wasm が記録の再生に使う chizu-cli をビルドす�
 run = "cargo build --package chizu-cli"
 
 [tasks."build:web-test"]
-description = "test:wasm のために、build:wasm-test の WASM で build:web と同じビルドをする"
+description = "test:wasm のために、build:wasm-test の WASM で、開発用の UI を残した e2e のモードのビルドをする"
 depends = ["install:web", "build:wasm-test"]
 dir = "web"
-run = "pnpm exec vite build"
+run = "pnpm exec vite build --mode e2e"
 
 [tasks.build]
 depends = ["build:wasm", "build:web"]
