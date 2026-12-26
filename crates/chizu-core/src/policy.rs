@@ -34,8 +34,8 @@ impl Policy {
     /// 家のある住民 1 人あたりの 1 日の費用。
     pub const fn cost_per_citizen(self) -> Money {
         match self {
-            Policy::ParkCare => Money(2),
-            Policy::QuietRoads | Policy::CleanIndustry => Money(3),
+            Policy::QuietRoads => Money(2),
+            Policy::ParkCare | Policy::CleanIndustry => Money(1),
         }
     }
 
