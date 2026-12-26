@@ -156,6 +156,8 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  全部の点の合計は waitingAtCurb 以下で、上位 10 件の waiting の和はさらに小さくなりうる。
   traffic.trucks 工場と店への搬入と、工場からの出荷のトラック。夜に多い。driving 走っている台数（traffic.cars にも入る）、
                  unloading 工場か店の敷地で荷を扱っている台数。外の世界への道路がなければ、街の中の工場と店のあいだだけを走る。
+  traffic.vans   家を何軒か回る宅配の車。昼に多い。driving 走っている台数（traffic.cars にも入る）、stopped 家の前の
+                 路肩に停まっている台数。停まっている車は車線の外にいて、後ろの車を止めないので、traffic.cars には入らない。
   traffic.walkers 車道を渡るところの歩く人。atCrosswalks 交差点の横断歩道を渡っているか渡るのを待っている人、
                  midblock 区間の途中で道路を横切っているか横切るのを待っている人。横断歩道は 3 本以上の道路が集まる
                  交差点の、高速道路でないどの腕にも自動で置かれ、人が渡っているあいだ、その腕から入る車と出る車は止まる。
@@ -1684,6 +1686,7 @@ fn traffic(world: &World, before: &CarSample) -> Value {
         walked_instead,
     } = world.trips().rescues();
     let trucks = world.trucks();
+    let vans = world.vans();
     json!({
         "cars": cars(world, before),
         "rescues": {
@@ -1692,6 +1695,7 @@ fn traffic(world: &World, before: &CarSample) -> Value {
             "passedStuck": passed_stuck,
         },
         "trucks": {"driving": trucks.driving, "unloading": trucks.unloading},
+        "vans": {"driving": vans.driving, "stopped": vans.stopped},
         "walkers": {
             "atCrosswalks": crosswalks,
             "midblock": midblock,
@@ -1699,8 +1703,9 @@ fn traffic(world: &World, before: &CarSample) -> Value {
             "crowds": rank_crowds(&crowds),
         },
         "trips": {
-            // トラックは住民の移動ではないので除く。
-            "inProgress": (world.trips().len() as u64).saturating_sub(trucks.driving),
+            // トラックと宅配の車は住民の移動ではないので除く。
+            "inProgress": (world.trips().len() as u64)
+                .saturating_sub(trucks.driving + vans.driving + vans.stopped),
             "today": day_traffic(Some(today)),
             "yesterday": day_traffic(yesterday),
         },
