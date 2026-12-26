@@ -445,6 +445,11 @@ pub struct Supply {
     pub water: bool,
 }
 
+/// 街の外から買える電気の量の、同じ網の発電所の供給量に対する割合（%）。
+///
+/// 発電所の量に合わせるのは、発電所のない網には売らず、大きな街でも 1 度に買い足せる量が見劣りしないようにするためである。
+pub const BOUGHT_POWER_PERCENT: u64 = 100;
+
 /// 道路網の連結成分。ノードの添え字ごとに、成分の代表の添え字を持つ。
 pub(crate) struct Components {
     parent: Vec<usize>,
@@ -643,8 +648,9 @@ pub fn isolated_facilities(
     network: &Network,
     facilities: &[Facility],
     buildings: &Buildings,
+    buys_power: bool,
 ) -> Vec<IsolatedFacility> {
-    let balance = supply_balance(network, facilities, buildings);
+    let balance = supply_balance(network, facilities, buildings, buys_power);
     let of_segment: BTreeMap<SegmentId, usize> = balance.segments.iter().copied().collect();
     facilities
         .iter()
@@ -677,7 +683,12 @@ struct Tally {
     placed: Vec<(BuildingId, Option<usize>)>,
 }
 
-fn tally(network: &Network, facilities: &[Facility], buildings: &Buildings) -> Tally {
+fn tally(
+    network: &Network,
+    facilities: &[Facility],
+    buildings: &Buildings,
+    buys_power: bool,
+) -> Tally {
     let mut comps = Components::of(network);
     let mut balance = vec![[Balance::default(); 2]; comps.parent.len()];
     for f in facilities {
@@ -685,6 +696,12 @@ fn tally(network: &Network, facilities: &[Facility], buildings: &Buildings) -> T
             && let Some(slot) = f.kind.utility_slot()
         {
             balance[c][slot].capacity += f.stats().capacity;
+        }
+    }
+    if buys_power {
+        for c in outside_components(network, &mut comps) {
+            let own = balance[c][0].capacity;
+            balance[c][0].capacity += own * BOUGHT_POWER_PERCENT / 100;
         }
     }
     let placed = buildings
@@ -704,6 +721,31 @@ fn tally(network: &Network, facilities: &[Facility], buildings: &Buildings) -> T
         balance,
         placed,
     }
+}
+
+/// 街の外につながっている成分。
+fn outside_components(network: &Network, comps: &mut Components) -> BTreeSet<usize> {
+    network
+        .nodes()
+        .filter(|(_, node)| node.outside)
+        .map(|(id, _)| comps.find(id.index as usize))
+        .collect()
+}
+
+/// 街の外から買っている電気の量。需要のうち、街の発電所でまかなえない分である。
+///
+/// 買っていなくても、いま買い始めたらどれだけになるかを答える。
+pub fn bought_power(network: &Network, facilities: &[Facility], buildings: &Buildings) -> u64 {
+    let mut t = tally(network, facilities, buildings, false);
+    outside_components(network, &mut t.comps)
+        .into_iter()
+        .map(|c| {
+            let Balance { capacity, demand } = t.balance[c][0];
+            demand
+                .saturating_sub(capacity)
+                .min(capacity * BOUGHT_POWER_PERCENT / 100)
+        })
+        .sum()
 }
 
 /// 区間の上の点。区間の `a` の端からの道のり（mm）で表す。
@@ -827,8 +869,9 @@ pub fn evaluate_supply(
     network: &Network,
     facilities: &[Facility],
     buildings: &Buildings,
+    buys_power: bool,
 ) -> Vec<(BuildingId, Supply)> {
-    let t = tally(network, facilities, buildings);
+    let t = tally(network, facilities, buildings, buys_power);
     // 供給量が需要の合計に足りる成分では、近い順によらずすべての建物に届き、施設のない成分ではどれにも届かない
     // （建物の需要は 0 にならない）。施設があって足りない成分が 1 つでもあれば、道のりで並べて配る。
     let partly = |s: &Balance| s.capacity > 0 && s.demand > s.capacity;
@@ -952,8 +995,9 @@ impl Headroom {
         network: &Network,
         facilities: &[Facility],
         buildings: &Buildings,
+        buys_power: bool,
     ) -> Headroom {
-        let t = tally(network, facilities, buildings);
+        let t = tally(network, facilities, buildings, buys_power);
         let allowance = i64::try_from(UNSUPPLIED_ALLOWANCE).expect("余地があふれた");
         let to_i64 = |v: u64| i64::try_from(v).expect("供給量か需要があふれた");
         let left = t
@@ -1064,8 +1108,9 @@ pub fn supply_balance(
     network: &Network,
     facilities: &[Facility],
     buildings: &Buildings,
+    buys_power: bool,
 ) -> SupplyBalance {
-    let mut t = tally(network, facilities, buildings);
+    let mut t = tally(network, facilities, buildings, buys_power);
     let roots: Vec<(SegmentId, usize)> = network
         .segments()
         .map(|(id, s)| (id, t.comps.find(s.a.index as usize)))
@@ -1178,18 +1223,19 @@ mod tests {
         run_days(&mut w, 1);
         let (net, buildings) = (w.network(), w.buildings());
         assert!(buildings.len() > 10);
-        let sorted =
-            |f: &[Facility]| supply_by_distance(net, f, buildings, &tally(net, f, buildings));
-        let all = evaluate_supply(net, w.facilities(), buildings);
+        let sorted = |f: &[Facility]| {
+            supply_by_distance(net, f, buildings, &tally(net, f, buildings, false))
+        };
+        let all = evaluate_supply(net, w.facilities(), buildings, false);
         assert!(all.iter().all(|(_, s)| s.power && s.water));
         assert_eq!(all, sorted(w.facilities()));
         // 発電所だけがある街では、電気だけが届く。
         let mut power = w.facilities().to_vec();
         power.retain(|f| f.kind == ServiceKind::PowerPlant);
-        let only = evaluate_supply(net, &power, buildings);
+        let only = evaluate_supply(net, &power, buildings, false);
         assert!(only.iter().all(|(_, s)| s.power && !s.water));
         assert_eq!(only, sorted(&power));
-        let none = evaluate_supply(net, &[], buildings);
+        let none = evaluate_supply(net, &[], buildings, false);
         assert!(none.iter().all(|(_, s)| !s.power && !s.water));
         assert_eq!(none, sorted(&[]));
     }

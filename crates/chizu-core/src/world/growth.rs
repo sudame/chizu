@@ -195,7 +195,12 @@ impl World {
     /// 街の道路網につながっていない施設を、施設の並びの順に返す。状態は変えない。定義は [`isolated_facilities`]。
     /// 孤立した施設は主の網に届かないので、余りに数えてはならない。
     pub fn isolated_facilities(&self) -> Vec<IsolatedFacility> {
-        isolated_facilities(&self.network, &self.facilities, &self.buildings)
+        isolated_facilities(
+            &self.network,
+            &self.facilities,
+            &self.buildings,
+            self.buys_power(),
+        )
     }
 
     /// 区画の種類（[`ZoneKind::index`] の順）ごとに、需要があるのに新築が電気と水道の余裕で止まっている間口を数える。状態は変えない。
@@ -219,7 +224,12 @@ impl World {
     /// [`World::growth_blocks`] と [`World::stalled_networks`] を 1 回の走査で求める。
     /// 止まっている間口が 1 つでもあれば、網の一覧は空でない。
     pub fn growth_report(&self) -> ([GrowthBlock; 4], Vec<StalledNetwork>) {
-        let mut headroom = Headroom::of(&self.network, &self.facilities, &self.buildings);
+        let mut headroom = Headroom::of(
+            &self.network,
+            &self.facilities,
+            &self.buildings,
+            self.buys_power(),
+        );
         let mut out = [GrowthBlock::default(); 4];
         let mut nets = BTreeMap::<usize, StalledNetwork>::new();
         let demand = demand(&self.city_stats());
@@ -555,7 +565,12 @@ impl World {
         // 段階を上げると需要が増えるので、その網の電気と水道に増分の余りがあるときだけ上げる。
         // 余りの少ない網では、この回が段階を上げる番か新築の番かを `Headroom::open` で見て、成長を間引く。
         let growth_step = tick.0 / GROWTH_INTERVAL;
-        let mut level_room = Headroom::of(&self.network, &self.facilities, &self.buildings);
+        let mut level_room = Headroom::of(
+            &self.network,
+            &self.facilities,
+            &self.buildings,
+            self.buys_power(),
+        );
         let mut homes_grew = false;
         for id in ids {
             let b = *self.buildings.get(id).expect("建物がない");
@@ -590,7 +605,12 @@ impl World {
         }
         // 新しい建物は、その道路網の電気と水道に余りがあるときだけ建つ。施設のない網には数軒しか建たない。
         // 余りの少ない網では 1 回に少しの建物しか建たないので、そうした網があれば需要の大きい区画から試す。
-        let mut headroom = Headroom::of(&self.network, &self.facilities, &self.buildings);
+        let mut headroom = Headroom::of(
+            &self.network,
+            &self.facilities,
+            &self.buildings,
+            self.buys_power(),
+        );
         let mut zones = ZoneKind::ALL;
         if headroom.any_tight() {
             let wants = demand(&stats);
@@ -701,7 +721,12 @@ impl World {
     /// 建物ごとの電気と水道の届き方を見直す。
     pub(super) fn update_supply(&mut self) {
         self.supply_dirty = false;
-        let result = evaluate_supply(&self.network, &self.facilities, &self.buildings);
+        let result = evaluate_supply(
+            &self.network,
+            &self.facilities,
+            &self.buildings,
+            self.buys_power(),
+        );
         for (id, supply) in result {
             self.buildings.get_mut(id).expect("建物がない").supply = supply;
         }
@@ -2203,7 +2228,12 @@ mod tests {
     #[test]
     fn balance_spot_is_the_biggest_building_then_the_smallest_id() {
         let spot = |w: &World| {
-            let b = crate::service::supply_balance(w.network(), w.facilities(), w.buildings());
+            let b = crate::service::supply_balance(
+                w.network(),
+                w.facilities(),
+                w.buildings(),
+                w.buys_power(),
+            );
             // 建物のある網は 1 つだけである。
             let spots: Vec<TilePos> = b.spots.into_iter().flatten().collect();
             assert!(spots.len() <= 1, "{spots:?}");
@@ -2424,6 +2454,32 @@ mod tests {
         (x0, x1)
     }
 
+    /// 街の外から買えるのは、外につながった網の、発電所の供給量と同じ量までである。発電所のない網と、切れた通りは買えない。
+    #[test]
+    fn power_is_bought_only_where_a_plant_meets_the_highway() {
+        let mut w = short_of_power();
+        cut_off_plant(&mut w);
+        let power = |w: &World, buys: bool| {
+            let (network, buildings) = (w.network(), w.buildings());
+            crate::service::supply_balance(network, w.facilities(), buildings, buys)
+                .components
+                .iter()
+                .map(|c| c[0].capacity)
+                .collect::<Vec<_>>()
+        };
+        let plant = ServiceKind::PowerPlant.capacity();
+        assert_eq!(power(&w, true), power(&w, false));
+        assert_eq!(w.bought_power(), 0);
+        assert_eq!(
+            place(&mut w, ServiceKind::PowerPlant, (20, 9), 2),
+            ApplyOutcome::Applied
+        );
+        let (own, with_bought) = (power(&w, false), power(&w, true));
+        assert_eq!(own.iter().sum::<u64>(), 2 * plant);
+        assert_eq!(with_bought.iter().sum::<u64>(), 3 * plant);
+        assert!(with_bought.contains(&plant));
+    }
+
     /// 主の網が足りないあいだ、切れた通りの発電所は孤立として数えられる。通りに区画を塗って家が建っても残る。
     /// 状態は変わらない。
     #[test]
@@ -2440,7 +2496,12 @@ mod tests {
         // 切れた通りに少し塗って家が建っても、主の網が足りないあいだは知らせが残る。
         paint(&mut w, (x0, 9), (x0 + 3, 9), ZoneKind::Residential);
         run(&mut w, 40 * GROWTH_INTERVAL);
-        let b = crate::service::supply_balance(w.network(), w.facilities(), w.buildings());
+        let b = crate::service::supply_balance(
+            w.network(),
+            w.facilities(),
+            w.buildings(),
+            w.buys_power(),
+        );
         assert!(
             b.components.iter().filter(|c| c[0].demand > 0).count() >= 2,
             "切れた通りに家が建っていない"
@@ -2469,7 +2530,12 @@ mod tests {
         run(&mut w, 20 * GROWTH_INTERVAL);
         assert!(!w.buildings().is_empty());
         cut_off_plant(&mut w);
-        let b = crate::service::supply_balance(w.network(), w.facilities(), w.buildings());
+        let b = crate::service::supply_balance(
+            w.network(),
+            w.facilities(),
+            w.buildings(),
+            w.buys_power(),
+        );
         let main = b.main_network(0).unwrap();
         assert!(
             !b.components[main][0].is_tight(),
@@ -2657,7 +2723,7 @@ mod tests {
         run(&mut w, 40 * GROWTH_INTERVAL);
         let id = w.buildings().iter().next().expect("建物がない").0;
         let link = w.buildings().get(id).unwrap().entrance;
-        let mut room = Headroom::of(&w.network, &w.facilities, &w.buildings);
+        let mut room = Headroom::of(&w.network, &w.facilities, &w.buildings, w.buys_power());
         // 余りが十分なあいだは、どの回もどちらの番も通す。
         assert!(
             (0..10).all(|k| room.open(&w.network, link, k, GrowthTurn::LevelUp)
@@ -2694,7 +2760,7 @@ mod tests {
         let id = insert_square(&mut w, (10, 9), (0, 1), 4, 1);
         let link = w.buildings().get(id).unwrap().entrance;
         let used = building_demand(w.buildings().get(id).unwrap());
-        let headroom = || Headroom::of(&w.network, &w.facilities, &w.buildings);
+        let headroom = || Headroom::of(&w.network, &w.facilities, &w.buildings, w.buys_power());
         let rest = UNSUPPLIED_ALLOWANCE - used;
         assert!(!headroom().take(&w.network, link, rest + 1));
         let mut h = headroom();

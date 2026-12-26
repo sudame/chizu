@@ -211,6 +211,7 @@ pub fn parse(
                     "ParkCare" => Policy::ParkCare,
                     "QuietRoads" => Policy::QuietRoads,
                     "CleanIndustry" => Policy::CleanIndustry,
+                    "BuyPower" => Policy::BuyPower,
                     _ => return Err(InputError::BadPolicy),
                 },
                 _ => return Err(InputError::BadPolicy),

@@ -22,6 +22,11 @@ export const POLICIES: readonly { policy: PolicyName; label: string; effect: str
     label: "工場の公害対策",
     effect: "工業の建物と発電所の騒音と汚染が半分になる",
   },
+  {
+    policy: "BuyPower",
+    label: "電気の買い足し",
+    effect: "足りない電気を、発電所の供給量と同じ量まで、街の外から高く買う",
+  },
 ];
 
 /** 街の政策の絵。 */
@@ -29,6 +34,7 @@ export const POLICY_ICONS: Readonly<Record<PolicyName, string>> = {
   ParkCare: "i-leaf",
   QuietRoads: "i-sound",
   CleanIndustry: "i-factory",
+  BuyPower: "i-plug",
 };
 
 /** 名所の名前と絵。1 つの街に 1 つずつ建てられる。 */
