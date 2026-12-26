@@ -3,7 +3,12 @@
 import { NODE_STRIDE, SEGMENT_STRIDE } from "../protocol/messages.ts";
 import { HIGHWAY_CODE } from "./lanes.ts";
 import type { Tile } from "./roads.ts";
-import { MAX_ROAD_TILES, snapToEightDirections } from "./tools.ts";
+import {
+  MAX_ROAD_TILES,
+  ROTATION_STEPS,
+  serviceFootprint,
+  snapToEightDirections,
+} from "./tools.ts";
 
 /** 寄って見ているときの吸い付く範囲（マス）。縦横斜めに数える。 */
 export const SNAP_RADIUS = 1;
@@ -335,4 +340,54 @@ export function roadEndpoints(
     ? snapToEightDirections(start, cursor)
     : snapRoadEnd(index, start, cursor, radius);
   return { from: start, to };
+}
+
+/** 施設を置く間口のマスと向き。rotation が null なら、向きは中核の答えから決める。 */
+export type FacilitySpot = { at: Tile; rotation: number | null };
+
+/**
+ * 施設を、カーソルから radius マスまでの道路沿いへ寄せる。間口の全体が高速道路でない道路に面し、
+ * 敷地が道路、水辺、買っていない土地に掛からない置き方のうち、間口がカーソルにいちばん近いものを選ぶ。
+ * rotation を渡すと、その向きだけを探す。なければ null。ほかの施設と重なるかは見ない。
+ */
+export function facilitySpot(
+  index: RoadIndex,
+  cursor: Tile,
+  size: { width: number; depth: number },
+  radius: number,
+  rotation: number | null,
+  land: LandAt = () => null,
+): FacilitySpot | null {
+  const rotations = rotation === null ? [0, 1, 2, 3] : [rotation];
+  const fits = (at: Tile, r: number): boolean => {
+    const [dx, dy] = ROTATION_STEPS[r] ?? [0, -1];
+    for (let i = 0; i < size.width; i++) {
+      if (connectable(index, { x: at.x - dy * i + dx, y: at.y + dx * i + dy }) === null) {
+        return false;
+      }
+    }
+    const { min, max } = serviceFootprint(at, r, size.width, size.depth);
+    for (let y = min.y; y <= max.y; y++) {
+      for (let x = min.x; x <= max.x; x++) {
+        const ground = land({ x, y });
+        if (index.tiles.has(key(x, y)) || ground?.owned === false || ground?.water === true) {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
+  let best: { at: Tile; rotation: number; dist: number } | null = null;
+  for (let dy = -radius; dy <= radius; dy++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      const at = { x: cursor.x + dx, y: cursor.y + dy };
+      const dist = dx * dx + dy * dy;
+      for (const r of rotations) {
+        if ((best === null || dist < best.dist) && fits(at, r)) {
+          best = { at, rotation: r, dist };
+        }
+      }
+    }
+  }
+  return best === null ? null : { at: best.at, rotation: best.rotation };
 }

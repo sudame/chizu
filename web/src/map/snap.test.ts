@@ -4,6 +4,7 @@ import {
   buildRoadIndex,
   DISCONNECTED_NOTICE,
   EMPTY_ROAD_INDEX,
+  facilitySpot,
   isDisconnected,
   isRefused,
   isRoadTile,
@@ -253,5 +254,47 @@ describe("landRefusal", () => {
     expect(landRefusal(land, t(0, 0), t(8, 0))).toBe("水辺を通る");
     expect(landRefusal(land, t(0, 0), t(12, 0))).toBe("買っていない土地を通る");
     expect(landRefusal(land, t(21, 0), t(25, 0))).toBeNull();
+  });
+});
+
+describe("facilitySpot", () => {
+  const size = { width: 2, depth: 3 };
+  const spot = (x: number, y: number, rotation: number | null = null) =>
+    facilitySpot(roads, t(x, y), size, 3, rotation);
+
+  test("道路のそばを指すと、間口がいちばん近い道路沿いへ寄る", () => {
+    expect(spot(14, 11)).toEqual({ at: t(14, 11), rotation: 0 });
+    expect(spot(14, 13)).toEqual({ at: t(14, 11), rotation: 0 });
+    expect(spot(14, 8)).toEqual({ at: t(14, 9), rotation: 2 });
+  });
+
+  test("道路の上を指すと、道路に重ならない所へ寄る", () => {
+    const at = spot(14, 10)?.at;
+    expect(at === undefined || isRoadTile(roads, at)).toBe(false);
+  });
+
+  test("間口の全体が道路に面し、敷地が道路に掛からない所を選ぶ", () => {
+    // 向き 0 の敷地は x の増える側へ 2 マス延びるので、(20, 10) の角では (19, 11) に置けない
+    expect(spot(19, 11, 0)).toEqual({ at: t(18, 11), rotation: 0 });
+  });
+
+  test("向きを決めると、その向きだけを探す", () => {
+    expect(spot(14, 11, 2)).toEqual({ at: t(14, 9), rotation: 2 });
+    expect(spot(14, 11, 1)).toBeNull();
+  });
+
+  test("遠い所、高速道路、買っていない土地、水辺には寄せない", () => {
+    expect(spot(14, 15)).toBeNull();
+    const highway = buildRoadIndex(
+      new Float64Array([10, 10, 20, 10, HIGHWAY_CODE]),
+      new Float64Array(),
+    );
+    expect(facilitySpot(highway, t(14, 11), size, 3, null)).toBeNull();
+    for (const ground of [
+      { owned: false, water: false },
+      { owned: true, water: true },
+    ]) {
+      expect(facilitySpot(roads, t(14, 11), size, 3, null, () => ground)).toBeNull();
+    }
   });
 });
