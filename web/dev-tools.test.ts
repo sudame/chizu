@@ -16,21 +16,23 @@ describe("devToolsEnabled", () => {
 });
 
 describe("selectHtml", () => {
-  it("本番では開発用の部品を外し、開発中の断りを残す", () => {
+  it("本番では開発用の部品を外し、開発中の断りと GitHub へのリンクを残す", () => {
     const html = selectHtml(indexHtml, false);
     expect(html).not.toMatch(
       /id="feedback-open"|<dialog id="feedback"|data-tool="dev-walks"|id="dev-tools"/,
     );
     expect(html).toContain('<p id="dev-notice">');
+    expect(html).toContain('id="issue-open"');
     expect(html).not.toMatch(/(dev|prod)-only -->/);
   });
 
-  it("開発用の UI を出すときは開発用の部品を残し、開発中の断りを外す", () => {
+  it("開発用の UI を出すときは開発用の部品を残し、開発中の断りと GitHub へのリンクを外す", () => {
     const html = selectHtml(indexHtml, true);
     expect(html).toContain('id="feedback-open"');
     expect(html).toContain('<dialog id="feedback">');
     expect(html).toContain('data-tool="dev-walks"');
     expect(html).not.toContain('id="dev-notice"');
+    expect(html).not.toContain('id="issue-open"');
     expect(html).not.toMatch(/(dev|prod)-only -->/);
   });
 });
