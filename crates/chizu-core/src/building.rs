@@ -353,16 +353,29 @@ pub fn happiness_pull(happiness: u8) -> i64 {
 
 /// 雇える職場の割合の下がり方を決める値（‰）。基準を超えた分がこれと等しいとき、割合は半分になる。
 /// 高い税率では企業が人を雇えなくなり、職のない住民が増えて、幸福度と税収が下がる。
-const JOBS_HALF_TAX_PERMILLE: u64 = 85;
+const JOBS_HALF_TAX_PERMILLE: u64 = 115;
 
 /// 住宅の需要に、税率の基準との差を効かせる強さ。基準より 2‰ 高いごとに 1 引き、2‰ 低いごとに 1 足す。
+/// これより強いと、[`BASE_RESIDENTIAL_DEMAND`] を十数 % で打ち消し、高めの税率で始めた街に人が来なくなる。
 const TAX_DEMAND_DIVISOR: i64 = 2;
 
 /// 税率 `tax_permille` のもとで、職場のうち雇える割合（‰）。基準までは 1000 で、それより高いと
-/// `1000 × K / (K + 基準を超えた分)`（K は [`JOBS_HALF_TAX_PERMILLE`]）に従って、なだらかに 0 へ近づく。
+/// `1000 × K² / (K² + 基準を超えた分²)`（K は [`JOBS_HALF_TAX_PERMILLE`]）に従って、なだらかに 0 へ近づく。
+/// 2 乗にするのは、基準を少し超えただけでは雇える数がほとんど減らず、上げるほど急に減るようにするためである。
+/// 数 % の上げでは収入が増え、上げすぎると職を失う人の分の税が消えて、かえって減る。
 pub fn jobs_kept_permille(tax_permille: u16) -> u64 {
     let over = u64::from(tax_permille).saturating_sub(REFERENCE_TAX_PERMILLE as u64);
-    1_000 * JOBS_HALF_TAX_PERMILLE / (JOBS_HALF_TAX_PERMILLE + over)
+    let half = JOBS_HALF_TAX_PERMILLE * JOBS_HALF_TAX_PERMILLE;
+    1_000 * half / (half + over * over)
+}
+
+/// 税率 `tax_permille` のもとで、企業が置きたがる職場の数の割合（‰）。基準で 1000 で、基準より 1‰ 低いごとに
+/// 1‰ 増え、高いごとに 1‰ 減る。税率を少し動かしただけでも、その区画の需要がすぐに動く。
+///
+/// 雇える割合（[`jobs_kept_permille`]）は掛けない。建った職場はそちらでも減るので、掛けると税が 2 重に効き、
+/// 高めの税率で始めた街では、職が足りないまま育たなくなる。
+fn jobs_wanted_permille(tax_permille: u16) -> u64 {
+    1_000 + REFERENCE_TAX_PERMILLE as u64 - u64::from(tax_permille)
 }
 
 /// 住宅の需要のうち、住宅の税率から来る分。基準より高ければ負、低ければ正である。
@@ -408,10 +421,10 @@ struct WorkerDemand {
 fn industry_and_office_demand(s: &CityStats, workers: u64) -> [WorkerDemand; 2] {
     let n = |v: u64| i64::try_from(v).expect("街の数があふれた");
     let zones = [ZoneKind::Industrial, ZoneKind::Office];
-    let kept = zones.map(|z| n(jobs_kept_permille(s.tax_permille[z.index()])));
+    let per_mille = zones.map(|z| n(jobs_wanted_permille(s.tax_permille[z.index()])));
     // 工業には、働き手がいないうちから建ち始めるための分があり、税はそれにも掛かる。
     let base = [BASE_INDUSTRIAL_DEMAND, 0];
-    let tax = |z: usize, raw: i64| (base[z] + raw) * kept[z] / 1_000 - base[z] - raw;
+    let tax = |z: usize, raw: i64| (base[z] + raw) * per_mille[z] / 1_000 - base[z] - raw;
     let existing = zones.map(|z| n(s.workplaces[z.index()]));
     let part = |v: i64| crate::round::div_floor(v * n(INDUSTRIAL_SHARE_PERMILLE), 1_000);
 
@@ -433,9 +446,12 @@ fn industry_and_office_demand(s: &CityStats, workers: u64) -> [WorkerDemand; 2] 
                 tax: tax(z, workers),
             };
         }
+        // 職場が多すぎて要る数が 0 に近ければ、税で増える分もそこまでにして、働き手の分を負にしない。
+        let needed = (existing[z] + demand[z]).max(0);
+        let tax = taxes[z].min(needed);
         WorkerDemand {
-            workers: (existing[z] + demand[z]).max(0) - taxes[z],
-            tax: taxes[z],
+            workers: needed - tax,
+            tax,
         }
     })
 }
@@ -509,7 +525,7 @@ impl CityStats {
 /// - 住宅：いつもある需要に、働き口の空きと幸福度の分（[`happiness_pull`]）、税率の分
 ///   （[`residential_tax_pull`]）を足し、空き家の 2 倍と職のない住民の 1/4 を引く。
 /// - 商業：住民の数の 1/[`CITIZENS_PER_SHOP_JOB`] が買い物に要る職場で、いまの商業の職場との差。
-/// - 商業・工業・オフィスは、必要な職場の数に税率の分（[`jobs_kept_permille`]）をかける。
+/// - 商業・工業・オフィスは、必要な職場の数に税率の分（[`jobs_wanted_permille`]）をかける。
 /// - 工業とオフィス：働く年齢の住民のうち、商業で働かない人に要る職場を 2 つの間で分けたもの
 ///   （[`industry_and_office_demand`]）と、いまの職場との差。商業が塗られていなければ、買い物の職場の分も
 ///   工業とオフィスに回す。
@@ -527,7 +543,7 @@ pub enum DemandFactorKind {
     VacantJobs = 1,
     /// 住宅：幸福度。
     Happiness = 2,
-    /// 税率。住宅では税率そのもの、職場の区画では雇える職場が減る分である。
+    /// 税率。住宅では税率そのもの、職場の区画では要る職場が増減する分である。
     Tax = 3,
     /// 住宅：空き家（2 倍で引く）。
     VacantHomes = 4,
@@ -621,8 +637,8 @@ pub fn demand_factors(s: &CityStats) -> DemandBreakdown {
     let jobs: u64 = s.job_slots.iter().sum();
     let filled: u64 = s.filled.iter().sum();
     let vacant_jobs = n(jobs.saturating_sub(filled));
-    // 税率が高い区画は、必要な職場の数が減る。企業が増やしたがらないためである。
-    let shop_kept = jobs_kept_permille(s.tax_permille[ZoneKind::Commercial.index()]);
+    // 税率が高い区画は、必要な職場の数が減り、低い区画は増える。
+    let shop_wanted = jobs_wanted_permille(s.tax_permille[ZoneKind::Commercial.index()]);
     let vacant_homes = n(s.homes.saturating_sub(s.households));
     let jobless_quarter = n(s.working_age.saturating_sub(s.employed) / 4);
     let shop_jobs = s.citizens / CITIZENS_PER_SHOP_JOB;
@@ -649,7 +665,7 @@ pub fn demand_factors(s: &CityStats) -> DemandBreakdown {
         ],
         commercial: [
             f(K::Shoppers, n(shop_jobs)),
-            f(K::Tax, n(shop_jobs * shop_kept / 1_000) - n(shop_jobs)),
+            f(K::Tax, n(shop_jobs * shop_wanted / 1_000) - n(shop_jobs)),
             f(K::Existing, -w(ZoneKind::Commercial)),
         ],
         industrial: [
@@ -739,8 +755,8 @@ mod tests {
     fn a_high_tax_cuts_jobs_and_demand() {
         assert_eq!(jobs_kept_permille(0), 1_000);
         assert_eq!(jobs_kept_permille(100), 1_000);
-        assert_eq!(jobs_kept_permille(150), 629);
-        assert_eq!(jobs_kept_permille(190), 485);
+        assert_eq!(jobs_kept_permille(150), 841);
+        assert_eq!(jobs_kept_permille(190), 620);
         // 税率が上がるほど減るが、どこにも崖はない。
         let kept: Vec<u64> = (100..=300).map(jobs_kept_permille).collect();
         assert!(kept.windows(2).all(|p| p[0] >= p[1] && p[0] - p[1] <= 12));
@@ -752,15 +768,17 @@ mod tests {
         taxed.tax_permille = [150; 4];
         let base = demand(&stats([true; 4]));
         let high = demand(&taxed);
-        // 住宅は税率の分だけ下がる。職場は、必要な数が 62.9% に減る。
+        // 住宅は税率の分だけ下がる。職場は、必要な数が 95% に減る。
         assert_eq!(high[0], base[0] - 25);
-        assert_eq!(
-            high[1..],
-            [250 * 629 / 1000, (10 + 210) * 629 / 1000, 140 * 629 / 1000]
-        );
-        // 基準以下の税率では、職場の需要は変わらない。
+        assert_eq!(jobs_wanted_permille(150), 950);
+        assert_eq!(high[1..], [237, 209, 133]);
+        // 基準より低い税率では、雇える割合は変わらず、どの区画の需要も増える。
         taxed.tax_permille = [50; 4];
-        assert_eq!(demand(&taxed)[1..], base[1..]);
+        let low = demand(&taxed);
+        assert!(low.iter().zip(base).all(|(l, b)| *l > b), "{low:?}");
+        // 1% 動かすごとの変わり方は、基準の上でも下でもなだらかである。
+        let wanted: Vec<u64> = (0..=300).map(jobs_wanted_permille).collect();
+        assert!(wanted.windows(2).all(|p| p[0] >= p[1] && p[0] - p[1] == 1));
     }
 
     fn factor(f: &[DemandFactor], kind: DemandFactorKind) -> i64 {
@@ -775,7 +793,7 @@ mod tests {
         let jobs: u64 = s.job_slots.iter().sum();
         let filled: u64 = s.filled.iter().sum();
         let vacant_jobs = n(jobs.saturating_sub(filled));
-        let kept = |z: ZoneKind| jobs_kept_permille(s.tax_permille[z.index()]);
+        let kept = |z: ZoneKind| jobs_wanted_permille(s.tax_permille[z.index()]);
         let scaled = |v: u64, z: ZoneKind| n(v * kept(z) / 1_000);
         let vacant_homes = n(s.homes.saturating_sub(s.households));
         let jobless_quarter = n(s.working_age.saturating_sub(s.employed) / 4);
@@ -852,6 +870,9 @@ mod tests {
             }
             let f = demand_factors(&s);
             assert_eq!(f.totals(), now, "{s:?}");
+            for z in [2, 3] {
+                assert!(factor(f.zone(z), K::Workers) >= 0, "{s:?}");
+            }
             assert_eq!(
                 kinds(f.zone(0)),
                 [
@@ -966,7 +987,7 @@ mod tests {
             let before = demand(&s);
             s.tax_permille[taxed] = 150;
             let after = demand(&s);
-            let full = s.workplaces[taxed] * jobs_kept_permille(150) / 1_000;
+            let full = s.workplaces[taxed] * jobs_wanted_permille(150) / 1_000;
             let lost = i64::try_from(s.workplaces[taxed] - full).unwrap();
             assert!((before[taxed] - after[taxed]).abs_diff(lost) <= 10);
             assert!(before[other].abs_diff(after[other]) <= 10, "{after:?}");

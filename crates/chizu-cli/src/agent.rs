@@ -27,6 +27,7 @@ use chizu_core::service::{
 };
 use chizu_core::world::economy::{Finances, Unlock, milestone_population, unlocks};
 use chizu_core::world::growth::{GrowthBlock, StalledNetwork};
+use chizu_core::world::happiness_causes::{CauseEffect, HappinessCause, HappinessCauses};
 use chizu_core::world::highway_line;
 use chizu_core::{
     ApplyOutcome, BuildingId, CHUNK_SIDE, CarPlace, CarSample, Carless, CarlessReason, ChunkCoord,
@@ -63,7 +64,7 @@ observe の sinceLastObserve（前の observe からの増減）:
   agent new で作ったセッションでは、observe を打つたびに主な数をセッションの last-observe.json に残し、
   次の observe で fromTick（前に見た tick）と toTick のあいだに変わった数を changes に出す。
   changes は {"money": {"from": a, "to": b, "delta": b-a}, ...} の形で、変わっていない数は出さない。
-  見る数は、お金、収支、人口、就業、幸福度、車、転入、需要、建物の数、電気と水道の余裕、施設の数、買ったチャンクの数、
+  見る数は、お金、収支、人口、就業、幸福度とその点と理由、車、転入、需要、建物の数、電気と水道の余裕、施設の数、買ったチャンクの数、
   線路のマスの数、駅の数、鉄道の維持費である。
   new の直後の observe は、new が見た街との増減になる。前の observe がないとき（フィードバックのディレクトリなど）は null で、何も書かない。
 
@@ -282,6 +283,15 @@ observe の population.happinessParts（幸福度の内訳）:
   一様に増える。上げるには、車を持てない世帯の多い所（parking.carlessAreas）の近くに共同の駐車場を置くか、料金を下げる。
   environment は世帯の全員が同じ点で、下の「環境」の score である。
 
+observe の population.happinessCauses（幸福度が満点から下がっている理由）:
+  理由ごとに、happiness 街の幸福度の平均を動かしている点（負なら下げ、正なら上げている）と、citizens 当てはまる家のある住民の数。家のある住民がいなければ null。
+  すべての happiness の和は、端数を除いて「幸福度の平均 − 100」になる。いまの状態から求めるので、上の happiness と少しずれることがある。
+  前の observe からの動きは sinceLastObserve に出るので、幸福度が下がったら、いちばん大きく減った理由を見る。
+  commute の点: longCommute 通勤が 60 分より長い。services の点: noPower 電気がない、noWater 水道がない（上限で抑えられた分を含む）。
+  parking の点: carless 車を持てない、farParking 借りた共同の駐車場が遠い、parkingFee 料金が高い。
+  wealth の点: jobless 働く年齢で職がない、notWorkingAge 子どもか高齢者、lowSavings 世帯の蓄えが 100000 より少ない、
+  tax 住宅の税率が 100‰ より高い（低ければ正）。environment の点: littleGreen 公園の緑が足りない、noise 騒音、pollution 汚染。
+
 observe の environment（環境。騒音、汚染、公園）:
   score は 60 ＋ 緑 × 0.4 − 騒音 × 0.35 − 汚染 × 0.5 を 0〜100 に収めた点で、騒音、汚染、緑はどれも 0〜100 である。
   騒音は、工業の建物と発電所と、車の多く通る道路から出て、12 マス先でなくなる。道路の分は 1 日に通る車の数で決まる。
@@ -293,11 +303,11 @@ observe の environment（環境。騒音、汚染、公園）:
 
 observe の demandFactors（demand の内訳）:
   区画の種類ごとに、demand を足し引きしている要因を [{factor, value}] で並べる。value を足し合わせると demand になる。値が 0 の要因も省かない。
-  Residential  base いつもある需要、vacantJobs 空いている職場（多いほど正）、happiness 幸福度、tax 税率（基準より高いと負）、
+  Residential  base いつもある需要、vacantJobs 空いている職場（多いほど正）、happiness 幸福度、tax 税率（基準より高いと負、低いと正）、
                vacantHomes 空き家（多いほど負）、jobless 職のない住民（多いほど負）。
-  Commercial   shoppers 住民の買い物に要る職場、tax 税で必要な職場が減る分（0 以下）、existing いまの商業の職場の数（負）。
-  Industrial   base いつもある需要、workers 商業で働かない働き手のうち工業に回る分に要る職場、tax 税で減る分（0 以下）、existing いまの工業の職場の数（負）。
-  Office       workers 同じくオフィスに回る分に要る職場、tax 税で減る分（0 以下）、existing いまのオフィスの職場の数（負）。
+  Commercial   shoppers 住民の買い物に要る職場、tax 税率で必要な職場が変わる分（基準より高いと負、低いと正）、existing いまの商業の職場の数（負）。
+  Industrial   base いつもある需要、workers 商業で働かない働き手のうち工業に回る分に要る職場、tax 税率で変わる分（高いと負、低いと正）、existing いまの工業の職場の数（負）。
+  Office       workers 同じくオフィスに回る分に要る職場、tax 税率で変わる分（高いと負、低いと正）、existing いまのオフィスの職場の数（負）。
   職場の区画の demand は「要る職場 − いまの職場」なので、existing が要る職場（shoppers か workers）を上回ると負になる。失業者の数では決まらない。
   負のときの案内（種類ごと）:
   Residential  vacantHomes が大きく負なら、空き家が埋まるのを待つ（住宅を塗り足さない）。jobless が負なら職場を増やす。
@@ -310,12 +320,15 @@ observe の demandFactors（demand の内訳）:
                空き間口があれば、正になったときに建つ。
                工業とオフィスの税が負なら、その区画の税を下げる。
 
-observe の税の影響（税率を上げたときの代償）:
-  税率は基準の 10% までは影響がなく、それを超えると次の 3 つが効く。
-  jobs.keptPermille  区画の種類ごとの、職場のうち雇える割合（‰）。基準を超えた分が 8.5%（税率 18.5%）のとき半分になり、なだらかに 0 へ近づく（15% で約 63%、20% で約 46%）。住宅は職場を持たないので出さない。
+observe の税の影響:
+  基準の 10% より上げると収入が増え、需要、転入、幸福度が下がる。基準より下げると収入が減り、需要と幸福度が上がる。
+  15% ほどまでは収入の増えるほうが大きく、20% からは人と職が大きく減って、10% のときより収入が減る。
+  jobs.keptPermille  区画の種類ごとの、職場のうち雇える割合（‰）。10% までは 1000 で、上げるほど急に減る（13% で約 936、15% で約 841、20% で約 570、21.5% で半分）。住宅は職場を持たないので出さない。
                      jobs.slots が雇える職場の数で、workplaces（建物の上限）より少なければ、税で人を雇えなくなっている。
-                     雇えない分だけ職のない住民が増え、税収と幸福度が下がる。商業・工業・オフィスの demand もこの割合だけ小さくなる。
-  taxEffect.residentialDemandShift  住宅の demand に足される税率の分。基準より高ければ負で、2‰ ごとに 1 減る。
+                     雇えない分だけ職のない住民が増え、税収と幸福度が下がる。商業・工業・オフィスの demand は、
+                     この割合とは別に、要る職場が基準との差 1‰ ごとに 1‰ 動く（高いと減り、低いと増える）。
+                     observe の収支の見込みは、税率を変えた直後から、雇えなくなる人の分を引いて出す。
+  taxEffect.residentialDemandShift  住宅の demand に足される税率の分。基準より 2‰ 高いごとに 1 減り、2‰ 低いごとに 1 増える。
   幸福度が低い世帯は街を出ていき、越してくる世帯も減る（migration.wantingHouseholds が減る）。
 
 observe の signals:
@@ -1755,6 +1768,23 @@ fn happiness_parts(h: HappinessParts) -> Value {
     })
 }
 
+/// 幸福度が満点から下がっている理由。当てはまる住民のいない理由も、0 のまま出す（増減を比べられるようにするため）。
+/// 家のある住民がいなければ `null` で、住民のいない街の 0 とは比べない。
+fn happiness_causes(causes: &HappinessCauses) -> Value {
+    if causes.housed == 0 {
+        return Value::Null;
+    }
+    HappinessCause::ALL
+        .into_iter()
+        .map(|c| {
+            let CauseEffect { centi, citizens } = causes.of(c);
+            let value = json!({"happiness": -centi as f64 / 100.0, "citizens": citizens});
+            (c.name().to_owned(), value)
+        })
+        .collect::<Map<_, _>>()
+        .into()
+}
+
 /// observe の `environment.worstHomes` に並べる住宅の数の上限。
 const WORST_HOMES: usize = 10;
 
@@ -2399,6 +2429,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
             "employed": employed,
             "happiness": happiness,
             "happinessParts": happiness_parts(world.happiness_summary().1),
+            "happinessCauses": happiness_causes(&world.happiness_causes()),
         },
         "environment": environment(world),
         "citizenPlaces": citizen_places(world.citizen_places()),
@@ -3101,8 +3132,23 @@ const WATCHED: &[&str] = &[
     "/population/employed",
     "/population/happiness",
     "/population/happinessParts/commute",
+    "/population/happinessParts/services",
     "/population/happinessParts/parking",
+    "/population/happinessParts/wealth",
     "/population/happinessParts/environment",
+    "/population/happinessCauses/longCommute/happiness",
+    "/population/happinessCauses/noPower/happiness",
+    "/population/happinessCauses/noWater/happiness",
+    "/population/happinessCauses/carless/happiness",
+    "/population/happinessCauses/farParking/happiness",
+    "/population/happinessCauses/parkingFee/happiness",
+    "/population/happinessCauses/jobless/happiness",
+    "/population/happinessCauses/notWorkingAge/happiness",
+    "/population/happinessCauses/lowSavings/happiness",
+    "/population/happinessCauses/tax/happiness",
+    "/population/happinessCauses/littleGreen/happiness",
+    "/population/happinessCauses/noise/happiness",
+    "/population/happinessCauses/pollution/happiness",
     "/environment/average/noise",
     "/environment/average/pollution",
     "/environment/average/green",

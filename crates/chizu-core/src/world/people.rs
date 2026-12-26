@@ -1517,12 +1517,18 @@ pub(crate) mod tests {
         assert!(falling >= 3, "{counts:?}");
     }
 
-    /// 標準の税率で 6 日育てた街の、全部の区画の税率を `permille` にして `days` 日進めたあとの、
-    /// (人口, 1 日あたりの収支の見込み, 雇える職場の数) を返す。
-    fn run_with_taxes(permille: u16, days: u64) -> (u64, i64, u64) {
+    /// 標準の税率で 6 日育てた街。
+    fn grown_city() -> World {
         use ZoneKind::*;
         let mut w = served_city(&[Residential, Commercial, Industrial, Office]);
         run_days(&mut w, 6);
+        w
+    }
+
+    /// 街の写しの全部の区画の税率を `permille` にして `days` 日進めたあとの、
+    /// (人口, 1 日あたりの収支の見込み, 雇える職場の数) を返す。
+    fn run_with_taxes(grown: &World, permille: u16, days: u64) -> (u64, i64, u64) {
+        let mut w = grown.clone();
         for zone in ZoneKind::ALL {
             apply(&mut w, Command::SetTaxRate { zone, permille });
         }
@@ -1531,25 +1537,26 @@ pub(crate) mod tests {
         (s.citizens, w.finances().net().0, s.job_slots.iter().sum())
     }
 
-    /// 税率を上げると、短いあいだは収入が増える。上げすぎると雇える職場が減り、人が出ていって、
-    /// 日がたつほど収入は標準の税率を下回る。
+    /// 税率を数 % 上げると、収入が増える代わりに人口と職場が減る。上げすぎると雇える職場が減り、人が出ていって、
+    /// 日がたつほど収入も標準の税率を下回る。
     #[test]
     fn a_high_tax_pays_at_first_but_stunts_the_city() {
-        let standard = run_with_taxes(crate::world::INITIAL_TAX_PERMILLE, 8);
+        let grown = grown_city();
+        let standard = run_with_taxes(&grown, crate::world::INITIAL_TAX_PERMILLE, 8);
         let (pop, net, _) = standard;
         // 標準の税率の街は、ここで落ち着いている。
-        let later = run_with_taxes(crate::world::INITIAL_TAX_PERMILLE, 12);
+        let later = run_with_taxes(&grown, crate::world::INITIAL_TAX_PERMILLE, 12);
         assert!(later.0 * 20 >= pop * 19, "{standard:?} → {later:?}");
-        // 上げた直後は、まだ人も職も残っていて（職の割り当て直しは 5 分ごとで、1 日たつと収支は逆転している）、収入は標準より多い。
+        // 上げた直後は、まだ人も職も残っていて、収入は標準より多い。
         let (base, soon) = (
-            run_with_taxes(crate::world::INITIAL_TAX_PERMILLE, 0),
-            run_with_taxes(150, 0),
+            run_with_taxes(&grown, crate::world::INITIAL_TAX_PERMILLE, 0),
+            run_with_taxes(&grown, 150, 0),
         );
         assert!(soon.1 > base.1, "上げた直後 {soon:?}、標準 {base:?}");
-        // 日がたつと、人口も職場も標準より大きく減り、収入は標準を下回る。
-        // 上げるほど人口は大きく減る。15% で 2 割、20% で半分以上、30% でほとんどいなくなる。
-        for (permille, percent) in [(150, 85), (200, 60), (300, 30)] {
-            let high = run_with_taxes(permille, 8);
+        // 日がたつと、人口も職場も標準より減る。上げるほど人口は大きく減る。
+        // 15% では数 % 減って収入は標準より多く、20% からは人が大きく減って収入も標準を下回る。
+        for (permille, percent, pays) in [(150, 99, true), (200, 60, false), (300, 30, false)] {
+            let high = run_with_taxes(&grown, permille, 8);
             assert!(
                 high.0 * 100 < pop * percent,
                 "{permille}‰：{high:?}、標準 {standard:?}"
@@ -1558,7 +1565,43 @@ pub(crate) mod tests {
                 high.2 < standard.2,
                 "{permille}‰：{high:?}、標準 {standard:?}"
             );
-            assert!(high.1 < net, "{permille}‰：{high:?}、標準 {standard:?}");
+            assert_eq!(
+                high.1 > net,
+                pays,
+                "{permille}‰：{high:?}、標準 {standard:?}"
+            );
+        }
+    }
+
+    /// 始めから税率の高い街も育つ。税率が高いほど小さく収まるが、数 % 上げただけで人が来なくなる崖はない。
+    #[test]
+    fn a_city_started_under_a_higher_tax_still_grows() {
+        let grown = |permille: u16| {
+            use ZoneKind::*;
+            let mut w = served_city(&[Residential, Commercial, Industrial, Office]);
+            for zone in ZoneKind::ALL {
+                apply(&mut w, Command::SetTaxRate { zone, permille });
+            }
+            run_days(&mut w, 10);
+            w.city_stats().citizens
+        };
+        let counts = [100, 130, 150].map(grown);
+        assert!(counts[1] * 10 >= counts[0] * 7, "{counts:?}");
+        assert!(counts[2] * 5 >= counts[0], "{counts:?}");
+        assert!(counts[2] < counts[1], "{counts:?}");
+    }
+
+    /// 税率を変えた直後の収支の見込みは、1 日後の見込みと大きく外れない。雇えなくなる人の分を先に引くためである。
+    #[test]
+    fn the_forecast_right_after_a_tax_change_holds_the_next_day() {
+        let grown = grown_city();
+        for permille in [80, 130, 150, 200] {
+            let soon = run_with_taxes(&grown, permille, 0).1;
+            let later = run_with_taxes(&grown, permille, 1).1;
+            assert!(
+                soon.abs_diff(later) * 20 <= later.unsigned_abs(),
+                "{permille}‰：{soon} → {later}"
+            );
         }
     }
 
@@ -1594,19 +1637,24 @@ pub(crate) mod tests {
         assert!(base.buildings().iter().any(|(_, b)| b.level > 1));
     }
 
-    /// 標準の税率より少し高いところで、長い目で見た収入が最も大きい。低すぎても高すぎても下がる。
+    /// 標準の税率より数 % 高いところで、長い目で見た収入が最も大きい。低すぎても高すぎても下がる。
+    /// 標準からそこまでが、お金と、人口と幸福度のどちらを取るかを選べる幅になる。
     #[test]
-    fn the_standard_tax_is_close_to_the_best_in_the_long_run() {
-        let nets: Vec<(u16, i64)> = [50, 80, 100, 110, 130, 160, 200, 300]
-            .into_iter()
-            .map(|p| (p, run_with_taxes(p, 8).1))
-            .collect();
+    fn income_peaks_a_few_percent_above_the_standard_tax() {
+        let grown = &grown_city();
+        // 1 つずつ回すと 1 本で 1 分を超えるので、税率ごとに並べて回す。
+        let nets: Vec<(u16, i64)> = std::thread::scope(|scope| {
+            let runs = [50, 80, 100, 110, 130, 160, 200, 300]
+                .map(|p| (p, scope.spawn(move || run_with_taxes(grown, p, 8).1)));
+            runs.into_iter()
+                .map(|(p, run)| (p, run.join().unwrap()))
+                .collect()
+        });
         let best = nets.iter().max_by_key(|(_, n)| *n).unwrap();
-        assert!((90..=120).contains(&best.0), "{nets:?}");
+        assert!((130..=160).contains(&best.0), "{nets:?}");
         let at = |p: u16| nets.iter().find(|(q, _)| *q == p).unwrap().1;
         assert!(at(100) > at(80) && at(100) > at(50), "{nets:?}");
-        assert!(at(100) > at(160) && at(160) > at(200), "{nets:?}");
-        // 200‰ からは職場も住民もほとんど残らず、どれだけ上げても同じである。
+        assert!(at(130) > at(100) && at(100) > at(200), "{nets:?}");
         assert!(at(200) >= at(300), "{nets:?}");
     }
 

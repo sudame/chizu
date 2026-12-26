@@ -264,6 +264,7 @@ pub mod economy;
 mod errand;
 pub mod freight;
 pub mod growth;
+pub mod happiness_causes;
 pub mod people;
 mod ride;
 mod site;

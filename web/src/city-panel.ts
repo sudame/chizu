@@ -338,7 +338,7 @@ export const ZONE_NAMES = ["住宅", "商業", "工業", "オフィス"] as cons
 const KIND = FACTOR_KIND;
 
 /**
- * 要因の言い方。寄与の符号で意味が変わる要因（幸福度、住宅の税）は言い方を変え、
+ * 要因の言い方。寄与の符号で意味が変わる要因（幸福度、税）は言い方を変え、
  * それ以外は符号に関係のない言い方にする（正のときも負のときも同じ文で読める）。
  * 区画の種類（0 住宅、1 商業、2 工業、3 オフィス）によって、同じ要因でも指すものが違う。
  */
@@ -355,7 +355,7 @@ export function factorLabel(zone: number, kind: number, value: number): string {
       if (zone === 0) {
         return positive ? "税が低い" : "税が高い";
       }
-      return "税が高く、職場を増やしにくい";
+      return positive ? "税が低く、職場を増やしやすい" : "税が高く、職場を増やしにくい";
     case KIND.vacantHomes:
       return "空き家が多い";
     case KIND.jobless:

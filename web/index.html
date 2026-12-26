@@ -150,7 +150,8 @@
         box-sizing: border-box;
         min-height: 40px;
         max-width: 100%;
-        padding: 0 8px 0 16px;
+        /* 1 行のときも折り返したときも、ボタンを同じ高さに保つ */
+        padding: 6px 16px 6px 8px;
         background: var(--panel);
         border-radius: var(--r-top);
         box-shadow: var(--shadow);
@@ -216,6 +217,11 @@
         border: 0;
         border-radius: 14px;
         cursor: pointer;
+      }
+      /* 選ぶと太字になるので、文字の幅でボタンが動かないように幅を決めておく */
+      #speeds button[data-speed] {
+        width: 54px;
+        padding: 0;
       }
       #speeds button:hover,
       #hud-toggle:hover {
@@ -338,6 +344,13 @@
       }
       #overview-parts {
         margin-top: 2px;
+        max-width: 340px;
+      }
+      #overview-parts ul {
+        margin: 0 0 4px;
+        padding-left: 16px;
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
       }
       #demand {
         display: flex;
@@ -1136,6 +1149,14 @@
         #map-meta {
           bottom: calc(var(--bar-h, 64px) + var(--edge) + var(--gap));
         }
+        /* 上の帯に重ならない高さまでにする。80px は、下に並ぶ拡大と縮小のボタンの高さ */
+        #layer-panel {
+          box-sizing: border-box;
+          max-height: calc(
+            100vh - var(--hudbar-h, 64px) - var(--bar-h, 64px) - 80px - 2 * var(--edge) - 3 * var(--gap)
+          );
+          overflow-y: auto;
+        }
         /* 道具の 2 段目を開いているあいだは、隅の部品が 2 段目に重なるので隠す */
         body[data-menu-open] #map-controls,
         body[data-menu-open] #map-meta {
@@ -1192,8 +1213,14 @@
           white-space: nowrap;
         }
         #hudbar {
-          padding: 4px 8px 4px 12px;
+          min-height: 36px;
+          padding: 4px 12px 4px 8px;
           border-radius: var(--r-bar);
+        }
+        /* 帯が折り返すので、速度の文字をボタンの行に出し、行が増えないようにする */
+        #hud {
+          order: 1;
+          padding-left: 8px;
         }
         .vsep {
           display: none;
@@ -1234,6 +1261,15 @@
     <canvas id="labels" aria-hidden="true"></canvas>
     <div id="overlay">
       <div id="hudbar" data-map-panel>
+        <!-- お金や日数の文字が伸びてもボタンが動かないように、ボタンを先に置く。押すあいだに動くと、押したことにならない -->
+        <div id="speeds" role="toolbar" aria-label="速度">
+          <button type="button" id="pause" aria-label="一時停止" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-pause" /></svg></button>
+          <button type="button" data-speed="1" aria-pressed="false">1 倍</button>
+          <button type="button" data-speed="6" aria-pressed="false">6 倍</button>
+          <button type="button" data-speed="48" aria-pressed="false">48 倍</button>
+        </div>
+        <button type="button" id="hud-toggle" aria-label="詳細" aria-controls="hud-details" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-more" /></svg></button>
+        <span class="vsep" aria-hidden="true"></span>
         <p id="hud">
           <span id="hud-clock">1 日目 00:00</span>
           <span class="vsep" aria-hidden="true"></span>
@@ -1244,15 +1280,7 @@
           <span class="vsep" aria-hidden="true"></span>
           <span id="hud-population">人口 0</span>
         </p>
-        <span class="vsep" aria-hidden="true"></span>
-        <div id="speeds" role="toolbar" aria-label="速度">
-          <button type="button" id="pause" aria-label="一時停止" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-pause" /></svg></button>
-          <button type="button" data-speed="1" aria-pressed="false">1 倍</button>
-          <button type="button" data-speed="6" aria-pressed="false">6 倍</button>
-          <button type="button" data-speed="48" aria-pressed="false">48 倍</button>
-          <span id="hud-speed" hidden>速度 1 倍</span>
-        </div>
-        <button type="button" id="hud-toggle" aria-label="詳細" aria-controls="hud-details" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-more" /></svg></button>
+        <span id="hud-speed" hidden>速度 1 倍</span>
       </div>
       <div id="finance" data-map-panel class="panel" hidden>
         <h2 data-finance-summary>収支</h2>

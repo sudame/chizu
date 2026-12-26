@@ -449,9 +449,57 @@ fn observe_shows_the_tax_effect() {
     );
     cli(&["agent", "act", d, &cmds]);
     let seen = json(&cli(&["agent", "observe", d]));
-    assert_eq!(seen["jobs"]["keptPermille"]["Commercial"], 629);
+    assert_eq!(seen["jobs"]["keptPermille"]["Commercial"], 841);
     assert_eq!(seen["jobs"]["keptPermille"]["Industrial"], 1000);
     assert_eq!(seen["taxEffect"]["residentialDemandShift"], -25);
+}
+
+/// 幸福度が下がっている理由の和は、幸福度の下がった分とほぼ同じで、税率を上げた分は sinceLastObserve に出る。
+#[test]
+fn observe_shows_why_happiness_is_low() {
+    let dir = session("agent-happiness-causes");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "42"]);
+    let empty = json(&cli(&["agent", "observe", d]));
+    assert!(empty["population"]["happinessCauses"].is_null());
+    let highway = empty["highway"].clone();
+    let [x, y] = [0, 1].map(|i| highway["end"][i].as_i64().unwrap());
+    let inward = -highway["outward"][0].as_i64().unwrap();
+    let (a, b) = (x + inward, x + 40 * inward);
+    let cmds = write(
+        &dir.join("c.json"),
+        &serde_json::json!([
+            {"type":"BuildRoad","from":[x,y],"to":[b,y],"kind":"Medium"},
+            {"type":"PaintZone","area":[[a,y+1],[b,y+6]],"zone":"Residential"},
+            {"type":"PaintZone","area":[[a,y-6],[b,y-1]],"zone":"Industrial"},
+            {"type":"PlaceBuilding","kind":"PowerPlant","at":[x+10*inward,y-1],"rotation":2},
+            {"type":"PlaceBuilding","kind":"WaterPump","at":[x+16*inward,y-1],"rotation":2},
+        ])
+        .to_string(),
+    );
+    cli(&["agent", "act", d, &cmds]);
+    cli(&["agent", "advance", d, "7200"]);
+    let seen = json(&cli(&["agent", "observe", d]));
+    assert!(seen["population"]["housedCitizens"].as_u64().unwrap() > 0);
+    let causes = seen["population"]["happinessCauses"].as_object().unwrap();
+    assert_eq!(causes.len(), 13);
+    // 住民のいない街とは比べない
+    let changes = &seen["sinceLastObserve"]["changes"];
+    assert!(changes["population.happinessCauses.lowSavings.happiness"]["delta"].is_null());
+    let sum: f64 = causes
+        .values()
+        .map(|c| c["happiness"].as_f64().unwrap())
+        .sum();
+    let happiness = seen["population"]["happiness"].as_f64().unwrap();
+    assert!((100.0 + sum - happiness).abs() <= 3.0, "{sum} {happiness}");
+    let cmds = write(
+        &dir.join("tax.json"),
+        r#"[{"type":"SetTaxRate","zone":"Residential","permille":150}]"#,
+    );
+    cli(&["agent", "act", d, &cmds]);
+    let seen = json(&cli(&["agent", "observe", d]));
+    let change = &seen["sinceLastObserve"]["changes"]["population.happinessCauses.tax.happiness"];
+    assert!(change["delta"].as_f64().unwrap() < 0.0, "{change}");
 }
 
 /// 公共施設は区画より優先して出る。発電所は道路の下側、浄水場は上側に置く。
