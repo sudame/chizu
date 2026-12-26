@@ -225,6 +225,8 @@ impl World {
                 set(&mut l, HappinessCause::FarParking, far.cast_signed());
                 set(&mut l, HappinessCause::ParkingFee, fee.cast_signed());
             }
+            // 車を持たない世帯は、枠がなくても困らない（`household_parking` と同じ）。
+            None if !self.owns_car(household) => {}
             None => set(
                 &mut l,
                 HappinessCause::Carless,

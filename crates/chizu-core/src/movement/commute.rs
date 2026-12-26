@@ -385,8 +385,11 @@ impl Trips {
                     return walk();
                 }
                 if r.place.is_none() {
-                    let tally = &mut self.parking_tally;
-                    tally.no_place = tally.no_place.saturating_add(1);
+                    // 車を持たない世帯は、枠がなくて困った移動に数えない。
+                    if r.owns_car {
+                        let tally = &mut self.parking_tally;
+                        tally.no_place = tally.no_place.saturating_add(1);
+                    }
                     // 枠をなくす前に乗っていて、そのあと停めた車が残っていれば外す。
                     self.forget_car(r.who.household);
                     return walk();
