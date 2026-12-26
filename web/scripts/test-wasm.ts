@@ -2134,6 +2134,22 @@ async function checkCity(page: Page, pageUrl: string): Promise<void> {
     away.placeable === "false" && (away.info ?? "").includes("置けない"),
     `道路に面していない場所では、置けないと示す（${away.info}）`,
   );
+  // 道路に重ねると、重なったものの名前と、置けないマスが出る
+  const onRoad = await hoverService("WaterPump", 56, 32);
+  const blocked = Number(await map.getAttribute("data-service-blocked"));
+  check(
+    onRoad.placeable === "false" && blocked > 0 && (onRoad.info ?? "").includes("道路と重なる"),
+    `施設が道路に重なると、何と重なるかと、当たったマスを示す（${blocked} マス、${onRoad.info}）`,
+  );
+  // 建物の上では、置く前に消える棟の数が出る
+  const onHome = await hoverService("WaterPump", bx, 31);
+  const demolishes = Number(await map.getAttribute("data-service-demolishes"));
+  check(
+    onHome.placeable === "true" &&
+      demolishes > 0 &&
+      (onHome.info ?? "").includes(`消える：建物 ${demolishes} 棟`),
+    `施設を建物の上に置く前に、消える棟の数を示す（${onHome.info}）`,
+  );
   const place = async (service: string, x: number, y: number) => {
     const hovered = await hoverService(service, x, y);
     check(

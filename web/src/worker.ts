@@ -412,7 +412,8 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
         const carless = isParking(service) ? sim.carless_in_range(x, y) : 0;
         // 駅は、向きごとの出入口と徒歩圏の世帯の数も添える
         const doors = service === "Station" ? (sim.station_probe(x, y) as (number[] | null)[]) : [];
-        reply({ kind: "service-probe", service, x, y, results, carless, doors });
+        const sites = [...sim.service_sites(code, x, y)].map((v) => Array.from(v as Float64Array));
+        reply({ kind: "service-probe", service, x, y, results, sites, carless, doors });
         break;
       }
       case "probe-rail": {

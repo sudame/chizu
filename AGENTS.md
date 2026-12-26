@@ -41,7 +41,7 @@ mise run lint          # 静的検査をすべて回す
 mise run cargo -- ...  # mise の環境（sccache を含む）で cargo を回す
 mise run test:rust     # cargo nextest run --workspace。doctest は回さない
 mise run lint:md       # markdown の検査（rumdl）
-mise run lint:actions  # ワークフローの検査（jactionlint）
+mise run lint:actions  # ワークフローの検査（arbitre）
 mise run lint:rust     # cargo fmt --check、cargo clippy、chizu-core と chizu-scenario の浮動小数点の検査、doctest がないことの検査
 mise run lint:wasm     # wasm32 のターゲットで chizu-wasm に cargo clippy
 mise run lint:web      # Biome と tsc --noEmit
@@ -154,6 +154,9 @@ observe は、人と車の動きも出す（`citizenPlaces`、`traffic`、`migra
 
 act の結果は、コマンドごとの `outcome` と理由だけを返す。記録に入った形のコマンドは `--verbose` を付けたときだけ添える。
 `NotOwned` で断ったときは、`notOwned` に買っていないマスと、そのマスを含むチャンク（いま買える `chunks` と、辺で接していない `chunksNotAdjacent`）を付ける（中核の `DenyReason` は変えず、chizu-cli が買った土地と照らして求める）。
+
+施設を `Occupied` で断ったときは `blockedBy` に、当たったものの種類（道路、線路、踏切、施設、駅）とマスを付ける。
+施設を置いて敷地の建物が消えたときは `demolished` に、棟の数と家をなくした世帯の数を付ける。どちらも中核の `World::site_preview` で求める。
 
 `CrossingNearJunction` と `CrossingTooClose` で断ったときは `crossingNear`（`crossing` 踏切になるはずだったマス、`near` 近い交差点か曲がり角か踏切のマス、`nearKind`）、
 `LineStarvesOther` で断ったときは `starvedLine`（上限が 0 になる路線の id）を付ける。どちらも中核の読み取り用の関数（`World::crossing_denial`、`Rail::starved_by_command`）で求める。
