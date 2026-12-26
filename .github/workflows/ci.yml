@@ -185,20 +185,12 @@ jobs:
 
   # ブラウザのテストは 1 本でも CPU を使い切るので、同じマシンで並べず、1 つずつ別のマシンで回す
   test-wasm:
-    name: test-wasm (${{ matrix.part }} ${{ matrix.workers }} ${{ matrix.throttle }})
+    name: test-wasm (${{ matrix.part }})
     needs: [build, build-cli]
     strategy:
       fail-fast: false
       matrix:
         part: [city, screen, save, e2e]
-        workers: [0]
-        throttle: [""]
-        include:
-          - { part: e2e, workers: 1, throttle: "" }
-          - { part: e2e, workers: 2, throttle: "" }
-          - { part: e2e, workers: 1, throttle: "1" }
-          - { part: e2e, workers: 2, throttle: "1" }
-          - { part: e2e, workers: 4, throttle: "1" }
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     env:
@@ -224,15 +216,9 @@ jobs:
           key: chizu-cli-${{ github.run_id }}
           fail-on-cache-miss: true
       - run: mise run install:web
-      - run: |
-          nproc; lscpu | grep 'Model name'
-          if [ "$THROTTLE" = 1 ]; then export CHIZU_E2E_THROTTLE=1; fi
-          if [ "$WORKERS" = 0 ]; then mise run --skip-deps "test:wasm:$PART"
-          else mise run --skip-deps "test:wasm:$PART" -- "--workers=$WORKERS"; fi
+      - run: mise run --skip-deps "test:wasm:$PART"
         env:
           PART: ${{ matrix.part }}
-          WORKERS: ${{ matrix.workers }}
-          THROTTLE: ${{ matrix.throttle }}
 
   # 必須チェックの名前を保つ。分けたどれかが落ちるか飛ばされたら落とす
   test-wasm-all:
