@@ -6,6 +6,7 @@ pub mod chunk;
 pub mod citizens;
 pub mod clock;
 pub mod command;
+pub mod environment;
 pub mod happiness;
 pub mod id;
 pub mod jobs;
@@ -36,6 +37,7 @@ pub use command::{
     Command, Density, Heading, LOW_DENSITY_MAX_LEVEL, MAX_PARKING_FEE, MAX_TAX_PERMILLE, NodeId,
     RoadKind, ServiceKind, SimSpeed, Zone, ZoneKind,
 };
+pub use environment::{Environment, Park, Reading};
 pub use id::{BuildingId, CitizenId, HouseholdId, TripId};
 pub use movement::{
     CarPath, Congestion, CurbWait, DailyLotMisses, HouseholdCar, LotId, LotMisses, Mover, Noted,

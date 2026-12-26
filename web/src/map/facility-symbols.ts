@@ -34,6 +34,8 @@ export const GLYPH_PATHS: Readonly<Record<FacilityGlyph, string>> = {
     "M 0.2 0.15 L 0.2 0.35 L 0.4 0.35 L 0.4 0.15 Z " +
     "M -0.5 0.62 L -0.5 0.9 L -0.2 0.9 L -0.2 0.62 Z " +
     "M 0.2 0.62 L 0.2 0.9 L 0.5 0.9 L 0.5 0.62 Z",
+  // 木。丸い葉の下に幹を付ける
+  tree: "M 0 -1 C 0.95 -1 0.95 0.35 0.18 0.35 L 0.18 1 L -0.18 1 L -0.18 0.35 C -0.95 0.35 -0.95 -1 0 -1 Z",
 };
 
 /** 記号を出すまとまり。labels.ts の FacilityLabel がそのまま当てはまる。 */

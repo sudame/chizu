@@ -1742,7 +1742,7 @@ fn map_marks_buildings_without_water_only() {
 
 /// 凡例を除いた、地図の本体の行。
 fn map_body(text: &str) -> String {
-    text.lines().skip(14).collect::<Vec<_>>().join("\n")
+    text.lines().skip(15).collect::<Vec<_>>().join("\n")
 }
 
 fn town_map(d: &str, x: i64, y: i64) -> String {

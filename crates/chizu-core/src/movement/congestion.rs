@@ -107,6 +107,11 @@ fn saturated_queue(net: &Network, link: LinkId, lanes: u64) -> u64 {
 }
 
 impl Trips {
+    /// 前に [`Trips::queue_delays`] を呼んでからリンクの終わりを抜けた車の、区間と台数。
+    pub(crate) fn passed_cars(&self) -> impl Iterator<Item = (SegmentId, u32)> {
+        self.exits.iter().map(|(l, n)| (l.segment, *n))
+    }
+
     /// 車のリンクごとの、並んでいる車から見積もった遅れ。時間帯（[`BAND_TICKS`]）ごとに tick `now` で 1 回呼ぶ。
     ///
     /// 並んでいる車 1 台あたりの遅れは、ふつうは [`QUEUE_MS_PER_CAR`] を車線の数で割った長さにする。

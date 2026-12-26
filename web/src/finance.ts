@@ -21,8 +21,8 @@ export const RATE_STEP_PERMILLE = 10;
 /** ボタン 1 回で動かす駐車場の料金。 */
 export const FEE_STEP = 1;
 
-/** 維持費の行の数。道路、発電所、浄水場、駐車場、鉄道。 */
-const EXPENSE_ROWS = 5;
+/** 維持費の行の数。道路、発電所、浄水場、駐車場、鉄道、公園。 */
+const EXPENSE_ROWS = 6;
 
 /** chizu-wasm の finance を読んだもの。金額はどれも 1 日あたり。 */
 export type Finance = {
@@ -39,6 +39,8 @@ export type Finance = {
   parkingUpkeep: number;
   /** 鉄道の維持費。駅と、駅の外の線路の分である。 */
   railUpkeep: number;
+  /** 公園の維持費。 */
+  parkUpkeep: number;
   /** 共同の駐車場の料金（借りた枠 1 つあたりの 1 日の額）。 */
   parkingFee: number;
   /** 料金の上限。 */
@@ -64,7 +66,7 @@ export function parseFinance(values: ArrayLike<number>): Finance | null {
   const at = (i: number) => values[i] ?? 0;
   const taxes = [at(5), at(6), at(7), at(8)];
   const income = taxes.reduce((a, b) => a + b, 0) + at(15) + at(19);
-  const expenses = at(9) + at(10) + at(11) + at(12) + at(16);
+  const expenses = at(9) + at(10) + at(11) + at(12) + at(16) + at(20);
   return {
     maxPermille: at(0),
     permille: [at(1), at(2), at(3), at(4)],
@@ -74,6 +76,7 @@ export function parseFinance(values: ArrayLike<number>): Finance | null {
     waterUpkeep: at(11),
     parkingUpkeep: at(12),
     railUpkeep: at(16),
+    parkUpkeep: at(20),
     parkingFee: at(13),
     maxParkingFee: at(14),
     parkingFees: at(15),
@@ -186,6 +189,7 @@ export function financeRows(finance: Finance): {
       { label: "浄水場の維持費", value: formatSigned(-finance.waterUpkeep) },
       { label: "駐車場の維持費", value: formatSigned(-finance.parkingUpkeep) },
       { label: "鉄道の維持費", value: formatSigned(-finance.railUpkeep) },
+      { label: "公園の維持費", value: formatSigned(-finance.parkUpkeep) },
     ],
     net: { label: "差し引き", value: formatSigned(finance.net) },
   };

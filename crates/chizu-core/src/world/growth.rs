@@ -761,6 +761,10 @@ impl World {
         self.write_zones(zones);
         self.refresh_buildings();
         self.write_occupancy(tiles.into_iter().map(|t| (t, used)));
+        // 置いた公園や発電所の効き目を、次の見直しを待たずに見せる。
+        if used == TileUse::Facility {
+            self.refresh_environment();
+        }
         ApplyOutcome::Applied
     }
 

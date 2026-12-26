@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chizu_core::service::{Balance, SupplyBalance, supply_balance};
 use chizu_core::zone::tiles_of;
 use chizu_core::{
-    CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Congestion, SegmentId, SegmentKind, ServiceKind,
+    CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Congestion, Reading, SegmentId, SegmentKind, ServiceKind,
     StateHasher, TilePos, World,
 };
 use wasm_bindgen::prelude::*;
@@ -62,7 +62,25 @@ pub const LAYERS: &[DataLayer] = &[
         version: parking_version,
         values: parking_values,
     },
+    DataLayer {
+        code: 5,
+        version: environment_version,
+        values: |w| environment_values(w, |r| r.noise),
+    },
+    DataLayer {
+        code: 6,
+        version: environment_version,
+        values: |w| environment_values(w, |r| r.pollution),
+    },
+    DataLayer {
+        code: 7,
+        version: environment_version,
+        values: |w| environment_values(w, |r| r.green),
+    },
 ];
+
+/// 騒音、汚染、公園のレイヤーの段階の下の端。0〜100 の値を、下回る段階から順に 0（塗らない）、1、2、3、4 にする。
+pub const ENVIRONMENT_LEVELS: [u8; 4] = [10, 30, 50, 70];
 
 // 駐車場のレイヤーの値。0 は何も塗らない
 /// 車を持てない世帯のいる家。
@@ -187,6 +205,33 @@ fn parking_version(sim: &Sim) -> u64 {
     h.write(&sim.network_version());
     h.write(&(sim.world().tick().0 / PARKING_REFRESH_TICKS));
     h.finish()
+}
+
+/// 騒音と汚染と緑を求め直すと変わる。
+fn environment_version(sim: &Sim) -> u64 {
+    sim.world().environment().version()
+}
+
+/// 住民の幸福度に使うのと同じ、マスごとの騒音、汚染、緑を段階に直して塗る。
+fn environment_values(world: &World, pick: fn(&Reading) -> u8) -> LayerGrid {
+    let mut grid = LayerGrid::default();
+    for c in world.chunks().filter(|c| c.owned()) {
+        let Some(readings) = world.environment().chunk_readings(c.coord()) else {
+            continue;
+        };
+        let values: Vec<u8> = readings
+            .iter()
+            .map(|r| environment_level(pick(r)))
+            .collect();
+        if values.iter().any(|v| *v != 0) {
+            grid.chunks.insert(c.coord(), values);
+        }
+    }
+    grid
+}
+
+fn environment_level(value: u8) -> u8 {
+    ENVIRONMENT_LEVELS.iter().filter(|l| value >= **l).count() as u8
 }
 
 /// 共同の駐車場の埋まり具合の値。台数に対する、借りられた枠と外来の車（停まっているか押さえているか）の和の割合で決める。

@@ -3,8 +3,15 @@
 import { validCityStats } from "./city-stats.ts";
 
 export type RoadKindName = "Small" | "Medium" | "Large";
-/** 施設の種類。ServiceKind::ALL の順に駅を続けた並びで、service_table の並びと同じである。 */
-export type ServiceName = "PowerPlant" | "WaterPump" | "ParkingLot" | "ParkingGarage" | "Station";
+/** 施設の種類。ServiceKind の値の順で、service_table の並びと同じである。 */
+export type ServiceName =
+  | "PowerPlant"
+  | "WaterPump"
+  | "ParkingLot"
+  | "ParkingGarage"
+  | "Station"
+  | "SmallPark"
+  | "LargePark";
 /** 施設の種類の順（ServiceKind の値は 1 から数える）。 */
 export const SERVICE_NAMES: readonly ServiceName[] = [
   "PowerPlant",
@@ -12,20 +19,25 @@ export const SERVICE_NAMES: readonly ServiceName[] = [
   "ParkingLot",
   "ParkingGarage",
   "Station",
+  "SmallPark",
+  "LargePark",
 ];
 /** 共同の駐車場か。 */
 export const isParking = (service: ServiceName): boolean =>
   service === "ParkingLot" || service === "ParkingGarage";
+/** 公園か。 */
+export const isPark = (service: ServiceName): service is "SmallPark" | "LargePark" =>
+  service === "SmallPark" || service === "LargePark";
 /** 施設の種類の値（ServiceKind の値）。 */
 export const serviceCode = (service: ServiceName): number => SERVICE_NAMES.indexOf(service) + 1;
 /** chizu-wasm の finance の数の個数。 */
-export const FINANCE_LENGTH = 20;
+export const FINANCE_LENGTH = 21;
 
 /** chizu-wasm の carless の、固定の並びの個数。そのあとに世帯の多い区切りの `[x, y, 世帯の数]` が続く。 */
 export const CARLESS_FIXED = 6;
 
 /** chizu-wasm の overview の数の個数。 */
-export const OVERVIEW_LENGTH = 22;
+export const OVERVIEW_LENGTH = 23;
 /** 区画の種類。Residential は高密度の住宅、Clear は区画を消す。 */
 export type ZoneName =
   | "Residential"

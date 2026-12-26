@@ -144,8 +144,10 @@ import {
   clampArea,
   crosswalkCommand,
   MAX_ZONE_SIDE,
+  PARK_RADIUS,
   paintZoneCommand,
   parkingRangeNote,
+  parkRangeNote,
   parseRoadCostTable,
   parseServiceTable,
   pickCrosswalk,
@@ -182,6 +184,7 @@ import {
   type CommandMessage,
   FACILITY_STRIDE,
   type InspectQuery,
+  isPark,
   isParking,
   isWorkerToMain,
   type MainToWorker,
@@ -1033,6 +1036,17 @@ function updatePreview(): void {
         AREA_EDGE_PX,
       );
     }
+    if (isPark(tool.service)) {
+      // 緑の届く範囲を、敷地の真ん中から描く
+      geometry.circle(
+        (min.x + max.x + 1) / 2,
+        (min.y + max.y + 1) / 2,
+        PARK_RADIUS[tool.service],
+        [base[0], base[1], base[2], PARKING_RANGE_FILL_ALPHA],
+        [base[0], base[1], base[2], 1],
+        AREA_EDGE_PX,
+      );
+    }
     // 駅は、中核が乗る駅を探す物差し（家の正面から駅の出入口まで）と同じ出入口から円を描く。出入口は中核の答えから受ける
     let stationDoor: number[] | null = null;
     if (tool.service === "Station") {
@@ -1059,6 +1073,9 @@ function updatePreview(): void {
       cost = `徒歩圏 ${STATION_WALK_RADIUS} マス${near}・${cost}`;
       // test:wasm が読む
       mapCanvas.dataset.stationCatchment = stationDoor === null ? "" : stationDoor.join(",");
+    }
+    if (isPark(tool.service)) {
+      cost = `${parkRangeNote(tool.service)}・${cost}`;
     }
     if (parking) {
       const fresh = probe?.service === tool.service && probe.x === cursor.x && probe.y === cursor.y;

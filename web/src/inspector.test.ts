@@ -21,7 +21,7 @@ describe("parseInspect", () => {
   it("住宅を読む", () => {
     expect(
       parseInspect([
-        1, 1, 2, 1, 0, 8, 3, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, -1, -1, -1, -1, 5, 2,
+        1, 1, 2, 1, 0, 8, 3, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, 43, 50, 0, 1, 5, 2,
       ]),
     ).toEqual({
       kind: "building",
@@ -42,6 +42,7 @@ describe("parseInspect", () => {
         commuteSeconds: 3960,
       },
       carPlaces: { homeSpaces: 4, home: 1, shared: 0, none: 2 },
+      environment: { score: 43, noise: 50, pollution: 0, green: 1 },
     });
   });
 
@@ -81,7 +82,7 @@ describe("parseInspect", () => {
 describe("describeInspect", () => {
   it("住宅の世帯、住民、幸福度とその要素、電気と水道、通勤を出す", () => {
     const view = parseInspect([
-      1, 1, 2, 1, 0, 8, 3, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, -1, -1, -1, -1, 5, 2,
+      1, 1, 2, 1, 0, 8, 3, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, 43, 50, 0, 1, 5, 2,
     ]);
     expect(view).not.toBeNull();
     const text = describeInspect(view as NonNullable<typeof view>);
@@ -97,6 +98,10 @@ describe("describeInspect", () => {
       { label: "電気", value: "届いている" },
       { label: "水道", value: "届いていない" },
       { label: "通勤の所要時間", value: "約 66 分" },
+      { label: "環境", value: "43 / 100" },
+      { label: "　騒音", value: "50" },
+      { label: "　汚染", value: "0" },
+      { label: "　公園の緑", value: "1" },
       { label: "自宅の駐車場", value: "4 台" },
       { label: "　自宅の枠の世帯", value: "1 世帯" },
       { label: "　借りている世帯", value: "0 世帯" },
@@ -144,7 +149,16 @@ describe("describeInspect", () => {
   it("住民のいない住宅は幸福度と通勤を出さない", () => {
     const view = parseInspect(pad([1, 1, 1, 0, 0, 2, 0, 0]));
     const text = describeInspect(view as NonNullable<typeof view>);
-    expect(text.rows.map((r) => r.label)).toEqual(["世帯", "住民", "電気", "水道"]);
+    expect(text.rows.map((r) => r.label)).toEqual([
+      "世帯",
+      "住民",
+      "電気",
+      "水道",
+      "環境",
+      "　騒音",
+      "　汚染",
+      "　公園の緑",
+    ]);
     expect(text.rows[1]?.value).toBe("0 人");
   });
 
@@ -167,6 +181,17 @@ describe("describeInspect", () => {
       rows: [
         { label: "供給量", value: "1,200" },
         { label: "維持費", value: "1,200 / 日" },
+      ],
+    });
+  });
+
+  it("公園は供給量の代わりに緑の届く範囲を出す", () => {
+    const view = parseInspect(pad([2, 7, 0, 2000]));
+    expect(describeInspect(view as NonNullable<typeof view>)).toEqual({
+      title: "大きな公園",
+      rows: [
+        { label: "緑の届く範囲", value: "32 マス" },
+        { label: "維持費", value: "2,000 / 日" },
       ],
     });
   });

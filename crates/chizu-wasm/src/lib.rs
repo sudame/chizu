@@ -60,13 +60,12 @@ pub fn road_cost_table() -> Vec<f64> {
         .collect()
 }
 
-/// 施設の表。施設の種類（`ServiceKind::ALL` の順に、発電所、浄水場、平面の駐車場、駐車場ビル、続けて駅）ごとに
+/// 施設の表。施設の種類の番号の順（発電所、浄水場、平面の駐車場、駐車場ビル、駅、小さな公園、大きな公園）に
 /// `[費用, 間口, 奥行き, 台数]` を並べる。台数は共同の駐車場の台数で、ほかの施設は 0 である。
 #[wasm_bindgen]
 pub fn service_table() -> Vec<f64> {
-    ServiceKind::ALL
-        .into_iter()
-        .chain([ServiceKind::Station])
+    (1..)
+        .map_while(ServiceKind::from_code)
         .flat_map(|k| {
             let (w, d) = k.size();
             [

@@ -54,7 +54,10 @@ describe("施設の記号の見た目", () => {
       expect(FACILITY_STYLES[kind]).toMatchObject({ circle: "#5f6b7a", glyph: "parking" });
     }
     expect(FACILITY_STYLES[5]).toMatchObject({ circle: "#5f6b7a", glyph: "train" });
-    expect(Object.keys(GLYPH_PATHS).sort()).toEqual(["bolt", "drop", "parking", "train"]);
+    for (const kind of [6, 7]) {
+      expect(FACILITY_STYLES[kind]).toMatchObject({ circle: "#188038", glyph: "tree" });
+    }
+    expect(Object.keys(GLYPH_PATHS).sort()).toEqual(["bolt", "drop", "parking", "train", "tree"]);
   });
 });
 

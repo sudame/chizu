@@ -18,11 +18,11 @@ use chizu_core::{
 use crate::snapshot::{Header, Mover, TripleBuffer};
 
 /// [`Sim::overview`] が返す数のうち、固定の並びの個数。そのあとに止まっている道路網の並びが続く。画面の側の `OVERVIEW_LENGTH` と合わせる。
-pub const OVERVIEW_LENGTH: usize = 22;
+pub const OVERVIEW_LENGTH: usize = 23;
 
-/// [`Sim::overview`] のうち、駐車場の点数の平均の位置。固定の並びの最後である。
+/// [`Sim::overview`] のうち、駐車場の点数の平均の位置。固定の並びの最後の 1 つ手前で、最後は環境の点数である。
 #[cfg(test)]
-const PARKING_AT: usize = OVERVIEW_LENGTH - 1;
+const PARKING_AT: usize = OVERVIEW_LENGTH - 2;
 
 /// [`Sim::carless`] が返す数のうち、固定の並びの個数。そのあとに世帯の多い区切りの並びが続く。画面の側の `CARLESS_FIXED` と合わせる。
 pub const CARLESS_FIXED: usize = 6;
@@ -1124,7 +1124,7 @@ impl Sim {
 
     /// 収支の見込みを次の数で返す。税率の上限（‰）、区画の種類ごとの税率（‰）、区画の種類ごとの税収、
     /// 道路の維持費、発電所と浄水場の維持費、共同の駐車場の維持費、共同の駐車場の料金、料金の上限、料金の収入、鉄道の維持費、
-    /// 鉄道の運賃、運賃の上限、前の日の運賃の収入。
+    /// 鉄道の運賃、運賃の上限、前の日の運賃の収入、公園の維持費。
     /// 区画の種類の順は住宅、商業、工業、オフィス。金額はどれも 1 日あたりである。
     pub fn finance(&self) -> Vec<f64> {
         let f = self.world.finances();
@@ -1141,6 +1141,7 @@ impl Sim {
         out.push(f64::from(self.world.rail().fare()));
         out.push(f64::from(chizu_core::rail::MAX_FARE));
         out.push(f.fares.0 as f64);
+        out.push(f.park_upkeep.0 as f64);
         out
     }
 
@@ -1185,7 +1186,7 @@ impl Sim {
     /// 次の段階に届く人口、いまの段階までで買える枠の数、次の段階で買える枠の数。
     /// そのあとに、住宅・商業・工業・オフィスの順で、区画ごとに
     /// 電気か水道の余裕がなくて新築が止まっている間口の数、そのうち電気、水道の余裕がない間口の数を並べる。
-    /// 最後に、駐車場の点数の平均を置く（あとから足した要素なので、ほかの要素の位置を変えないよう末尾にした）。
+    /// 最後に、駐車場の点数の平均と環境の点数の平均を置く（あとから足した要素なので、ほかの要素の位置を変えないよう末尾にした）。
     /// 建物の表が変わらなくても動く値なので、街の数字（[`Sim::city_stats`]）とは別に返す。
     pub fn overview(&self) -> Vec<f64> {
         let (happiness, parts) = self.world.happiness_summary();
@@ -1205,7 +1206,7 @@ impl Sim {
         for b in blocks {
             out.extend([b.blocked, b.no_power, b.no_water].map(|v| v as f64));
         }
-        out.push(f64::from(parts.parking));
+        out.extend([parts.parking, parts.environment].map(f64::from));
         // 最初の [`OVERVIEW_LENGTH`] 個のあとに、新築が止まっている道路網ごとの `[x, y, 足りない資源]` を並べる。
         // `x, y` は網の中で止まっている間口のうち座標が最小のマス、足りない資源は電気が 1、水道が 2 の和である。
         // 網は中核が決めた順に並ぶ。
@@ -1783,8 +1784,8 @@ mod tests {
         assert_eq!(o[7], 6.0);
         assert_eq!(o[8], 9.0);
         assert!(o[9..PARKING_AT].iter().all(|v| *v == 0.0));
-        // 駐車場の点数は、ほかの要素と同じく中立の値から始まる
-        assert_eq!(o[PARKING_AT], 50.0);
+        // 駐車場と環境の点数は、ほかの要素と同じく中立の値から始まる
+        assert_eq!(o[PARKING_AT..OVERVIEW_LENGTH], [50.0, 50.0]);
         assert!(o[OVERVIEW_LENGTH..].is_empty());
     }
 
@@ -1999,7 +2000,7 @@ mod tests {
         );
         // 線路の維持費が収支の運賃の手前に出る
         let finance = sim.finance();
-        assert_eq!(finance.len(), 20);
+        assert_eq!(finance.len(), 21);
         assert_eq!(finance[16], sim.world().finances().rail_upkeep.0 as f64);
         assert!(finance[16] > 0.0);
     }
@@ -2236,7 +2237,7 @@ mod tests {
     fn finance_follows_tax_rate_commands_and_the_log() {
         let mut sim = Sim::new(0);
         let before = sim.finance();
-        assert_eq!(before.len(), 20);
+        assert_eq!(before.len(), 21);
         assert_eq!(before[0], f64::from(MAX_TAX_PERMILLE));
         // 住宅、商業、工業、オフィスの順の税率
         assert_eq!(&before[1..5], &[100.0; 4]);
@@ -2606,7 +2607,7 @@ mod tests {
     fn finance_includes_the_parking_fee_and_its_income() {
         let (mut sim, _guard) = crate::test_town::carless_town(1);
         let f = sim.finance();
-        assert_eq!(f.len(), 20);
+        assert_eq!(f.len(), 21);
         assert_eq!(f[13], f64::from(chizu_core::world::INITIAL_PARKING_FEE));
         assert_eq!(f[14], f64::from(chizu_core::command::MAX_PARKING_FEE));
         assert_eq!(f[15], 0.0);
