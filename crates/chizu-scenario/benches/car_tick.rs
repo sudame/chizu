@@ -57,9 +57,9 @@ fn car_tick(c: &mut Criterion) {
         b.iter_batched(
             || (net.clone(), router.clone(), trips.clone()),
             |(mut n, mut r, mut t)| {
-                let noted = t.note_before_change(&n, &change.segments);
+                t.note_before_change(&n, &change.segments.iter().copied().collect());
                 n.change_road_kind(&change);
-                black_box(t.reroute_noted(&n, &mut r, &noted))
+                black_box(t.reroute(&n, &mut r))
             },
             BatchSize::LargeInput,
         );
@@ -78,6 +78,7 @@ fn car_tick(c: &mut Criterion) {
         b.iter_batched(
             || (net.clone(), router.clone(), trips.clone()),
             |(mut n, mut r, mut t)| {
+                t.note_before_change(&n, &n.split_targets(&stub));
                 n.build_road(&stub, RoadKind::Small).unwrap();
                 black_box(t.reroute(&n, &mut r))
             },
@@ -89,6 +90,7 @@ fn car_tick(c: &mut Criterion) {
         b.iter_batched(
             || (net.clone(), router.clone(), trips.clone()),
             |(mut n, mut r, mut t)| {
+                t.note_before_change(&n, &n.bulldoze_targets(area));
                 n.bulldoze(area).unwrap();
                 black_box(t.reroute(&n, &mut r))
             },
