@@ -21,7 +21,7 @@ describe("parseInspect", () => {
   it("住宅を読む", () => {
     expect(
       parseInspect([
-        1, 1, 2, 1, 0, 8, 3, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, -1, -1, -1, -1, 5, 2,
+        1, 1, 2, 1, 0, 8, 3, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, 3, 1, 2, 0, 5, 2,
       ]),
     ).toEqual({
       kind: "building",
@@ -42,6 +42,7 @@ describe("parseInspect", () => {
         commuteSeconds: 3960,
       },
       carPlaces: { homeSpaces: 4, home: 1, shared: 0, none: 2 },
+      lot: { surface: 3, indoor: 1, surfaceParked: 2, indoorParked: 0 },
     });
   });
 
@@ -81,7 +82,7 @@ describe("parseInspect", () => {
 describe("describeInspect", () => {
   it("住宅の世帯、住民、幸福度とその要素、電気と水道、通勤を出す", () => {
     const view = parseInspect([
-      1, 1, 2, 1, 0, 8, 3, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, -1, -1, -1, -1, 5, 2,
+      1, 1, 2, 1, 0, 8, 3, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, 3, 1, 2, 0, 5, 2,
     ]);
     expect(view).not.toBeNull();
     const text = describeInspect(view as NonNullable<typeof view>);
@@ -97,7 +98,9 @@ describe("describeInspect", () => {
       { label: "電気", value: "届いている" },
       { label: "水道", value: "届いていない" },
       { label: "通勤の所要時間", value: "約 66 分" },
-      { label: "自宅の駐車場", value: "4 台" },
+      { label: "駐車場（住民だけ）", value: "2 / 4 台" },
+      { label: "　平面", value: "2 / 3 台" },
+      { label: "　建物の中", value: "0 / 1 台" },
       { label: "　自宅の枠の世帯", value: "1 世帯" },
       { label: "　借りている世帯", value: "0 世帯" },
       { label: "　車を持てない世帯", value: "2 世帯" },
@@ -131,13 +134,14 @@ describe("describeInspect", () => {
 
   it("低密度の住宅（区画の番号 5）は高密度と分けて読み、住宅の欄を出す", () => {
     const view = parseInspect([
-      1, 5, 2, 1, 1, 3, 1, 3, 62, 80, 50, 55, 3960, 3, 1, 0, 0, 100, -1, -1, -1, -1, 5, 2,
+      1, 5, 2, 1, 1, 3, 1, 3, 62, 80, 50, 55, 3960, 3, 1, 0, 0, 100, 3, 0, 1, 0, 5, 2,
     ]);
     expect(view).toMatchObject({ kind: "building", zone: "ResidentialLow" });
     const text = describeInspect(view as NonNullable<typeof view>);
     expect(text.title).toBe("住宅（低密度、段階 2）");
     expect(text.rows.map((r) => r.label)).toContain("幸福度");
-    expect(text.rows.map((r) => r.label)).toContain("自宅の駐車場");
+    // 片方しかなければ、分けずに 1 行で出す
+    expect(text.rows).toContainEqual({ label: "駐車場（住民だけ）", value: "1 / 3 台（平面）" });
     expect(text.rows[0]).toEqual({ label: "世帯", value: "1 / 3" });
   });
 
@@ -156,6 +160,7 @@ describe("describeInspect", () => {
       { label: "働く人", value: "1,100 / 1,200 人" },
       { label: "電気", value: "届いている" },
       { label: "水道", value: "届いている" },
+      { label: "駐車場", value: "なし" },
     ]);
   });
 
