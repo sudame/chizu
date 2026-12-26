@@ -643,10 +643,20 @@ const MAX_FACILITY_CANDIDATES = 100;
 // 名前の余白（LABEL_MARGIN の 4px）に当たらない広さにする
 const BELOW_GAP = 6;
 
+/** 文字列から決まる、散らばった順番（FNV-1a）。 */
+function scatter(key: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < key.length; i++) {
+    h = Math.imul(h ^ key.charCodeAt(i), 0x01000193);
+  }
+  return h >>> 0;
+}
+
 /**
  * 施設の名前の候補。画面に収まるものだけを出す。1 つのまとまりを 1 つの候補と数え、置き方の違いは
  * `alternatives` に、記号の右、左、下、上の順で持つ。寄りの段は記号が 1 つずつ並ぶので、
  * いちばん右の記号から順に試す。`placed` は layoutSymbols の結果で、渡さなければ求める。
+ * `shown` は前に出ていたラベルの識別子で、候補が多くて絞るときに先に残す。
  */
 export function facilityCandidates(
   facilities: readonly FacilityLabel[],
@@ -655,6 +665,7 @@ export function facilityCandidates(
   stage: number,
   measure: Measure,
   placed: readonly PlacedSymbol[] = layoutSymbols(facilities, camera, vp),
+  shown: ReadonlySet<string> = new Set(),
 ): Candidate[] {
   const ls = labelStyle("facility", stage);
   if (ls === null) return [];
@@ -707,13 +718,18 @@ export function facilityCandidates(
     const [first, ...rest] = options;
     if (first !== undefined) out.push({ ...first, alternatives: rest });
   }
-  // 候補が多いときは、画面の真ん中に近いものを残し、ほかの種類のラベルの枠を空けておく
+  // 候補が多いときは絞り、ほかの種類のラベルの枠を空けておく。画面の位置で選ぶと、パンするたびに名前が出入りするので、
+  // 前に出ていたものを先に残し、残りはまとまりごとに決まった、地図の上で散らばる順で選ぶ
   if (out.length > MAX_FACILITY_CANDIDATES) {
-    const cx = vp.width / 2;
-    const cy = vp.height / 2;
-    const dist = (c: Candidate) =>
-      ((c.box.x0 + c.box.x1) / 2 - cx) ** 2 + ((c.box.y0 + c.box.y1) / 2 - cy) ** 2;
-    return out.sort((a, b) => dist(a) - dist(b)).slice(0, MAX_FACILITY_CANDIDATES);
+    const rank = (c: Candidate) => {
+      const was = shown.has(c.id) || (c.alternatives ?? []).some((a) => shown.has(a.id));
+      return { c, was: was ? 0 : 1, order: scatter(c.owner ?? c.id) };
+    };
+    return out
+      .map(rank)
+      .sort((a, b) => a.was - b.was || a.order - b.order)
+      .slice(0, MAX_FACILITY_CANDIDATES)
+      .map((r) => r.c);
   }
   return out;
 }

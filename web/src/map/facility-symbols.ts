@@ -105,28 +105,47 @@ export function facilitySymbols(groups: readonly SymbolGroup[], zoom: number): F
 
 /** 画面の外でも、この幅（CSS ピクセル）の余白の中の記号は、出す記号に入れる。 */
 const VIEW_MARGIN = 120;
-/** ずらす先と間引く記号を決める倍率は、この刻みに丸める。パンでは変わらず、ズームでは刻みごとに決め直す。 */
-const LAYOUT_ZOOM_STEP = 0.25;
+/**
+ * ずらす先と間引く記号は、倍率の段ごとに決める。倍率が 2 倍になるあいだを、比の等しいこの数の段に分ける。
+ * パンでは変わらず、ズームでは段が変わるたびに決め直す。
+ */
+const LAYOUT_STEPS_PER_DOUBLING = 12;
+export const layoutStep = (zoom: number) =>
+  Math.floor(Math.log2(zoom) * LAYOUT_STEPS_PER_DOUBLING + 1e-9);
+const stepZoom = (step: number) => 2 ** (step / LAYOUT_STEPS_PER_DOUBLING);
 
 /** ずらした量（CSS ピクセル）。null は、重なりを解けないので出さない記号である。 */
 type Shift = { dx: number; dy: number } | null;
 
 /**
- * まとまりの記号と 1 棟の記号の、ずらす先と間引く記号。位置は地図の座標と丸めた倍率だけで決め、
+ * まとまりの記号と 1 棟の記号の、ずらす先と間引く記号。位置は地図の座標と倍率の段と shown で決め、
  * 画面の位置には頼らない。並べる順は地図の座標とまとまりの鍵である。
+ * `shown` は前の段で出していた記号の鍵である。先に置いて、寄るあいだに出ていた記号が消えないようにする。
  * ほかの記号と丸が重なるとき、あとの記号を、重ならない所までずらす（もとの位置から丸の直径まで）。
  * それでも重なるときは、あとの記号を出さない（引きでは間引く）。施設 1 つずつの記号は、敷地の中心に置いたままにする。
  */
-export function symbolShifts(groups: readonly SymbolGroup[], zoom: number): Map<string, Shift> {
-  const bz = Math.max(LAYOUT_ZOOM_STEP, Math.round(zoom / LAYOUT_ZOOM_STEP) * LAYOUT_ZOOM_STEP);
-  const min = 2 * (symbolLook(bz).radius + SYMBOL_BORDER) + 1;
+export function symbolShifts(
+  groups: readonly SymbolGroup[],
+  zoom: number,
+  shown: ReadonlySet<string> = new Set(),
+): Map<string, Shift> {
+  // 段の下の端の倍率で決める。寄るほど記号の間は開くので、段の中のどの倍率でも重ならない。丸は段の中でいちばん大きいときに合わせる
+  const bz = stepZoom(layoutStep(zoom));
+  const top = stepZoom(layoutStep(zoom) + 1);
+  const min = 2 * (symbolLook(top).radius + SYMBOL_BORDER) + 1;
   // どの倍率でも、まとまりの記号と 1 棟の記号が両方ある前提で決める（まとまりの記号が消える寄りでも同じ結果にする）
   const items: { key: string; x: number; y: number }[] = [];
   for (const g of groups) {
     const owner = facilityOwner(g);
     items.push({ key: `${owner}@${g.centerX},${g.centerY}`, x: g.centerX * bz, y: g.centerY * bz });
   }
-  items.sort((a, b) => a.y - b.y || a.x - b.x || (a.key < b.key ? -1 : 1));
+  items.sort(
+    (a, b) =>
+      Number(shown.has(b.key)) - Number(shown.has(a.key)) ||
+      a.y - b.y ||
+      a.x - b.x ||
+      (a.key < b.key ? -1 : 1),
+  );
   // 並べた記号を、格子（1 辺 min）に入れて、近くの記号とだけ比べる
   const cells = new Map<string, { x: number; y: number }[]>();
   const cell = (v: number) => Math.floor(v / min);
@@ -172,16 +191,20 @@ export function symbolShifts(groups: readonly SymbolGroup[], zoom: number): Map<
   return result;
 }
 
-// ずらす先は、まとまりの並びと丸めた倍率ごとに 1 度だけ求め、パンでは求め直さない
+// ずらす先は、まとまりの並びと倍率の段ごとに 1 度だけ求め、パンでは求め直さない
 let shiftCache: {
   groups: readonly SymbolGroup[];
-  zoom: number;
+  step: number;
   shifts: Map<string, Shift>;
 } | null = null;
 function cachedShifts(groups: readonly SymbolGroup[], zoom: number): Map<string, Shift> {
-  const bz = Math.round(zoom / LAYOUT_ZOOM_STEP);
-  if (shiftCache === null || shiftCache.groups !== groups || shiftCache.zoom !== bz) {
-    shiftCache = { groups, zoom: bz, shifts: symbolShifts(groups, zoom) };
+  const step = layoutStep(zoom);
+  if (shiftCache === null || shiftCache.groups !== groups || shiftCache.step !== step) {
+    const shown = new Set<string>();
+    for (const [key, shift] of shiftCache?.shifts ?? []) {
+      if (shift !== null) shown.add(key);
+    }
+    shiftCache = { groups, step, shifts: symbolShifts(groups, zoom, shown) };
   }
   return shiftCache.shifts;
 }
