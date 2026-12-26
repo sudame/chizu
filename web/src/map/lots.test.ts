@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vitest";
 import { roofGeometry } from "./detail.ts";
 import {
+  bodyShape,
   carve,
+  detachedBody,
   GARAGE_DECK_COLOR,
   GARAGE_DECK_EDGE_COLOR,
   GARAGE_DECK_INSET,
@@ -11,13 +13,16 @@ import {
   LOT_EDGE_COLOR,
   LOT_FACE_COLOR,
   LOT_LINE_COLOR,
+  type Lot,
   largestPiece,
   MIN_BODY,
   parseLots,
   type Rect,
+  siteOf,
   subtract,
 } from "./lots.ts";
 import { buildingMeshes, type Geometry, roadDrawOrder, VERTEX_FLOATS } from "./roads.ts";
+import { ZONE_RESIDENTIAL, ZONE_RESIDENTIAL_LOW } from "./zones.ts";
 
 const area = (r: Rect) => (r.x1 - r.x0) * (r.y1 - r.y0);
 
@@ -189,6 +194,60 @@ describe("駐車場のある建物の絵", () => {
         const inside = x > f.x0 + 1e-9 && x < f.x1 - 1e-9 && y > f.y0 + 1e-9 && y < f.y1 - 1e-9;
         expect(inside).toBe(false);
       }
+    }
+  });
+});
+
+describe("駐車場を建物と分けて置く敷地", () => {
+  const face = (x: number, y: number) => ({ x0: x, y0: y, x1: x + 1, y1: y + 1.875 });
+  const lotAt = (x: number, y: number): Lot => ({
+    surface: 6,
+    indoor: 0,
+    faces: [face(x, y)],
+    strips: [],
+    lanes: [],
+    houses: [],
+  });
+  const at = (x: number, w = 4, h = 4) => siteOf(x, 0, x + w - 1, h - 1);
+  const split = (x: number) => detachedBody(at(x), lotAt(x, 0)) !== null;
+
+  test("脇の駐車場のある建物のおよそ半分を選ぶ", () => {
+    const n = Array.from({ length: 200 }, (_, x) => x).filter(split).length;
+    expect(n).toBeGreaterThan(70);
+    expect(n).toBeLessThan(130);
+  });
+
+  test("建物は駐車場の脇の 1 つの長方形になり、駐車場とのあいだが空く", () => {
+    const x = Array.from({ length: 200 }, (_, k) => k).find(split) ?? 0;
+    const shape = bodyShape(at(x), 0.15, 0.05, lotAt(x, 0));
+    expect(shape.outer).toEqual([{ x0: x + 1.15, y0: 0.15, x1: x + 3.85, y1: 3.85 }]);
+    expect(shape.inner.length).toBe(1);
+  });
+
+  test("庭に面する縁は、建物と分けて置いた駐車場にだけ引く", () => {
+    const xs = Array.from({ length: 200 }, (_, k) => k);
+    const edges = (x: number, zone: number, level: number) => {
+      const lot = [x, 0, 6, 0, 1, 0, 0, 0, x, 0, x + 1, 1.875];
+      return buildingMeshes(
+        new Float64Array([x, 0, x + 3, 3, zone, level, 3]),
+        new Float64Array(lot),
+      ).lotEdges.vertexCount;
+    };
+    const whole = xs.find((x) => !split(x)) ?? 0;
+    const apart = xs.find(split) ?? 0;
+    // 角に置いた駐車場は、敷地の外周に 2 辺が接する
+    expect(edges(apart, ZONE_RESIDENTIAL, 3)).toBe(edges(whole, ZONE_RESIDENTIAL, 3) * 2);
+    // 棟に割った低密度の家は分けないので、縁も外周だけに引く
+    expect(edges(apart, ZONE_RESIDENTIAL_LOW, 2)).toBe(edges(whole, ZONE_RESIDENTIAL_LOW, 2));
+  });
+
+  test("建物が敷地の半分に届かないとき、前面の帯、私道の敷地では分けない", () => {
+    for (let x = 0; x < 50; x++) {
+      const wide = { ...lotAt(x, 0), faces: [{ x0: x, y0: 0, x1: x + 1.2, y1: 2 }] };
+      expect(detachedBody(at(x, 2, 2), wide)).toBeNull();
+      expect(detachedBody(at(x, 1, 2), lotAt(x, 0))).toBeNull();
+      expect(detachedBody(at(x), { ...lotAt(x, 0), houses: [face(x, 0)] })).toBeNull();
+      expect(detachedBody(at(x), undefined)).toBeNull();
     }
   });
 });

@@ -191,6 +191,41 @@ export function homeCount(zone: number, level: number, site: Rect, lot: Lot | un
   return Math.max(1, Math.min(households, Math.max(w, h)));
 }
 
+/** 建物の左上のマスから決める 32 ビットの値。屋上の設備の数と位置と、駐車場を分けて置く建物を選ぶのに使う。 */
+export function tileHash(x: number, y: number): number {
+  let h = Math.imul(x | 0, 0x27d4eb2d) ^ Math.imul(y | 0, 0x165667b1);
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+// 前面の帯でなく脇の駐車場を持つ、敷地のマスの数の下限（中核の STRIP_MAX_TILES の次）
+const SIDE_LOT_MIN_TILES = 3;
+
+/**
+ * 駐車場を建物と分けて置く敷地で、建物を置く所。駐車場の脇か奥の、敷地の端まで届くいちばん広い長方形で、残りは庭になる。
+ * 脇の駐車場を持つ建物のおよそ半分を、左上のマスから選ぶ。敷地の半分に届かなければ分けず、null を返す。
+ */
+export function detachedBody(site: Rect, lot: Lot | undefined): Rect | null {
+  if (lot === undefined || lot.faces.length === 0 || lot.houses.length > 0) {
+    return null;
+  }
+  if (area(site) < SIDE_LOT_MIN_TILES - EPS || (tileHash(site.x0, site.y0) & 1) === 0) {
+    return null;
+  }
+  const x0 = Math.min(...lot.faces.map((f) => f.x0));
+  const y0 = Math.min(...lot.faces.map((f) => f.y0));
+  const x1 = Math.max(...lot.faces.map((f) => f.x1));
+  const y1 = Math.max(...lot.faces.map((f) => f.y1));
+  const body = largestPiece([
+    { ...site, x1: x0 },
+    { ...site, x0: x1 },
+    { ...site, y1: y0 },
+    { ...site, y0: y1 },
+  ]);
+  return body !== undefined && area(body) >= area(site) / 2 - EPS ? body : null;
+}
+
 /** 長方形を長い辺（同じなら x）の向きに n 個へ割る。棟のあいだは `gap` だけ空ける。 */
 function splitHomes(r: Rect, n: number, gap: number): Rect[] {
   if (n <= 1) {
@@ -213,9 +248,10 @@ export const homeRects = (site: Rect, homes: number): Rect[] =>
  * 建物の本体の形。`site` を `inset` だけ縮めた長方形から、駐車場の切り欠きを除く。
  * `edge` は縁の幅で、縁の内側の本体は、切り欠きの側も縁の幅だけ内へ縮める。
  * 切り欠きを除いた本体のいちばん広い長方形が `MIN_BODY` を下回るときは、敷地を縮めずに（`inset` を 0 にして）作り直す。
+ * 駐車場を分けて置く建物（`detachedBody`）は、切り欠きのない 1 つの長方形にする。
  * `homes` が 2 以上のときは、縮めた長方形を `homes` 個の棟に割ってから切り欠きを除く（通りに面した低密度の家）。
  * 棟のあいだは `inset` の 2 倍（`HOME_GAP_MIN` を下回らない）だけ空けるので、標準の段でも棟が分かれて見える。
- * 戻り値の `inner` は棟ごとの長方形の並びで、`parts` は棟ごとに分けた `inner` である。
+ * 戻り値の `inner` は棟ごとの長方形の並びで、`parts` は棟ごとに分けた `inner` である。`detached` は駐車場を分けて置いたかである。
  */
 export function bodyShape(
   site: Rect,
@@ -223,11 +259,17 @@ export function bodyShape(
   edge: number,
   lot: Lot | undefined,
   homes = 1,
-): { outer: Rect[]; inner: Rect[]; parts: Rect[][] } {
+): { outer: Rect[]; inner: Rect[]; parts: Rect[][]; detached: boolean } {
   // 私道の敷地は、中核の決めた家の長方形を、縮めずにそのまま本体にする
   if (lot !== undefined && lot.houses.length > 0) {
     const inner = lot.houses.map((h) => grow(h, -edge));
-    return { outer: lot.houses, inner, parts: inner.map((r) => [r]) };
+    return { outer: lot.houses, inner, parts: inner.map((r) => [r]), detached: false };
+  }
+  const body = homes === 1 ? detachedBody(site, lot) : null;
+  if (body !== null) {
+    const outer = grow(body, -inset);
+    const inner = [grow(outer, -edge)];
+    return { outer: [outer], inner, parts: [inner], detached: true };
   }
   const faces = lot?.faces ?? [];
   const build = (d: number) => {
@@ -243,7 +285,7 @@ export function bodyShape(
         ),
       );
     }
-    return { outer, inner: parts.flat(), parts };
+    return { outer, inner: parts.flat(), parts, detached: false };
   };
   const shape = build(inset);
   const widest = largestPiece(shape.outer);
@@ -267,14 +309,15 @@ export type LotMeshes = { lots: Geometry; lotEdges: Geometry; lotLines: Geometry
 /**
  * 建物 1 つの駐車場を頂点にする。`site` は建物の敷地である。
  * 縁は、敷地の外周に接する辺だけに引く。建物の本体に接する辺には、本体の縁があるので引かない。
+ * `detached` は駐車場を分けて置く建物（`bodyShape` の戻り値）で、庭に面する辺にも引く。
  */
-export function addLot(meshes: LotMeshes, site: Rect, lot: Lot): void {
+export function addLot(meshes: LotMeshes, site: Rect, lot: Lot, detached = false): void {
   for (const r of lot.lanes) {
     addLane(meshes, r);
   }
   for (const f of lot.faces) {
     meshes.lots.box(f.x0, f.y0, f.x1, f.y1, LOT_FACE_COLOR);
-    const onBoundary = (v: number, edge: number) => Math.abs(v - edge) < EPS;
+    const onBoundary = (v: number, edge: number) => detached || Math.abs(v - edge) < EPS;
     const h = LOT_LINE_HALF_PX;
     if (onBoundary(f.y0, site.y0)) {
       meshes.lotEdges.line(f.x0, f.y0, f.x1, f.y0, 0, LOT_EDGE_COLOR, h);

@@ -1839,9 +1839,10 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   if (message.kind === "buildings") {
     buildings = buildingMeshes(message.buildings, message.facilities, message.lots);
     detail.setBuildings(message.buildings, message.lots);
-    parkedCars.setLots(parseLots(message.lots));
+    const lots = parseLots(message.lots);
+    parkedCars.setLots(lots);
     renderer?.roads.setBuildings(buildings);
-    labels.setBuildings(message.buildings, message.facilities);
+    labels.setBuildings(message.buildings, message.facilities, lots);
     const stats = parseCityStats(message.stats);
     unsupplied = unsuppliedCount(message.buildings);
     renderCityStats(stats, unsupplied, message.tick);
@@ -1855,7 +1856,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
       0,
       6,
     );
-    const firstLot = parseLots(message.lots).get(lotKey(fx0, fy0));
+    const firstLot = lots.get(lotKey(fx0, fy0));
     const roof = roofBody(
       fx0,
       fy0,

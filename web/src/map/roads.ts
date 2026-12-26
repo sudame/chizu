@@ -735,13 +735,13 @@ export function buildingMeshes(
     );
     const site = siteOf(x0, y0, x1, y1);
     const lot = lots.get(lotKey(x0, y0));
-    if (lot !== undefined) {
-      addLot(meshes, site, lot);
-    }
     const color = buildingColor(zone);
     const edge = buildingEdgeColor(zone);
     const homes = homeCount(zone, level, site, lot);
     const shape = bodyShape(site, BUILDING_INSET, e, lot, homes);
+    if (lot !== undefined) {
+      addLot(meshes, site, lot, shape.detached);
+    }
     for (const r of shape.outer) {
       buildingBoxes.push({ x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1, color, edge });
     }
