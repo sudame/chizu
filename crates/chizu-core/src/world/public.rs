@@ -290,6 +290,24 @@ mod tests {
         assert_eq!(w.finances().public_upkeep, [Money::ZERO; 5]);
     }
 
+    /// 学校の足り方は、街が求める教育と、家への届き方から決まる。
+    #[test]
+    fn the_schooled_share_follows_need_and_reach() {
+        const EDUCATION: usize = PublicService::Education.index();
+        let mut w = grown();
+        // まだ教育を求めない大きさなので、学校がなくても足りている。
+        assert_eq!(w.public.need[EDUCATION], 0);
+        assert_eq!(w.city_stats().schooled, 100);
+        w.public.need[EDUCATION] = 40;
+        assert_eq!(w.city_stats().schooled, 60);
+        w.public.need[EDUCATION] = 100;
+        assert_eq!(w.city_stats().schooled, 0);
+        place(&mut w, ServiceKind::SmallSchool, 20);
+        w.public.need[EDUCATION] = 100;
+        let some = w.city_stats().schooled;
+        assert!((1..100).contains(&some), "{some}");
+    }
+
     /// 施設は、自分のサービスだけを受け持つ。
     #[test]
     fn a_site_serves_only_its_own_service() {

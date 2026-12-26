@@ -59,48 +59,64 @@ fn middle() -> SimSpeed {
     SimSpeed::new(48).unwrap()
 }
 
+/// 混む 50 本のリンクの交通量の和。リンクは 2 つの計算の和で選ぶ。片方だけで選ぶと、その計算でたまたま
+/// 多かったリンクに寄り、もう片方がいつも少なく出る。
+fn busiest_volumes(fine: &Day, day: &Day) -> [u64; 2] {
+    let both = |l: &LinkId| [fine, day].map(|d| d.links.get(l).copied().unwrap_or(0));
+    let mut busiest: Vec<LinkId> = fine.links.keys().chain(day.links.keys()).copied().collect();
+    busiest.sort_unstable();
+    busiest.dedup();
+    busiest.sort_by_key(|l| (std::cmp::Reverse(both(l).iter().sum::<u64>()), *l));
+    busiest[..50]
+        .iter()
+        .map(both)
+        .fold([0; 2], |a, b| [a[0] + b[0], a[1] + b[1]])
+}
+
 /// 街が育つ 3 日間を、3 つの計算でそれぞれ回し、3 日目の数字を細かい計算と比べる。
+///
+/// 混むリンクの交通量は、街の形が少し違うだけで 1 割ほど揺れる。学校の場所だけが違う 2 つの街の和で比べる。
 #[test]
 fn the_coarse_calculations_stay_close_to_the_fine_one() {
-    let mut city = small_grid_city(4);
-    // 医療がないと育ちが鈍り、街が小さくなって揺れが大きく出る。街のまんなかの街区に病院を置く。
-    let placed = city.apply(&Command::PlaceBuilding {
-        kind: ServiceKind::Hospital,
-        at: TilePos::new(-7, -7),
-        rotation: 0,
+    // 医療や教育がないと育ちが鈍り、街が小さくなって揺れが大きく出る。街のまんなかの街区に病院を、
+    // その東か西に学校を置く。
+    let cities = [5, -19].map(|school_x| {
+        let mut city = small_grid_city(4);
+        for (kind, x) in [
+            (ServiceKind::Hospital, -7),
+            (ServiceKind::LargeSchool, school_x),
+        ] {
+            let placed = city.apply(&Command::PlaceBuilding {
+                kind,
+                at: TilePos::new(x, -7),
+                rotation: 0,
+            });
+            assert_eq!(placed, ApplyOutcome::Applied);
+        }
+        city
     });
-    assert_eq!(placed, ApplyOutcome::Applied);
-    let (fine, links, whole) = std::thread::scope(|s| {
-        let run = |speed| {
-            let city = city.clone();
-            s.spawn(move || third_day(city, speed))
-        };
-        let (fine, links) = (run(SimSpeed::NORMAL), run(middle()));
-        let whole = third_day(city.clone(), SimSpeed::MAX);
-        (fine.join().unwrap(), links.join().unwrap(), whole)
+    let days = std::thread::scope(|s| {
+        cities
+            .map(|city| {
+                [SimSpeed::NORMAL, middle(), SimSpeed::MAX].map(|speed| {
+                    let city = city.clone();
+                    s.spawn(move || third_day(city, speed))
+                })
+            })
+            .map(|runs| runs.map(|r| r.join().unwrap()))
     });
-    for (name, day) in [("区間", links), ("一括", whole)] {
-        // 混むリンクは 2 つの計算の和で選ぶ。片方だけで選ぶと、その計算でたまたま多かったリンクに寄り、
-        // もう片方がいつも少なく出る。
-        let both = |l: &LinkId| [&fine, &day].map(|d| d.links.get(l).copied().unwrap_or(0));
-        let mut busiest: Vec<LinkId> = fine.links.keys().chain(day.links.keys()).copied().collect();
-        busiest.sort_unstable();
-        busiest.dedup();
-        busiest.sort_by_key(|l| (std::cmp::Reverse(both(l).iter().sum::<u64>()), *l));
-        let [there, here] = busiest[..50]
+    for (name, k) in [("区間", 1), ("一括", 2)] {
+        let sum = |f: fn(&Day) -> u64| [0, k].map(|i| days.iter().map(|d| f(&d[i])).sum::<u64>());
+        let volumes = days
             .iter()
-            .map(both)
+            .map(|d| busiest_volumes(&d[0], &d[k]))
             .fold([0; 2], |a, b| [a[0] + b[0], a[1] + b[1]]);
-        for (what, a, b) in [
-            ("通勤の時間の中央値", fine.commute, day.commute),
-            ("移動の時間の平均", fine.travel, day.travel),
-            ("移動の数", fine.arrived, day.arrived),
-            (
-                "税収",
-                fine.income.unsigned_abs(),
-                day.income.unsigned_abs(),
-            ),
-            ("混む 50 本のリンクの交通量", there, here),
+        for (what, [a, b]) in [
+            ("通勤の時間の中央値", sum(|d| d.commute)),
+            ("移動の時間の平均", sum(|d| d.travel)),
+            ("移動の数", sum(|d| d.arrived)),
+            ("税収", sum(|d| d.income.unsigned_abs())),
+            ("混む 50 本のリンクの交通量", volumes),
         ] {
             assert!(a > 0, "{what} が 0 である");
             assert!(

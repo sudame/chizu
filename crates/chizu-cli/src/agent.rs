@@ -344,7 +344,7 @@ observe の demandFactors（demand の内訳）:
                vacantHomes 空き家（多いほど負）、jobless 職のない住民（多いほど負。人数の 1/4 を引く。税率を上げて減った職場の分は、人数でなく割合の 2 乗で引く）。
   Commercial   shoppers 住民の買い物に要る職場、tax 税率で必要な職場が変わる分（基準より高いと負、低いと正）、existing いまの商業の職場の数（負）。
   Industrial   base いつもある需要、workers 商業で働かない働き手のうち工業に回る分に要る職場、tax 税率で変わる分（高いと負、低いと正）、existing いまの工業の職場の数（負）。
-  Office       workers 同じくオフィスに回る分に要る職場、tax 税率で変わる分（高いと負、低いと正）、existing いまのオフィスの職場の数（負）。
+  Office       workers 同じくオフィスに回る分に要る職場（学校が足りている街の値）、schooling 学校が足りないためにオフィスに勤められない分（負）、tax 税率で変わる分（高いと負、低いと正）、existing いまのオフィスの職場の数（負）。
   職場の区画の demand は「要る職場 − いまの職場」なので、existing が要る職場（shoppers か workers）を上回ると負になる。失業者の数では決まらない。
   負のときの案内（種類ごと）:
   Residential  vacantHomes が大きく負なら、空き家が埋まるのを待つ（住宅を塗り足さない）。jobless が負なら職場を増やす。
@@ -352,7 +352,8 @@ observe の demandFactors（demand の内訳）:
   Commercial   shoppers は住民全体の 1/4 で、働く年齢の人の数ではない。existing が上回るなら、住民を増やす（住宅を建てる）か、商業の職場が減るのを待つ。
                tax が負なら商業の税を下げると、要る職場が増える。
   Industrial   workers は、働く年齢の住民から商業の分を引いた残りのうち工業へ回る分。工業とオフィスの割合が 6 対 4 から偏っていると、少しずつ（最大 100。税率が違えば、その差の分だけ多く）寄せる。existing が上回るなら、住民を増やす。商業を塗ると工業に回る分はさらに減る。
-  Office       workers は同じ残りのうちオフィスへ回る分（釣り合えば 4 割）。工業かオフィスをまだ塗っていなくても、塗ったときに出る需要がそのまま出る。existing が上回るなら、住民を増やす。
+  Office       workers は同じ残りのうちオフィスへ回る分（釣り合えば 4 割）。学校が足りないと、足りない分だけ工業に回り、まったく届かなければ 1 割になる。学校の足り方は jobs.schooled（0〜100）で、
+               人口 4000 から求められ始め、10000 で満額になる。上げるには SmallSchool か LargeSchool を家の近くに置く（publicServices.education）。工業かオフィスをまだ塗っていなくても、塗ったときに出る需要がそのまま出る。existing が上回るなら、住民を増やす。
                働き手といまの職場が釣り合うと、demand は 0 の近くで揺れる。偏りを寄せているあいだは、多いほうが小さな負（-100 ほどまで）になる。これは行き詰まりではなく釣り合いの印で、
                空き間口があれば、正になったときに建つ。
                工業とオフィスの税が負なら、その区画の税を下げる。
@@ -2439,6 +2440,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
         filled,
         zoned,
         happiness,
+        schooled,
     } = stats;
     let buildings = world.buildings();
     let count = |f: &dyn Fn(&Building) -> bool| buildings.iter().filter(|(_, b)| f(b)).count();
@@ -2641,6 +2643,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
             "workplaces": by_zone(|z| workplaces[z.index()]),
             "filled": by_zone(|z| filled[z.index()]),
             "slots": by_zone(|z| job_slots[z.index()]),
+            "schooled": schooled,
             "keptPermille": jobs_kept_by_zone(&tax_permille),
         },
         "taxEffect": {

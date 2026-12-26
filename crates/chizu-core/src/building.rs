@@ -483,6 +483,19 @@ const CITIZENS_PER_SHOP_JOB: u64 = 4;
 /// 商業を除く働き口のうち、工業の割合（‰）。残りがオフィスになる。
 const INDUSTRIAL_SHARE_PERMILLE: u64 = 600;
 
+/// 学校がまったく足りない街で、オフィスに回る働き手（‰）。学校が足りている街（400‰）の 4 分の 1 である。
+/// 0 にしないのは、学校を建てる前のオフィスが急に無駄にならないようにするためである。
+const UNSCHOOLED_OFFICE_PERMILLE: u64 = 100;
+
+/// 学校の足り方（[`CityStats::schooled`]）が `schooled` の街で、工業に回る働き手の割合（‰）。
+fn industrial_share(schooled: u8) -> u64 {
+    let (least, most) = (
+        UNSCHOOLED_OFFICE_PERMILLE,
+        1_000 - INDUSTRIAL_SHARE_PERMILLE,
+    );
+    1_000 - least - (most - least) * u64::from(schooled) / 100
+}
+
 /// 工業とオフィスの割合を決まった割合へ寄せる分の、働き手に対する割合（分母）。
 const REBALANCE_DIVISOR: u64 = 20;
 
@@ -514,21 +527,39 @@ fn industry_and_office_demand(s: &CityStats, workers: u64) -> [WorkerDemand; 2] 
     let base = [BASE_INDUSTRIAL_DEMAND, 0];
     let tax = |z: usize, raw: i64| (base[z] + raw) * per_mille[z] / 1_000 - base[z] - raw;
     let existing = zones.map(|z| n(s.workplaces[z.index()]));
-    let part = |v: i64| crate::round::div_floor(v * n(INDUSTRIAL_SHARE_PERMILLE), 1_000);
-
-    let wanted = [part(n(workers)), n(workers) - part(n(workers))];
-    let taxes = [tax(0, wanted[0]), tax(1, wanted[1])];
-    let gap = [0, 1].map(|z| wanted[z] + taxes[z] - existing[z]);
-    let missing = gap[0] + gap[1];
-    // 偏り。正なら工業へ、負ならオフィスへ寄せる。
-    let from_tax = taxes[0] - part(taxes[0] + taxes[1]);
     let limit = n((workers / REBALANCE_DIVISOR).clamp(REBALANCE_RANGE.0, REBALANCE_RANGE.1));
-    let shift = (gap[0] - part(missing)).clamp(from_tax.min(0) - limit, from_tax.max(0) + limit);
-    let demand = [part(missing) + shift, missing - part(missing) - shift];
+    // 学校の足り方が schooled のときの、税の分と、足りない職場を分けたもの。
+    let split = |schooled: u8| {
+        let part = |v: i64| crate::round::div_floor(v * n(industrial_share(schooled)), 1_000);
+        let wanted = [part(n(workers)), n(workers) - part(n(workers))];
+        let taxes = [tax(0, wanted[0]), tax(1, wanted[1])];
+        let gap = [0, 1].map(|z| wanted[z] + taxes[z] - existing[z]);
+        let missing = gap[0] + gap[1];
+        // 偏り。正なら工業へ、負ならオフィスへ寄せる。
+        let from_tax = taxes[0] - part(taxes[0] + taxes[1]);
+        let shift =
+            (gap[0] - part(missing)).clamp(from_tax.min(0) - limit, from_tax.max(0) + limit);
+        let demand = [part(missing) + shift, missing - part(missing) - shift];
+        (taxes, demand, missing)
+    };
+    let (taxes, mut demand, missing) = split(s.schooled);
+    if s.schooled < 100 {
+        // 学校が足りないために余ったオフィスの分まで工業を建てると、働き手より職場が多くなり、空いた職場に
+        // 引かれて人が増える。足りない職場の分だけを工業に回し、余った分は街が育つあいだに薄まるのを待つ。
+        // オフィスも、職場が余った街で工業が余りをかぶる分だけ、学校が足りる街より多く要ることがないようにする。
+        let full = split(100).1;
+        demand[0] = demand[0].min(full[0].max(missing));
+        demand[1] = demand[1].min(full[1]);
+    }
 
     [0, 1].map(|z| {
         if s.zoned[zones[z].index()] && !s.zoned[zones[1 - z].index()] {
-            let workers = n(workers);
+            // オフィスだけの街でも、学校が足りなければ、勤められる働き手の分しか職場は要らない。
+            let schooled = 1_000 - industrial_share(s.schooled);
+            let workers = match zones[z] {
+                ZoneKind::Office => n(workers * schooled / (1_000 - INDUSTRIAL_SHARE_PERMILLE)),
+                _ => n(workers),
+            };
             return WorkerDemand {
                 workers,
                 tax: tax(z, workers),
@@ -567,6 +598,9 @@ pub struct CityStats {
     pub zoned: [bool; 4],
     /// 家のある住民の幸福度（[`crate::happiness::total`]）の平均。家のある住民がいなければ中立の値である。
     pub happiness: u8,
+    /// 学校の足り方（0〜100）。街が求める教育が、家のある住民にどれだけ届いているかの平均である。
+    /// 学校を求めない小さい街では 100 になる。
+    pub schooled: u8,
 }
 
 impl Default for CityStats {
@@ -583,6 +617,7 @@ impl Default for CityStats {
             filled: [0; 4],
             zoned: [false; 4],
             happiness: 0,
+            schooled: 100,
         }
     }
 }
@@ -644,11 +679,13 @@ pub enum DemandFactorKind {
     Workers = 7,
     /// 商業・工業・オフィス：いまある職場（引く）。
     Existing = 8,
+    /// オフィス：学校が足りないために、オフィスに勤められない働き手（引く）。
+    Schooling = 9,
 }
 
 impl DemandFactorKind {
     /// すべての種類。番号の順に並ぶ。
-    pub const ALL: [DemandFactorKind; 9] = [
+    pub const ALL: [DemandFactorKind; 10] = [
         DemandFactorKind::Base,
         DemandFactorKind::VacantJobs,
         DemandFactorKind::Happiness,
@@ -658,6 +695,7 @@ impl DemandFactorKind {
         DemandFactorKind::Shoppers,
         DemandFactorKind::Workers,
         DemandFactorKind::Existing,
+        DemandFactorKind::Schooling,
     ];
 
     /// observe に出す名前。
@@ -672,6 +710,7 @@ impl DemandFactorKind {
             DemandFactorKind::Shoppers => "shoppers",
             DemandFactorKind::Workers => "workers",
             DemandFactorKind::Existing => "existing",
+            DemandFactorKind::Schooling => "schooling",
         }
     }
 }
@@ -691,7 +730,7 @@ pub struct DemandBreakdown {
     pub residential: [DemandFactor; 6],
     pub commercial: [DemandFactor; 3],
     pub industrial: [DemandFactor; 4],
-    pub office: [DemandFactor; 3],
+    pub office: [DemandFactor; 4],
 }
 
 impl DemandBreakdown {
@@ -756,6 +795,12 @@ pub fn demand_factors(s: &CityStats) -> DemandBreakdown {
     };
     let other_jobs = s.working_age.saturating_sub(shop_workers);
     let [industry, office] = industry_and_office_demand(s, other_jobs);
+    // 学校が足りていれば、オフィスに回っていた働き手の分との差。
+    let schooled = CityStats {
+        schooled: 100,
+        ..*s
+    };
+    let [_, office_if_schooled] = industry_and_office_demand(&schooled, other_jobs);
     let shop_tax = n(shop_jobs * shop_wanted / 1_000) - n(shop_jobs);
     // 税で企業が置きたがらない職場。塗っていない区画の分は、塗った区画が受けるので数えない。
     let unwanted: u64 = [
@@ -794,8 +839,12 @@ pub fn demand_factors(s: &CityStats) -> DemandBreakdown {
             f(K::Existing, -w(ZoneKind::Industrial)),
         ],
         office: [
-            f(K::Workers, office.workers),
-            f(K::Tax, office.tax),
+            f(K::Workers, office_if_schooled.workers),
+            f(
+                K::Schooling,
+                office.workers + office.tax - office_if_schooled.workers - office_if_schooled.tax,
+            ),
+            f(K::Tax, office_if_schooled.tax),
             f(K::Existing, -w(ZoneKind::Office)),
         ],
     }
@@ -1044,6 +1093,7 @@ mod tests {
                 filled: [0, next(5_000), next(5_000), next(5_000)],
                 zoned: std::array::from_fn(|_| next(2) == 0),
                 happiness: next(101) as u8,
+                schooled: 100,
             };
             let before = demand_without_factors(&s);
             let now = demand(&s);
@@ -1059,6 +1109,17 @@ mod tests {
                     assert!(sum == before[2] || floored && sum > before[2], "{s:?}");
                 }
             }
+            // 学校が足りなければ、オフィスの需要は足りるときより増えず、減った分がそのまま内訳に出る。
+            let lacking = CityStats {
+                schooled: next(100) as u8,
+                ..s
+            };
+            let f = demand_factors(&lacking);
+            let schooling = factor(f.zone(3), K::Schooling);
+            assert!(schooling <= 0, "{lacking:?}");
+            assert_eq!(f.totals(), demand(&lacking), "{lacking:?}");
+            assert_eq!(f.totals()[3], now[3] + schooling, "{lacking:?}");
+
             let f = demand_factors(&s);
             assert_eq!(f.totals(), now, "{s:?}");
             for z in [2, 3] {
@@ -1077,7 +1138,10 @@ mod tests {
             );
             assert_eq!(kinds(f.zone(1)), [K::Shoppers, K::Tax, K::Existing]);
             assert_eq!(kinds(f.zone(2)), [K::Base, K::Workers, K::Tax, K::Existing]);
-            assert_eq!(kinds(f.zone(3)), [K::Workers, K::Tax, K::Existing]);
+            assert_eq!(
+                kinds(f.zone(3)),
+                [K::Workers, K::Schooling, K::Tax, K::Existing]
+            );
         }
     }
 
@@ -1237,5 +1301,53 @@ mod tests {
         let (i, o) = (s.workplaces[2], s.workplaces[3]);
         let share = i * 1_000 / (i + o);
         assert!((580..=620).contains(&share), "{share}‰");
+    }
+
+    /// 学校が足りない街では、足りない職場がオフィスでなく工業に回る。建てる職場の合計は変わらない。
+    #[test]
+    fn offices_need_schools() {
+        let (industrial, office) = (ZoneKind::Industrial.index(), ZoneKind::Office.index());
+        let at = |schooled, workplaces: [u64; 4]| {
+            demand(&CityStats {
+                citizens: 16_000,
+                working_age: 10_000,
+                workplaces,
+                job_slots: workplaces,
+                schooled,
+                ..stats([true; 4])
+            })
+        };
+        // 商業の 4,000 人を除いた 6,000 人のうち、500 人分の職場が足りない。
+        let short = [0, 4_000, 3_300, 2_200];
+        let full = at(100, short);
+        let mut last = full;
+        for schooled in (0..100).rev() {
+            let d = at(schooled, short);
+            assert!(d[office] <= last[office], "{schooled}：{d:?}");
+            assert!(d[industrial] >= last[industrial], "{schooled}：{d:?}");
+            // 足りない職場の分より多くは建てない。
+            let wanted = d[office].max(0) + d[industrial];
+            assert_eq!(wanted, full[office] + full[industrial], "{schooled}");
+            last = d;
+        }
+        assert!(last[office] < full[office] && full[office] > 0, "{last:?}");
+
+        // 職場が足りていれば、余ったオフィスの分まで工業を建てない。
+        let enough = [0, 4_000, 3_600, 2_400];
+        assert!(at(0, enough)[industrial] <= at(100, enough)[industrial]);
+        assert!(at(0, enough)[office] < 0);
+    }
+
+    /// オフィスだけを塗った街でも、学校がなければ、要る職場は 4 分の 1 になる。
+    #[test]
+    fn an_office_only_city_needs_schools_too() {
+        let office = ZoneKind::Office.index();
+        let at = |schooled| {
+            demand(&CityStats {
+                schooled,
+                ..stats([true, false, false, true])
+            })[office]
+        };
+        assert_eq!([at(100), at(0)], [600, 150]);
     }
 }

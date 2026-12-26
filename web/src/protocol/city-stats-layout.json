@@ -10,7 +10,8 @@
     "jobless": 5,
     "shoppers": 6,
     "workers": 7,
-    "existing": 8
+    "existing": 8,
+    "schooling": 9
   },
   "happinessCauses": {
     "longCommute": 0,
