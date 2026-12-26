@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { test as base, expect, type Locator, type Page } from "@playwright/test";
 import { preview } from "vite";
 import { chooseLayer, drawSlowly, pickTool, zoomInTo } from "../scripts/ui.ts";
-import { buildCity, type Command } from "./city.ts";
+import { buildCity, type CitySave, type Command } from "./city.ts";
 import { colorDistance, type Rgba } from "./colors.ts";
 
 export { expect };
@@ -16,12 +16,15 @@ export { expect };
 export class Game {
   readonly map: Locator;
   readonly page: Page;
+  /** 保存と読み込みの結果を `data-*` に出すボタン。 */
+  readonly saveOpen: Locator;
   private readonly url: string;
 
   constructor(page: Page, url: string) {
     this.page = page;
     this.url = url;
     this.map = page.locator("#map");
+    this.saveOpen = page.locator("#save-open");
   }
 
   /** 新しい街を開く。時間は動いている。 */
@@ -33,19 +36,33 @@ export class Game {
 
   /** コマンドの列から作って ticks だけ進めた街を、時間を止め、指した倍率まで寄った状態で開く。 */
   async open(commands: Command[], zoom: number, ticks = 1): Promise<void> {
-    const { page } = this;
-    const save = buildCity(commands, ticks);
+    await this.load(buildCity(commands, ticks));
+    await this.pause();
+    await zoomInTo(this.page, zoom);
+  }
+
+  /** 保存データを保存 1 に書き、続きから開く。時間は動いている。記録が長いときは、再生を待つ timeout を延ばす。 */
+  async load(save: CitySave, timeout = 30_000): Promise<void> {
     // 一度開いて保存先を作らせてから書く
     await this.start();
-    await page.evaluate(
-      ({ meta, commands }) =>
+    await this.putSave("manual-1", save);
+    await this.openSlot("manual-1");
+    await expect(this.saveOpen).toHaveAttribute("data-loaded-hash", save.meta.stateHash, {
+      timeout,
+    });
+  }
+
+  /** 保存の枠に、街の状態のない保存データを書く。 */
+  async putSave(slot: string, save: CitySave): Promise<void> {
+    await this.page.evaluate(
+      ({ slot, meta, commands }) =>
         new Promise<void>((resolve, reject) => {
           const open = indexedDB.open("chizu");
           open.onerror = () => reject(open.error);
           open.onsuccess = () => {
             const tx = open.result.transaction("saves", "readwrite");
             tx.objectStore("saves").put({
-              slot: "manual-1",
+              slot,
               savedAt: Date.now(),
               meta,
               commands: new Uint8Array(commands).buffer,
@@ -54,16 +71,14 @@ export class Game {
             tx.onerror = () => reject(tx.error);
           };
         }),
-      save,
+      { slot, ...save },
     );
-    await page.reload();
-    await page.locator('#save-start button[data-load="manual-1"]').click();
-    await expect(page.locator("#save-open")).toHaveAttribute(
-      "data-loaded-hash",
-      save.meta.stateHash,
-    );
-    await this.pause();
-    await zoomInTo(page, zoom);
+  }
+
+  /** ページを読み直し、始めの画面で枠を選ぶ。街が開くのは待たない。 */
+  async openSlot(slot: string): Promise<void> {
+    await this.page.reload();
+    await this.page.locator(`#save-start button[data-load="${slot}"]`).click();
   }
 
   async pause(): Promise<void> {
@@ -269,7 +284,10 @@ export class Game {
   }
 }
 
-export const test = base.extend<{ game: Game }, { previewUrl: string; feedbackDir: string }>({
+export const test = base.extend<
+  { game: Game; everyFrame: boolean },
+  { previewUrl: string; feedbackDir: string }
+>({
   feedbackDir: [
     // biome-ignore lint/correctness/noEmptyPattern: Playwright は、使う fixture を分割代入の形から読む
     async ({}, use) => {
@@ -297,9 +315,11 @@ export const test = base.extend<{ game: Game }, { previewUrl: string; feedbackDi
     },
     { scope: "worker" },
   ],
-  game: async ({ page, previewUrl }, use) => {
+  // 続きの枠を見比べるテストは、test.use({ everyFrame: true }) で描画を間引かない
+  everyFrame: [false, { option: true }],
+  game: async ({ page, previewUrl, everyFrame }, use) => {
     // 描画の重さを測るときは、間引くと値が変わる
-    if (process.env.CHIZU_DRAW_COST === undefined) {
+    if (process.env.CHIZU_DRAW_COST === undefined && !everyFrame) {
       await drawSlowly(page);
     }
     const errors: string[] = [];

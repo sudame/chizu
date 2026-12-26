@@ -47,7 +47,6 @@ mise run lint:wasm     # wasm32 のターゲットで chizu-wasm に cargo clipp
 mise run lint:web      # Biome と tsc --noEmit
 mise run test:web      # Vitest
 mise run test:wasm     # ビルドしたページをヘッドレスの Chrome で開き、スレッドつきの WASM が動くかを確かめる
-mise run test:wasm:e2e  # test:wasm の一部だけを回す。ほかに :screen、:save がある
 mise run build         # build:wasm と build:web をまとめて回す
 mise run build:wasm    # chizu-wasm をスレッドつきでビルドし、wasm-bindgen で web/wasm につなぎのコードを作る
 mise run build:web     # Vite で web/dist にビルドする
@@ -68,10 +67,10 @@ mise run bench:draw    # 段ごとに 1 フレームの描画の時間を測る�
 1 つの置き場所で動かせるのは 1 つだけで、2 つ動かすときは `CHIZU_PLAY_DIR` とポートを変える。
 
 `test` と `lint` は、`test:*` と `lint:*` のタスクを束ねたものである。CI はそれぞれを別のジョブで呼ぶ。
-`test:wasm` は、さらに `test:wasm:*` の 3 つを束ねたもので、手元では 1 つずつ順に回る。CI では別々のジョブで回し、`:e2e` はさらに 2 つに分けるので、`test:wasm:*` を足したら `ci.yml` の `test-wasm` にも足す。
+`test:wasm` は、`mise run test:wasm -- save.e2e.ts` のようにファイルの名前や `-g` を付けると、一部だけを回せる。CI では、Playwright の `--shard` で 4 つのジョブに分ける。
 CI の WASM は `build` のジョブが 1 回だけビルドし、`lint-web` と `test-wasm` に渡す。
 
-ブラウザのテストは `web/e2e/` に Playwright Test で書く。`web/scripts/test-*.ts` の続きものの確かめは、順にここへ移しているので、新しい確かめを足さない。
+ブラウザのテストは `web/e2e/` に Playwright Test で書く。
 
 - 1 つのテストは 1 つのことを確かめ、ほかのテストの後に回ることを前提にしない。
 - 始まりの街は `game.open(コマンドの列)` で作る。画面の操作で作るのは、その操作を確かめるテストだけにする。

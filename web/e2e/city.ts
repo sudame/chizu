@@ -4,11 +4,13 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { chizuCli } from "../scripts/cli.ts";
 
+const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const SEED = "42";
 // chizu-core の clock.rs の値
-const TICKS_PER_DAY = 7_200;
+export const TICKS_PER_DAY = 7_200;
 const GAME_SECONDS_PER_TICK = 12;
 
 /** `chizu-cli agent act` に渡すコマンド。形は `chizu-cli agent --help` にある。 */
@@ -49,22 +51,36 @@ export function buildCity(commands: Command[], ticks: number): CitySave {
     const state: { tick: number; money: string; stateHash: string } = JSON.parse(
       readFileSync(join(dir, "state.json"), "utf8"),
     );
-    const rec = readFileSync(join(dir, "commands.rec"));
-    return {
-      meta: {
-        // 記録の先頭は b"CHIZUREC"、版 u32、件数 u64 である（crates/chizu-core/src/record.rs）
-        formatVersion: rec.readUInt32LE(8),
-        seed: SEED,
-        tick: state.tick,
-        commandCount: Number(rec.readBigUInt64LE(12)),
-        day: Math.floor(state.tick / TICKS_PER_DAY),
-        secondOfDay: (state.tick % TICKS_PER_DAY) * GAME_SECONDS_PER_TICK,
-        money: state.money,
-        stateHash: state.stateHash,
-      },
-      commands: [...rec],
-    };
+    return toSave(readFileSync(join(dir, "commands.rec")), { seed: SEED, ...state });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+}
+
+/** リポジトリの中の記録のファイルを、種から tick まで再生した街の保存データを作る。 */
+export function replayRecord(path: string, seed: string, tick: number): CitySave {
+  const file = join(REPO, path);
+  // 状態ハッシュが食い違う保存データは止まったまま開くので、正しい値を添える
+  const stateHash = chizuCli([file, seed, String(tick)]).trim();
+  return toSave(readFileSync(file), { seed, tick, money: "0", stateHash });
+}
+
+function toSave(
+  rec: Buffer,
+  state: { seed: string; tick: number; money: string; stateHash: string },
+): CitySave {
+  return {
+    meta: {
+      // 記録の先頭は b"CHIZUREC"、版 u32、件数 u64 である（crates/chizu-core/src/record.rs）
+      formatVersion: rec.readUInt32LE(8),
+      seed: state.seed,
+      tick: state.tick,
+      commandCount: Number(rec.readBigUInt64LE(12)),
+      day: Math.floor(state.tick / TICKS_PER_DAY),
+      secondOfDay: (state.tick % TICKS_PER_DAY) * GAME_SECONDS_PER_TICK,
+      money: state.money,
+      stateHash: state.stateHash,
+    },
+    commands: [...rec],
+  };
 }
