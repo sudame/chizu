@@ -9,7 +9,7 @@
 //! - 職場：[`assign_jobs`] で割り当て、職場ができた住民に通勤の予定を立てる。
 //! - 予定：家にいる住民は朝に職場へ、職場にいる住民は夕方に家へ出発する。出発の tick は
 //!   出発の待ち行列に積み、時刻が来たら移動を始め（`world::commute`）、着いたら居場所を切り替える。
-//!   勤務の時間帯（[`Shift`]）は職場の区画で決まる。家を出る時刻は、その頂のまわりに山の形に散らす。
+//!   勤務の時間帯（[`Shift`]）は職場の区画で決まり、工場の住民は昼、夕方、夜の組に分かれる。家を出る時刻は、その頂のまわりに山の形に散らす。
 //!   帰りに出る時刻は、職場に着いた時刻に勤務の長さと残業を足して決める。
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,7 +23,7 @@ use crate::command::ZoneKind;
 use crate::happiness;
 use crate::id::{BuildingId, CitizenId, HouseholdId};
 use crate::jobs::{assign_jobs, workers_by_building};
-use crate::rng::{Pcg32, RngPurpose, rng};
+use crate::rng::{Pcg32, RngPurpose, mix_words, rng};
 use crate::service::Components;
 use crate::units::Tick;
 use crate::world::economy::TICKS_PER_HOUR;
@@ -85,7 +85,38 @@ impl Shift {
         };
         Shift { leave_home, length }
     }
+
+    /// 住民 `id` が職場の区画 `zone` で働く時間帯。工場は昼夜を通して動き、住民の [`EVENING_SHIFT_PERCENT`]% は夕方から夜、
+    /// [`NIGHT_SHIFT_PERCENT`]% は夜から朝に働く。どの組で働くかは種と住民の ID だけで決まり、状態には持たない。
+    pub fn of_worker(zone: ZoneKind, seed: u64, id: CitizenId) -> Shift {
+        let day = Shift::of(zone);
+        if zone != ZoneKind::Industrial {
+            return day;
+        }
+        let words = [u64::from(id.index), u64::from(id.generation)];
+        let roll = mix_words(seed, RngPurpose::WorkShift, &words) % 100;
+        let leave_home = if roll < NIGHT_SHIFT_PERCENT {
+            NIGHT_LEAVE_HOME
+        } else if roll < NIGHT_SHIFT_PERCENT + EVENING_SHIFT_PERCENT {
+            EVENING_LEAVE_HOME
+        } else {
+            day.leave_home
+        };
+        Shift { leave_home, ..day }
+    }
 }
+
+/// 工場の住民のうち、夕方から夜に働く割合（%）。
+pub const EVENING_SHIFT_PERCENT: u64 = 20;
+
+/// 工場の住民のうち、夜から朝に働く割合（%）。
+pub const NIGHT_SHIFT_PERCENT: u64 = 20;
+
+/// 夕方から夜に働く住民が家を出る時刻の山の頂（1 日の中の tick）。14 時半で、23 時ごろに帰りに出る。
+pub const EVENING_LEAVE_HOME: u64 = 14 * TICKS_PER_HOUR + TICKS_PER_HOUR / 2;
+
+/// 夜から朝に働く住民が家を出る時刻の山の頂（1 日の中の tick）。22 時で、翌朝の 6 時半ごろに帰りに出る。
+pub const NIGHT_LEAVE_HOME: u64 = 22 * TICKS_PER_HOUR;
 
 /// 家を出る時刻のばらつきの全幅（tick）。3 時間で、山の頂の前後 1 時間半に散らばる。
 pub const DEPARTURE_SPREAD: u64 = 3 * TICKS_PER_HOUR;
@@ -299,7 +330,7 @@ impl World {
                 p.citizen(*id).is_some_and(|r| {
                     let here = match r.schedule.next {
                         Activity::Home => self.errands.at_shop(*id).is_none(),
-                        Activity::Shop => true,
+                        Activity::Shop => !self.errands.leaves_home(*id),
                         Activity::Work => false,
                     };
                     r.workplace.is_some() && here && r.trip.is_none()
@@ -394,15 +425,15 @@ impl World {
         )
     }
 
-    /// 職場 `workplace` の勤務の時間帯。職場の建物が見つからなければオフィスと同じにする。
-    fn shift_at(&self, workplace: BuildingId) -> Shift {
+    /// 住民 `id` が職場 `workplace` で働く時間帯。職場の建物が見つからなければオフィスと同じにする。
+    fn shift_at(&self, id: CitizenId, workplace: BuildingId) -> Shift {
         let zone = self.buildings.get(workplace).map(|b| b.zone.kind());
-        Shift::of(zone.unwrap_or(ZoneKind::Office))
+        Shift::of_worker(zone.unwrap_or(ZoneKind::Office), self.seed, id)
     }
 
     /// 職場 `workplace` で働く住民 `id` が、いまより後で次に家を出る tick。
-    fn next_leave_home(&self, id: CitizenId, workplace: BuildingId) -> Tick {
-        let at = leave_home_at(self.shift_at(workplace), &mut self.schedule_rng(id));
+    pub(super) fn next_leave_home(&self, id: CitizenId, workplace: BuildingId) -> Tick {
+        let at = leave_home_at(self.shift_at(id, workplace), &mut self.schedule_rng(id));
         next_time_of_day(self.tick, at)
     }
 
@@ -425,7 +456,7 @@ impl World {
                     let at = self
                         .tick
                         .0
-                        .checked_add(self.shift_at(w).length + overtime)
+                        .checked_add(self.shift_at(id, w).length + overtime)
                         .expect("tick があふれた");
                     ScheduleState {
                         next: Activity::Home,
@@ -654,7 +685,7 @@ impl World {
                     };
                     let today = |t: Tick| t.0 / TICKS_PER_DAY == self.tick.0 / TICKS_PER_DAY;
                     let depart_at = match (old, kept) {
-                        (Some(old), Some(t)) if self.shift_at(old) == self.shift_at(w) => t,
+                        (Some(old), Some(t)) if self.shift_at(id, old) == self.shift_at(id, w) => t,
                         (Some(_), Some(t)) => {
                             let redrawn = self.next_leave_home(id, w);
                             if today(t) && !today(redrawn) {
@@ -943,7 +974,7 @@ pub(crate) mod tests {
             .filter(|id| p.citizen(*id).unwrap().trip.is_some())
             .count();
         assert_eq!(p.departures().len() + moving, workers);
-        // 正午には職場にいて、22 時には家にいる。工場の勤めの人が最も遅く家を出るのは 8 時半で、
+        // 昼の組は、正午には職場にいて、22 時には家にいる。工場の勤めの人が最も遅く家を出るのは 8 時半で、
         // 最も遅く帰りに出るのは 19 時半ごろである。移動は 1 tick に移動の 1 秒しか進まず、
         // この街の徒歩の通勤は数百 tick かかる。
         let day_start = w.tick().0 - w.tick().0 % TICKS_PER_DAY;
@@ -968,11 +999,85 @@ pub(crate) mod tests {
         while w.tick().0 < day_start + TICKS_PER_DAY + 22 * TICKS_PER_HOUR {
             w.step();
         }
-        let workers = workers_now(&w);
+        let p = w.population();
+        let day = Shift::of(ZoneKind::Industrial);
+        let (mut workers, mut at_work) = (0, 0);
+        for id in p.citizen_ids() {
+            let r = p.citizen(id).unwrap();
+            if r.workplace.is_some_and(|b| w.shift_at(id, b) == day) {
+                workers += 1;
+                at_work += usize::from(
+                    r.trip.is_none()
+                        && r.schedule.next == Activity::Home
+                        && w.errands.at_shop(id).is_none(),
+                );
+            }
+        }
         assert!(
-            w.citizens_at_work() * 10 <= workers,
-            "夕方に家へ帰らない：{} / {workers}",
-            w.citizens_at_work()
+            at_work * 10 <= workers,
+            "夕方に家へ帰らない：{at_work} / {workers}"
+        );
+    }
+
+    /// 工場の住民は、決めた割合で昼、夕方、夜の組に分かれる。ほかの区画の住民は、みな昼に働く。
+    #[test]
+    fn factory_workers_split_into_three_shifts() {
+        let id = |index| CitizenId {
+            index,
+            generation: 0,
+        };
+        let count = |leave: u64| {
+            (0..20_000)
+                .filter(|i| Shift::of_worker(ZoneKind::Industrial, 1, id(*i)).leave_home == leave)
+                .count() as u64
+        };
+        let (evening, night) = (count(EVENING_LEAVE_HOME), count(NIGHT_LEAVE_HOME));
+        assert!(
+            (evening / 200).abs_diff(EVENING_SHIFT_PERCENT) <= 1,
+            "{evening}"
+        );
+        assert!((night / 200).abs_diff(NIGHT_SHIFT_PERCENT) <= 1, "{night}");
+        assert_eq!(
+            count(Shift::of(ZoneKind::Industrial).leave_home),
+            20_000 - evening - night
+        );
+        for zone in [ZoneKind::Commercial, ZoneKind::Office] {
+            assert!((0..100).all(|i| Shift::of_worker(zone, 1, id(i)) == Shift::of(zone)));
+        }
+    }
+
+    /// 真夜中の工場では、夕方の組が帰ったあとに夜の組が働いている。朝には家へ帰る。
+    #[test]
+    fn the_night_shift_works_through_the_night() {
+        let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        run_days(&mut w, 2);
+        while w.tick().0 < 2 * TICKS_PER_DAY + 3 * TICKS_PER_HOUR {
+            w.step();
+        }
+        let night = |w: &World| -> Vec<CitizenId> {
+            let p = w.population();
+            p.citizen_ids()
+                .filter(|id| {
+                    p.citizen(*id)
+                        .unwrap()
+                        .workplace
+                        .is_some_and(|b| w.shift_at(*id, b).leave_home == NIGHT_LEAVE_HOME)
+                })
+                .collect()
+        };
+        let at_work = w.citizens_at_work();
+        assert!(at_work > 0, "夜の 3 時に誰も働いていない");
+        assert!(at_work <= night(&w).len());
+        while w.tick().0 < 2 * TICKS_PER_DAY + 13 * TICKS_PER_HOUR {
+            w.step();
+        }
+        let p = w.population();
+        assert!(
+            night(&w).iter().all(|id| {
+                let r = p.citizen(*id).unwrap();
+                r.trip.is_some() || r.schedule.next == Activity::Work
+            }),
+            "昼になっても夜の組が職場にいる"
         );
     }
 
@@ -1039,16 +1144,18 @@ pub(crate) mod tests {
         let mut w = city(&[ZoneKind::Residential, work]);
         run_days(&mut w, 2);
         let day_start = w.tick().0;
-        let works_here = |w: &World, r: &crate::citizens::CitizenRow| {
+        // 工場の夕方と夜の組は除く。
+        let works_here = |w: &World, id: CitizenId, r: &crate::citizens::CitizenRow| {
             let b = r.workplace.and_then(|b| w.buildings().get(b));
             b.is_some_and(|b| b.zone == Zone::from(work))
+                && Shift::of_worker(work, w.seed, id) == Shift::of(work)
         };
         let p = w.population();
         let morning: Vec<u64> = p
             .citizen_ids()
-            .map(|id| p.citizen(id).unwrap())
-            .filter(|r| works_here(&w, r) && r.schedule.next == Activity::Work)
-            .filter_map(|r| r.schedule.depart_at)
+            .map(|id| (id, p.citizen(id).unwrap()))
+            .filter(|(id, r)| works_here(&w, *id, r) && r.schedule.next == Activity::Work)
+            .filter_map(|(_, r)| r.schedule.depart_at)
             .map(|t| t.0 - day_start)
             .collect();
         let mut next: BTreeMap<CitizenId, Activity> = p
@@ -1068,7 +1175,7 @@ pub(crate) mod tests {
             for id in p.citizen_ids() {
                 let r = p.citizen(id).unwrap();
                 let before = next.insert(id, r.schedule.next);
-                let Some(t) = r.schedule.depart_at.filter(|_| works_here(&w, &r)) else {
+                let Some(t) = r.schedule.depart_at.filter(|_| works_here(&w, id, &r)) else {
                     continue;
                 };
                 if before == Some(Activity::Work) && r.schedule.next != Activity::Work {
