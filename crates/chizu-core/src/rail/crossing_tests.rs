@@ -611,9 +611,6 @@ fn junction_crossing_town(trains: u8) -> World {
     junction_crossing_town_with(trains, false)
 }
 
-/// 踏切の先も詰まる街を作り始める tick。止まりきれない車が四角に残る不具合が直れば、0 に戻せる。
-const JAMMED_TOWN_START: u64 = 540;
-
 /// [`junction_crossing_town`]。`jammed_beyond` なら、踏切の北に 1 マス挟んだ (13, 6) にも交差点を置く。
 /// 夕方に南から北へ帰る車は、交差点を出てすぐ踏切を渡り、その先の交差点の手前で詰まる。
 fn junction_crossing_town_with(trains: u8, jammed_beyond: bool) -> World {
@@ -622,13 +619,6 @@ fn junction_crossing_town_with(trains: u8, jammed_beyond: bool) -> World {
     let (mut w, a, b) = crossing_world_with(
         World::new_with_money(seed, Money(1_000_000_000)).with_unlimited_land(),
     );
-    if jammed_beyond {
-        // 街の育ち方が変わると車の出方も変わり、止まりきれずに四角の中に残る車が出ることがある。この組は、
-        // 踏切の先の空きを見て入らないことだけを確かめるので、そうした車の出ない育ち方になる時刻から始める。
-        for _ in 0..JAMMED_TOWN_START {
-            w.step();
-        }
-    }
     ok(road(&mut w, (20, -64), (20, -60)));
     ok(road(&mut w, (20, -60), (-10, -60)));
     ok(road(&mut w, (13, -60), (13, 60)));
