@@ -229,3 +229,22 @@ test("リンクを貼ったときのカードの画像が、書いてある大�
   expect(String(png.readUInt32BE(16))).toBe(await meta("image:width"));
   expect(String(png.readUInt32BE(20))).toBe(await meta("image:height"));
 });
+
+test("タブとホーム画面のアイコンが、書いてある大きさで配られている", async ({ page, game }) => {
+  await game.start();
+  const get = async (path: string, type: RegExp) => {
+    const response = await page.request.get(new URL(path, page.url()).href);
+    expect(response.headers()["content-type"]).toMatch(type);
+    return response.body();
+  };
+  const href = async (rel: string) =>
+    (await page.locator(`link[rel="${rel}"]`).last().getAttribute("href")) ?? "";
+  await get(await href("icon"), /svg/);
+  await get("/favicon.ico", /icon/);
+  expect((await get(await href("apple-touch-icon"), /png/)).readUInt32BE(16)).toBe(180);
+  const manifest = JSON.parse((await get(await href("manifest"), /manifest|json/)).toString());
+  for (const { src, sizes, type } of manifest.icons) {
+    const png = await get(src, new RegExp(type));
+    expect(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`).toBe(sizes);
+  }
+});
