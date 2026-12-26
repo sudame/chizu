@@ -9,9 +9,12 @@ type Case<'a> = (&'a str, &'a dyn Fn(&mut Trips));
 #[test]
 fn broken_references_in_the_trips_are_found() {
     let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+    // 駐車場へ向かう車。物流のトラックは駐車場を使わないので選ばない。
     let car_at = |t: &Trips| {
-        let mut rows = t.rows.iter();
-        rows.position(|t| t.as_ref().is_some_and(|t| t.mode == LaneMode::Car))
+        t.rows.iter().position(|t| {
+            t.as_ref()
+                .is_some_and(|t| t.mode == LaneMode::Car && t.then.lot().is_some())
+        })
     };
     // 先のリンクが残っている車か人。
     let longer_at = |t: &Trips| {

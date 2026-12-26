@@ -139,7 +139,7 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  moving や stopped と重なるので足さない（moving + queued が total を超えることがある）。
                  total 全部、stopped 道路の上で、直前の 100 tick（ゲーム内の約 20 分）のあいだ同じ位置にいる車
                  （道路の種類を下げて車線を外れ、車線に戻るのを待つ車も含む）、
-                 waitingAtCurb 建物の駐車場の中で、車線に出る順番を待っている車、moving それ以外。
+                 waitingAtCurb 建物の駐車場の中（外の世界から来るトラックは高速道路の端）で、車線に出る順番を待っている車、moving それ以外。
                  着く車は駐車場の出入りの位置で車線から外れ、車線の上では止まらない。
                  queued 道路の上で、いまこの tick に速さ 0 の車。地図の混み具合の `X` が「止まっている」とみなす物差しと同じで、
                  信号や交差点で止まっては進む列も入る（moving などとは重なる。合計には足さない）。
@@ -150,8 +150,11 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  同じなら点の位置（x、y の順）。at 車が待っている点のマスの座標。点は道路の中心線の上にあるので、道路をはさんで
                  向かい合う建物は同じ点になり、どちらの建物の前で待つ車か見分けられない。そこで buildings に、その点を出入口か
                  出入りの位置にする建物を全部並べる（at 建物が占めるマスの最小の座標、zone 区画の種類、level 段階）。
-                 waiting いま待っている台数、long そのうち 100 tick 以上待っている台数。300 tick を越えると歩きに切り替わる。
+                 waiting いま待っている台数、long そのうち 100 tick 以上待っている台数。300 tick を越えると歩きに切り替わり、
+                 トラックは便をやめる。
                  全部の点の合計は waitingAtCurb 以下で、上位 10 件の waiting の和はさらに小さくなりうる。
+  traffic.trucks 工場と店への搬入と、工場からの出荷のトラック。夜に多い。driving 走っている台数（traffic.cars にも入る）、
+                 unloading 工場か店の敷地で荷を扱っている台数。外の世界への道路がなければ、街の中の工場と店のあいだだけを走る。
   traffic.walkers 車道を渡るところの歩く人。atCrosswalks 交差点の横断歩道を渡っているか渡るのを待っている人、
                  midblock 区間の途中で道路を横切っているか横切るのを待っている人。横断歩道は 3 本以上の道路が集まる
                  交差点の、高速道路でないどの腕にも自動で置かれ、人が渡っているあいだ、その腕から入る車と出る車は止まる。
@@ -1657,6 +1660,7 @@ fn traffic(world: &World, before: &CarSample) -> Value {
         teleported,
         walked_instead,
     } = world.trips().rescues();
+    let trucks = world.trucks();
     json!({
         "cars": cars(world, before),
         "rescues": {
@@ -1664,6 +1668,7 @@ fn traffic(world: &World, before: &CarSample) -> Value {
             "walkedInstead": walked_instead,
             "passedStuck": passed_stuck,
         },
+        "trucks": {"driving": trucks.driving, "unloading": trucks.unloading},
         "walkers": {
             "atCrosswalks": crosswalks,
             "midblock": midblock,
@@ -1671,7 +1676,8 @@ fn traffic(world: &World, before: &CarSample) -> Value {
             "crowds": rank_crowds(&crowds),
         },
         "trips": {
-            "inProgress": world.trips().len(),
+            // トラックは住民の移動ではないので除く。
+            "inProgress": (world.trips().len() as u64).saturating_sub(trucks.driving),
             "today": day_traffic(Some(today)),
             "yesterday": day_traffic(yesterday),
         },
