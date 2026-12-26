@@ -117,6 +117,9 @@ struct Table {
     /// 世帯が 2 つ並ぶことがある。
     slots: Vec<SmallVec<[(HouseholdId, CarPlace); 1]>>,
     len: usize,
+    /// 読み込んだばかりで、まだ表に移していない枠。崩れた保存データの大きな添え字に合わせて表を取らないよう、
+    /// 添え字を確かめるまでここに置く（[`CarPlaces::restore`]）。ほかのときは空である。
+    loaded: BTreeMap<HouseholdId, CarPlace>,
 }
 
 impl Table {
@@ -163,11 +166,10 @@ impl Eq for Table {}
 
 impl From<BTreeMap<HouseholdId, CarPlace>> for Table {
     fn from(map: BTreeMap<HouseholdId, CarPlace>) -> Table {
-        let mut table = Table::default();
-        for (h, place) in map {
-            table.insert(h, place);
+        Table {
+            loaded: map,
+            ..Table::default()
         }
-        table
     }
 }
 
@@ -218,6 +220,19 @@ impl Rooms {
 }
 
 impl CarPlaces {
+    /// 読み込んだ枠の世帯の添え字が、どれも世帯の表の長さ `households` より小さいか。
+    pub(crate) fn is_consistent(&self, households: usize) -> bool {
+        let last = self.by_household.loaded.last_key_value();
+        last.is_none_or(|(h, _)| h.slot() < households)
+    }
+
+    /// 読み込んだ枠を、引くための表に移す。[`Self::is_consistent`] を確かめてから呼ぶ。
+    pub(crate) fn restore(&mut self) {
+        for (h, place) in std::mem::take(&mut self.by_household.loaded) {
+            self.by_household.insert(h, place);
+        }
+    }
+
     /// 世帯 `h` の枠。
     pub fn get(&self, h: HouseholdId) -> Option<CarPlace> {
         self.by_household.get(h)
@@ -353,6 +368,33 @@ mod tests {
 
     fn homes(places: &CarPlaces) -> Vec<u32> {
         places.iter().map(|(h, _)| h.index).collect()
+    }
+
+    #[test]
+    fn places_are_written_as_a_map_and_a_huge_index_is_refused_before_the_table_is_made() {
+        let gen2 = HouseholdId {
+            index: 1,
+            generation: 2,
+        };
+        let far = h(u32::MAX - 1);
+        let mut p = CarPlaces::default();
+        p.rent(gen2, TilePos::new(3, 4));
+        p.rent(h(7), TilePos::new(5, 6));
+        p.rent(h(1), TilePos::new(3, 4));
+        let mut map: BTreeMap<_, _> = p.iter().collect();
+        assert_eq!(map.len(), 3);
+        let bytes = postcard::to_allocvec(&p).unwrap();
+        assert_eq!(bytes, postcard::to_allocvec(&map).unwrap());
+
+        let mut read: CarPlaces = postcard::from_bytes(&bytes).unwrap();
+        assert!(read.is_consistent(8) && !read.is_consistent(7));
+        read.restore();
+        assert_eq!(read, p);
+
+        map.insert(far, CarPlace::Home);
+        let bytes = postcard::to_allocvec(&map).unwrap();
+        let read: CarPlaces = postcard::from_bytes(&bytes).unwrap();
+        assert!(!read.is_consistent(8));
     }
 
     #[test]
