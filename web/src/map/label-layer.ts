@@ -290,6 +290,7 @@ export class LabelLayer {
     copy.#districts = this.#districts;
     copy.#facilityLabels = this.#facilityLabels;
     copy.#parking = this.#parking;
+    copy.#parkingShown = this.#parkingShown;
     copy.#transit = this.#transit;
     // 1 枠目で置き、出し入れの途中を飛ばして 2 枠目で濃く描く
     copy.frame(camera, viewport, 0);
