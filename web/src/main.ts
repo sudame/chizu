@@ -73,7 +73,6 @@ import {
   type LineRef,
   lineKey,
   lineToolHint,
-  stationAt,
 } from "./map/line-tool.ts";
 import { lineColorCode, lineMeshes, lineName, parseLines, type RailLineInfo } from "./map/lines.ts";
 import { homeCount, lotKey, parseLots, siteOf } from "./map/lots.ts";
@@ -148,6 +147,7 @@ import {
   zoneDepthFrom,
 } from "./map/snap.ts";
 import { showsFine } from "./map/stages.ts";
+import { type Junction, nearestTarget, signalJunctions, targetReach } from "./map/targets.ts";
 import {
   loadTheme,
   renderThemeLegend,
@@ -452,6 +452,10 @@ let crossingInfo = new Map<string, RailCrossing>();
 let closedKey: string | null = null;
 // 最後に届いた駅と路線。路線の道具が駅を指すのと、路線の一覧に使う
 let railStations: RailStation[] = [];
+// 信号の道具が相手にする交差点。元の表が変わったときだけ作り直す
+let roadNodes: ArrayLike<number> = [];
+let signalLights: ArrayLike<number> = [];
+let junctions: Junction[] = [];
 let railLines: RailLineInfo[] = [];
 let lineMeshesLast: { far: Geometry; near: Geometry } | null = null;
 // 最後に届いた、駅と路線の読み取り用の数。公共交通の主題図、駅の検査の欄、鉄道の知らせが読む
@@ -1060,6 +1064,14 @@ function roadPreview(geometry: Geometry, from: Tile, to: Tile, road: RoadKindNam
     ok ? 0 : DASH_PX,
   );
 }
+// 信号を置ける交差点の印。青い枠の四角で、引いて見ても見える大きさ（ピクセル）を下限にする
+const TARGET_HALF = 0.8;
+const TARGET_PX = 6;
+const TARGET_HOLE_HALF = 0.55;
+const TARGET_HOLE_PX = 3.5;
+const TARGET_HOLE_COLOR: Color = [1, 1, 1, 1];
+const TARGET_PICKED_HALF = 1.1;
+const TARGET_PICKED_PX = 9;
 // 横断歩道の道具で変えられる腕の目印と、いま押すと変わる腕の印。置ける仮の表示の色を使う
 const CROSSWALK_HALF = 0.14;
 const CROSSWALK_PICKED_HALF = 0.24;
@@ -1212,6 +1224,25 @@ const pointAt = (event: PointerEvent): { x: number; y: number } => {
 };
 
 // 道具の仮の表示と、道路の長さと費用の見積もりを書き直す
+let shownSignal: Tile | null = null;
+let shownStation: Tile | null = null;
+const samePlace = (a: Tile | null, b: Tile | null): boolean => a?.x === b?.x && a?.y === b?.y;
+/**
+ * カーソルに近い交差点。変えられない交差点（置く道具なら、もう信号のある交差点）も選ぶ。
+ * 外すと、その上を押したときに、となりの交差点を変えてしまう。
+ */
+function pickJunction(): Junction | null {
+  return cursorPoint === null || cursor === null
+    ? null
+    : nearestTarget(junctions, cursorPoint, targetReach(camera.zoom, touchScreen.matches));
+}
+/** カーソルに近い駅。 */
+function pickStation(): RailStation | null {
+  return cursorPoint === null || cursor === null
+    ? null
+    : nearestTarget(railStations, cursorPoint, targetReach(camera.zoom, touchScreen.matches));
+}
+
 function updatePreview(): void {
   let geometry: Geometry | null = null;
   let info = "";
@@ -1317,15 +1348,23 @@ function updatePreview(): void {
     }
     const first = lineDraft.first;
     for (const s of railStations) {
+      // 次に押せる駅を縁取る。延ばしている路線の駅は、上で路線の色にしてある
+      if (target === null || !target.stations.some((t) => same(t, s.min))) {
+        g.outline(s.min.x, s.min.y, s.max.x + 1, s.max.y + 1, HINT_EDGE_COLOR, AREA_EDGE_PX);
+      }
       if (first !== null && same(first, s.min)) {
         box(s, PREVIEW_OK_COLOR, PREVIEW_OK_EDGE_COLOR);
       }
     }
-    const hovered = cursor === null ? null : stationAt(railStations, cursor);
+    const hovered = pickStation();
+    shownStation = hovered?.min ?? null;
     if (hovered !== null && !(first !== null && same(first, hovered.min))) {
       box(hovered, HINT_FILL_COLOR, HINT_EDGE_COLOR);
     }
-    info = lineToolHint(lineDraft, stationLabel, (line) => lineName(line.index));
+    info =
+      railStations.length === 0
+        ? "駅がない。先に「施設」から駅を置く"
+        : lineToolHint(lineDraft, stationLabel, (line) => lineName(line.index));
   } else if (tool.kind === "road" && cursor !== null) {
     const { from, to } = roadEndpoints(
       roadIndex,
@@ -1576,12 +1615,29 @@ function updatePreview(): void {
       : candidates.length === 0
         ? "横断歩道のある交差点がない"
         : "印の腕を押して横断歩道を外す。曲がる車は止まらなくなり、歩く人は交差点を回り込む";
-  } else if (tool.kind === "signal" && cursor !== null) {
-    geometry = new Geometry(cursor);
-    geometry.rect(cursor, cursor, HINT_FILL_COLOR);
-    info = tool.on
-      ? "3 本以上の道路が集まる交差点を押して信号を置く"
-      : "信号のある交差点を押して外す";
+  } else if (tool.kind === "signal") {
+    // 押せる交差点に印を付け、カーソルに近い交差点を大きく示す
+    const { on } = tool;
+    const targets = junctions.filter((j) => j.lit !== on);
+    geometry = new Geometry(targets[0]?.min ?? { x: 0, y: 0 });
+    for (const { min } of targets) {
+      geometry.square(min, TARGET_HALF, HINT_EDGE_COLOR, TARGET_PX);
+      geometry.square(min, TARGET_HOLE_HALF, TARGET_HOLE_COLOR, TARGET_HOLE_PX);
+    }
+    const picked = pickJunction();
+    shownSignal = picked?.min ?? null;
+    if (picked !== null && picked.lit !== on) {
+      geometry.square(picked.min, TARGET_PICKED_HALF, HINT_EDGE_COLOR, TARGET_PICKED_PX);
+    }
+    // test:wasm が読む
+    mapCanvas.dataset.signalTargets = String(targets.length);
+    info = on
+      ? targets.length === 0
+        ? "信号を置ける交差点がない。道路が 3 本以上集まる所に置ける"
+        : "印の交差点を押して信号を置く"
+      : targets.length === 0
+        ? "信号のある交差点がない"
+        : "印の交差点を押して信号を外す";
   } else if (tool.kind === "buy" && cursor !== null) {
     const c = buyChunkCommand(cursor);
     if (c.kind === "BuyChunk") {
@@ -2005,7 +2061,8 @@ function clickTile(at: Tile): void {
       }
     }
   } else if (tool.kind === "line") {
-    const station = stationAt(railStations, at);
+    cursor = at;
+    const station = pickStation();
     if (station === null) {
       showToolMessage("駅を押す");
       return;
@@ -2036,7 +2093,9 @@ function clickTile(at: Tile): void {
   } else if (tool.kind === "buy") {
     sendCommand(buyChunkCommand(at));
   } else if (tool.kind === "signal") {
-    sendCommand(signalCommand(at, tool.on));
+    // 交差点のそばを押せば、その交差点にする。近くになければ押したマスのまま送り、断る理由を出す
+    cursor = at;
+    sendCommand(signalCommand(pickJunction()?.min ?? at, tool.on));
   } else if (tool.kind === "crosswalk") {
     // 触って操作する画面では押す前にカーソルが動かないので、押した位置から選び直す
     const arm = cursorPoint === null ? null : pickCrosswalk(crosswalks, cursorPoint, tool.on);
@@ -2220,7 +2279,10 @@ mapCanvas.addEventListener("pointermove", (event) => {
   cursorTag.move(hover);
   cursorPoint = pointAt(event);
   const picked =
-    tool.kind === "crosswalk" && pickCrosswalk(crosswalks, cursorPoint, tool.on) !== shownCrosswalk;
+    (tool.kind === "crosswalk" &&
+      pickCrosswalk(crosswalks, cursorPoint, tool.on) !== shownCrosswalk) ||
+    (tool.kind === "signal" && !samePlace(pickJunction()?.min ?? null, shownSignal)) ||
+    (tool.kind === "line" && !samePlace(pickStation()?.min ?? null, shownStation));
   if (cursor?.x !== at.x || cursor?.y !== at.y || noSnap !== event.altKey || picked) {
     noSnap = event.altKey;
     cursor = at;
@@ -2519,6 +2581,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     trafficLines.setRoads(message.revision, message.segments, message.nodes);
     detail.setRoads(message.segments, message.nodes);
     crosswalks = crosswalkArms(message.segments, message.nodes);
+    roadNodes = message.nodes;
+    junctions = signalJunctions(roadNodes, signalLights);
     firstSteps.roads(message.segments, message.nodes);
     if (frameStart) {
       frameStart = false;
@@ -2575,6 +2639,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
       lineDraft = EMPTY_DRAFT;
     }
     showLines();
+    if (tool.kind === "line") {
+      updatePreview();
+    }
     rebuildTransit();
     updateRailNotices();
     // test:wasm が読む
@@ -2614,6 +2681,14 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   }
   if (message.kind === "signals") {
     signals = signalGeometry(message.lights);
+    signalLights = message.lights;
+    // 灯火の色が変わるたびに届くので、信号のある交差点が変わったときだけ描き直す
+    const next = signalJunctions(roadNodes, signalLights);
+    const changed = next.some((j, i) => j.lit !== junctions[i]?.lit);
+    junctions = next;
+    if (tool.kind === "signal" && changed) {
+      updatePreview();
+    }
     detail.setSignals(message.lights);
     renderer?.roads.setSignals(signals);
     // test:wasm が読む
