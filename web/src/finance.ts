@@ -168,7 +168,7 @@ export function summaryText(finance: Finance | null): string {
 
 /**
  * 借金で公共サービスが縮んでいることの知らせ。funding は施設が動く割合（%）。
- * 縮み方は 1 時間ごとに揺れるので、閉じた知らせは、半分を割ったときにだけ出し直す。
+ * 割合は 1 時間ごとに揺れるので、閉じた知らせは割合が変わっても出し直さない。
  */
 export function debtNotices(funding: number): Notice[] {
   if (funding >= 100) {
@@ -177,7 +177,7 @@ export function debtNotices(funding: number): Notice[] {
   return [
     {
       id: "debt",
-      key: funding < 50 ? "deep" : "shallow",
+      key: "debt",
       headline: "借金で公共サービスが縮んでいる",
       details: [
         `所持金が足りず、医療や学校などが ${funding}% しか動いていない`,

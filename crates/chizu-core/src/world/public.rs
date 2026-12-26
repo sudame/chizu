@@ -7,7 +7,6 @@ use crate::public_service::{
     self, Allotment, NearestSite, PublicLevels, PublicService, PublicState, allot, score,
 };
 use crate::state_hash::StateHasher;
-use crate::units::Money;
 
 /// 街全体の、公共サービス 1 つの読み取り用の集計。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -58,12 +57,15 @@ impl World {
 
     /// 公共サービスの施設が動く割合（%）。借金がかさむと、人も物も足りなくなって下がる。
     pub fn public_funding(&self) -> u8 {
-        let upkeep = self
-            .facilities
-            .iter()
-            .filter(|f| f.kind.public().is_some())
-            .fold(Money::ZERO, |sum, f| sum + f.stats().upkeep);
-        public_service::funded_percent(self.money, upkeep)
+        if self.facilities.iter().all(|f| f.kind.public().is_none()) {
+            return public_service::QUALITY_MAX;
+        }
+        public_service::funded_percent(self.money, self.housed_citizens())
+    }
+
+    /// 届き方の質 `quality` に、施設が動く割合 `funding` をかける。
+    fn funded(quality: u8, funding: u8) -> u8 {
+        (u32::from(quality) * u32::from(funding) / u32::from(public_service::QUALITY_MAX)) as u8
     }
 
     /// 公共サービスの求められ方と、住宅ごとの届き方を求め直す。
@@ -76,12 +78,11 @@ impl World {
             return;
         }
         let residents = self.residents();
-        let funding = u32::from(self.public_funding());
+        let funding = self.public_funding();
         let mut levels = vec![PublicLevels::default(); self.buildings.slots()];
         for s in PublicService::ALL {
             for (id, q) in self.allot_public(s, &residents).homes {
-                levels[id.slot()][s.index()] =
-                    (u32::from(q) * funding / u32::from(public_service::QUALITY_MAX)) as u8;
+                levels[id.slot()][s.index()] = Self::funded(q, funding);
             }
         }
         self.buildings.set_public(&levels);
@@ -160,10 +161,11 @@ impl World {
         let a = self.allot_public(service, &residents);
         let people = |id: crate::id::BuildingId| residents[id.slot()];
         let citizens = self.housed_citizens();
+        let funding = self.public_funding();
         let points: u64 = a
             .homes
             .iter()
-            .map(|(id, q)| people(*id) * u64::from(*q))
+            .map(|(id, q)| people(*id) * u64::from(Self::funded(*q, funding)))
             .sum();
         PublicSummary {
             need: self.public.need[service.index()],
@@ -194,6 +196,7 @@ mod tests {
     use super::*;
     use crate::command::{Command, ServiceKind, ZoneKind};
     use crate::tile::{TilePos, TileRect};
+    use crate::units::Money;
     use crate::world::ApplyOutcome;
     use crate::world::happiness_causes::HappinessCause;
     use crate::world::people::tests::{city, run_days};
@@ -326,7 +329,9 @@ mod tests {
         let mut w = grown();
         place(&mut w, ServiceKind::Clinic, 20);
         let full = quality(&w);
-        let upkeep = ServiceKind::Clinic.upkeep_per_day().0;
+        let worst = w.housed_citizens() as i64 * public_service::WORST_DEBT_PER_CITIZEN;
+        let summary = |w: &World| w.public_summary(PublicService::Health).quality;
+        let served = summary(&w);
         let under = |w: &mut World, money| {
             w.money = Money(money);
             w.refresh_public();
@@ -334,11 +339,13 @@ mod tests {
         };
         for (money, funding) in [
             (0, 100),
-            (-2 * upkeep, 60),
-            (-4 * upkeep, 20),
+            (-worst / 2, 60),
+            (-worst, 20),
             (i64::MIN, 20),
         ] {
             assert_eq!(under(&mut w, money), funding, "{money}");
+            let all = u32::from(served) * u32::from(funding) / 100;
+            assert!(u32::from(summary(&w)).abs_diff(all) <= 1, "{money}");
             for (id, q) in quality(&w) {
                 assert_eq!(
                     u32::from(q),

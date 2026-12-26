@@ -463,11 +463,10 @@ describe("debtNotices", () => {
     expect(debtNotices(100)).toEqual([]);
   });
 
-  it("縮んだ割合と直し方を知らせ、半分を割ったら出し直す", () => {
+  it("縮んだ割合と直し方を知らせ、割合が変わっても出し直さない", () => {
     const [mild, deep] = [debtNotices(80)[0], debtNotices(30)[0]];
     expect(mild?.details[0]).toContain("80%");
     expect(mild && noticeLook(mild)).toEqual({ level: "bad", icons: ["i-coin"], tools: [] });
-    expect(debtNotices(60)[0]?.key).toBe(mild?.key);
-    expect(deep?.key).not.toBe(mild?.key);
+    expect(deep?.key).toBe(mild?.key);
   });
 });
