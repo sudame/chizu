@@ -136,8 +136,20 @@ pub struct Allotment {
     pub homes: Vec<(BuildingId, u8)>,
     /// このサービスの施設の、`facilities` での添え字と、受け持っている住民の数。
     pub served: Vec<(usize, u64)>,
+    /// 住宅ごとの、受け持つ施設のうちいちばん近いもの。建物の ID の順に並ぶ。
+    pub nearest: Vec<NearestSite>,
     /// どの施設がどの住宅の住民を何人受け持つか。施設は `facilities` での添え字で、近い組から順に並ぶ。
     pub pairs: Vec<(usize, BuildingId, u64)>,
+}
+
+/// 住宅と、それを受け持ついちばん近い施設。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NearestSite {
+    pub home: BuildingId,
+    /// `facilities` での添え字。
+    pub site: usize,
+    /// 道のり（mm）。
+    pub distance: u64,
 }
 
 /// 道路をたどって、1 つの施設から近い順にノードへ届く道のりを求める作業場。施設ごとに使い回す。
@@ -252,10 +264,14 @@ pub fn allot(
     let mut waiting: Vec<u64> = homes.iter().map(|(_, people, _)| *people).collect();
     // 受け持たれた住民の数 × 届く割合（%）を、住宅ごとに足したもの。
     let mut points = vec![0_u64; homes.len()];
+    let mut nearest = vec![None; homes.len()];
     let mut taken_by = Vec::new();
     for (d, h, k) in pairs {
         let (h, k) = (h as usize, k as usize);
         let taken = waiting[h].min(room[k]);
+        if taken > 0 && nearest[h].is_none() {
+            nearest[h] = Some((k, d));
+        }
         waiting[h] -= taken;
         room[k] -= taken;
         if taken > 0 {
@@ -264,6 +280,17 @@ pub fn allot(
         points[h] += taken * reach_percent(d, sites[k].1.reach * tile);
     }
     Allotment {
+        nearest: homes
+            .iter()
+            .zip(nearest)
+            .filter_map(|((home, ..), n)| {
+                n.map(|(k, distance)| NearestSite {
+                    home: *home,
+                    site: sites[k].0,
+                    distance,
+                })
+            })
+            .collect(),
         homes: homes
             .iter()
             .zip(points)
@@ -280,6 +307,12 @@ pub fn allot(
 }
 
 impl ServiceKind {
+    /// 学校か。
+    pub fn is_school(self) -> bool {
+        self.public()
+            .is_some_and(|p| p.service == PublicService::Education)
+    }
+
     /// 公共サービスの施設の値。公共サービスの施設でなければ `None`。
     pub const fn public(self) -> Option<PublicFacility> {
         let (service, capacity, reach) = match self {
