@@ -1174,3 +1174,69 @@ fn goals_on_both_directions_of_a_segment_share_one_search() {
         assert_eq!(router.route_batch(&pair), want);
     }
 }
+
+/// 街の外へ続く一本道の途中では、同じ区間の片方の向きにはすぐ着き、もう片方の向きには街を回らないと着けない。
+/// 街に入ると前の向きには戻れない。そこで 2 つの行き先をまとめて探しても、1 件ずつ探したときと同じ経路になる。
+#[test]
+fn near_goals_on_the_road_to_the_outside_keep_the_shortest_routes() {
+    let mut searched = 0;
+    for bends in 2..=4_i64 {
+        for seed in 0..600_u64 {
+            // 道路を引く順と向きを変え、区間の番号、目印になる頂点、行き先の 2 つの向きの順を変える。
+            let draw = |k: u64| crate::rng::mix64(seed * 1_000 + k);
+            let (w, h) = (1 + (draw(1) % 3) as i64, 1 + (draw(2) % 3) as i64);
+            let mut roads = Vec::new();
+            for (x, y) in (0..=w).flat_map(|x| (0..=h).map(move |y| (x * 4, y * 4))) {
+                roads.extend((x < w * 4).then_some(((x, y), (x + 4, y))));
+                roads.extend((y < h * 4).then_some(((x, y), (x, y + 4))));
+            }
+            // 街の角から西へ、折れ曲がりながら続く一本道。端に外の世界への高速道路が付く。
+            let mut at = (0, 0);
+            for k in 0..bends {
+                let next = (at.0 - 5, at.1 + if k % 2 == 0 { -5 } else { 5 });
+                roads.push((at, next));
+                at = next;
+            }
+            let mut order: Vec<usize> = (0..roads.len()).collect();
+            order.sort_by_key(|i| draw(100 + *i as u64));
+            let mut n = Network::new();
+            // 高速道路は内側の端に新しいノードを置くので、道路より先に引く。
+            n.add_highway(TilePos::new(at.0, at.1), TilePos::new(at.0 - 20, at.1));
+            for i in order {
+                let (a, b) = roads[i];
+                let turned = draw(200 + i as u64) % 2 == 0;
+                let (a, b) = if turned { (b, a) } else { (a, b) };
+                road(&mut n, a, b, RoadKind::Medium);
+            }
+            let cars: Vec<LinkId> = n.links().filter(|l| l.mode == LaneMode::Car).collect();
+            let most = [500, 5_000, 20_000, 60_000][(seed % 4) as usize];
+            let delay = |i: usize| draw(300 + i as u64) % most;
+            let delays = cars.iter().enumerate().map(|(i, l)| (*l, delay(i)));
+            let mut router = AstarRouter::new(&n).with_bundle_min(usize::MAX);
+            router.set_delays(&Delays::from_sorted(delays));
+            router.build_landmarks();
+            let g = router.graph(LaneMode::Car);
+            let marks = router.landmarks.get(LaneMode::Car);
+            let s = &mut Scratch::default();
+            // 一本道のリンクは、街の側と行き来できないので、反対の向きへ必ず着けるとは言えない。
+            let line: Vec<LinkId> = cars
+                .chunk_by(|a, b| a.segment == b.segment)
+                .filter(|p| p.len() == 2 && !g.surely_connected(p[0], p[1]))
+                .flatten()
+                .copied()
+                .collect();
+            for from in &line {
+                for pair in line.chunks(2) {
+                    let want: Vec<_> = pair
+                        .iter()
+                        .map(|to| astar_variants(g, *from, *to, s, 8))
+                        .collect();
+                    let got = astar_near(g, marks, *from, pair, s, 8);
+                    assert_eq!(got, want, "{from:?} {pair:?}");
+                    searched += usize::from(want.len() == 2 && want.iter().all(Option::is_some));
+                }
+            }
+        }
+    }
+    assert!(searched > 0);
+}

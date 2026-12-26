@@ -90,7 +90,7 @@ impl Landmarks {
         }
     }
 
-    /// `i` 番目の下限。偶数は目印までの費用、奇数は目印からの費用から求める。
+    /// `i` 番目の下限。`target` にたどり着けないと分かれば [`NONE`] を返す。偶数は目印までの費用、奇数は目印からの費用から求める。
     fn one(&self, i: usize, v: u32, target: u32) -> u32 {
         let (v, t) = (&self.rows[v as usize], &self.rows[target as usize]);
         let k = i / 2;
@@ -99,8 +99,13 @@ impl Landmarks {
         } else {
             (t.from[k], v.from[k])
         };
-        if more == NONE || less == NONE {
+        if less == NONE {
             return 0;
+        }
+        // `more` だけがなければ、`v` から `target` へはたどり着けない。0 とすると、辺を 1 本進んだだけで下限が
+        // 急に下がり、行き先が 2 つの探索が最短でない距離のまま頂点を閉じてしまうので、いちばん大きい値にする。
+        if more == NONE {
+            return NONE;
         }
         more.saturating_sub(less)
     }
