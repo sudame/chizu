@@ -1219,14 +1219,15 @@ impl Trips {
         let mut routes = plan(router, net, mode, &ends, false).into_iter();
         // 車は、出発のリンクの車線のうち車の少ない車線に置く。前の車と重なるなら、その後ろの空いた
         // 位置まで下げる。どの車線にも空きがなければ、空くまで待たせる。
-        let mut ix = car::LaneIndex::of(&self.rows, net, None);
-        let (zones, entering) = if mode == LaneMode::Car {
+        // 歩く主体は車線に置かないので、車線の様子を調べない。
+        let (mut ix, zones, entering) = if mode == LaneMode::Car {
             (
+                car::LaneIndex::of(&self.rows, net),
                 crossing::jay_zones(net, &self.rows),
                 car::Entering::of(&self.rows, net, router.connectors()),
             )
         } else {
-            (BTreeMap::new(), car::Entering::default())
+            Default::default()
         };
         resolved
             .iter()
@@ -1410,6 +1411,9 @@ impl Trips {
                 }
             }
             let ends: Vec<_> = found.iter().map(|f| f.1).collect();
+            // 車線の上の車。1 台ごとに作り直すと全車を数え直すので、一度だけ作り、置き直した車の分だけ直す。
+            let mut ix = (mode == LaneMode::Car && !found.is_empty())
+                .then(|| car::LaneIndex::of(&self.rows, net));
             for ((id, _, dest), route) in
                 found
                     .into_iter()
@@ -1467,9 +1471,13 @@ impl Trips {
                     t.walk.jay = mismatch.then_some(0);
                     t.walk.hold = false;
                 }
-                self.rows[id.slot()] = Some(t);
-                if mode == LaneMode::Car && !waiting {
-                    car::keep_lane(&mut self.rows, net, id.slot(), index);
+                let old = self.rows[id.slot()].replace(t);
+                if let Some(ix) = &mut ix {
+                    ix.remove(net, &old.expect("探し直す主体がない"));
+                    if !waiting {
+                        car::keep_lane(&mut self.rows, net, ix, id.slot(), index);
+                    }
+                    ix.add(net, self.rows[id.slot()].as_ref().expect("置いた車がない"));
                 }
                 if let Some(t) = self.rows[id.slot()].as_mut() {
                     t.blend = Some(lane_shift::Blend {
@@ -1477,6 +1485,9 @@ impl Trips {
                         start: t.offset.0,
                     });
                 }
+            }
+            if let Some(ix) = &ix {
+                debug_assert_eq!(*ix, car::LaneIndex::of(&self.rows, net));
             }
         }
         lost.sort();

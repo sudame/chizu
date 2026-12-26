@@ -121,21 +121,27 @@ pub(super) fn on_road(t: &Trip) -> bool {
     t.mode == LaneMode::Car && !t.waiting
 }
 
+/// 車 `t` が [`LaneIndex`] の中で占める車線と位置。車線の上にいなければ何もない。
+fn spots(net: &Network, t: &Trip) -> impl Iterator<Item = (LaneId, LaneOffset)> {
+    let on = on_road(t);
+    let bound = on.then(|| bound_lane(net, t)).flatten();
+    on.then_some((t.lane, t.offset))
+        .into_iter()
+        .chain(bound.map(|l| (l, LaneOffset::START)))
+}
+
 /// 車線ごとの、車線の上の車の位置。前から順に並ぶ。通り抜けの区間に入ってその車線へ向かう車は、
 /// 車線の始まりにいるものとして入れる。その車がノードを越えたときに、車線の始まりに空きが残るようにする。
-#[derive(Default)]
+#[derive(Default, Debug, PartialEq)]
 pub(super) struct LaneIndex(BTreeMap<LaneId, Vec<LaneOffset>>);
 
 impl LaneIndex {
-    /// 行 `skip` を除いた、車線の上の車の位置。
-    pub(super) fn of(rows: &[Option<Trip>], net: &Network, skip: Option<usize>) -> LaneIndex {
+    /// 車線の上の車の位置。
+    pub(super) fn of(rows: &[Option<Trip>], net: &Network) -> LaneIndex {
         let mut ix = LaneIndex::default();
-        for (i, t) in rows.iter().enumerate() {
-            if let Some(t) = t.as_ref().filter(|t| on_road(t) && Some(i) != skip) {
-                ix.0.entry(t.lane).or_default().push(t.offset);
-                if let Some(l) = bound_lane(net, t) {
-                    ix.0.entry(l).or_default().push(LaneOffset::START);
-                }
+        for t in rows.iter().flatten() {
+            for (lane, at) in spots(net, t) {
+                ix.0.entry(lane).or_default().push(at);
             }
         }
         for v in ix.0.values_mut() {
@@ -167,6 +173,26 @@ impl LaneIndex {
         let v = self.0.entry(lane).or_default();
         let k = v.partition_point(|c| *c > at);
         v.insert(k, at);
+    }
+
+    /// 車 `t` を足す。
+    pub(super) fn add(&mut self, net: &Network, t: &Trip) {
+        for (lane, at) in spots(net, t) {
+            self.insert(lane, at);
+        }
+    }
+
+    /// 車 `t` を除く。`t` は足したときから動いておらず、網も変わっていないこと。
+    pub(super) fn remove(&mut self, net: &Network, t: &Trip) {
+        for (lane, at) in spots(net, t) {
+            let v = self.0.get_mut(&lane).expect("除く車の車線がない");
+            let k = v.partition_point(|c| *c > at);
+            assert_eq!(v.get(k), Some(&at), "除く車が車線にいない");
+            v.remove(k);
+            if v.is_empty() {
+                self.0.remove(&lane);
+            }
+        }
     }
 
     /// 車の少ない順に並べた車線。同じなら番号の順にする。
@@ -276,8 +302,14 @@ pub(super) fn place(
 /// 探し直した行 `i` の車の車線を決める。前と同じ番号の車線に重ならずにいられればそこに、だめなら
 /// 重ならない車線のうち車の少ない車線に置く。どこも重なるなら（道路の種類を下げて車線が減ったときなど）、
 /// 止めて出発を待つ車にし、空いたら `place` で置き直す。
-pub(super) fn keep_lane(rows: &mut [Option<Trip>], net: &Network, i: usize, index: usize) {
-    let ix = LaneIndex::of(rows, net, Some(i));
+/// `ix` は行 `i` を除いた車線の上の車で、行 `i` は足さない。
+pub(super) fn keep_lane(
+    rows: &mut [Option<Trip>],
+    net: &Network,
+    ix: &LaneIndex,
+    i: usize,
+    index: usize,
+) {
     let t = rows[i].as_ref().expect("置く車がない");
     let lanes: Vec<LaneId> = net.link_lanes(t.link()).collect();
     let same = lanes[index.min(lanes.len() - 1)];
@@ -1393,7 +1425,7 @@ pub(super) fn step(
         .collect();
     let mut still_waiting = Vec::new();
     if !waiting.is_empty() {
-        let mut ix = LaneIndex::of(rows, net, None);
+        let mut ix = LaneIndex::of(rows, net);
         let entering = Entering::of(rows, net, conn);
         for i in waiting {
             if !place(rows, net, &mut ix, i, &occupied.zones, rail, &entering) {

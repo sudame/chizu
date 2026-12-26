@@ -1014,6 +1014,10 @@ fn surely_connected_agrees_with_the_search_around_a_highway_exit() {
                 };
                 let surely = router.surely_connected(mode, *a, *b);
                 assert!(!surely || route, "{mode:?} {a:?} から {b:?} へは経路がない");
+                let never = router.surely_disconnected(mode, *a, *b);
+                assert!(!never || !route, "{mode:?} {a:?} から {b:?} へは経路がある");
+                // 探して見つからない組は、同じリンクへ戻る組のほか、どれも探さずに断れる。
+                assert!(route || never || a == b, "{mode:?} {a:?} から {b:?}");
                 sure += usize::from(surely);
                 found += usize::from(route);
                 missing += usize::from(!route);
