@@ -26,7 +26,9 @@ use chizu_core::service::{
     HeadroomTrend, MIN_TREND_TICKS, demand_trend, facility_people, headroom_people,
     interpolate_demand, supply_balance,
 };
-use chizu_core::world::economy::{Finances, Unlock, milestone_population, unlocks};
+use chizu_core::world::economy::{
+    Finances, Unlock, milestone_population, milestone_rewards, unlocks,
+};
 use chizu_core::world::growth::{GrowthBlock, StalledNetwork};
 use chizu_core::world::happiness_causes::{CauseEffect, HappinessCause, HappinessCauses};
 use chizu_core::world::highway_line;
@@ -88,6 +90,7 @@ observe の shortages: 主の網の余りが 0 以下で、街の成長が止ま
 observe の facilityLevels: 発電所と浄水場の 1 つずつの、kind、at（敷地の隅のマス。UpgradeFacility の at に書ける）、level（段）、capacity、upkeep、
   next（次の段の level、cost、capacity、upkeep、emissionPercent（騒音と汚染の、段 1 に対する割合）、
   milestone（要る人口の段階）、unlocked（もう上げられるか。所持金は見ない）。上げきっていれば null）。
+observe の land.nextMilestone: 次の人口のマイルストーンの population（届く人口）と reward（届いたときに 1 度だけ所持金に入る祝い金）。
 observe の unlocks: 人口のマイルストーンで使えるようになるものの一覧。milestone（段階）、population（その段階の人口）、what、unlocked。
   what の FacilityLevel は、発電所と浄水場をその level に上げられることを、Policy は、政策 policy を入れられることを表す。いまの段階は land.milestone にある。
 observe の policies: 街の政策（SetPolicy）ごとの、policy、on（入れているか）、unlocked（入れられるか）、milestone（要る人口の段階）、
@@ -2689,6 +2692,10 @@ fn observe(world: &World, before: &CarSample) -> Value {
             "nextChunkPrice": world.next_chunk_price().0,
             "chunkSlots": world.chunk_slots(),
             "milestone": world.milestone(),
+            "nextMilestone": {
+                "population": milestone_population(world.milestone() + 1),
+                "reward": milestone_rewards(world.milestone() + 1) - milestone_rewards(world.milestone()),
+            },
         },
         "highway": {
             "end": [highway.start.x, highway.start.y],

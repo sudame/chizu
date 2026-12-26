@@ -29,6 +29,9 @@ export type Overview = {
   /** いまの段階までで買える土地の枠の数と、次の段階で買える枠の数。 */
   slots: number;
   nextSlots: number;
+  /** いまの段階までに受け取った祝い金の合計と、次の段階までの祝い金の合計。 */
+  rewards: number;
+  nextRewards: number;
   /** 次に買うチャンクの値段と、いままでに買ったチャンクの数。 */
   chunkPrice: number;
   bought: number;
@@ -50,6 +53,8 @@ export function parseOverview(values: number[]): Overview {
     nextPopulation: at(6),
     slots: at(7),
     nextSlots: at(8),
+    rewards: at(26),
+    nextRewards: at(27),
     chunkPrice: at(23),
     bought: at(24),
   };
@@ -73,12 +78,13 @@ export function formatRemaining(o: Overview): string {
   return `次の段階まであと ${n(Math.max(0, o.nextPopulation - o.population))} 人`;
 }
 
-/** 次の段階に届く人口と、そこで増える土地の枠と、使えるようになるもの。 */
+/** 次の段階に届く人口と、そこで受け取る祝い金と、増える土地の枠と、使えるようになるもの。 */
 export function formatNextMilestone(o: Overview): string {
   const gain = Math.max(0, o.nextSlots - o.slots);
+  const reward = Math.max(0, o.nextRewards - o.rewards);
   const unlocks = unlocksBetween(o.milestone, o.milestone + 1);
   return [
-    `${n(o.nextPopulation)} 人に届くと、買える土地の枠が ${n(gain)} 増える`,
+    `${n(o.nextPopulation)} 人に届くと、祝い金 ${n(reward)} を受け取り、買える土地の枠が ${n(gain)} 増える`,
     ...unlocks.map((u) => `${u}ようになる`),
   ].join("。");
 }
@@ -112,34 +118,39 @@ const FACES: Record<ScoreLevel, string> = {
 };
 
 /**
- * 段階に届いたときの知らせ。goal は届いた人口（一度に何段階も進み、分からなければ null）、slots は増えた土地の枠、gifts は使えるようになったもの。
+ * 段階に届いたときの知らせ。goal は届いた人口（一度に何段階も進み、分からなければ null）、reward は受け取った祝い金、slots は増えた土地の枠、gifts は使えるようになったもの。
  * headline と detail は、読み上げと title に使う文である。
  */
 export type MilestoneNotice = {
   headline: string;
   detail: string;
   goal: number | null;
+  reward: number;
   slots: number;
   gifts: Gift[];
 };
 
+/** 段階が決まると決まる数。 */
+type Reached = Pick<Overview, "milestone" | "slots" | "rewards">;
+
 export function milestoneNoticeText(
-  milestoneBefore: number,
-  milestone: number,
-  slotsBefore: number,
-  slotsNow: number,
+  before: Reached,
+  now: Reached,
   goal: number | null,
 ): MilestoneNotice {
-  const gain = Math.max(0, slotsNow - slotsBefore);
+  const gain = Math.max(0, now.slots - before.slots);
+  const reward = Math.max(0, now.rewards - before.rewards);
   return {
-    headline: `人口が段階 ${n(milestone)} に届いた`,
+    headline: `人口が段階 ${n(now.milestone)} に届いた`,
     detail: [
-      `買える土地の枠が ${n(gain)} 増えて ${n(slotsNow)} になった`,
-      ...unlocksBetween(milestoneBefore, milestone).map((u) => `${u}ようになった`),
+      `祝い金 ${n(reward)} を受け取った`,
+      `買える土地の枠が ${n(gain)} 増えて ${n(now.slots)} になった`,
+      ...unlocksBetween(before.milestone, now.milestone).map((u) => `${u}ようになった`),
     ].join("。"),
     goal,
+    reward,
     slots: gain,
-    gifts: unlockGifts(milestoneBefore, milestone),
+    gifts: unlockGifts(before.milestone, now.milestone),
   };
 }
 
@@ -149,16 +160,21 @@ export function milestoneNoticeText(
  * 「届いた」と言わないためである。一時停止中は街が進まないので段階も変わらず、知らせは出ない。
  */
 export class MilestoneTracker {
-  private seen: { milestone: number; slots: number; goal: number } | null = null;
+  private seen: (Reached & { goal: number }) | null = null;
 
   observe(o: Overview): MilestoneNotice | null {
     const prev = this.seen;
-    this.seen = { milestone: o.milestone, slots: o.slots, goal: o.nextPopulation };
+    this.seen = {
+      milestone: o.milestone,
+      slots: o.slots,
+      rewards: o.rewards,
+      goal: o.nextPopulation,
+    };
     if (prev === null || o.milestone <= prev.milestone) {
       return null;
     }
     const goal = o.milestone === prev.milestone + 1 ? prev.goal : null;
-    return milestoneNoticeText(prev.milestone, o.milestone, prev.slots, o.slots, goal);
+    return milestoneNoticeText(prev, o, goal);
   }
 }
 
@@ -182,6 +198,14 @@ function showNotice(notice: MilestoneNotice): void {
   goal.ariaHidden = "true";
   goal.append(smallIcon("flag"), notice.goal === null ? "" : n(notice.goal));
   el.append(words, goal);
+  if (notice.reward > 0) {
+    const reward = document.createElement("span");
+    reward.className = "gift";
+    reward.title = `祝い金 ${n(notice.reward)}`;
+    reward.ariaHidden = "true";
+    reward.append(smallIcon("coin"), `+${n(notice.reward)}`);
+    el.append(reward);
+  }
   if (notice.slots > 0) {
     // 増えた枠はすぐ使えるので、押すと土地を買う道具を持つ
     const land = document.createElement("button");

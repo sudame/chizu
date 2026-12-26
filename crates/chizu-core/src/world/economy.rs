@@ -56,6 +56,16 @@ pub const MILESTONES: [(u64, u32); 10] = [
     (100_000, 81),
 ];
 
+/// マイルストーンに届いたときに 1 度だけ受け取る祝い金。[`MILESTONES`] と同じ並びである。
+///
+/// 届いたころの 1 日の黒字ほどにする。次に要るもの（施設の改良、土地、大きな施設）を、待たずに 1 つ買える額である。
+pub const MILESTONE_REWARDS: [i64; MILESTONES.len()] = [
+    10_000, 20_000, 30_000, 50_000, 80_000, 150_000, 300_000, 500_000, 800_000, 1_200_000,
+];
+
+/// 表の最後のマイルストーンより先の段階で受け取る祝い金。
+pub const MILESTONE_REWARD_STEP: i64 = 1_200_000;
+
 /// 表の最後のマイルストーンより先は、この人口が増えるごとに段階を 1 つ上げる。広さに上限を設けないためである。
 pub const MILESTONE_POPULATION_STEP: u64 = 50_000;
 
@@ -90,6 +100,13 @@ pub fn chunk_slots(k: u32) -> u32 {
             .and_then(|extra| extra.checked_add(MILESTONES[MILESTONES.len() - 1].1))
             .expect("枠の数があふれた"),
     }
+}
+
+/// 段階 `k` まで届いたときに受け取った祝い金の合計。
+pub fn milestone_rewards(k: u32) -> i64 {
+    let n = (k as usize).min(MILESTONE_REWARDS.len());
+    let beyond = i64::from(k) - n as i64;
+    MILESTONE_REWARDS[..n].iter().sum::<i64>() + beyond * MILESTONE_REWARD_STEP
 }
 
 /// 人口のマイルストーンに届くと使えるようになるもの。
@@ -323,7 +340,9 @@ impl World {
     fn update_milestone(&mut self) {
         let citizens = self.housed_citizens();
         while citizens >= milestone_population(self.milestone + 1) {
+            let before = milestone_rewards(self.milestone);
             self.milestone += 1;
+            self.money = self.money + Money(milestone_rewards(self.milestone) - before);
         }
     }
 
@@ -548,9 +567,11 @@ mod tests {
         assert!(f.taxes[ZoneKind::Industrial.index()] > Money::ZERO);
         assert_eq!(f.taxes[ZoneKind::Office.index()], Money::ZERO);
         assert!(f.net() < Money::ZERO, "{f:?}");
-        let before = w.money();
+        // 人口の節目の祝い金は、街の収支ではないので除いて比べる
+        let own = |w: &World| w.money().0 - milestone_rewards(w.milestone());
+        let before = own(&w);
         run_days(&mut w, 1);
-        assert!(w.money() < before);
+        assert!(own(&w) < before);
         // 住宅の税率を倍にすると、住宅の税収が倍近くになる。
         let tax = |w: &World| w.finances().taxes[ZoneKind::Residential.index()].0;
         let low = tax(&w);
@@ -602,6 +623,27 @@ mod tests {
     }
 
     /// 一度届いた段階は、人口が減っても戻らない。
+    /// 祝い金は段階に届いた時に 1 度だけ入り、人口が減って戻っても重ねて入らない。
+    #[test]
+    fn reaching_a_milestone_pays_once() {
+        let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        while w.milestone() == 0 {
+            w.step();
+        }
+        let (step, money) = (w.milestone(), w.money());
+        w.update_milestone();
+        assert_eq!((w.milestone(), w.money()), (step, money));
+        w.milestone = 0;
+        w.update_milestone();
+        assert_eq!(w.money(), money + Money(milestone_rewards(step)));
+        assert_eq!(milestone_rewards(0), 0);
+        assert_eq!(milestone_rewards(2), 30_000);
+        assert_eq!(
+            milestone_rewards(12) - milestone_rewards(10),
+            2 * MILESTONE_REWARD_STEP
+        );
+    }
+
     #[test]
     fn milestones_stay_after_the_population_falls() {
         let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
