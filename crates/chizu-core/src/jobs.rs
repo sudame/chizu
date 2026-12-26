@@ -266,7 +266,7 @@ pub fn assign_jobs(
     tick: Tick,
 ) -> Vec<(CitizenId, Option<BuildingId>)> {
     // 建物ごとの残りの空き。建物の添え字で引く。
-    let mut vacancy = vec![0; buildings.slot_count()];
+    let mut vacancy = vec![0; buildings.slots()];
     for (id, b) in buildings.iter() {
         vacancy[id.slot()] = b.workplaces_at(tax_permille[b.zone.kind().index()]);
     }

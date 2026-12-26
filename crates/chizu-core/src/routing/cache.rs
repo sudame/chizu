@@ -109,7 +109,7 @@ impl Dropped {
     }
 }
 
-/// 覚えた結果。大きさは上限を超えない。
+/// 覚えた結果。大きさは上限を超えない。捨てたばかりの結果は、解放し終えるまで上限とは別にメモリに残る。
 #[derive(Clone, Debug)]
 pub(super) struct Cache {
     car: Table,
