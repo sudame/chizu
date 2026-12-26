@@ -237,7 +237,10 @@ mod tests {
         assert!(s.served > 0 && s.served <= s.capacity && s.served <= s.citizens);
         assert_eq!(w.public_loads(HEALTH)[0].1, s.served);
         let upkeep = ServiceKind::Clinic.upkeep_per_day();
-        assert_eq!(w.finances().public_upkeep, [upkeep, Money::ZERO]);
+        assert_eq!(
+            w.finances().public_upkeep,
+            [upkeep, Money::ZERO, Money::ZERO]
+        );
 
         let back = World::from_snapshot(&w.to_snapshot()).unwrap();
         assert_eq!(back.state_hash(), w.state_hash());
@@ -246,7 +249,7 @@ mod tests {
         let area = TileRect::from_corners(TilePos::new(-59, 20), TilePos::new(-59, 20));
         assert_eq!(w.apply(&Command::Bulldoze { area }), ApplyOutcome::Applied);
         assert!(quality(&w).values().all(|q| *q == 0));
-        assert_eq!(w.finances().public_upkeep, [Money::ZERO; 2]);
+        assert_eq!(w.finances().public_upkeep, [Money::ZERO; 3]);
     }
 
     /// 施設は、自分のサービスだけを受け持つ。

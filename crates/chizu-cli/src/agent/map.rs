@@ -31,6 +31,7 @@ pub const LEGEND: &str = "\
   g V      公園（g 小さな公園、V 大きな公園）
   m h      医療（m 診療所、h 病院）
   l n      ゴミ処理（l 埋立地、n 清掃工場）
+  e u      教育（e 小さな学校、u 大きな学校）
   E        駅（駅の中の線路のマスも E にする）
   F        踏切（道路と線路が交わるマス。交差点と道路より先に出す）
   S s      信号のある交差点（s は横断歩道を外した腕がある。--layer traffic では混み具合の文字を先に出す）
@@ -83,7 +84,7 @@ fn environment_legend(name: &str) -> String {
     )
 }
 
-/// 公共サービスの層（医療、ゴミ処理）で、住民のいる家の代わりに出す文字。1 文字にまとめたときは、いちばん届いていない家に合わせる。
+/// 公共サービスの層（医療、ゴミ処理、教育）で、住民のいる家の代わりに出す文字。1 文字にまとめたときは、いちばん届いていない家に合わせる。
 fn quality_glyph(quality: u8) -> char {
     match quality {
         0 => '!',
@@ -93,7 +94,7 @@ fn quality_glyph(quality: u8) -> char {
     }
 }
 
-/// 公共サービスの層（医療、ゴミ処理）で、凡例の終わりに足す行。
+/// 公共サービスの層（医療、ゴミ処理、教育）で、凡例の終わりに足す行。
 const PUBLIC_LEGEND_LINE: &str = "  ! - + #  住民のいる家へのサービスの届き方（0〜100 のうち ! 0、- 40 未満、+ 80 未満、# 80 以上。R と D の代わりに出し、1 文字にまとめたときはいちばん低い家に合わせる。住民のいない家は R か D のまま）";
 
 /// 歩く人の層で、凡例の終わりに足す行。
@@ -126,6 +127,8 @@ pub enum MapLayer {
     Health,
     /// 住宅へのゴミ処理の届き方を出す。
     Garbage,
+    /// 住宅への教育の届き方を出す。
+    Education,
     /// 渡るのを待っている歩く人の溜まり場を、人数の段階で出す。
     Walkers,
 }
@@ -141,9 +144,10 @@ impl MapLayer {
             "park" => Ok(MapLayer::Park),
             "health" => Ok(MapLayer::Health),
             "garbage" => Ok(MapLayer::Garbage),
+            "education" => Ok(MapLayer::Education),
             "walkers" => Ok(MapLayer::Walkers),
             _ => Err(format!(
-                "--layer {name:?} は知らない層。traffic、parking、rail、noise、pollution、park、health、garbage、walkers のどれかを使う"
+                "--layer {name:?} は知らない層。traffic、parking、rail、noise、pollution、park、health、garbage、education、walkers のどれかを使う"
             )),
         }
     }
@@ -272,6 +276,8 @@ fn facility_letter(k: ServiceKind) -> char {
         ServiceKind::Hospital => 'h',
         ServiceKind::Landfill => 'l',
         ServiceKind::Incinerator => 'n',
+        ServiceKind::SmallSchool => 'e',
+        ServiceKind::LargeSchool => 'u',
     }
 }
 
@@ -585,6 +591,7 @@ pub fn render(
         | MapLayer::Rail
         | MapLayer::Health
         | MapLayer::Garbage
+        | MapLayer::Education
         | MapLayer::Walkers => None,
     };
     if let Some(pick) = pick {
@@ -607,6 +614,7 @@ pub fn render(
     let service = match layer {
         MapLayer::Health => Some(PublicService::Health),
         MapLayer::Garbage => Some(PublicService::Garbage),
+        MapLayer::Education => Some(PublicService::Education),
         MapLayer::Terrain
         | MapLayer::Traffic
         | MapLayer::Parking
@@ -814,7 +822,7 @@ fn text(grid: &Grid, layer: MapLayer) -> String {
             out.push('\n');
             out.push_str(&walkers_legend());
         }
-        MapLayer::Health | MapLayer::Garbage => {
+        MapLayer::Health | MapLayer::Garbage | MapLayer::Education => {
             out.push_str(LEGEND);
             out.push('\n');
             out.push_str(PUBLIC_LEGEND_LINE);

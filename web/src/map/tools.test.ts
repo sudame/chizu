@@ -250,7 +250,8 @@ describe("施設", () => {
     const table = parseServiceTable([
       60000, 4, 4, 0, 0, 0, 25000, 2, 2, 0, 0, 0, 3000, 2, 2, 12, 0, 0, 72000, 4, 4, 240, 0, 0,
       40000, 10, 3, 0, 0, 0, 6000, 2, 2, 0, 0, 0, 80000, 6, 6, 0, 0, 0, 25000, 3, 3, 0, 1500, 64,
-      250000, 6, 6, 0, 8000, 192, 40000, 8, 8, 0, 4000, 320, 300000, 5, 5, 0, 14000, 320,
+      250000, 6, 6, 0, 8000, 192, 40000, 8, 8, 0, 4000, 320, 300000, 5, 5, 0, 14000, 320, 45000, 4,
+      4, 0, 4000, 96, 280000, 8, 6, 0, 16000, 256,
     ]);
     const none = { people: 0, reach: 0 };
     expect(table.WaterPump).toEqual({ cost: 25000, width: 2, depth: 2, spaces: 0, ...none });
@@ -261,6 +262,7 @@ describe("施設", () => {
     expect(table.LargePark).toEqual({ cost: 80000, width: 6, depth: 6, spaces: 0, ...none });
     expect(table.Clinic).toMatchObject({ width: 3, people: 1500, reach: 64 });
     expect(table.Hospital).toMatchObject({ width: 6, people: 8000, reach: 192 });
+    expect(table.LargeSchool).toMatchObject({ width: 8, depth: 6, people: 16000, reach: 256 });
     expect(publicReachNote(table.Clinic)).toBe("1,500 人を受け持つ・道のり 64 マスまで届く");
     expect(() => parseServiceTable([1, 2])).toThrow();
     expect(placeServiceCommand("PowerPlant", { x: -3, y: 4 }, 2)).toEqual({

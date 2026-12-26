@@ -938,6 +938,12 @@
         gap: 4px;
         align-items: center;
       }
+      /* 施設は種類が多いので 2 列に並べ、帯が地図を隠す高さを抑える */
+      #menu-service:not([hidden]) {
+        display: grid;
+        grid-template-columns: auto auto;
+        gap: 8px 24px;
+      }
       .tool-menu .row > span {
         min-width: 5em;
         font-size: 12px;
@@ -1408,6 +1414,9 @@
 
       /* 幅 900px 以下では、下の道具の帯が左下と右下の部品に届くので、部品を帯の上へ上げる */
       @media (max-width: 900px) {
+        #menu-service:not([hidden]) {
+          grid-template-columns: auto;
+        }
         /* 下の部品（左下の隅の部品と道具の帯）の上までに収める */
         #overlay {
           max-height: calc(
@@ -1985,6 +1994,11 @@
           <span>ゴミ処理</span>
           <button type="button" class="chip" data-tool="service-Landfill" aria-pressed="false">埋立地</button>
           <button type="button" class="chip" data-tool="service-Incinerator" aria-pressed="false">清掃工場</button>
+        </div>
+        <div class="row">
+          <span>教育</span>
+          <button type="button" class="chip" data-tool="service-SmallSchool" aria-pressed="false">小さな学校</button>
+          <button type="button" class="chip" data-tool="service-LargeSchool" aria-pressed="false">大きな学校</button>
         </div>
       </div>
       <div id="menu-rail" class="tool-menu panel" hidden>
