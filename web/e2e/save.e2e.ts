@@ -189,12 +189,11 @@ test("保存したときに見ていた所で開く", async ({ page, game }) => 
 test("見ていた所を覚えていない保存データは、街全体が収まる所で開く", async ({ page, game }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await game.start();
-  await game.putSave("manual-1", buildCity(WITHOUT_UTILITIES, UNTIL_HOMES), null);
+  // 端から端までが、始まりの倍率（4）では画面の幅に入らない道路
+  const road = { type: "BuildRoad", from: [2, 30], to: [120, 30], kind: "Small" };
+  await game.putSave("manual-1", buildCity([road], 1), null);
   await game.openSlot("manual-1");
-  // 始まりの (32, 32) から、街の真ん中へ動く
-  await expect.poll(async () => (await game.camera()).x).not.toBe(32);
-  const home = await game.firstBuilding();
-  const at = await game.screenOf(home.x, home.y);
-  expect(at.x).toBeGreaterThan(0);
-  expect(at.x).toBeLessThan(390);
+  await expect.poll(async () => (await game.camera()).zoom).toBeLessThan(4);
+  expect((await game.screenOf(2, 30)).x).toBeGreaterThan(0);
+  expect((await game.screenOf(121, 30)).x).toBeLessThan(390);
 });
