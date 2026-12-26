@@ -12,10 +12,12 @@
 //!   勤務の時間帯（[`Shift`]）は職場の区画で決まる。家を出る時刻は、その頂のまわりに山の形に散らす。
 //!   帰りに出る時刻は、職場に着いた時刻に勤務の長さと残業を足して決める。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::World;
-use crate::building::{BASE_RESIDENTIAL_DEMAND, CityStats, happiness_pull, residential_tax_pull};
+use crate::building::{
+    BASE_RESIDENTIAL_DEMAND, BuildingCounts, CityStats, happiness_pull, residential_tax_pull,
+};
 use crate::citizens::{Activity, MAX_HOUSEHOLD_SIZE, ScheduleState, WORKING_AGES, draw_household};
 use crate::citizens::{HAPPINESS_MAX, HappinessParts};
 use crate::clock::TICKS_PER_DAY;
@@ -478,11 +480,11 @@ impl World {
             .filter(|(_, n)| n.outside)
             .map(|(id, _)| comps.find(id.index as usize))
             .collect();
-        let mut occupied = BTreeMap::<BuildingId, u64>::new();
+        let mut occupied = BuildingCounts::new(&self.buildings);
         let p = &self.population;
         for h in p.household_ids() {
             if let Some(home) = p.home(h).flatten() {
-                *occupied.entry(home).or_insert(0) += 1;
+                occupied.add(home);
             }
         }
         self.buildings
@@ -494,9 +496,7 @@ impl World {
                     .is_some_and(|c| outside.contains(&c))
             })
             .filter_map(|(id, b)| {
-                let free = b
-                    .households()
-                    .saturating_sub(occupied.get(&id).copied().unwrap_or(0));
+                let free = b.households().saturating_sub(occupied.get(id));
                 (free > 0).then_some((id, free))
             })
             .collect()
@@ -702,12 +702,12 @@ impl World {
     }
 
     /// 建物ごとの、住む世帯か働く住民の数。段階を上げるかの判定に使う。
-    pub(super) fn occupants(&self) -> BTreeMap<BuildingId, u64> {
+    pub(super) fn occupants(&self) -> BuildingCounts<'_> {
         let mut out = workers_by_building(&self.population, &self.buildings);
         let p = &self.population;
         for h in p.household_ids() {
             if let Some(home) = p.home(h).flatten() {
-                *out.entry(home).or_insert(0) += 1;
+                out.add(home);
             }
         }
         out
@@ -721,6 +721,7 @@ pub(crate) mod tests {
     use crate::command::{Command, RoadKind, ServiceKind, Zone};
     use crate::tile::{TilePos, TileRect};
     use crate::world::ApplyOutcome;
+    use std::collections::BTreeMap;
 
     fn apply(w: &mut World, c: Command) {
         assert_eq!(w.apply(&c), ApplyOutcome::Applied, "{c:?}");
@@ -1598,9 +1599,7 @@ pub(crate) mod tests {
         let workers = crate::jobs::workers_by_building(p, b);
         let open: Vec<TilePos> = b
             .iter()
-            .filter(|(id, x)| {
-                x.workplaces_at(tax[x.zone.kind().index()]) > workers.get(id).copied().unwrap_or(0)
-            })
+            .filter(|(id, x)| x.workplaces_at(tax[x.zone.kind().index()]) > workers.get(*id))
             .map(|(_, x)| x.front)
             .collect();
         assert!(!open.is_empty());

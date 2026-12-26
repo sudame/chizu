@@ -8,9 +8,11 @@
 
 use core::cmp::Reverse;
 use serde::{Deserialize, Serialize};
+use smallvec::SmallVec;
 use std::collections::BinaryHeap;
 
 use super::graph::{Edge, Graph};
+use super::landmarks::Landmarks;
 use crate::network::LinkId;
 
 /// 見つけた経路。
@@ -39,7 +41,11 @@ pub struct Scratch {
     dist: Vec<u64>,
     closed: Vec<bool>,
     marks: Marks,
-    heap: BinaryHeap<Reverse<(u64, u64, u32)>>,
+    /// 頂点ごとの残りの費用の下限。同じ頂点の費用が何度も下がっても、下限は 1 回だけ求める。
+    rest: Vec<u64>,
+    heap: BinaryHeap<Reverse<(u64, u32)>>,
+    /// 推定の総費用が、いま取り出している頂点と同じ頂点。待ち行列を通さずに先に広げる。
+    level: Vec<u32>,
     /// 配列を作り直した回数。
     allocations: u32,
 }
@@ -55,11 +61,13 @@ impl Scratch {
             self.allocations = self.allocations.saturating_add(1);
             self.seen = vec![0; n];
             self.dist = vec![0; n];
+            self.rest = vec![0; n];
             self.closed = vec![false; n];
             self.stamp = 0;
         }
         self.stamp += 1;
         self.heap.clear();
+        self.level.clear();
     }
 
     /// 印の作業領域を借りる。返すときは [`Scratch::put_marks`] を呼ぶ。
@@ -71,7 +79,7 @@ impl Scratch {
         self.marks = m;
     }
 
-    fn dist(&self, v: u32) -> Option<u64> {
+    pub(crate) fn dist(&self, v: u32) -> Option<u64> {
         (self.seen[v as usize] == self.stamp).then(|| self.dist[v as usize])
     }
 
@@ -139,9 +147,21 @@ fn search(
     s.reset(g.vertex_count());
     let d0 = g.cost(root);
     s.set(root, d0);
-    s.heap.push(Reverse((add(d0, h(root)), h(root), root)));
+    s.heap.push(Reverse((add(d0, h(root)), root)));
     let mut bound = None;
-    while let Some(Reverse((f, _, v))) = s.heap.pop() {
+    let mut now = 0;
+    loop {
+        // 碁盤の目の街では推定の総費用の同じ頂点が多い。最短経路は広げる順によらず決まるので、
+        // 同じ費用のあいだは順を気にせずに広げる。
+        let (f, v) = match s.level.pop() {
+            Some(v) => (now, v),
+            None => match s.heap.pop() {
+                Some(Reverse(next)) => next,
+                None => break,
+            },
+        };
+        now = f;
+
         if bound.is_some_and(|b| f > b) {
             break;
         }
@@ -158,9 +178,17 @@ fn search(
             if s.dist(e.to).is_some_and(|old| old <= d) {
                 continue;
             }
+            let new = s.dist(e.to).is_none();
             s.set(e.to, d);
-            let hv = h(e.to);
-            s.heap.push(Reverse((add(d, hv), hv, e.to)));
+            if new {
+                s.rest[e.to as usize] = h(e.to);
+            }
+            let f = add(d, s.rest[e.to as usize]);
+            if f == now {
+                s.level.push(e.to);
+            } else {
+                s.heap.push(Reverse((f, e.to)));
+            }
         }
     }
 }
@@ -327,6 +355,52 @@ pub fn astar_variants(
     route
 }
 
+/// [`astar_variants`] と同じく、`from` から、互いに近い行き先 `goals` のそれぞれへの経路を 1 回の探索で求め、
+/// `goals` の順に返す。残りの費用の下限は、行き先ごとの下限の小さいほうにする。目印の表 `marks` があれば、
+/// 直線の距離の代わりに表の下限を使う。どちらも探索の広がる範囲だけを変え、経路は 1 件ずつ探したときと変わらない。
+pub(crate) fn astar_near(
+    g: &Graph,
+    marks: Option<&Landmarks>,
+    from: LinkId,
+    goals: &[LinkId],
+    s: &mut Scratch,
+    variants: u8,
+) -> Vec<Option<Vec<Route>>> {
+    let ends: Vec<Option<u32>> = goals.iter().map(|l| g.vertex(*l)).collect();
+    let mut want: SmallVec<[u32; 2]> = ends.iter().flatten().copied().collect();
+    let (Some(src), false) = (g.vertex(from), want.is_empty()) else {
+        return vec![None; goals.len()];
+    };
+    want.sort_unstable();
+    want.dedup();
+    let mut left = want.len();
+    let picked = marks.map(|m| m.pick(src, want[0]));
+    let bound = |v: u32, t: u32| picked.map_or_else(|| g.heuristic(v, t), |p| p.bound(v, t));
+    search(
+        g,
+        src,
+        Toward::Forward,
+        s,
+        |v| want.iter().map(|t| bound(v, *t)).min().unwrap_or(0),
+        |v| {
+            left -= usize::from(want.contains(&v));
+            left == 0
+        },
+    );
+    let mut m = s.take_marks();
+    let out = ends
+        .iter()
+        .map(|t| path_from_forward(g, s, &mut m, src, (*t)?, variants))
+        .collect();
+    s.put_marks(m);
+    out
+}
+
+/// 根 `root` から `toward` の向きにたどれるすべての頂点までの費用を求める。[`Scratch::dist`] で読む。
+pub(crate) fn distances(g: &Graph, root: u32, toward: Toward, s: &mut Scratch) {
+    search(g, root, toward, s, |_| 0, |_| false);
+}
+
 /// 根 `root` を共有する依頼のための探索。`others` がすべて閉じたところで止める。
 /// 根がグラフになければ `None`。経路は [`extract`] で取り出す。
 pub(crate) fn search_many(
@@ -403,11 +477,11 @@ pub fn reach_within(
             continue;
         }
         s.set(v, *d0);
-        s.heap.push(Reverse((*d0, 0, v)));
+        s.heap.push(Reverse((*d0, v)));
     }
     let mut out = Vec::new();
     // 上限を超えた頂点からは広げないので、待ち行列には広げた頂点の隣までしか入らない。最後まで取り出す。
-    while let Some(Reverse((dv, _, v))) = s.heap.pop() {
+    while let Some(Reverse((dv, v))) = s.heap.pop() {
         if s.is_closed(v) {
             continue;
         }
@@ -425,7 +499,7 @@ pub fn reach_within(
                 continue;
             }
             s.set(e.to, d);
-            s.heap.push(Reverse((d, 0, e.to)));
+            s.heap.push(Reverse((d, e.to)));
         }
     }
     // 頂点の番号はリンクの ID の順に振ってあるので、番号で並べればリンクの ID の順になる。

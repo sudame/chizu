@@ -122,6 +122,8 @@
 
       /* 上の帯。いつも見るもの（日時、お金と収支、人口、速度）だけを置く。右上のフィードバックの分を空ける */
       #overlay {
+        /* 中の欄より広がった透明な部分では、下の地図を押せるようにする */
+        pointer-events: none;
         position: fixed;
         top: var(--edge);
         left: var(--edge);
@@ -132,8 +134,6 @@
         max-width: calc(100vw - 68px);
         max-height: calc(100vh - 2 * var(--edge));
         box-sizing: border-box;
-        /* 欄と欄の脇の何もない所は、下の地図への操作を妨げない */
-        pointer-events: none;
       }
       /* 欄が縦に積まれて足りなくなるときは、収支の欄だけが縮んでスクロールする */
       #overlay > * {
