@@ -5,6 +5,7 @@ import {
   setupDemandFactors,
   utilityNotices,
 } from "./city-panel.ts";
+import { setupCoach } from "./coach.ts";
 import { DEV_TOOLS } from "./dev-tools.ts";
 import { DEV_WALK_TOOL, setupDevWalks } from "./dev-walks.ts";
 import { closeEscapePanels, closeWithEscape, escapeStep, handlesEscape } from "./escape.ts";
@@ -360,9 +361,10 @@ const WHEEL_LINE_PIXELS = 16;
 // 開始地点の買ってあるチャンク（-1〜1）の真ん中から見始める
 const START_CENTER = { x: CHUNK_SIDE / 2, y: CHUNK_SIDE / 2 };
 const camera = new Camera(START_CENTER.x, START_CENTER.y, 4);
-// 最初の手順の案内と、高速道路の端に付ける「ここから」の印
+// 最初の手順の案内と、高速道路の端に付ける青い印
 const firstSteps = setupFirstSteps(element<HTMLElement>("#first-steps"), themeStorage());
 const firstMarker = element<HTMLElement>("#first-marker");
+const coach = setupCoach(document.querySelector<SVGSVGElement>("#coach") as SVGSVGElement);
 // 新しく始めた街では、道路網が届いたら、高速道路の端が見える所へ地図を動かす
 let frameStart = false;
 const store = new ChunkStore();
@@ -697,20 +699,27 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
   mapCanvas.dataset.cameraX = String(camera.x);
   mapCanvas.dataset.cameraY = String(camera.y);
   mapCanvas.dataset.zoom = String(camera.zoom);
-  placeFirstMarker(vp);
+  drawFirstSteps(vp);
   updateScale(camera.zoom);
   zoomInButton.disabled = camera.zoom >= MAX_ZOOM;
   zoomOutButton.disabled = camera.zoom <= MIN_ZOOM;
 }
 
-/** 「ここから」の印を、高速道路の端の上に置く。 */
-function placeFirstMarker(vp: Viewport): void {
+/** 始まりの印を高速道路の端の上に置き、いまの手順の手本を動かす。 */
+function drawFirstSteps(vp: Viewport): void {
   const at = firstSteps.marker();
   firstMarker.hidden = at === null;
   if (at !== null) {
     const p = camera.worldToScreen(at.x + 0.5, at.y + 0.5, vp);
     firstMarker.style.transform = `translate(${p.x}px, ${p.y}px)`;
   }
+  coach.frame(performance.now(), {
+    step: firstSteps.coachStep(),
+    tool: mapCanvas.dataset.tool ?? "none",
+    end: firstSteps.highwayEnd(),
+    segments: roadSegments,
+    toScreen: (p) => camera.worldToScreen(p.x, p.y, vp),
+  });
 }
 
 /** 寄りの段に入っていて、台数か駐車場の形が変わったか、画面が前に作った範囲を出たら、停まっている車の頂点を作り直す。 */

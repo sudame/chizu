@@ -1,6 +1,8 @@
-// 新しく始めた街で、最初にすることを 1 つずつ案内する札。街の様子から済んだ手順を見分け、次の手順に進める。
+// 新しく始めた街で、最初にすることを 1 つずつ案内する。することは動く手本（coach.ts）で見せ、札には進み具合の絵と短い見出しだけを出す。
+// 街の様子から済んだ手順を見分け、次の手順に進める。
 // 最後まで進むか閉じたら、ブラウザに覚えさせ、次に新しく始めたときは出さない。
 
+import type { CoachStep } from "./coach.ts";
 import type { Point, Viewport } from "./map/camera.ts";
 import { HIGHWAY_CODE } from "./map/lanes.ts";
 import type { Tile } from "./map/roads.ts";
@@ -42,10 +44,21 @@ export type StepId = "road" | "utilities" | "zones" | "wait" | "done";
 export type Step = {
   id: StepId;
   title: string;
+  /** 札にポインターを合わせたときと、読み上げで伝える、くわしいやり方。 */
   detail: string;
   /** 目印を付けるボタンの、属性か id のセレクター。 */
   target: string | null;
 };
+
+/** 札に並べる、手順ごとの絵（index.html の symbol の名前）。 */
+const STEP_ICONS: readonly (readonly string[])[] = [
+  ["road"],
+  ["bolt", "drop"],
+  ["home", "shop"],
+  ["people"],
+];
+/** 最後の札を、閉じられなくても消すまでの時間（ミリ秒）。 */
+const DONE_MS = 10_000;
 
 /** 済ませる手順の数。最後の「done」は数えない。 */
 export const STEP_COUNT = 4;
@@ -59,7 +72,7 @@ export function currentStep(p: Progress): { index: number; step: Step } {
         id: "road",
         title: "高速道路から道路を引く",
         detail:
-          "下の「道路」で大きさを選び、地図の「ここから」の印を押してから、行き先を押す。続けて押すと、その先へ延ばせる。",
+          "下の「道路」で大きさを選び、地図の青い印を押してから、行き先を押す。続けて押すと、その先へ延ばせる。",
         target: '[data-menu="road"]',
       },
     };
@@ -244,8 +257,12 @@ export type FirstSteps = {
   chunks(all: Iterable<{ owned: boolean; tiles: Uint8Array }>): void;
   paused(paused: boolean): void;
   population(count: number): void;
-  /** 「ここから」の印を付けるマス。印を出さないときは null。 */
+  /** 始まりの印を付けるマス。印を出さないときは null。 */
   marker(): Tile | null;
+  /** 手本で見せる手順。案内していないときは null。 */
+  coachStep(): CoachStep | null;
+  /** 高速道路の、街の側の端。 */
+  highwayEnd(): Tile | null;
 };
 
 export function setupFirstSteps(card: HTMLElement, storage: Storage | null): FirstSteps {
@@ -253,18 +270,27 @@ export function setupFirstSteps(card: HTMLElement, storage: Storage | null): Fir
   let progress = NO_PROGRESS;
   let end: Tile | null = null;
   let shown = "";
-  const count = document.createElement("span");
-  count.className = "step-count";
+  const progressList = document.createElement("ol");
+  progressList.className = "step-icons";
+  progressList.setAttribute("aria-hidden", "true");
+  const icons = STEP_ICONS.map((names) => {
+    const item = document.createElement("li");
+    item.innerHTML = names
+      .map((name) => `<svg class="icon"><use href="#i-${name}" /></svg>`)
+      .join("");
+    progressList.append(item);
+    return item;
+  });
   const title = document.createElement("strong");
+  const detail = document.createElement("span");
+  detail.className = "icon-label";
   const close = document.createElement("button");
   close.type = "button";
   close.id = "first-steps-close";
   close.textContent = "×";
   close.setAttribute("aria-label", "案内を閉じる");
-  const head = document.createElement("header");
-  head.append(count, title, close);
-  const detail = document.createElement("p");
-  card.replaceChildren(head, detail);
+  card.replaceChildren(progressList, title, detail, close);
+  let doneTimer: ReturnType<typeof setTimeout> | undefined;
 
   const point = (target: string | null) => {
     for (const el of document.querySelectorAll("[data-next-step]")) {
@@ -285,27 +311,33 @@ export function setupFirstSteps(card: HTMLElement, storage: Storage | null): Fir
     }
     shown = key;
     point(active ? step.target : null);
-    count.textContent = index > STEP_COUNT ? "" : `${index} / ${STEP_COUNT}`;
+    icons.forEach((item, i) => {
+      item.dataset.state = i + 1 < index ? "done" : i + 1 === index ? "now" : "later";
+    });
     title.textContent = step.title;
     detail.textContent = step.detail;
+    card.title = step.detail;
     card.dataset.step = step.id;
     if (active && step.id === "done") {
       markFinished(storage);
+      doneTimer = setTimeout(finish, DONE_MS);
     }
+  };
+  const finish = () => {
+    active = false;
+    markFinished(storage);
+    render();
   };
   const update = (next: Partial<Progress>) => {
     progress = { ...progress, ...next };
     render();
   };
-  close.addEventListener("click", () => {
-    active = false;
-    markFinished(storage);
-    render();
-  });
+  close.addEventListener("click", finish);
   render();
 
   return {
     begin(isNew) {
+      clearTimeout(doneTimer);
       progress = NO_PROGRESS;
       end = null;
       active = isNew && !isFinished(storage);
@@ -349,5 +381,18 @@ export function setupFirstSteps(card: HTMLElement, storage: Storage | null): Fir
       }
     },
     marker: () => (active && !progress.road ? end : null),
+    highwayEnd: () => end,
+    coachStep() {
+      if (!active) {
+        return null;
+      }
+      const { step } = currentStep(progress);
+      return {
+        id: step.id,
+        service: step.id !== "utilities" ? null : progress.power ? "WaterPump" : "PowerPlant",
+        homes: progress.homes,
+        button: step.target,
+      };
+    },
   };
 }
