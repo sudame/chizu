@@ -3,6 +3,8 @@
 //! 道路や区画をどこに置くかを、数値の observe だけでは決めにくいので、地図を文字で見せる。
 //! 書き込みはせず、中核の公開の読み出し口だけを使う。
 
+use std::collections::BTreeSet;
+
 use chizu_core::chunk::Layer;
 use chizu_core::movement::{lane_tiles, lot_tiles};
 use chizu_core::network::{NodeControl, SegmentKind};
@@ -79,6 +81,19 @@ fn environment_legend(name: &str) -> String {
         "  - + # X  {name}の強さ（0〜100 のうち - 10 以上、+ 30 以上、# 50 以上、X 70 以上。建物、区画、水辺、空きマスの文字の代わりに出す。10 未満のマスは元の文字のまま）"
     )
 }
+
+/// 医療の層で、住民のいる家の代わりに出す文字。1 文字にまとめたときは、いちばん届いていない家に合わせる。
+fn health_glyph(quality: u8) -> char {
+    match quality {
+        0 => '!',
+        1..40 => '-',
+        40..80 => '+',
+        _ => '#',
+    }
+}
+
+/// 医療の層で、凡例の終わりに足す行。
+const HEALTH_LEGEND_LINE: &str = "  ! - + #  住民のいる家への医療の届き方（0〜100 のうち ! 0、- 40 未満、+ 80 未満、# 80 以上。R と D の代わりに出し、1 文字にまとめたときはいちばん低い家に合わせる。住民のいない家は R か D のまま）";
 
 /// 歩く人の層で、凡例の終わりに足す行。
 fn walkers_legend() -> String {
@@ -185,6 +200,8 @@ struct Cell {
     carless: u32,
     /// 騒音、汚染、緑の強さの最大。それぞれの層でだけ入れる。
     environment: u8,
+    /// 医療の届き方の質。住民のいる家のうち、いちばん低い値である。
+    health: Option<u8>,
     /// 渡るのを待っている歩く人の、交差点か 1 マスごとの人数の最大。歩く人の層でだけ入れる。
     crowd: u32,
     /// 信号のある交差点があるか。
@@ -302,6 +319,9 @@ impl Cell {
         }
         if let Some(level) = environment_level(self.environment) {
             return fill_glyph(level);
+        }
+        if let Some(quality) = self.health {
+            return health_glyph(quality);
         }
         // 私道と駐車場に切り欠いたマスは、建物より先に出す。セルの中で建物のマスより少なければ、建物を出す。
         if self.lane > 0 && self.lane + self.lot >= self.building.iter().sum::<u32>() {
@@ -578,10 +598,15 @@ pub fn render(
         }
     }
     if layer == MapLayer::Health {
-        for (_, b) in world.buildings().iter() {
+        let pop = world.population();
+        let homes: BTreeSet<_> = pop
+            .household_ids()
+            .filter_map(|h| pop.home(h).flatten())
+            .collect();
+        for b in homes.into_iter().filter_map(|id| world.buildings().get(id)) {
             let quality = b.public[PublicService::Health.index()];
             grid.each_tile_in(b.area, |cell, _| {
-                cell.environment = cell.environment.max(quality);
+                cell.health = Some(cell.health.map_or(quality, |q| q.min(quality)));
             });
         }
     }
@@ -770,13 +795,17 @@ fn text(grid: &Grid, layer: MapLayer) -> String {
             out.push('\n');
             out.push_str(&walkers_legend());
         }
-        MapLayer::Noise | MapLayer::Pollution | MapLayer::Park | MapLayer::Health => {
+        MapLayer::Health => {
+            out.push_str(LEGEND);
+            out.push('\n');
+            out.push_str(HEALTH_LEGEND_LINE);
+        }
+        MapLayer::Noise | MapLayer::Pollution | MapLayer::Park => {
             out.push_str(LEGEND);
             out.push('\n');
             out.push_str(&environment_legend(match layer {
                 MapLayer::Noise => "騒音",
                 MapLayer::Pollution => "汚染",
-                MapLayer::Health => "住宅への医療の届き方",
                 _ => "公園の緑",
             }));
         }
@@ -1229,6 +1258,34 @@ mod tests {
         );
         let text = render(&world, one, 1, MapLayer::Walkers).unwrap();
         assert!(text.contains("溜まり場"), "{text}");
+    }
+
+    /// 医療の層は、住民のいる家だけを届き方の文字にする。
+    #[test]
+    fn health_layer_marks_only_the_homes_with_residents() {
+        let (mut world, _guard) = super::super::test_world::carless_world(1);
+        let occupied: BTreeSet<_> = world
+            .population()
+            .household_ids()
+            .filter_map(|h| world.population().home(h).flatten())
+            .collect();
+        assert!(!occupied.is_empty());
+        let check = |world: &World, want: char| {
+            for (id, b) in world.buildings().iter() {
+                let got = glyph_at(world, b.front, MapLayer::Health);
+                // 住民のいない家のマスには、駐車場などの文字も出る。
+                if occupied.contains(&id) {
+                    assert_eq!(got, want);
+                } else {
+                    assert!(!"!-+#".contains(got));
+                }
+            }
+        };
+        check(&world, '!');
+        super::super::test_world::place(&mut world, ServiceKind::Clinic, 28);
+        check(&world, '#');
+        let glyphs = [0, 1, 39, 40, 79, 80].map(health_glyph);
+        assert_eq!(glyphs, ['!', '-', '-', '+', '+', '#']);
     }
 
     #[test]
