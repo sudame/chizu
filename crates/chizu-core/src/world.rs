@@ -1238,6 +1238,7 @@ impl World {
         self.release_rail_exits();
         self.grow_buildings();
         self.update_economy();
+        self.router.router.sweep();
         self.tick = tick.next();
     }
 
