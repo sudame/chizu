@@ -291,6 +291,8 @@ export type WorkerToMain =
       x: number;
       y: number;
       results: (string | null)[];
+      /** 向き 0〜3 の順の、敷地の様子。並びは chizu-wasm の service_sites にあり、service-site.ts が読む。 */
+      sites: number[][];
       /** 共同の駐車場の届く範囲の中の、車を持てない世帯の数。ほかの施設は 0。 */
       carless: number;
       /**
@@ -400,6 +402,7 @@ export type WorkerToMain =
   /**
    * id は画面が振ったコマンドの番号、seq は記録の通し番号。
    * 記録する前に受け付けなかったコマンドには seq がない。
+   * reason は、断った理由か、塗り残しの理由か、施設を置いて消えた建物の数の文。
    */
   | { kind: "outcome"; id: number; seq?: number; outcome: Outcome; reason?: string }
   /**
@@ -548,6 +551,9 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
         Array.isArray(v.results) &&
         v.results.length === 4 &&
         v.results.every((r) => r === null || typeof r === "string") &&
+        Array.isArray(v.sites) &&
+        v.sites.length === 4 &&
+        v.sites.every((s) => Array.isArray(s) && s.every((n) => typeof n === "number")) &&
         typeof v.carless === "number" &&
         Array.isArray(v.doors)
       );

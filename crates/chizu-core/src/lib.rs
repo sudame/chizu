@@ -66,5 +66,5 @@ pub use world::carless::{CARLESS_AREA_SIDE, Carless, CarlessArea, CarlessReason,
 pub use world::people::{MigrationOutlook, MigrationTotals};
 pub use world::{
     ApplyOutcome, CarSample, CitizenPlaces, CommuteDistances, CommuteTimes, DayTraffic, DenyReason,
-    Traffic, World,
+    SiteBlock, SitePreview, Traffic, World,
 };

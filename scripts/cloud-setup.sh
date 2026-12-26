@@ -83,7 +83,7 @@ step mise settings auto_install false
 step from_npm pnpm pnpm
 step from_npm biome @biomejs/biome
 step from_pypi rumdl
-step from_pypi jactionlint
+step from_pypi arbitre
 step from_conda_or_cargo aqua:nextest-rs/nextest/cargo-nextest cargo-nextest cargo-nextest
 step from_conda_or_cargo ripgrep ripgrep rg
 step from_conda_or_cargo sccache sccache sccache
