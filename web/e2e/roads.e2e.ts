@@ -206,7 +206,8 @@ test("断られた道路の終点からは続かず、もとの始点から引�
 
 test("引いた画面で高速道路の途中を押しても、つなげる端から道路が始まる", async ({ page, game }) => {
   await game.start();
-  await expect(page.locator("#first-marker")).toBeVisible();
+  // 印は大きさのない点に描くので、見えるかではなく隠していないかを見る
+  await expect(page.locator("#first-marker")).not.toHaveAttribute("hidden");
   await game.waitAllDrawn();
   await pickTool(page, "road-Medium");
   await game.clickTile(40, 133);
