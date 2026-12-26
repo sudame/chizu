@@ -179,7 +179,7 @@ import {
   transitTexts,
 } from "./map/transit.ts";
 import { setupNoticeCenter } from "./notice-center.ts";
-import { parseOverview, renderOverview } from "./overview.ts";
+import { parseOverview, renderHappinessCauses, renderOverview, watchOverview } from "./overview.ts";
 import { createPopovers } from "./popover.ts";
 import {
   CHUNK_SIDE,
@@ -392,6 +392,11 @@ const themeLegendElements = [
 ];
 let themeLegendShown = "";
 setupHudPanel(element<HTMLButtonElement>("#hud-toggle"), element<HTMLElement>("#hud-details"));
+watchOverview(
+  element<HTMLElement>("#hud-details"),
+  element<HTMLDetailsElement>("#overview"),
+  (active) => send({ kind: "watch-happiness", active }),
+);
 // 道具の帯と、その上の見積もりと 2 段目の高さ。狭い画面で、下の知らせをその上へ積むのに使う
 trackHeight(element<HTMLElement>("#toolstack"), "--toolbar-h");
 // 道具の帯だけの高さ。狭い画面で、左下と右下の部品を帯の上へ上げるのに使う
@@ -1929,6 +1934,10 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     if (finance !== null) {
       financePanel.update(finance);
     }
+    return;
+  }
+  if (message.kind === "happiness-causes") {
+    renderHappinessCauses(message.causes, message.tick);
     return;
   }
   if (message.kind === "overview") {

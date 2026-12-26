@@ -1,0 +1,184 @@
+// 幸福度が下がっている理由。chizu-wasm の happiness_causes を読み、1 日前からの動きと合わせて行にする。
+// 1 日前の値は画面だけの控えで、状態には入れない。
+
+import { HAPPINESS_CAUSE } from "./protocol/city-stats.ts";
+import { TICKS_PER_DAY } from "./utility-trend.ts";
+
+export type HappinessCauseName = keyof typeof HAPPINESS_CAUSE;
+
+/** 1 つの理由が街の幸福度の平均を動かしている点（負なら下げている）と、当てはまる住民の数。 */
+export type CauseEffect = { effect: number; citizens: number };
+
+export type HappinessCauses = {
+  /** 家のある住民の数。 */
+  housed: number;
+  /** 通勤の長い住民の、通勤の時間の平均（時計の分）。いなければ null。 */
+  commuteMinutes: number | null;
+  causes: Record<HappinessCauseName, CauseEffect>;
+};
+
+export function parseHappinessCauses(values: readonly number[]): HappinessCauses {
+  const minutes = values[1] ?? -1;
+  const causes = Object.fromEntries(
+    Object.entries(HAPPINESS_CAUSE).map(([name, i]) => [
+      name,
+      { effect: 0 - (values[2 + 2 * i] ?? 0), citizens: values[3 + 2 * i] ?? 0 },
+    ]),
+  ) as Record<HappinessCauseName, CauseEffect>;
+  return {
+    housed: values[0] ?? 0,
+    commuteMinutes: minutes < 0 ? null : minutes,
+    causes,
+  };
+}
+
+/** 幸福度の 5 つの点の名前。overview の内訳と同じ順。 */
+export type HappinessPartName = "commute" | "services" | "parking" | "wealth" | "environment";
+
+/** 点ごとの理由。 */
+const CAUSES_OF: Record<HappinessPartName, readonly HappinessCauseName[]> = {
+  commute: ["longCommute"],
+  services: ["noPower", "noWater"],
+  parking: ["carless", "farParking", "parkingFee"],
+  wealth: ["jobless", "notWorkingAge", "lowSavings", "tax"],
+  environment: ["littleGreen", "noise", "pollution"],
+};
+
+function causeLabel(name: HappinessCauseName, c: HappinessCauses): string {
+  switch (name) {
+    case "longCommute":
+      return c.commuteMinutes === null
+        ? "通勤が 60 分より長い"
+        : `通勤が 60 分より長い（平均 ${Math.round(c.commuteMinutes)} 分）`;
+    case "noPower":
+      return "電気が届かない";
+    case "noWater":
+      return "水道が届かない";
+    case "carless":
+      return "車を持てない";
+    case "farParking":
+      return "借りた駐車場が遠い";
+    case "parkingFee":
+      return "駐車場の料金が高い";
+    case "jobless":
+      return "職がない";
+    case "notWorkingAge":
+      return "子どもか高齢者";
+    case "lowSavings":
+      return "世帯の蓄えが少ない";
+    case "tax":
+      // 基準に戻した税率は、動いた行としてだけ出る
+      return Math.abs(c.causes.tax.effect) < SHOWN
+        ? "住宅の税率"
+        : c.causes.tax.effect > 0
+          ? "住宅の税率が低い"
+          : "住宅の税率が高い";
+    case "littleGreen":
+      return "公園の緑が足りない";
+    case "noise":
+      return "騒音";
+    case "pollution":
+      return "汚染";
+  }
+}
+
+/** ある時点の理由の控え。 */
+export type CauseSample = { tick: number; value: HappinessCauses };
+
+/** 控えを足す間隔（tick）。Worker がゲーム内の 6 時間ごとに送るので、それより細かいものは足さない。 */
+const SAMPLE_GAP_TICKS = TICKS_PER_DAY / 4;
+
+/**
+ * 控えを足す。同じ 6 時間の区切りの中では、最初の 1 つだけを残すので、1 日前の値は 24〜30 時間前のものになる。
+ * 住民のいない街の値は、どれも 0 で比べる意味がないので、控えも捨てて数え直す。
+ * 1 日前より古い控えは、1 日前以前でいちばん新しい 1 つだけ残して捨てる。
+ * tick が戻ったとき（読み込みや新しい街）は、そこから数え直す。
+ */
+export function pushCauseSample(
+  series: readonly CauseSample[],
+  tick: number,
+  value: HappinessCauses,
+): CauseSample[] {
+  if (value.housed === 0) {
+    return [];
+  }
+  const last = series[series.length - 1];
+  if (last === undefined || tick < last.tick) {
+    return [{ tick, value }];
+  }
+  const slot = (t: number) => Math.floor(t / SAMPLE_GAP_TICKS);
+  const all = slot(tick) === slot(last.tick) ? [...series] : [...series, { tick, value }];
+  const old = all.filter((s) => s.tick <= tick - TICKS_PER_DAY).length;
+  return all.slice(Math.max(0, old - 1));
+}
+
+/** 1 日前以前でいちばん新しい控え。街を見始めてからまだ 1 日たっていなければ null。 */
+export function causesADayAgo(
+  series: readonly CauseSample[],
+  tick: number,
+): HappinessCauses | null {
+  const old = series.filter((s) => s.tick <= tick - TICKS_PER_DAY);
+  return old[old.length - 1]?.value ?? null;
+}
+
+/** 出しても 0.0 になる動きは、ないものとして扱う。 */
+const SHOWN = 0.05;
+
+/** 小数 1 桁の、符号を付けた点。0 になるものは符号を付けない。 */
+export function signedPoints(v: number): string {
+  const text = Math.abs(v).toFixed(1);
+  return Math.abs(v) < SHOWN ? text : `${v < 0 ? "−" : "+"}${text}`;
+}
+
+const changeText = (change: number | null) =>
+  change === null || Math.abs(change) < SHOWN ? "" : `1 日前より ${signedPoints(change)}`;
+
+const inParens = (...parts: string[]) => {
+  const shown = parts.filter((p) => p !== "");
+  return shown.length === 0 ? "" : `（${shown.join("、")}）`;
+};
+
+/** 1 つの点の説明。summary は点の行に添える文、lines は効きの大きい順に並べた理由の行である。 */
+export type PartExplanation = { summary: string; lines: string[] };
+
+export function explainPart(
+  part: HappinessPartName,
+  now: HappinessCauses,
+  before: HappinessCauses | null,
+): PartExplanation {
+  const rows = CAUSES_OF[part].map((name) => {
+    const { effect, citizens } = now.causes[name];
+    const change = before === null ? null : effect - before.causes[name].effect;
+    return { name, effect, citizens, change };
+  });
+  const sum = rows.reduce((s, r) => s + r.effect, 0);
+  const change = before === null ? null : rows.reduce((s, r) => s + (r.change ?? 0), 0);
+  return {
+    summary: `幸福度 ${signedPoints(sum)}${inParens(changeText(change))}`,
+    lines: rows
+      .filter((r) => Math.abs(r.effect) >= SHOWN || Math.abs(r.change ?? 0) >= SHOWN)
+      .sort((a, b) => Math.abs(b.effect) - Math.abs(a.effect))
+      .map((r) => {
+        const people = `${r.citizens.toLocaleString("ja-JP")} 人`;
+        return `${causeLabel(r.name, now)} ${signedPoints(r.effect)}${inParens(people, changeText(r.change))}`;
+      }),
+  };
+}
+
+/** 届いた理由を控え、いまと 1 日前を並べて返す。 */
+export class HappinessCauseTracker {
+  private series: CauseSample[] = [];
+  private now: HappinessCauses | null = null;
+  private before: HappinessCauses | null = null;
+
+  observe(values: readonly number[], tick: number): void {
+    this.now = parseHappinessCauses(values);
+    this.series = pushCauseSample(this.series, tick, this.now);
+    this.before = causesADayAgo(this.series, tick);
+  }
+
+  /** まだ届いていなければ null。 */
+  explain(part: HappinessPartName): PartExplanation | null {
+    return this.now === null ? null : explainPart(part, this.now, this.before);
+  }
+}

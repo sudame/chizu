@@ -99,7 +99,7 @@ WASM のスレッドに要る rustflags は `.cargo/config.toml` で wasm32 の�
 三重バッファの配置は `crates/chizu-wasm/src/snapshot.rs` で決め、`web/src/protocol/snapshot-layout.json` に書き出して画面の側で読む。
 配置や書き方を変えたときは `CHIZU_UPDATE_LAYOUT=1 cargo test -p chizu-wasm` でこの JSON と、画面の側のテストが読む `snapshot-fixture.bin` を書き直し、同じ PR に含める。
 
-街の数字（`city_stats`）の固定の並びの個数と、需要の要因の番号の表は `crates/chizu-wasm/src/sim.rs` で決め、`web/src/protocol/city-stats-layout.json` に書き出して画面の側で読む。
+街の数字（`city_stats`）の固定の並びの個数と、需要の要因と幸福度が下がる理由の番号の表は `crates/chizu-wasm/src/sim.rs` で決め、`web/src/protocol/city-stats-layout.json` に書き出して画面の側で読む。
 変えたときは `CHIZU_UPDATE_LAYOUT=1 cargo test -p chizu-wasm` でこの JSON を書き直し、同じ PR に含める。
 
 人口のマイルストーンで使えるようになるものの一覧は `crates/chizu-core/src/world/economy.rs` の `unlocks` で決め、`web/src/protocol/unlocks.json` に書き出して画面の側で読む。
@@ -175,6 +175,8 @@ map は observe と同じく何も書かず、フィードバックのディレ�
 座標は act と同じである。出力の上限は 9216 文字で、超える範囲は断り、必要な `--scale` を案内する。`--scale N` は N×N マスを 1 文字にまとめる。
 買った土地の範囲は observe の `land.ownedBounds` にあるので、まずそこを `--scale` を上げて眺め、置きたい所を拡大するとよい。
 重なったときの優先順位と、文字の意味は `--help` に書いてある。
+
+observe の `population.happinessCauses` は、幸福度が満点から下がっている理由ごとの点と人数である（中核の `World::happiness_causes`）。前の observe からの動きは `sinceLastObserve` に出る。
 
 observe は、人と車の動きも出す（`citizenPlaces`、`traffic`、`migration`）。「その日に着いた移動の数」などの集計は、中核の `World::traffic()` が
 移動の結果から数える。この集計は読み取り用で、状態ハッシュには入れない。止まっている車は、記録を `STOPPED_TICKS` 手前まで再生した時点の

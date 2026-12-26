@@ -392,6 +392,11 @@ impl Simulation {
         self.0.overview()
     }
 
+    /// `[家のある住民の数, 長い通勤の時間の平均, 理由ごとの [幸福度を下げている点, 住民の数]...]`。並びは `sim::Sim::happiness_causes` にある。
+    pub fn happiness_causes(&self) -> Vec<f64> {
+        self.0.happiness_causes()
+    }
+
     pub fn set_paused(&mut self, paused: bool) {
         self.0.set_paused(paused);
     }
