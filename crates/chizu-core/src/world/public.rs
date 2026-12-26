@@ -4,7 +4,7 @@ use super::World;
 use crate::building::Building;
 use crate::citizens::HAPPINESS_MAX;
 use crate::public_service::{
-    self, Allotment, PublicLevels, PublicService, PublicState, allot, score,
+    self, Allotment, NearestSite, PublicLevels, PublicService, PublicState, allot, score,
 };
 use crate::state_hash::StateHasher;
 
@@ -48,6 +48,11 @@ impl World {
             &self.buildings,
             |id| residents.get(id.slot()).copied().unwrap_or(0),
         )
+    }
+
+    /// サービス `service` の、住宅ごとのいちばん近い施設。建物の ID の順に並ぶ。いまの状態から求める。
+    pub(super) fn nearest_sites(&self, service: PublicService) -> Vec<NearestSite> {
+        self.allot_public(service, &self.residents()).nearest
     }
 
     /// 公共サービスの求められ方と、住宅ごとの届き方を求め直す。

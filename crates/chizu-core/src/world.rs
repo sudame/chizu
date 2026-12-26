@@ -252,6 +252,8 @@ pub struct World {
     freight: freight::Freight,
     /// 宅配の車の、回る予定。
     delivery: delivery::Delivery,
+    /// 通学の、これから始まる移動と、送り迎えの車。
+    school_run: school_run::SchoolRun,
     /// 通勤の移動の結果の集計。読み取り用で、状態ハッシュには入れない。
     traffic: traffic::TrafficTally,
     /// 始まりからの転入と転出の世帯と住民の数。読み取り用で、状態ハッシュには入れない。
@@ -277,6 +279,7 @@ pub mod happiness_causes;
 pub mod people;
 pub mod public;
 mod ride;
+pub mod school_run;
 mod site;
 mod traffic;
 
@@ -406,6 +409,7 @@ impl World {
             errands: Default::default(),
             freight: Default::default(),
             delivery: Default::default(),
+            school_run: Default::default(),
             traffic: Default::default(),
             migration_totals: Default::default(),
             router,
@@ -1220,6 +1224,7 @@ impl World {
         self.update_people();
         self.update_freight();
         self.update_delivery();
+        self.update_school_run();
         let crossings = self.crossings_at_tick_start();
         let (net, router) = (&self.network, &mut self.router.router);
         let ended = match &crossings {
@@ -1303,6 +1308,7 @@ impl World {
             errands: Default::default(),
             freight: Default::default(),
             delivery: Default::default(),
+            school_run: Default::default(),
             traffic: Default::default(),
             migration_totals: Default::default(),
             router: RouterSlot {
@@ -1391,6 +1397,10 @@ impl World {
         if !self.delivery.is_empty() {
             h.write(&3_u8);
             h.write(&self.delivery);
+        }
+        if !self.school_run.is_empty() {
+            h.write(&4_u8);
+            h.write(&self.school_run);
         }
         h.write(&self.buildings);
         h.write(&self.facilities);
