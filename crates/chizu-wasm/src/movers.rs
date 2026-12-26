@@ -15,11 +15,13 @@ use crate::walk_path::{self, Walk};
 /// 移動体の種類の番号。画面の `web/src/map/movers.ts` と同じ。
 pub const KIND_WALK: u16 = 1;
 pub const KIND_CAR: u16 = 2;
+pub const KIND_TRUCK: u16 = 4;
 
 /// 移動体の手段を種類の番号に直す。
 fn kind_of(m: &CoreMover) -> u16 {
     match m.mode {
         LaneMode::Sidewalk => KIND_WALK,
+        LaneMode::Car if m.truck => KIND_TRUCK,
         LaneMode::Car => KIND_CAR,
     }
 }
@@ -539,6 +541,7 @@ mod tests {
             pos: WorldPos::new(Mm(84_000 + dx), Mm(84_000)),
             heading: (1, 0),
             mode: LaneMode::Sidewalk,
+            truck: false,
             shift: (Mm(0), Mm(0)),
             path: None,
         };
@@ -574,11 +577,17 @@ mod tests {
             pos: WorldPos::new(Mm(0), Mm(0)),
             heading: (0, 1),
             mode,
+            truck: false,
             shift: (Mm(0), Mm(0)),
             path: None,
         };
         assert_eq!(kind_of(&m(LaneMode::Sidewalk)), KIND_WALK);
         assert_eq!(kind_of(&m(LaneMode::Car)), KIND_CAR);
+        let truck = CoreMover {
+            truck: true,
+            ..m(LaneMode::Car)
+        };
+        assert_eq!(kind_of(&truck), KIND_TRUCK);
     }
 
     #[test]
