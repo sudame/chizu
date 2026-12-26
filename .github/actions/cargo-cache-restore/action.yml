@@ -10,6 +10,10 @@ inputs:
       registry の種類。native か wasm。wasm32 でしか使わない依存や、build-std で std を作るときの
       クレートは、ネイティブのジョブでは取らないので分ける
     default: native
+  part:
+    description: >-
+      matrix で分けたジョブの名前。ビルドする依存が分けたジョブごとに違うので、target も分ける
+    default: all
 outputs:
   target-hit:
     description: target のキャッシュがキーに完全に一致したとき true
@@ -36,5 +40,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: target
-        key: cargo-target-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
-        restore-keys: cargo-target-${{ github.job }}-
+        key: cargo-target-${{ github.job }}-${{ inputs.part }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+        restore-keys: |
+          cargo-target-${{ github.job }}-${{ inputs.part }}-
+          cargo-target-${{ github.job }}-
