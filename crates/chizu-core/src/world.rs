@@ -16,6 +16,7 @@ use crate::happiness::{CitizenContext, update_citizen};
 use crate::id::{BuildingId, CitizenId, TripId};
 use crate::movement::{Mover, SidewalkPos, Trips};
 use crate::network::{Line, Network, TILE_MM, road_cost};
+use crate::policy::{Policies, Policy};
 use crate::rail::{LineId, Rail, rail_cost};
 use crate::rng::{RngPurpose, mix_words};
 use crate::routing::{AstarRouter, BAND_TICKS, Delays, GraphError};
@@ -206,6 +207,8 @@ pub struct World {
     tax_permille: [u16; 4],
     /// 共同の駐車場の、借りた枠 1 つあたりの 1 日の料金。街で 1 つである。
     parking_fee: u16,
+    /// 入れている街の政策。
+    policies: Policies,
     /// メモリに置いているチャンク。いまは買った土地だけを置く。
     chunks: BTreeMap<ChunkCoord, Chunk>,
     /// 始めてから買ったチャンクの数。最初から買ってあるチャンクは数えない。
@@ -362,6 +365,7 @@ impl World {
             money: INITIAL_MONEY,
             tax_permille: [INITIAL_TAX_PERMILLE; 4],
             parking_fee: INITIAL_PARKING_FEE,
+            policies: Policies::default(),
             chunks,
             chunks_bought: 0,
             milestone: 0,
@@ -832,6 +836,11 @@ impl World {
         self.parking_fee
     }
 
+    /// 入れている街の政策。
+    pub fn policies(&self) -> Policies {
+        self.policies
+    }
+
     pub fn chunk(&self, coord: ChunkCoord) -> Option<&Chunk> {
         self.chunks.get(&coord)
     }
@@ -1008,6 +1017,7 @@ impl World {
             | Command::SetFare { .. }
             | Command::PaintZone { .. }
             | Command::UpgradeFacility { .. }
+            | Command::SetPolicy { .. }
             | Command::SetSignal { .. }
             | Command::SetCrosswalk { .. } => {}
             Command::BuyChunk { .. }
@@ -1071,6 +1081,7 @@ impl World {
             Command::PaintZone { area, zone } => self.paint_zone(area, zone),
             Command::PlaceBuilding { kind, at, rotation } => self.place_service(kind, at, rotation),
             Command::UpgradeFacility { at, level } => self.upgrade_facility(at, level),
+            Command::SetPolicy { policy, on } => self.set_policy(policy, on),
             Command::SetSignal { node, on } => match self.network.set_signal(node, on) {
                 Ok(()) => {
                     self.router.router.set_signals(&self.network);
@@ -1158,6 +1169,7 @@ impl World {
         self.environment.refresh(
             &self.buildings,
             &self.facilities,
+            self.policies,
             self.chunks.keys().copied(),
         );
     }
@@ -1189,6 +1201,7 @@ impl World {
             money: self.money,
             tax_permille: self.tax_permille,
             parking_fee: self.parking_fee,
+            policies: self.policies,
             chunks: self.chunks.clone(),
             chunks_bought: self.chunks_bought,
             milestone: self.milestone,
@@ -1245,6 +1258,13 @@ impl StateHash for World {
             h.write(&2_u8);
             for f in &self.facilities {
                 h.write(&f.level);
+            }
+        }
+        // 政策を入れていない街も同じである。
+        if self.policies.any() {
+            h.write(&3_u8);
+            for p in Policy::ALL {
+                h.write(&self.policies.is_on(p));
             }
         }
     }
