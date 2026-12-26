@@ -1164,15 +1164,14 @@
       #menu-road .row {
         flex-wrap: nowrap;
       }
-      /* 種類が多い施設は、組を横に続けて並べ、組のあいだを線で区切る */
+      /* 種類が多い施設は、組を横に続けて並べ、組のあいだを空ける */
       #menu-service {
         flex-flow: wrap;
-        gap: 8px 0;
+        gap: 8px 24px;
         justify-content: center;
         max-width: 700px;
       }
-      #menu-road .row + .row,
-      #menu-service .row + .row {
+      #menu-road .row + .row {
         padding-left: 8px;
         margin-left: 8px;
         border-left: 1px solid var(--line);
@@ -1750,7 +1749,12 @@
         }
         /* 札が何段にもならないよう、組の区切りをやめて詰める */
         #menu-service {
-          padding: 8px;
+          gap: 2px;
+          padding: 8px 4px;
+        }
+        #menu-service .tool-card {
+          min-width: 62px;
+          padding: 2px 1px;
         }
         #menu-service .row {
           display: contents;

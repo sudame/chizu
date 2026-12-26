@@ -159,39 +159,36 @@ function zone(name: string): string {
   return ground + (drawn[name]?.() ?? "");
 }
 
-/** 絵の中のマス 1 つぶんの長さ。いちばん大きい施設の敷地が絵に収まるようにする。 */
+/** 施設の札で、敷地の見取り図に使う幅。 */
+const PLAN_WIDTH = 30;
+
+/** 見取り図のマス 1 つぶんの長さ。いちばん大きい施設の敷地が収まるようにする。 */
 function tileSize(services: Readonly<Record<ServiceName, ServiceInfo>>): number {
   const all = Object.values(services);
   return Math.min(
-    (W - 4) / Math.max(...all.map((s) => s.width)),
-    (H - 2) / Math.max(...all.map((s) => s.depth)),
+    PLAN_WIDTH / Math.max(...all.map((s) => s.width)),
+    (H - 4) / Math.max(...all.map((s) => s.depth)),
   );
 }
 
-/** 地図と同じ丸い記号を、敷地の上に置く。敷地は施設どうしの大きさの比のまま描く。 */
+/** 地図と同じ丸い記号の右に、敷地を施設どうしの大きさの比のまま並べる。 */
 function service(
   name: ServiceName,
   services: Readonly<Record<ServiceName, ServiceInfo>> | null,
 ): string {
   const style = facilityStyle(serviceCode(name));
-  const [cx, cy] = [W / 2, H / 2];
+  const cy = H / 2;
+  const cx = services === null ? W / 2 : 11;
+  const r = 10;
   let site = "";
   if (services !== null) {
     const size = tileSize(services);
     const [w, h] = [services[name].width * size, services[name].depth * size];
-    site = rect(
-      cx - w / 2,
-      cy - h / 2,
-      w,
-      h,
-      style.site,
-      `rx="2" stroke="${style.siteEdge}" stroke-width="1.2"`,
-    );
+    const stroke = `rx="1.5" stroke="${style.circle}" stroke-width="1.2"`;
+    site = rect(W - 1 - PLAN_WIDTH / 2 - w / 2, cy - h / 2, w, h, style.site, stroke);
   }
-  const r = 10;
   return (
     site +
-    disc(cx, cy, r + 1.5, "#fff") +
     disc(cx, cy, r, style.circle) +
     path(
       GLYPH_PATHS[style.glyph],
@@ -314,7 +311,11 @@ export function markUnaffordable(buttons: Iterable<HTMLButtonElement>, money: nu
   for (const button of buttons) {
     const { cost } = button.dataset;
     if (cost !== undefined) {
-      button.toggleAttribute("data-poor", Number(cost) > money);
+      const poor = Number(cost) > money;
+      if (button.hasAttribute("data-poor") !== poor) {
+        button.toggleAttribute("data-poor", poor);
+        button.title = poor ? "所持金が足りない" : "";
+      }
     }
   }
 }
