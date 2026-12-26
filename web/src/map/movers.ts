@@ -1,4 +1,4 @@
-// 三重バッファの移動体の枠を読み、WebGL2 で描く。歩く人は赤紫の丸、車は向きに沿った小さな角丸の長方形にする。
+// 三重バッファの移動体の枠を読み、WebGL2 で描く。歩く人は赤紫の丸、車とトラックは向きに沿った小さな角丸の長方形にする。
 // 移動体の座標は枠の基準のチャンクの原点からのマスの数なので、カメラからの相対は基準の原点だけを
 // CPU で求めて渡す。遠くの座標でも f32 の桁が足りるようにするためで、道路の描き方と同じである。
 
@@ -14,6 +14,11 @@ import { showsMovers, stageWeights } from "./stages.ts";
 /** 種類の番号。chizu-wasm の movers::KIND_WALK などと同じ。 */
 export const KIND_WALK = 1;
 export const KIND_CAR = 2;
+/** 物流のトラック。3 は列車の種類の番号なので空ける。 */
+export const KIND_TRUCK = 4;
+
+// トラックの、運転席と荷台のあいだのすきま。車の四角の中の座標で書く
+export const TRUCK_GAP = [0.38, 0.5] as const;
 
 const glslVec3 = ([r, g, b]: readonly number[]) => `vec3(${r}, ${g}, ${b})`;
 
@@ -63,13 +68,19 @@ void main() {
   // 長さは幅の 3 倍ほどにして、車線の線と見分けられる形にする。人は、中核が置く歩道の中心から
   // 歩道の幅（0.08 マス）に収まる丸にし、車道やマスの外にはみ出さないようにする。
   // 縮小しても形が分かるよう、画面のピクセルの下限を置く
-  vec2 half_px = kind == ${KIND_CAR}u
-    ? max(vec2(0.2, 0.065) * u_zoom, vec2(2.0, 1.0))
+  // トラックは車の 1.6 倍の長さにする
+  bool car = kind == ${KIND_CAR}u || kind == ${KIND_TRUCK}u;
+  vec2 half_px = car
+    ? (kind == ${KIND_TRUCK}u
+      ? max(vec2(0.32, 0.068) * u_zoom, vec2(3.0, 1.0))
+      : max(vec2(0.2, 0.065) * u_zoom, vec2(2.0, 1.0)))
     : vec2(max(${SIDEWALK_WIDTH / 2} * u_zoom, 1.5));
   // 細部の段では、車の影を同じ四角の中で描くので、四角を影のずれの分だけ広げる
-  vec2 quad = kind == ${KIND_CAR}u && u_fine > 0.0 ? half_px + ${SHADOW_SHIFT_PX}.0 : half_px;
+  vec2 quad = car && u_fine > 0.0 ? half_px + ${SHADOW_SHIFT_PX}.0 : half_px;
   vec2 local = a_corner * quad;
-  vec2 p = a_pos * u_zoom + u_offset + along * local.x + across * local.y;
+  // 停止線は車の長さで決まるので、トラックの前の端も車の前の端に合わせ、長い分は後ろへ延ばす
+  float back = kind == ${KIND_TRUCK}u ? half_px.x - max(0.2 * u_zoom, 2.0) : 0.0;
+  vec2 p = a_pos * u_zoom + u_offset + along * (local.x - back) + across * local.y;
   p /= u_viewport * 0.5;
   gl_Position = vec4(p.x, -p.y, 0.0, 1.0);
   v_local = local;
@@ -80,7 +91,7 @@ void main() {
   uint h = a_id * 0x9e3779b1u;
   h = (h ^ (h >> 16u)) * 0x85ebca6bu;
   h ^= h >> 13u;
-  v_color = kind == ${KIND_CAR}u ? CAR[h % ${CAR_COLORS.length}u] : ${glslVec3(WALKER_COLOR)};
+  v_color = car ? CAR[h % ${CAR_COLORS.length}u] : ${glslVec3(WALKER_COLOR)};
 }`;
 
 // 車は少し暗い縁と、前（進む向き）の白い窓を描き、向きが分かるようにする。人は白い縁の丸にする。
@@ -111,7 +122,7 @@ float roundedBox(vec2 p, vec2 half_px) {
 }
 void main() {
   vec2 v_corner = v_local / v_half_px;
-  if (v_kind == ${KIND_CAR}u) {
+  if (v_kind == ${KIND_CAR}u || v_kind == ${KIND_TRUCK}u) {
     // 角丸の長方形の縁までの距離（画面のピクセル）。内側で負になる
     float sd = roundedBox(v_local, v_half_px);
     // 角の丸みだけを、縁の 1 ピクセルでなめらかに抜く。まっすぐな辺は四角の端で切れる
@@ -131,11 +142,24 @@ void main() {
       coarse = c * 0.7;
       fine = coarse;
     } else {
-      if (v_half_px.x >= 4.0 && v_corner.x > 0.25 && v_corner.x < 0.6) {
+      bool truck = v_kind == ${KIND_TRUCK}u;
+      if (truck) {
+        // 荷台を明るくし、運転席とのあいだを暗い線で分ける
+        float x = v_corner.x;
+        if (x >= ${TRUCK_GAP[0]} && x <= ${TRUCK_GAP[1]}) {
+          fine = c * 0.6;
+        } else if (x < ${TRUCK_GAP[0]}) {
+          fine = mix(c, vec3(1.0), 0.3);
+        } else if (x > 0.68 && x < 0.86 && abs(v_corner.y) < ${CAR_WINDOW_SIDE}) {
+          fine = mix(c, vec3(1.0), 0.55);
+        }
+        coarse = mix(c, fine, 0.6);
+      }
+      if (!truck && v_half_px.x >= 4.0 && v_corner.x > 0.25 && v_corner.x < 0.6) {
         coarse = mix(c, vec3(1.0), 0.55);
       }
       float side = abs(v_corner.y);
-      if (side < ${CAR_WINDOW_SIDE}) {
+      if (!truck && side < ${CAR_WINDOW_SIDE}) {
         float x = v_corner.x;
         if (x > ${CAR_FRONT_WINDOW[0]} && x < ${CAR_FRONT_WINDOW[1]}) {
           fine = mix(c, vec3(1.0), 0.55);
@@ -281,7 +305,11 @@ export class MoverLayer {
       y: header.baseCy * CHUNK_SIDE + (this.#floats[i * layout.moverWords + layout.mover.y] ?? 0),
     });
     this.first = at(0);
-    for (let i = 0; i < count && this.firstOf.size < 2; i++) {
+    for (
+      let i = 0;
+      i < count && !(this.firstOf.has(KIND_WALK) && this.firstOf.has(KIND_CAR));
+      i++
+    ) {
       const kind = (this.#copy[i * layout.moverWords + layout.mover.headingKind] ?? 0) >>> 16;
       if (!this.firstOf.has(kind)) {
         this.firstOf.set(kind, at(i));
