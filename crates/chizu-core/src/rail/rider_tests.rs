@@ -336,7 +336,7 @@ fn broken_references_in_the_rail_are_found() {
     let train = good.trains().next().unwrap().0;
     let line = good.lines().next().unwrap().0;
     let rider = good.riders().next().unwrap().0;
-    let cases: [Case; 11] = [
+    let cases: [Case; 12] = [
         ("乗る人の行がない", &|r| _ = r.riders.remove(rider)),
         ("待ち行列に載っていない", &|r| r.queues.clear()),
         ("列車の人が載っていない", &|r| r.aboard.clear()),
@@ -365,6 +365,9 @@ fn broken_references_in_the_rail_are_found() {
         ("マスの索引", &|r| drop(r.tiles.pop_first())),
         ("区間の時間の数", &|r| {
             r.lines.get_mut(line).unwrap().seg_ticks.pop();
+        }),
+        ("混み具合の区間の数", &|r| {
+            r.lines.get_mut(line).unwrap().crowd = Default::default();
         }),
     ];
     for (what, edit) in cases {
@@ -738,7 +741,7 @@ fn riders_left_behind_add_a_headway_to_the_wait() {
         choice::WalkEnd::new(w.network(), door.tile, door)
     };
     let (from, to) = (end(west), end(east));
-    let before = choice::RideChoice::new(&planner, w.rail())
+    let before = choice::RideChoice::new(&planner, w.rail(), w.tick())
         .offer(&from, &to)
         .unwrap();
     let mut rail = w.rail().clone();
@@ -767,7 +770,7 @@ fn riders_left_behind_add_a_headway_to_the_wait() {
     assert_eq!(rail.aboard(train).len(), TRAIN_CAPACITY);
     assert_eq!(rail.queues.get(&key).map_or(0, |q| q.len()), waiting + 100);
     assert!(rail.left_behind().contains(&key));
-    let after = choice::RideChoice::new(&planner, &rail)
+    let after = choice::RideChoice::new(&planner, &rail, w.tick())
         .offer(&from, &to)
         .unwrap();
     let l = rail.line(line).unwrap();
@@ -778,6 +781,120 @@ fn riders_left_behind_add_a_headway_to_the_wait() {
     rail.queues.remove(&key);
     rail.serve_departure(train, now);
     assert!(!rail.left_behind().contains(&key));
+}
+
+/// いつも混む区間は費用が高くなり、本数を増やすと、測り直すのを待たずに下がる。
+#[test]
+fn a_crowded_line_costs_more_until_trains_are_added() {
+    let (mut w, line, west, east) = rail_town(5, 3);
+    run(&mut w, 3 * 300);
+    let planner = w.rail_planner().unwrap().clone();
+    let end = |s| {
+        let door = station_door(&w, s);
+        choice::WalkEnd::new(w.network(), door.tile, door)
+    };
+    let (from, to) = (end(west), end(east));
+    let offer = |rail: &Rail| {
+        choice::RideChoice::new(&planner, rail, w.tick())
+            .offer(&from, &to)
+            .unwrap()
+            .cost
+    };
+    let mut rail = w.rail().clone();
+    let running = rail.trains().filter(|(_, t)| t.line == line).count();
+    let l = rail.lines.get_mut(line).unwrap();
+    let stops = l.segment_ticks().len();
+    l.crowd = crowd::LineCrowd::new(stops);
+    let empty = offer(&rail);
+    let fill = |rail: &mut Rail, running: usize| {
+        let c = &mut rail.lines.get_mut(line).unwrap().crowd;
+        *c = crowd::LineCrowd::new(stops);
+        for _ in 0..12 {
+            for hour in 0..24 {
+                for k in 0..stops {
+                    c.measure(k, hour * 300, TRAIN_CAPACITY, running);
+                }
+            }
+            c.end_day();
+        }
+    };
+    fill(&mut rail, running);
+    let full = offer(&rail);
+    // 満員の列車に乗る時間は、およそ 2 倍に感じる。
+    let ride = u64::from(rail.line(line).unwrap().segment_ticks()[0]);
+    assert!(full > empty + ride * 9 / 10, "{empty} から {full}");
+    // 同じ人数を 3 倍の本数で運んでいれば、座れるので空いた路線と同じ費用に戻る。
+    fill(&mut rail, running / 3);
+    assert_eq!(offer(&rail), empty);
+}
+
+/// 朝は西の住宅から東の工場へ向かうので、西の駅を出る区間が、東の駅を出る区間より混むと見込む。
+#[test]
+fn the_morning_crowd_is_measured_on_the_segment_towards_work() {
+    let (mut w, line, west, east) = rail_town(5, 1);
+    run(&mut w, 2 * 7_200 + 1);
+    let l = w.rail().line(line).unwrap();
+    let stops = choice::line_stops(l);
+    let load = |from: StationId, hour: usize| {
+        let k = stops.iter().position(|s| s.station == from).unwrap();
+        l.crowd().load_permille(k, hour, 1)
+    };
+    let (out, back) = (load(west, 7), load(east, 7));
+    assert!(out > back, "西から {out}‰、東から {back}‰");
+    // 見せる値は、区間ごとに同じ向きの見込みを出し、上りと下りで同じ線路は混んだほうにする。
+    let seven = crate::units::Tick(7 * 300);
+    let shown = w.rail().segment_crowds(line, seven);
+    let west_out = shown.iter().find(|s| s.from == west).unwrap();
+    assert_eq!((west_out.to, west_out.permille), (east, out));
+    assert!(west_out.peak_permille >= out);
+    let tracks = w.rail().track_crowds(line, seven);
+    assert!(tracks.iter().all(|(_, load)| *load == out), "{tracks:?}");
+}
+
+/// 駅 3 つの往復の路線で、線路ごとの混み具合は、駅のあいだごとに、上りと下りの混んだほうになる。
+/// 走る列車がなければ見せない。
+#[test]
+fn track_crowds_follow_the_span_between_stations() {
+    let (mut w, line, [west, middle, _]) = far_town(1, true);
+    run(&mut w, 300);
+    let mut rail = w.rail().clone();
+    let l = rail.lines.get_mut(line).unwrap();
+    let stops = choice::line_stops(l);
+    // 西と真ん中のあいだは下りだけを混ませ、真ん中と東のあいだは空ける。
+    let k = stops.iter().position(|s| s.station == west).unwrap();
+    assert_eq!(stops[(k + 1) % stops.len()].station, middle);
+    l.crowd = crowd::LineCrowd::new(stops.len());
+    l.crowd.measure(k, 0, TRAIN_CAPACITY, 1);
+    let first = rail.stations.get(west).unwrap().area;
+    let mid = rail.stations.get(middle).unwrap().area;
+    let now = crate::units::Tick(0);
+    let tracks = rail.track_crowds(line, now);
+    assert!(!tracks.is_empty());
+    for (t, load) in &tracks {
+        let seg = rail.track_line(*t).unwrap();
+        let x = (seg.start.x + seg.end().x) / 2;
+        // 駅の線路は、着く区間と出る区間の混んだほうにするので、真ん中の駅までを混んだ側とみる。
+        let busy = x >= first.min.x && x <= mid.max.x;
+        assert_eq!(*load, if busy { 1_000 } else { 0 }, "x {x}");
+    }
+    rail.trains = crate::network::Arena::new();
+    assert!(rail.segment_crowds(line, now).is_empty());
+    assert!(
+        rail.track_crowds(line, now)
+            .iter()
+            .all(|(_, load)| *load == 0)
+    );
+}
+
+/// 開けた日のうちから、その日に測った混み具合を見せる。選び方の見込みには、日が変わるまで入れない。
+#[test]
+fn a_new_line_shows_its_crowd_on_the_first_day() {
+    let (mut w, line, ..) = rail_town(5, 1);
+    run(&mut w, 9 * 300);
+    let shown = w.rail().segment_crowds(line, w.tick());
+    assert!(shown.iter().any(|s| s.peak_permille > 0), "{shown:?}");
+    let l = w.rail().line(line).unwrap();
+    assert!((0..2).all(|k| (0..24).all(|h| l.crowd().load_permille(k, h, 1) == 0)));
 }
 
 /// [`rail_town`] の通りの南に、駅を西（x -140）、真ん中（x -5）、東（x 125）の 3 つ置き、西と真ん中を結ぶ路線と、

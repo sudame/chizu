@@ -47,6 +47,7 @@ const lineStat = (over: Partial<LineStat> = {}): LineStat => ({
   leftBehindStops: 0,
   aboard: 100,
   running: 2,
+  trackPermille: [],
   ...over,
 });
 const stationStat = (over: Partial<StationStat> = {}): StationStat => ({

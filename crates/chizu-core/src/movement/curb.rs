@@ -173,18 +173,16 @@ impl Trips {
             self.curb.remove(&id);
             return LeaveCurb::Left;
         }
-        let mut ix = car::LaneIndex::of(&self.rows, net);
+        let mut side = car::Curbside::of(&self.rows, net, router.connectors(), [t.link()]);
         let zones = crossing::jay_zones(net, &self.rows);
-        let entering = car::Entering::of(&self.rows, net, router.connectors());
         self.rows[id.slot()] = Some(t);
         let placed = car::place(
             &mut self.rows,
             net,
-            &mut ix,
+            &mut side,
             id.slot(),
             &zones,
             &RailCrossings::default(),
-            &entering,
         );
         match self.rows[id.slot()].as_mut() {
             Some(t) if placed && t.offset.0 + LEAVE_BACK_MM >= here => {

@@ -28,8 +28,9 @@ use crate::service::Facility;
 use crate::state_hash::{StateHash, StateHasher};
 use crate::units::{Money, Tick};
 
-/// 列車の定員（人）。1 両 150 人の 4 両である。
-pub const TRAIN_CAPACITY: usize = 600;
+/// 列車の定員（人）。小さめの地下鉄の車両と同じ 1 両 100 人の 4 両である。1 万人ほどの街でも、本数が足りなければ
+/// 朝の列車が混むようにする。
+pub const TRAIN_CAPACITY: usize = 400;
 
 /// 駅に止まる時間を延ばすときの、1 tick に乗り降りできる人数。
 pub const BOARDINGS_PER_TICK: usize = 20;
@@ -721,6 +722,14 @@ impl Rail {
         };
         let key = (s, t.line, line.half(t.pos));
         self.board(id, key, now);
+        if let Some((k, _)) = self.last_stop.get(&id) {
+            let left = self.queues.get(&key).map_or(0, VecDeque::len);
+            let people = self.aboard(id).len() + left;
+            let running = self.trains.iter().filter(|(_, o)| o.line == t.line).count();
+            if let Some(l) = self.lines.get_mut(t.line) {
+                l.crowd.measure(*k, now, people, running);
+            }
+        }
         if self.queues.contains_key(&key) {
             self.left_behind.insert(key);
         } else {

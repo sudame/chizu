@@ -805,8 +805,16 @@ fn mark_rail_layer(world: &World, grid: &mut Grid) {
         } else {
             ""
         };
+        let usual = rail
+            .segment_crowds(id, world.tick())
+            .iter()
+            .map(|c| (c.peak_permille, std::cmp::Reverse(c.peak_hour)))
+            .max()
+            .map_or(String::new(), |(load, hour)| {
+                format!("ふだんは {} 時台の {}% が最大、", hour.0, load / 10)
+            });
         grid.notes.push(format!(
-            "  {} {}（路線 {}）：本数 {}、走っている {}、いちばん混んだ列車 {}%、待っている人 {}{}",
+            "  {} {}（路線 {}）：本数 {}、走っている {}、いちばん混んだ列車 {}%、{usual}待っている人 {}{}",
             LINE_GLYPHS[(id.index % LINE_GLYPHS.len() as u32) as usize],
             name,
             id.index,

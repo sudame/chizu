@@ -223,9 +223,12 @@ fn rail_stats_lists_stations_and_lines_in_the_documented_strides() {
     let mut sim = shuttle(1);
     sim.advance(50);
     let stats = sim.rail_stats();
+    // 路線の線路の数は、路線の並びの線路の数と同じ
+    let tracks = sim.rail_lines()[10];
+    assert!(tracks > 0.0);
     assert_eq!(
         stats.len(),
-        RAIL_STATS_HEADER + 2 * RAIL_STATS_STATION + RAIL_STATS_LINE
+        RAIL_STATS_HEADER + 2 * RAIL_STATS_STATION + RAIL_STATS_LINE + tracks as usize
     );
     assert_eq!(&stats[..2], &[2.0, 1.0]);
     for k in 0..2 {
@@ -239,6 +242,9 @@ fn rail_stats_lists_stations_and_lines_in_the_documented_strides() {
     let line = &stats[RAIL_STATS_HEADER + 2 * RAIL_STATS_STATION..];
     assert_eq!(line[2], 0.0);
     assert_eq!(line[7], 1.0);
+    assert_eq!(line[8], tracks);
+    // 乗る人がいないので、どの線路も空いている
+    assert!(line[RAIL_STATS_LINE..].iter().all(|load| *load == 0.0));
 }
 
 #[test]

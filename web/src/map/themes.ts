@@ -27,6 +27,7 @@ import { buildingEdgeColor, roadStyle } from "./roads.ts";
 import { stageWeights } from "./stages.ts";
 import { STATION_WALK_RADIUS, type Tool } from "./tools.ts";
 import { TRAFFIC_UNCOUNTED_COLOR } from "./traffic.ts";
+import { CROWD_LEVELS } from "./transit.ts";
 
 export type ThemeId =
   | "none"
@@ -283,12 +284,12 @@ export function setupThemePanel(
 }
 
 /**
- * 主題図の凡例の 1 項目。`line` は線の見本、`dash` は破線の見本、`fill` は面の見本、`hatch` は斜線つきの面の見本、
+ * 主題図の凡例の 1 項目。`line` は線の見本、`edged` は `accent` の色で縁取った線の見本、`dash` は破線の見本、`fill` は面の見本、`hatch` は斜線つきの面の見本、
  * `bar` は需要の棒（`value` は -1〜1）、`note` は見本のない断り書きである。
  */
 export type ThemeLegendItem = {
   label: string;
-  kind: "line" | "dash" | "fill" | "hatch" | "bar" | "note";
+  kind: "line" | "edged" | "dash" | "fill" | "hatch" | "bar" | "note";
   color: string;
   accent?: string;
   value?: number;
@@ -394,7 +395,17 @@ export function themeLegend(
           kind: "fill",
           color: cssColor(hex("#1a73e8", 0.35)),
         },
-        { label: "路線：太いほど混んでいる", kind: "line", color: cssColor(hex("#0079c2")) },
+        ...onScale(
+          CROWD_LEVELS.map(
+            (l): ThemeLegendItem => ({
+              label: `列車：${l.label}`,
+              kind: "edged",
+              color: cssColor(hex("#0079c2")),
+              accent: cssColor(l.color),
+            }),
+          ),
+          ["列車 座れる", "乗りきれない"],
+        ),
         {
           label: "駅の丸：大きいほど乗り降りが多い",
           kind: "fill",

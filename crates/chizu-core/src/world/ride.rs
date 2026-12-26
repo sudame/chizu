@@ -139,7 +139,9 @@ impl World {
     ) -> T {
         self.ensure_planner();
         let planner = self.planner.planner.take();
-        let choice = planner.as_ref().map(|p| RideChoice::new(p, &self.rail));
+        let choice = planner
+            .as_ref()
+            .map(|p| RideChoice::new(p, &self.rail, self.tick));
         let out = f(self, choice.as_ref());
         drop(choice);
         if self.planner.planner.is_none() {

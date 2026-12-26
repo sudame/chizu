@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { nearestTarget, signalJunctions, targetReach } from "./targets.ts";
+import { nearestTarget, segmentAt, signalJunctions, targetReach } from "./targets.ts";
 
 const NODES = [
   [10, 10, 3, 0, 0],
@@ -34,4 +34,24 @@ test("引いて見るほど、指ではさらに、離れた所からでも選�
   expect(targetReach(4, false)).toBe(3);
   expect(targetReach(4, true)).toBe(6);
   expect(targetReach(48, false)).toBe(0.25);
+});
+
+test("押した位置に近い区間を選び、高速道路を押したら何も選ばない", () => {
+  const segments = [
+    [10, 10, 30, 10, 1],
+    [30, 10, 30, 30, 2],
+    [10, 12, 30, 12, 4],
+  ].flat();
+  expect(segmentAt(segments, { x: 20.5, y: 11.2 }, 2)).toEqual({
+    from: { x: 10, y: 10 },
+    to: { x: 30, y: 10 },
+    near: { x: 20, y: 10 },
+  });
+  expect(segmentAt(segments, { x: 20.5, y: 12.5 }, 2)).toBeNull();
+  expect(segmentAt(segments, { x: 30.5, y: 20 }, 0)).toEqual({
+    from: { x: 30, y: 10 },
+    to: { x: 30, y: 30 },
+    near: { x: 30, y: 20 },
+  });
+  expect(segmentAt(segments, { x: 20, y: 25 }, 2)).toBeNull();
 });

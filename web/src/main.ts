@@ -147,7 +147,13 @@ import {
   zoneDepthFrom,
 } from "./map/snap.ts";
 import { showsFine } from "./map/stages.ts";
-import { type Junction, nearestTarget, signalJunctions, targetReach } from "./map/targets.ts";
+import {
+  type Junction,
+  nearestTarget,
+  segmentAt,
+  signalJunctions,
+  targetReach,
+} from "./map/targets.ts";
 import {
   loadTheme,
   renderThemeLegend,
@@ -1192,6 +1198,10 @@ let pointer: {
   x: number;
   y: number;
   mode: "click" | "pan" | "area";
+  /** 押した所から、指やマウスの揺れより大きく動いたか。 */
+  dragged: boolean;
+  /** 押した所の、マスより細かい位置。 */
+  startPoint: { x: number; y: number };
   start: Tile;
 } | null = null;
 
@@ -1247,52 +1257,59 @@ function pickStation(): RailStation | null {
     : nearestTarget(railStations, cursorPoint, targetReach(camera.zoom, touchScreen.matches));
 }
 
+/** 範囲を引く道具で、押した所から引きずっているか。その場で押しただけのときと分ける。 */
+const isDragging = () => pointer?.mode === "area" && pointer.dragged;
+/**
+ * 種類を変える道路の直線。押すだけなら、押した所に近い区間の全体にする。引きずっていれば、
+ * 押した区間の上から引いた直線にする。その直線が道路を通らなければ、押した区間に戻す。
+ */
+function upgradeLine(): { from: Tile; to: Tile } | null {
+  const at = pointer?.mode === "area" ? pointer.startPoint : cursorPoint;
+  if (cursor === null || at === null || tool.kind !== "upgrade" || roadCosts === null) {
+    return null;
+  }
+  const picked = segmentAt(roadSegments, at, targetReach(camera.zoom, touchScreen.matches));
+  if (picked !== null && isDragging()) {
+    const line = roadEndpoints(roadIndex, picked.near, cursor, noSnap, roadSnapRadius(), landAt);
+    if (upgradePlan(roadSegments, roadCosts, tool.road, line.from, line.to).roads > 0) {
+      return line;
+    }
+  }
+  return picked;
+}
+
 function updatePreview(): void {
   let geometry: Geometry | null = null;
   let info = "";
   let infoText = "";
   let tag = EMPTY_TAG;
-  if (tool.kind === "upgrade" && cursor !== null) {
-    const { from, to } = roadEndpoints(
-      roadIndex,
-      roadStart,
-      cursor,
-      noSnap,
-      roadSnapRadius(),
-      landAt,
-    );
-    shownRoad = { start: roadStart, cursor, noSnap, from, to };
-    geometry = new Geometry(from);
-    if (roadStart === null) {
-      info = "変えたい道路の端を押し、なぞってもう一度押す";
-    } else if (roadCosts !== null) {
+  if (tool.kind === "upgrade") {
+    const line = upgradeLine();
+    info = "道路を押すと、その区間の種類が変わる。なぞると続けて変わる";
+    if (line !== null && roadCosts !== null) {
+      const { from, to } = line;
       // 変わるのは直線が通る区間の全体なので、区間ごと塗る
       const plan = upgradePlan(roadSegments, roadCosts, tool.road, from, to);
       const short = plan.cost > 0 && plan.cost > money;
-      roadFootprint(geometry, from, to, PREVIEW_LINE_COLOR, MIN_PX);
-      const ok = !(short || plan.segments.length === 0);
-      for (const s of plan.segments) {
-        roadPreview(geometry, s.from, s.to, tool.road, ok);
+      geometry = new Geometry(from);
+      if (isDragging()) {
+        roadFootprint(geometry, from, to, PREVIEW_LINE_COLOR, MIN_PX);
       }
-      info =
-        plan.roads === 0
-          ? "変えられる道路がない（高速道路は変えない）"
-          : plan.segments.length === 0
-            ? "道路はもうその種類になっている"
-            : `区間 ${plan.segments.length} 本・費用 ${plan.cost.toLocaleString("ja-JP")}`;
-      // 始点を押した直後は、まだ何も断らない
-      if (from.x !== to.x || from.y !== to.y) {
-        tag =
-          plan.segments.length === 0
-            ? { refused: info, chips: [] }
-            : { refused: short ? "所持金が足りない" : null, chips: [costChip(plan.cost, money)] };
+      for (const s of plan.segments) {
+        roadPreview(geometry, s.from, s.to, tool.road, !short);
+      }
+      if (plan.segments.length > 0) {
+        info = `区間 ${plan.segments.length} 本・費用 ${plan.cost.toLocaleString("ja-JP")}`;
+        info += roadProbeSuffix(upgradeRoadCommand(tool.road, from, to));
+        tag = { refused: short ? "所持金が足りない" : null, chips: [costChip(plan.cost, money)] };
+      } else {
+        info =
+          plan.roads === 0
+            ? "変えられる道路がない（高速道路は変えない）"
+            : "道路はもうその種類になっている";
       }
       mapCanvas.dataset.previewCost = String(plan.cost);
-      if (plan.segments.length > 0) {
-        info += roadProbeSuffix(upgradeRoadCommand(tool.road, from, to));
-      }
     }
-    geometry.square(from, ROAD_VISUAL_HALF, PREVIEW_OK_COLOR, MIN_PX);
   } else if (tool.kind === "rail" && cursor !== null) {
     const from = roadStart ?? cursor;
     const to = roadStart === null ? cursor : snapToEightDirections(roadStart, cursor);
@@ -2048,19 +2065,14 @@ function selectTool(next: Tool, button: HTMLButtonElement): void {
 function clickTile(at: Tile): void {
   // 前に押した結果が、次にすることの案内と混ざらないようにする
   clearToolMessage();
-  if (tool.kind === "road" || tool.kind === "upgrade") {
+  if (tool.kind === "road") {
     if (roadStart === null) {
       roadStart = roadAt(at).from;
     } else {
       const end = roadAt(at).to;
       if (end.x !== roadStart.x || end.y !== roadStart.y) {
-        if (tool.kind === "road") {
-          const id = sendCommand(buildRoadCommand(tool.road, roadStart, end));
-          chained.set(id, { start: roadStart, end });
-        } else {
-          // 種類を変える道路はもうあるので、断られても終点から続けてよい
-          sendCommand(upgradeRoadCommand(tool.road, roadStart, end));
-        }
+        const id = sendCommand(buildRoadCommand(tool.road, roadStart, end));
+        chained.set(id, { start: roadStart, end });
         // CS2 と同じく、引いた終点から続けて引ける
         roadStart = end;
       }
@@ -2253,6 +2265,8 @@ function liftFinger(id: number): void {
       y,
       mode: "pan",
       start: screenToTile(camera, rest.at.x, rest.at.y, viewport()),
+      dragged: true,
+      startPoint: camera.screenToWorld(rest.at.x, rest.at.y, viewport()),
     };
   }
 }
@@ -2271,11 +2285,19 @@ mapCanvas.addEventListener("pointerdown", (event) => {
   if (event.button !== 0 && event.button !== 1) {
     return;
   }
-  const area = tool.kind === "bulldoze" || tool.kind === "zone";
+  const area = tool.kind === "bulldoze" || tool.kind === "zone" || tool.kind === "upgrade";
   const mode = event.button === 1 ? "pan" : area ? "area" : "click";
-  pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, mode, start: tileAt(event) };
+  pointer = {
+    id: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    mode,
+    start: tileAt(event),
+    startPoint: pointAt(event),
+    dragged: false,
+  };
   cursorTag.move(fingerAt(event));
-  if (tool.kind === "none") {
+  if (tool.kind === "none" || tool.kind === "upgrade") {
     // 指で触ると、動かさないかぎり pointermove が来ない
     cursor = tileAt(event);
   }
@@ -2295,6 +2317,8 @@ mapCanvas.addEventListener("pointermove", (event) => {
   cursorTag.move(hover);
   cursorPoint = pointAt(event);
   const picked =
+    // 交差点のマスの中では、どの区間に近いかがマスの中の位置で変わる
+    tool.kind === "upgrade" ||
     (tool.kind === "crosswalk" &&
       pickCrosswalk(crosswalks, cursorPoint, tool.on) !== shownCrosswalk) ||
     (tool.kind === "signal" && !samePlace(pickJunction()?.min ?? null, shownSignal)) ||
@@ -2309,8 +2333,11 @@ mapCanvas.addEventListener("pointermove", (event) => {
   }
   const dx = event.clientX - pointer.x;
   const dy = event.clientY - pointer.y;
-  if (pointer.mode === "click" && Math.hypot(dx, dy) > CLICK_SLOP_PX) {
-    pointer.mode = "pan";
+  if (!pointer.dragged && Math.hypot(dx, dy) > CLICK_SLOP_PX) {
+    pointer.dragged = true;
+    if (pointer.mode === "click") {
+      pointer.mode = "pan";
+    }
     updatePreview();
   }
   if (pointer.mode === "pan") {
@@ -2325,8 +2352,11 @@ mapCanvas.addEventListener("pointerup", (event) => {
     return;
   }
   const done = pointer;
-  pointer = null;
   noSnap = event.altKey;
+  cursor = tileAt(event);
+  cursorPoint = pointAt(event);
+  const upgrade = tool.kind === "upgrade" ? upgradeLine() : null;
+  pointer = null;
   if (done.mode === "click") {
     cursorPoint = pointAt(event);
     clickTile(tileAt(event));
@@ -2335,6 +2365,12 @@ mapCanvas.addEventListener("pointerup", (event) => {
     if (tool.kind === "zone") {
       const { min, max } = zoneBox(tool.zone, done.start, end);
       sendCommand(paintZoneCommand(tool.zone, min, max));
+    } else if (tool.kind === "upgrade") {
+      if (upgrade === null) {
+        showToolMessage("道路を押す");
+      } else {
+        sendCommand(upgradeRoadCommand(tool.road, upgrade.from, upgrade.to));
+      }
     } else {
       sendCommand(bulldozeCommand(done.start, end));
     }

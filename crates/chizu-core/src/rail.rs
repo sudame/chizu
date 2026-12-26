@@ -102,6 +102,7 @@ impl_arena_id!(RailNodeId, TrackId, StationId, LineId, TrainId, RiderId);
 
 pub mod choice;
 pub mod crossing;
+pub mod crowd;
 pub mod line;
 pub mod rider;
 pub mod train;
@@ -383,6 +384,7 @@ impl Rail {
             u32::try_from(len).is_ok()
                 && stops > 0
                 && l.seg_ticks.len() == stops
+                && l.crowd.len() == stops
                 && l.departed.keys().all(|i| (*i as usize) < len)
                 // 止まった路線の進路には、取り壊した線路と駅が残る。
                 && l.path.iter().all(|s| {

@@ -10,7 +10,7 @@ import { STATION_WALK_RADIUS } from "./tools.ts";
 /** chizu-wasm の rail_stats の見出しの数と、駅 1 つ、路線 1 本の数の個数。 */
 export const RAIL_STATS_HEADER = 4;
 export const RAIL_STATS_STATION = 15;
-export const RAIL_STATS_LINE = 8;
+export const RAIL_STATS_LINE = 9;
 
 export type StationStat = {
   index: number;
@@ -45,6 +45,8 @@ export type LineStat = {
   leftBehindStops: number;
   aboard: number;
   running: number;
+  /** 通る線路ごとの、いまの時間帯のふだんの乗車率（‰）。`RailLineInfo` の `tracks` と同じ順である。 */
+  trackPermille: number[];
 };
 
 export type RailStats = {
@@ -87,11 +89,16 @@ export function parseRailStats(tick: number, data: ArrayLike<number>): RailStats
   }
   const lines: LineStat[] = [];
   const linesAt = RAIL_STATS_HEADER + stationCount * RAIL_STATS_STATION;
+  // 線路ごとの乗車率は、すべての路線の行のあとに、路線の順に並ぶ
+  let tracksAt = linesAt + lineCount * RAIL_STATS_LINE;
   for (let k = 0; k < lineCount; k++) {
     const i = linesAt + k * RAIL_STATS_LINE;
     if (i + RAIL_STATS_LINE > data.length) {
       break;
     }
+    const trackCount = at(i + 8);
+    const trackPermille = Array.from({ length: trackCount }, (_, t) => at(tracksAt + t));
+    tracksAt += trackCount;
     lines.push({
       index: at(i),
       generation: at(i + 1),
@@ -101,6 +108,7 @@ export function parseRailStats(tick: number, data: ArrayLike<number>): RailStats
       leftBehindStops: at(i + 5),
       aboard: at(i + 6),
       running: at(i + 7),
+      trackPermille,
     });
   }
   return { tick, gaveUp: at(2), evicted: at(3), stations, lines };
@@ -128,23 +136,37 @@ export const STOPPED_LINE_COLOR: Color = hex("#9aa0a6");
 /** 徒歩圏の円の縁の太さ（画面のピクセル）。 */
 const CATCHMENT_EDGE_PX = 1.5;
 
-/** 線の半分の太さ（マス）の下限と上限。乗車率 0 で下限、100% で上限になる。 */
-export const LOAD_HALF_MIN = 0.3;
-export const LOAD_HALF_MAX = 0.9;
-/** 線の画面の半分の太さの下限（ピクセル）の、乗車率 0 と 100% での値。 */
-export const LOAD_PX_MIN = 1.2;
-export const LOAD_PX_MAX = 3.2;
+/** 路線の色の線の半分の太さ（マス）と、画面での下限（ピクセル）。 */
+export const LINE_HALF = 0.3;
+export const LINE_PX = 1.2;
+/** 路線を横に並べる幅を、ふだんの地図の並べ方（`laneLayout`）の何倍にするか。 */
+const LANE_SPREAD = 5.4;
+/** 混み具合の縁取りの幅（マス）の、空いている段と、いちばん混んだ段での値。線の片側に足す。 */
+export const CROWD_BAND_MIN = 0.25;
+export const CROWD_BAND_MAX = 0.75;
+/** 縁取りの画面での幅の下限（ピクセル）の、空いている段と、いちばん混んだ段での値。 */
+export const CROWD_PX_MIN = 1.5;
+export const CROWD_PX_MAX = 3.5;
 
-/** 乗車率（‰）から、線の半分の太さ（マス）。100% を超えても上限で止める。 */
-export function loadHalf(permille: number): number {
-  const t = Math.min(Math.max(permille, 0), 1000) / 1000;
-  return t >= 1 ? LOAD_HALF_MAX : LOAD_HALF_MIN + (LOAD_HALF_MAX - LOAD_HALF_MIN) * t;
-}
+/** 路線の色と縁取りの色のあいだの白い隙間の幅（マス）と、画面での下限（ピクセル）。緑の路線の空いた縁取りも見分けられる。 */
+const GAP = 0.12;
+const GAP_PX = 1;
+const GAP_COLOR: Color = hex("#ffffff");
 
-/** 乗車率（‰）から、線の画面の半分の太さの下限（ピクセル）。 */
-export function loadPx(permille: number): number {
-  const t = Math.min(Math.max(permille, 0), 1000) / 1000;
-  return LOAD_PX_MIN + (LOAD_PX_MAX - LOAD_PX_MIN) * t;
+/**
+ * 混み具合の段。座れる、立つ、すし詰め、乗りきれない、の順で、色は交通の主題図の「空いている」から「詰まっている」と
+ * そろえる。`from` は、その段になる乗車率（‰）である。座れる段の境目は、chizu-core の SEATED_PERMILLE と同じ。
+ */
+export const CROWD_LEVELS: readonly { label: string; from: number; color: Color }[] = [
+  { label: "座れる", from: 0, color: hex("#63d668") },
+  { label: "立つ人が多い", from: 350, color: hex("#ff974d") },
+  { label: "すし詰め", from: 700, color: hex("#f23c32") },
+  { label: "乗りきれない", from: 1000, color: hex("#811f1f") },
+];
+
+/** 乗車率（‰）の、混み具合の段の番号。 */
+export function crowdLevel(permille: number): number {
+  return CROWD_LEVELS.reduce((best, level, i) => (permille >= level.from ? i : best), 0);
 }
 
 /** 駅の丸の半径（マス）。直近 24 時間の乗り降りの数の平方根に比べて大きくし、上限で止める。 */
@@ -174,7 +196,8 @@ const center = (st: RailStation): { x: number; y: number } => ({
 /**
  * 公共交通の主題図のメッシュを作る。
  * - 円：出入口のマスの真ん中から、駅まで歩く範囲（中核が駅を探す物差しと同じ）
- * - 路線：路線の色の線。太さは、いちばん混んだ列車の乗車率に応じて太くする。止まっている路線は灰色の細い線にする
+ * - 路線：路線の色の線を、駅のあいだごとの混み具合の色で縁取る。混んだ段ほど縁を太くする。上りと下りで同じ線路を
+ *   通るなら、混んだほうの色にする。止まっている路線は灰色の細い線にし、列車のいない路線は縁を付けない
  * - 駅：灰青の丸。大きさは直近 24 時間の乗り降りの数で変え、乗りきれない人がいる駅は赤の輪を重ねる
  */
 export function transitMeshes(
@@ -240,28 +263,50 @@ function addLines(
   for (const list of users.values()) {
     list.sort((x, y) => x - y);
   }
-  const permilleOf = (line: RailLineInfo) =>
-    stats.get(`${line.index}.${line.generation}`)?.loadPermille ?? 0;
+  type Piece = {
+    a: Tile;
+    b: Tile;
+    offset: number;
+    scale: number;
+    line: RailLineInfo;
+    load: number;
+  };
+  const pieces: Piece[] = [];
   for (const line of live) {
-    const dim = line.stopped;
-    const load = permilleOf(line);
-    const half = dim ? LOAD_HALF_MIN * 0.6 : loadHalf(load);
-    const min = dim ? LOAD_PX_MIN : loadPx(load);
-    const base = dim ? STOPPED_LINE_COLOR : hex(lineColorCode(line.index));
-    // 走らせる列車が 0 本の路線は薄く描く
-    const color: Color = line.allowed === 0 && !dim ? [base[0], base[1], base[2], 0.5] : base;
-    for (const { a, b } of line.tracks) {
+    const stat = stats.get(`${line.index}.${line.generation}`);
+    line.tracks.forEach(({ a, b }, t) => {
       const list = users.get(key(a, b)) ?? [line.index];
       const lanes = Math.min(list.length, MAX_LANES);
-      // 並べる線の太さに合わせて間隔を決める。路線の数が多いときは線路の幅に収まるよう細くする
-      const fit = laneLayout(list.length).half;
-      const h = Math.min(half, fit * (LOAD_HALF_MAX / 0.22));
-      const pitch = 2 * h * 1.1;
+      // 並べる路線の数が多いときは、縁取りまで入れて線路の幅に収まるよう細くする
+      const full = LINE_HALF + GAP + CROWD_BAND_MAX;
+      const scale = Math.min(1, (laneLayout(list.length).half * LANE_SPREAD) / full);
+      const pitch = 2 * full * scale * 1.05;
       const slot = Math.min(list.indexOf(line.index), lanes - 1);
       const offset = (slot - (lanes - 1) / 2) * pitch;
       const forward = a.x < b.x || (a.x === b.x && a.y <= b.y);
-      g.strip(a, b, forward ? offset : -offset, h, color, min);
-    }
+      const load = stat?.trackPermille[t] ?? 0;
+      pieces.push({ a, b, offset: forward ? offset : -offset, scale, line, load });
+    });
+  }
+  // 縁取りをすべて引いてから線を重ねる。折れ目で、隣の線路の縁取りが線にかからない
+  const running = pieces.filter((p) => !p.line.stopped && p.line.allowed > 0);
+  for (const p of running) {
+    const level = crowdLevel(p.load);
+    const t = level / (CROWD_LEVELS.length - 1);
+    const half = LINE_HALF + GAP + CROWD_BAND_MIN + (CROWD_BAND_MAX - CROWD_BAND_MIN) * t;
+    const px = LINE_PX + GAP_PX + CROWD_PX_MIN + (CROWD_PX_MAX - CROWD_PX_MIN) * t;
+    g.strip(p.a, p.b, p.offset, half * p.scale, CROWD_LEVELS[level]?.color ?? hex("#63d668"), px);
+  }
+  for (const p of running) {
+    g.strip(p.a, p.b, p.offset, (LINE_HALF + GAP) * p.scale, GAP_COLOR, LINE_PX + GAP_PX);
+  }
+  for (const p of pieces) {
+    const dim = p.line.stopped;
+    const base = dim ? STOPPED_LINE_COLOR : hex(lineColorCode(p.line.index));
+    // 走らせる列車が 0 本の路線は薄く描く
+    const color: Color = p.line.allowed === 0 && !dim ? [base[0], base[1], base[2], 0.5] : base;
+    const half = LINE_HALF * p.scale * (dim ? 0.6 : 1);
+    g.strip(p.a, p.b, p.offset, half, color, LINE_PX);
   }
 }
 

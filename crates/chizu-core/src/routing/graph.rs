@@ -127,6 +127,63 @@ pub struct Connector {
     pub signal_group: u8,
 }
 
+/// 網の車線のつながりを、元の車線で引ける形にしたもの。並びは [`connectors`] と同じである。
+#[derive(Clone, Debug)]
+pub struct Connectors {
+    all: Vec<Connector>,
+    /// 車線の添え字ごとの、そこから出るつながりの始まりと終わり。車線は 1 つのノードにだけ着くので、
+    /// 1 本の車線から出るつながりは並びの中で続いている。
+    of_lane: Vec<(u32, u32)>,
+}
+
+impl Connectors {
+    pub(crate) fn try_new(net: &Network) -> Result<Connectors, GraphError> {
+        Connectors::of(try_connectors(net)?)
+    }
+
+    /// 並べてあるつながり `all` から作る。
+    pub(crate) fn of(all: Vec<Connector>) -> Result<Connectors, GraphError> {
+        debug_assert!(all.is_sorted());
+        let mut of_lane = Vec::new();
+        for (i, c) in all.iter().enumerate() {
+            let slot = c.from.index as usize;
+            if of_lane.len() <= slot {
+                of_lane.resize(slot + 1, (0, 0));
+            }
+            let i = to_u32(i)?;
+            let (start, end) = &mut of_lane[slot];
+            if start == end {
+                *start = i;
+            }
+            *end = i + 1;
+        }
+        Ok(Connectors { all, of_lane })
+    }
+
+    /// 車線 `from` から、それが着くノード `node` で出るつながり。
+    pub fn from_lane(&self, node: NodeId, from: LaneId) -> &[Connector] {
+        let (start, end) = self
+            .of_lane
+            .get(from.index as usize)
+            .copied()
+            .unwrap_or_default();
+        let found = &self.all[start as usize..end as usize];
+        // 網を変えたあとに添え字を使い回した、別の車線のつながりは返さない。
+        match found.first() {
+            Some(c) if (c.node, c.from) == (node, from) => found,
+            _ => &[],
+        }
+    }
+}
+
+impl core::ops::Deref for Connectors {
+    type Target = [Connector];
+
+    fn deref(&self) -> &[Connector] {
+        &self.all
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Edge {
     pub to: u32,
