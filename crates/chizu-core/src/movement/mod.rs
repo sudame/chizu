@@ -1218,14 +1218,15 @@ impl Trips {
         let mut routes = plan(router, net, mode, &ends, false).into_iter();
         // 車は、出発のリンクの車線のうち車の少ない車線に置く。前の車と重なるなら、その後ろの空いた
         // 位置まで下げる。どの車線にも空きがなければ、空くまで待たせる。
-        let mut ix = car::LaneIndex::of(&self.rows, net, None);
-        let (zones, entering) = if mode == LaneMode::Car {
+        // 歩く主体は車線に置かないので、車線の様子を調べない。
+        let (mut ix, zones, entering) = if mode == LaneMode::Car {
             (
+                car::LaneIndex::of(&self.rows, net, None),
                 crossing::jay_zones(net, &self.rows),
                 car::Entering::of(&self.rows, net, router.connectors()),
             )
         } else {
-            (BTreeMap::new(), car::Entering::default())
+            Default::default()
         };
         resolved
             .iter()
