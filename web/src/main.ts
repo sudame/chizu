@@ -14,6 +14,7 @@ import { setupFeedback } from "./feedback.ts";
 import {
   balanceNote,
   compactMoney,
+  debtNotices,
   deficitNote,
   type Finance,
   type FinancePanel,
@@ -2837,6 +2838,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     overview = parseOverview(message.overview);
     milestone = overview.milestone;
     renderOverview(overview);
+    noticeCenter.set("debt", debtNotices(overview.publicFunding));
     refreshLandOffer();
     firstSteps.population(overview.population);
     lotShortageSince = trackLotShortage(lotShortageSince, message.lotShortage, message.tick);

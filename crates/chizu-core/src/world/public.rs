@@ -7,6 +7,7 @@ use crate::public_service::{
     self, Allotment, NearestSite, PublicLevels, PublicService, PublicState, allot, score,
 };
 use crate::state_hash::StateHasher;
+use crate::units::Money;
 
 /// 街全体の、公共サービス 1 つの読み取り用の集計。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -55,6 +56,16 @@ impl World {
         self.allot_public(service, &self.residents()).nearest
     }
 
+    /// 公共サービスの施設が動く割合（%）。借金がかさむと、人も物も足りなくなって下がる。
+    pub fn public_funding(&self) -> u8 {
+        let upkeep = self
+            .facilities
+            .iter()
+            .filter(|f| f.kind.public().is_some())
+            .fold(Money::ZERO, |sum, f| sum + f.stats().upkeep);
+        public_service::funded_percent(self.money, upkeep)
+    }
+
     /// 公共サービスの求められ方と、住宅ごとの届き方を求め直す。
     pub(crate) fn refresh_public(&mut self) {
         let citizens = self.housed_citizens();
@@ -65,10 +76,12 @@ impl World {
             return;
         }
         let residents = self.residents();
+        let funding = u32::from(self.public_funding());
         let mut levels = vec![PublicLevels::default(); self.buildings.slots()];
         for s in PublicService::ALL {
             for (id, q) in self.allot_public(s, &residents).homes {
-                levels[id.slot()][s.index()] = q;
+                levels[id.slot()][s.index()] =
+                    (u32::from(q) * funding / u32::from(public_service::QUALITY_MAX)) as u8;
             }
         }
         self.buildings.set_public(&levels);
@@ -181,7 +194,6 @@ mod tests {
     use super::*;
     use crate::command::{Command, ServiceKind, ZoneKind};
     use crate::tile::{TilePos, TileRect};
-    use crate::units::Money;
     use crate::world::ApplyOutcome;
     use crate::world::happiness_causes::HappinessCause;
     use crate::world::people::tests::{city, run_days};
@@ -306,6 +318,36 @@ mod tests {
         w.public.need[EDUCATION] = 100;
         let some = w.city_stats().schooled;
         assert!((1..100).contains(&some), "{some}");
+    }
+
+    /// 借金がかさむほど、公共サービスの届き方が落ちる。返せば戻る。
+    #[test]
+    fn debt_starves_the_public_services() {
+        let mut w = grown();
+        place(&mut w, ServiceKind::Clinic, 20);
+        let full = quality(&w);
+        let upkeep = ServiceKind::Clinic.upkeep_per_day().0;
+        let under = |w: &mut World, money| {
+            w.money = Money(money);
+            w.refresh_public();
+            w.public_funding()
+        };
+        for (money, funding) in [
+            (0, 100),
+            (-2 * upkeep, 60),
+            (-4 * upkeep, 20),
+            (i64::MIN, 20),
+        ] {
+            assert_eq!(under(&mut w, money), funding, "{money}");
+            for (id, q) in quality(&w) {
+                assert_eq!(
+                    u32::from(q),
+                    u32::from(full[&id]) * u32::from(funding) / 100
+                );
+            }
+        }
+        under(&mut w, 1);
+        assert_eq!(quality(&w), full);
     }
 
     /// 施設は、自分のサービスだけを受け持つ。
