@@ -2,7 +2,7 @@
 //!
 //! 住民ごとに通勤・生活サービス・駐車場・暮らし向き・環境・公共サービスの 6 つの点数（`0..=HAPPINESS_MAX`）を持ち、組ごとの更新で
 //! [`update_citizen`] が書き直す。初めの 5 つを重みを付けて足し、生活サービスに応じた上限で抑え、
-//! 公共サービスの足りない分を引いたものを幸福度とする
+//! 公共サービスの足りない分と、環境のひどく悪い分（[`harsh_environment`]）を引いたものを幸福度とする
 //! （[`total`]）。
 //! - 通勤：家を出てから職場に着くまでにかかった時間を均した値（[`CitizenRow::commute`]）。歩きも車も、
 //!   待ちや渋滞を含めて同じ物差しで測る。いまの家と職場でまだ着いたことがなければ、[`commute_seconds`] で
@@ -62,6 +62,14 @@ pub const SAVINGS_FOR_FULL_BONUS: Money = Money(100_000);
 /// 幸福度を足すときの、通勤・生活サービス・駐車場・暮らし向き・環境の重み。渋滞を直す手が幸福度に効くよう、
 /// 通勤を暮らし向きの次に重くする。暮らし向きは全体の半分にして、税率の効きを保つ（`docs/design.md` の 1.6）。
 pub const WEIGHTS: [u64; 5] = [3, 1, 1, 6, 1];
+
+/// 環境の点がこれより低い家は、暮らすのに向かない所とみなし、[`harsh_environment`] を幸福度から引く。
+/// 静かな住宅地（60 点）は当たらず、工業や発電所のすぐ近くが当たる。車がとくに多い道路の脇も、緑がなければ
+/// 20 点台まで下がり、少し当たる。
+pub const HARSH_ENVIRONMENT_BELOW: u8 = 35;
+
+/// 環境の点が [`HARSH_ENVIRONMENT_BELOW`] を 1 点下回るごとに、幸福度から引く点の百分率。
+pub const HARSH_ENVIRONMENT_PERCENT: u64 = 40;
 
 /// 共同の駐車場を借りたいのに枠がない（車を持てない）世帯の駐車場の点数。0 にしないのは、歩くことで
 /// 通勤の点がすでに下がるためである。
@@ -193,6 +201,10 @@ pub fn parking_score(
 /// 生活サービスの点数に応じて上限を設け、0 点なら [`SERVICELESS_CAP`]、満点なら上限なしとし、そのあいだは
 /// 一様に上げる。重みを付けて足すだけでは、電気も水道もない街でも職のある世帯が出ていかないためである。
 ///
+/// 環境のひどく悪い家では、[`harsh_environment`] を平均のあとに引く。重みだけでは、工業の隣の家の暮らしにくさより、
+/// 職場が近くて通勤の短いことの得が大きくなり、区画を分ける意味がなくなるためである。重みを上げると、
+/// 工業から離れた家の点まで下がる。
+///
 /// 公共サービスは平均に混ぜず、足りない分を最大 [`PUBLIC_WEIGHT`] 点だけ最後に引く。サービスを求めない小さい街の
 /// 幸福度を変えず、足りないことの効きが、ほかの点や種類の数で薄まらないようにするためである。
 pub fn total(h: HappinessParts) -> u8 {
@@ -209,7 +221,13 @@ pub fn total(h: HappinessParts) -> u8 {
     let weights = WEIGHTS.iter().sum::<u64>();
     let base = sum.min(cap * weights) * max;
     let lack = u64::from(PUBLIC_WEIGHT) * (max - u64::from(h.public)) * weights;
-    (base.saturating_sub(lack) / (weights * max)) as u8
+    let harsh = harsh_environment(h.environment) * weights * max / 100;
+    (base.saturating_sub(lack + harsh) / (weights * max)) as u8
+}
+
+/// 環境の点 `score` の家で、平均のあとに幸福度から引く分（1/100 点）。
+pub fn harsh_environment(score: u8) -> u64 {
+    u64::from(HARSH_ENVIRONMENT_BELOW.saturating_sub(score)) * HARSH_ENVIRONMENT_PERCENT
 }
 
 /// 職を得て、電気と水道の届く家に住む、蓄えが上限の半分の働く年齢の人が越してきたときの幸福度。
@@ -389,7 +407,7 @@ mod tests {
                 HAPPINESS_MAX,
             )
         };
-        assert_eq!([at(0), at(CLEAN_SCORE), at(HAPPINESS_MAX)], [81, 86, 90]);
+        assert_eq!([at(0), at(CLEAN_SCORE), at(HAPPINESS_MAX)], [67, 86, 90]);
     }
 
     #[test]
@@ -412,7 +430,8 @@ mod tests {
             environment: 0,
             ..h(100, 100, 100, 100)
         };
-        assert_eq!(total(dirty), 91);
+        // 環境は平均で 9 点、ひどく悪い分で 14 点下がる。
+        assert_eq!(total(dirty), 77);
         // 生活サービスが 0 点なら 40 点、50 点なら 70 点が上限になる。
         assert_eq!(total(h(100, 0, 100, 100)), 40);
         assert_eq!(total(h(100, 50, 100, 100)), 70);
@@ -427,6 +446,18 @@ mod tests {
             total(HappinessParts { public: 50, ..full }),
             100 - PUBLIC_WEIGHT.div_ceil(2)
         );
+    }
+
+    /// 環境のひどく悪い分は、境目までは 0 で、下回るほど一様に増える。通勤がいちばん長い家より、
+    /// 工業に囲まれた家のほうが暮らしにくくなる強さではない。
+    #[test]
+    fn a_harsh_environment_costs_more_below_the_limit() {
+        for score in [HARSH_ENVIRONMENT_BELOW, CLEAN_SCORE, HAPPINESS_MAX] {
+            assert_eq!(harsh_environment(score), 0);
+        }
+        assert_eq!([34, 20, 0].map(harsh_environment), [40, 600, 1_400]);
+        let commute = 100 * WEIGHTS[0] / WEIGHTS.iter().sum::<u64>();
+        assert!(harsh_environment(0) / 100 < commute);
     }
 
     /// 職があり、税が標準で、蓄えのない住民は、通勤が 0 点だけで出ていく境目を割る。蓄えがあれば割らない。

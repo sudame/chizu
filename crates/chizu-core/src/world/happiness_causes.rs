@@ -13,7 +13,7 @@ use crate::environment::{ENV_MAX, GREEN_BONUS, NOISE_PENALTY, Reading};
 use crate::happiness::{
     PARKING_CARLESS, SAVINGS_BONUS_MAX, SAVINGS_FOR_FULL_BONUS, SERVICELESS_CAP, WEALTH_EMPLOYED,
     WEALTH_JOBLESS, WEALTH_NOT_WORKING_AGE, WEIGHTS, commute_score, commute_time,
-    parking_far_penalty, parking_fee_penalty, wealth_score,
+    harsh_environment, parking_far_penalty, parking_fee_penalty, wealth_score,
 };
 use crate::id::HouseholdId;
 use crate::public_service::{PublicLevels, PublicService, shortfall};
@@ -247,6 +247,21 @@ fn weigh(l: &Losses) -> Losses {
             out[cause as usize] = v * full / i64::from(HAPPINESS_MAX);
         }
     }
+    // 環境のひどく悪い家で引く分は、騒音と汚染に分けて足す。幸福度は 0 で止まるので、止まった先の分は足さない。
+    let (green, noise, pollution) = (
+        l[HappinessCause::LittleGreen as usize],
+        l[HappinessCause::Noise as usize],
+        l[HappinessCause::Pollution as usize],
+    );
+    let score = i64::from(HAPPINESS_MAX) - green - noise - pollution;
+    let harsh = harsh_environment(u8::try_from(score).expect("環境の点が範囲の外にある"));
+    if harsh > 0 {
+        let room = (full * i64::from(HAPPINESS_MAX) - out.iter().sum::<i64>()).max(0);
+        let extra = (harsh.cast_signed() * full / 100).min(room);
+        let to_noise = extra * noise / (noise + pollution);
+        out[HappinessCause::Noise as usize] += to_noise;
+        out[HappinessCause::Pollution as usize] += extra - to_noise;
+    }
     out
 }
 
@@ -387,29 +402,40 @@ mod tests {
         }
     }
 
-    /// 電気や水道が欠けて上限で止まるときも、重みを付けた和が幸福度の下がった分と同じになる。
+    /// 電気や水道が欠けて上限で止まるときも、環境がひどく悪くて 0 で止まるときも、重みを付けた和が幸福度の下がった分と同じになる。
     #[test]
     fn weighed_losses_add_up_to_the_happiness() {
         for (power, water) in [(0, 0), (50, 0), (0, 50), (50, 50)] {
             for commute in [0, 40, 100] {
-                for poor in [0, 40] {
-                    let mut l = [0; CAUSES];
-                    set(&mut l, HappinessCause::LongCommute, commute);
-                    set(&mut l, HappinessCause::NoPower, power);
-                    set(&mut l, HappinessCause::NoWater, water);
-                    set(&mut l, HappinessCause::LowSavings, poor);
-                    let [c, s, p, w, e, _] = by_part(&l).map(|v| (100 - v) as u8);
-                    let want = total(HappinessParts {
-                        commute: c,
-                        services: s,
-                        parking: p,
-                        wealth: w,
-                        environment: e,
-                        public: 100,
-                    });
-                    let sum: i64 = weigh(&l).iter().sum();
-                    // 幸福度は端数を切り捨てる
-                    assert_eq!((1200 - sum) / 12, i64::from(want), "{l:?}");
+                for poor in [0, 40, 100] {
+                    for [green, noise, pollution] in [
+                        [0, 0, 0],
+                        [40, 0, 0],
+                        [40, 10, 25],
+                        [40, 35, 0],
+                        [40, 35, 25],
+                    ] {
+                        let mut l = [0; CAUSES];
+                        set(&mut l, HappinessCause::LongCommute, commute);
+                        set(&mut l, HappinessCause::NoPower, power);
+                        set(&mut l, HappinessCause::NoWater, water);
+                        set(&mut l, HappinessCause::LowSavings, poor);
+                        set(&mut l, HappinessCause::LittleGreen, green);
+                        set(&mut l, HappinessCause::Noise, noise);
+                        set(&mut l, HappinessCause::Pollution, pollution);
+                        let [c, s, p, w, e, _] = by_part(&l).map(|v| (100 - v) as u8);
+                        let want = total(HappinessParts {
+                            commute: c,
+                            services: s,
+                            parking: p,
+                            wealth: w,
+                            environment: e,
+                            public: 100,
+                        });
+                        let sum: i64 = weigh(&l).iter().sum();
+                        // 幸福度は端数を切り捨てる
+                        assert_eq!((1200 - sum) / 12, i64::from(want), "{l:?}");
+                    }
                 }
             }
         }
@@ -435,7 +461,7 @@ mod tests {
         };
         let p = &w.population;
         let (mut points, mut housed, mut jobless, mut dark) = ([0_i64; 5], 0, 0, 0);
-        let mut centi = 0_i64;
+        let (mut centi, mut harsh) = (0_i64, 0_i64);
         for id in p.citizen_ids() {
             let row = p.citizen(id).unwrap();
             let home = p.home(row.household).flatten();
@@ -448,6 +474,7 @@ mod tests {
                 *sum += i64::from(100 - v);
             }
             centi += 100 * i64::from(100 - total(h));
+            harsh += harsh_environment(h.environment).cast_signed();
             housed += 1;
             jobless += u64::from(WORKING_AGES.contains(&row.age) && row.workplace.is_none());
             dark += u64::from(!home.supply.power);
@@ -482,7 +509,10 @@ mod tests {
                 .filter(|c| c.part() == part)
                 .map(|c| causes.of(c).centi)
                 .sum();
-            let want = points[part] * WEIGHTS[part].cast_signed() * 100 / (12 * housed);
+            let mut want = points[part] * WEIGHTS[part].cast_signed() * 100 / (12 * housed);
+            if part == 4 {
+                want += harsh / housed;
+            }
             assert!((got - want).abs() <= 4, "{part} {got} {want}");
         }
     }
