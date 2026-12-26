@@ -80,6 +80,31 @@
         font: inherit;
         color: inherit;
       }
+      /* 押せるものは、どれも指のカーソルにし、乗せたときと押したときに、いまの地の色へ薄い影を重ねて応える。
+         個々のボタンの background に消されないよう、ID を 2 つ除く形で優先度を上げる */
+      :where(button, summary, a[href], select, label:has(input)) {
+        cursor: pointer;
+      }
+      :is(button, select, input):disabled:not(#map):not(#labels) {
+        cursor: not-allowed;
+      }
+      @media (hover: hover) {
+        :is(button, summary, a[href], select, .share-card):hover:not(:disabled, #map, #labels):not(#map) {
+          background-image: linear-gradient(rgb(60 64 67 / 7%) 0 0);
+        }
+      }
+      :is(button, summary, a[href], select, .share-card):active:not(:disabled, #map, #labels):not(#map) {
+        background-image: linear-gradient(rgb(60 64 67 / 20%) 0 0);
+      }
+      /* 絵のあるボタンは、押しているあいだ絵が少し沈む。ボタンの大きさは変えないので、押し損ねない */
+      @media (prefers-reduced-motion: no-preference) {
+        button > svg {
+          transition: scale 80ms;
+        }
+        button:active:not(:disabled) > svg {
+          scale: 0.88;
+        }
+      }
       button:focus-visible,
       #issue-open:focus-visible,
       summary:focus-visible {
@@ -128,7 +153,6 @@
       .upgrade-button:disabled,
       #save-open:disabled {
         color: var(--ink-sub);
-        cursor: default;
       }
       .chip[aria-pressed="true"] {
         color: var(--accent);
@@ -152,8 +176,14 @@
         height: 100%;
         pointer-events: none;
       }
+      #map[data-pressable] {
+        cursor: pointer;
+      }
       #map:not([data-tool="none"]) {
         cursor: crosshair;
+      }
+      #map[data-panning] {
+        cursor: grabbing;
       }
 
       /* 上の帯。いつも見るもの（日時、お金と収支、人口、速度）だけを置く。右上のフィードバックの分を空ける */
@@ -380,7 +410,6 @@
       }
       #history button:disabled {
         opacity: 0.35;
-        cursor: default;
       }
       #pause svg,
       #history svg,
@@ -1823,7 +1852,6 @@
       }
       .map-button:disabled {
         color: var(--line);
-        cursor: default;
       }
       #layers-open {
         border-radius: var(--r-button);
@@ -2144,7 +2172,6 @@
       }
       #finance .finance-policy button:disabled {
         color: var(--ink-sub);
-        cursor: default;
       }
       #finance .finance-policy.off .finance-amount {
         color: var(--ink-sub);

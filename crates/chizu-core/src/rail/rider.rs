@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use super::line::{RailLine, StepKind};
 use super::train::{DWELL_TICKS, Train};
 use super::{LineId, Rail, RiderId, StationId, TrainId};
+use crate::day_window::DayWindow;
 use crate::id::TripId;
 use crate::movement::SidewalkPos;
 use crate::service::Facility;
@@ -193,7 +194,7 @@ impl StationWalks {
     }
 }
 
-/// 乗る人の読み取り用の数。始まりからの積み上げで、状態ハッシュには入れない。
+/// 乗る人の読み取り用の数。直近 24 時間と書いたもののほかは始まりからの積み上げである。状態ハッシュには入れない。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RideTally {
     /// 乗った回数。乗り換えも 1 回に数える。
@@ -210,10 +211,12 @@ pub struct RideTally {
     pub line_boarded: BTreeMap<LineId, u64>,
     /// 駅ごとの、乗った回数と降りた回数。
     pub station_counts: BTreeMap<StationId, (u64, u64)>,
+    /// 駅ごとの、直近 24 時間に乗った回数と降りた回数。
+    pub station_day: BTreeMap<StationId, (DayWindow, DayWindow)>,
     /// 駅で乗るまでに待った tick の合計と、その人数。
     pub wait_ticks: u64,
-    /// 日ごとの運賃の収入。（日、その日、前の日）。
-    pub fare_days: (u64, i64, i64),
+    /// 直近 24 時間の運賃の収入。
+    pub fare_day: DayWindow,
     /// 乗り換えた回数。最初の路線を降りて、乗り換え先の路線の待ち行列に入った数である。
     pub transfers: u64,
     /// 駅ごとの、その駅で乗り換えた回数。
@@ -225,25 +228,21 @@ pub struct RideTally {
 }
 
 impl RideTally {
-    /// 日 `day` の、前の日の運賃の収入。
-    pub fn fares_yesterday(&self, day: u64) -> i64 {
-        let (d, today, yesterday) = self.fare_days;
-        if d == day {
-            yesterday
-        } else if d + 1 == day {
-            today
-        } else {
-            0
-        }
+    /// 駅 `id` の、tick `now` までの 24 時間に乗った回数と降りた回数。
+    pub fn station_last_day(&self, id: StationId, now: Tick) -> (u64, u64) {
+        self.station_day
+            .get(&id)
+            .map_or((0, 0), |(on, off)| (on.sum(now.0), off.sum(now.0)))
     }
 
-    fn add_fare(&mut self, day: u64, fare: i64) {
-        let (d, today, _) = self.fare_days;
-        if d != day {
-            let yesterday = if d + 1 == day { today } else { 0 };
-            self.fare_days = (day, 0, yesterday);
-        }
-        self.fare_days.1 += fare;
+    /// tick `now` までの 24 時間の運賃の収入。
+    pub fn fares_last_day(&self, now: Tick) -> i64 {
+        i64::try_from(self.fare_day.sum(now.0)).expect("運賃の収入があふれた")
+    }
+
+    fn add_fare(&mut self, now: u64, fare: i64) {
+        self.fare_day
+            .add(now, u64::try_from(fare).expect("運賃が負になった"));
         self.fares += fare;
     }
 }
@@ -586,7 +585,6 @@ impl Rail {
         };
         let list = self.aboard.entry(train).or_default();
         let mut n = 0;
-        let day = now / crate::clock::TICKS_PER_DAY;
         while list.len() < TRAIN_CAPACITY {
             let Some(id) = q.pop_front() else {
                 break;
@@ -599,11 +597,13 @@ impl Rail {
             self.ride_tally.wait_ticks += now.saturating_sub(r.since);
             *self.ride_tally.line_boarded.entry(key.1).or_default() += 1;
             self.ride_tally.station_counts.entry(key.0).or_default().0 += 1;
+            let day = self.ride_tally.station_day.entry(key.0).or_default();
+            day.0.add(now, 1);
             // 乗り換えても運賃は 1 回分である。
             if r.leg == 0 {
                 let fare = i64::from(self.fare);
                 self.fare_due += fare;
-                self.ride_tally.add_fare(day, fare);
+                self.ride_tally.add_fare(now, fare);
             }
         }
         if list.is_empty() {
@@ -650,6 +650,8 @@ impl Rail {
         for r in out {
             self.ride_tally.alighted += 1;
             self.ride_tally.station_counts.entry(s).or_default().1 += 1;
+            let day = self.ride_tally.station_day.entry(s).or_default();
+            day.1.add(now, 1);
             let x = *self.riders.get(r).expect("乗る人がいない");
             match x.plan.transfer {
                 Some(t) if x.leg == 0 && x.plan.alight == s => self.transfer(r, s, &t, now),

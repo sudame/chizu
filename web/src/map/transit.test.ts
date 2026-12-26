@@ -12,9 +12,6 @@ import {
   RAIL_STATS_HEADER,
   RAIL_STATS_LINE,
   RAIL_STATS_STATION,
-  type RailStats,
-  RideDays,
-  type StationStat,
   stationCrowded,
   stationRadius,
   transitMeshes,
@@ -22,9 +19,9 @@ import {
   WAITING_ALERT,
 } from "./transit.ts";
 
-// 駅 1 つ：添え字、世代、min の x、y、出入口の x、y、出入口があるか、世帯、車を持てない世帯、待つ人、乗った人、降りた人、残ったか、ほかの駅と重なる世帯
+// 駅 1 つ：添え字、世代、min の x、y、出入口の x、y、出入口があるか、世帯、車を持てない世帯、待つ人、乗った人、直近 24 時間に乗った人と降りた人、残ったか、ほかの駅と重なる世帯
 const station = (over: Partial<Record<number, number>> = {}): number[] => {
-  const base = [3, 0, 10, 20, 12, 22, 1, 40, 6, 5, 100, 80, 0, 30];
+  const base = [3, 0, 10, 20, 12, 22, 1, 40, 6, 5, 100, 50, 40, 0, 30];
   return base.map((v, i) => over[i] ?? v);
 };
 const line = (over: Partial<Record<number, number>> = {}): number[] => {
@@ -56,7 +53,8 @@ describe("rail_stats を読む", () => {
       carless: 6,
       waiting: 5,
       boarded: 100,
-      alighted: 80,
+      dayBoarded: 50,
+      dayAlighted: 40,
       leftBehind: false,
       shared: 30,
     });
@@ -92,77 +90,6 @@ describe("rail_stats を読む", () => {
   });
 });
 
-describe("その日の乗り降り", () => {
-  const at = (tick: number, boarded: number) =>
-    parseRailStats(tick, data([station({ 10: boarded, 11: boarded })], []));
-  const first = (stats: RailStats): StationStat => {
-    const st = stats.stations[0];
-    if (st === undefined) {
-      throw new Error("駅がない");
-    }
-    return st;
-  };
-
-  test("開いたときは、開いてからの数を出し、日が変わると日の数になる", () => {
-    const days = new RideDays();
-    days.update(at(1000, 100));
-    expect(days.today(first(at(1000, 100)))).toEqual({ boarded: 0, alighted: 0 });
-    expect(days.fullDay).toBe(false);
-    days.update(at(1500, 160));
-    expect(days.today(first(at(1500, 160)))).toEqual({ boarded: 60, alighted: 60 });
-    // 次の日の最初の値が控えになる
-    days.update(at(7300, 400));
-    expect(days.fullDay).toBe(true);
-    expect(days.today(first(at(7300, 400)))).toEqual({ boarded: 0, alighted: 0 });
-    days.update(at(9000, 450));
-    expect(days.today(first(at(9000, 450)))).toEqual({ boarded: 50, alighted: 50 });
-  });
-
-  test("tick が戻ったら控えを捨てる", () => {
-    const days = new RideDays();
-    days.update(at(9000, 500));
-    days.update(at(100, 5));
-    expect(days.fullDay).toBe(false);
-    expect(days.today(first(at(100, 5)))).toEqual({ boarded: 0, alighted: 0 });
-  });
-
-  test("取り消しで同じ日の中を戻っても、その日の起点を保つ", () => {
-    const days = new RideDays();
-    days.markDay(7200, [0, 3, 0, 120, 90]);
-    days.update(at(7900, 180));
-    days.update(at(7300, 150));
-    expect(days.fullDay).toBe(true);
-    expect(days.today(first(at(7300, 150)))).toEqual({ boarded: 30, alighted: 60 });
-  });
-
-  test("reset すると、前の街の控えを引きずらない", () => {
-    const days = new RideDays();
-    days.update(at(1000, 100));
-    // 別の街（tick は大きく、積み上げも多い）を開く
-    days.reset();
-    days.update(at(1500, 900));
-    expect(days.today(first(at(1500, 900)))).toEqual({ boarded: 0, alighted: 0 });
-    expect(days.fullDay).toBe(false);
-  });
-
-  test("日の変わり目の積み上げを起点にすると、日の頭の数が今日に入る", () => {
-    const days = new RideDays();
-    days.update(at(7000, 100));
-    // 日が変わった tick（7200）の値。駅 3.0 は乗った 120、降りた 90
-    days.markDay(7200, [0, 3, 0, 120, 90]);
-    expect(days.fullDay).toBe(true);
-    // 約 1 秒あと（tick 7300）に届いた rail_stats でも、日の頭からの数になる
-    days.update(at(7300, 150));
-    expect(days.today(first(at(7300, 150)))).toEqual({ boarded: 30, alighted: 60 });
-  });
-
-  test("控えのない駅は、積み上げの数をそのまま今日の数にする", () => {
-    const days = new RideDays();
-    days.update(parseRailStats(1000, data([], [])));
-    expect(days.today(first(at(1000, 30)))).toEqual({ boarded: 30, alighted: 30 });
-  });
-});
-
 describe("路線の太さ", () => {
   test("乗車率に応じて太くなり、100% を超えても上限で止まる", () => {
     expect(loadHalf(0)).toBe(LOAD_HALF_MIN);
@@ -180,7 +107,7 @@ describe("路線の太さ", () => {
   test("乗りきれない人が残ったか、待つ人が多い駅に印を付ける", () => {
     const [ok, left, many] = parseRailStats(
       0,
-      data([station(), station({ 12: 1 }), station({ 9: WAITING_ALERT })], []),
+      data([station(), station({ 13: 1 }), station({ 9: WAITING_ALERT })], []),
     ).stations;
     expect([ok, left, many].map((s) => s !== undefined && stationCrowded(s))).toEqual([
       false,
@@ -214,23 +141,22 @@ describe("メッシュ", () => {
   const sites: RailStation[] = [
     { min: { x: 10, y: 20 }, max: { x: 19, y: 22 }, toward: { x: 0, y: 1 } },
   ];
-  const rides = () => ({ boarded: 10, alighted: 10 });
 
   test("円は出入口から描き、出入口のない駅には描かない", () => {
     const stats = parseRailStats(0, data([station()], [line()]));
-    const m = transitMeshes([info()], sites, stats, rides);
+    const m = transitMeshes([info()], sites, stats);
     // 円は多角形の三角形と縁の線で、頂点がある
     expect(m.circles.vertexCount).toBeGreaterThan(0);
     const none = parseRailStats(0, data([station({ 6: 0 })], [line()]));
-    expect(transitMeshes([info()], sites, none, rides).circles.vertexCount).toBe(0);
+    expect(transitMeshes([info()], sites, none).circles.vertexCount).toBe(0);
     expect(STATION_WALK_RADIUS).toBe(64);
   });
 
   test("混んだ路線は、空いた路線と同じ線路でも頂点の幅が変わるが、頂点の数は変わらない", () => {
     const quiet = parseRailStats(0, data([station()], [line({ 2: 0 })]));
     const busy = parseRailStats(0, data([station()], [line({ 2: 1000 })]));
-    const a = transitMeshes([info()], sites, quiet, rides).lines;
-    const b = transitMeshes([info()], sites, busy, rides).lines;
+    const a = transitMeshes([info()], sites, quiet).lines;
+    const b = transitMeshes([info()], sites, busy).lines;
     expect(a.vertexCount).toBe(b.vertexCount);
     // 半分の太さは 5 番めの数（頂点 1 つ 13 個の数のうち）
     expect(b.build()[4]).toBeGreaterThan(a.build()[4] ?? 0);
@@ -238,9 +164,9 @@ describe("メッシュ", () => {
 
   test("乗りきれない人がいる駅は、赤の輪を重ねるぶん頂点が増える", () => {
     const plain = parseRailStats(0, data([station()], []));
-    const crowded = parseRailStats(0, data([station({ 12: 1 })], []));
-    const a = transitMeshes([], sites, plain, rides).stations.vertexCount;
-    const b = transitMeshes([], sites, crowded, rides).stations.vertexCount;
+    const crowded = parseRailStats(0, data([station({ 13: 1 })], []));
+    const a = transitMeshes([], sites, plain).stations.vertexCount;
+    const b = transitMeshes([], sites, crowded).stations.vertexCount;
     expect(b).toBeGreaterThan(a);
   });
 });

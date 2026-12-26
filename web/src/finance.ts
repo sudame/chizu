@@ -70,7 +70,7 @@ export type Finance = {
   fare: number;
   /** 運賃の上限。 */
   maxFare: number;
-  /** 前の日の運賃の収入。 */
+  /** 直近 24 時間の運賃の収入。 */
   fares: number;
   /** 街の政策。並びは POLICIES と同じ。 */
   policies: PolicyState[];
@@ -492,7 +492,7 @@ export function setupFinance(
     netRow,
     make(
       "p",
-      "金額は 1 日あたりの見込み。駐車場の料金は 1 台 1 日の額。運賃は 1 回の乗車の額で、収入は前の日の分。政策は、入れているあいだ、住民の数に応じた費用が毎日かかる。",
+      "金額は 1 日あたりの見込み。駐車場の料金は 1 台 1 日の額。運賃は 1 回の乗車の額で、収入は直近 24 時間の分。政策は、入れているあいだ、住民の数に応じた費用が毎日かかる。",
       "finance-note",
     ),
   );
