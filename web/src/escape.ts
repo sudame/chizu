@@ -1,43 +1,36 @@
-// Esc を押したとき、1 回につき 1 段だけ戻る順を決める。
-// 何度か押せば、どの状態からでも「見る」の道具に着き、最後は開いているパネルも閉じる。
+// Esc を押したときに、いつもの状態（「見る」の道具で、何も開いていない）へ戻すしくみ。
+// 引きかけの操作があれば、1 回めはそれだけを取り消す。なければ 1 回で、道具も開いている欄もまとめて戻す。
 
-export type EscapeState = {
-  /** 道路の始点を置いた、範囲を引いている、など、引きかけの操作がある */
-  drawing: boolean;
-  /** 道具の 2 段目、レイヤー、収支などの浮いたパネルが開いている */
-  popoverOpen: boolean;
-  /** 「見る」以外の道具を選んでいる */
-  toolSelected: boolean;
-  /** 「見る」で押したものの検査の欄が開いている */
-  inspectorOpen: boolean;
+/** Esc で閉じる欄。 */
+export type EscapePanel = {
+  isOpen(): boolean;
+  close(): void;
 };
 
-export type EscapeStep =
-  | "cancel-drawing"
-  | "close-popover"
-  | "select-view"
-  | "close-inspector"
-  | "nothing";
+const panels: EscapePanel[] = [];
 
-export function nextEscapeStep(state: EscapeState): EscapeStep {
-  if (state.drawing) {
-    return "cancel-drawing";
+/** 欄を Esc で閉じるようにする。欄を新しく作ったら呼ぶ。`<dialog>` はブラウザが閉じるので要らない。 */
+export function closeWithEscape(panel: EscapePanel): void {
+  panels.push(panel);
+}
+
+/** 開いている欄をすべて閉じる。 */
+export function closeEscapePanels(): void {
+  for (const panel of panels) {
+    if (panel.isOpen()) {
+      panel.close();
+    }
   }
-  if (state.popoverOpen) {
-    return "close-popover";
-  }
-  if (state.toolSelected) {
-    return "select-view";
-  }
-  if (state.inspectorOpen) {
-    return "close-inspector";
-  }
-  return "nothing";
+}
+
+/** Esc 1 回ですること。drawing は、道路の始点を置いた、範囲を引いているなど、引きかけの操作があることを示す。 */
+export function escapeStep(drawing: boolean): "cancel-drawing" | "reset" {
+  return drawing ? "cancel-drawing" : "reset";
 }
 
 /**
  * Esc の打鍵を道具の側で扱うか。ダイアログはブラウザが Esc で閉じるので、道具は戻さない。
- * 押し続けた自動の繰り返しでは、全段を一気に進めない。
+ * 押し続けた自動の繰り返しでは、引きかけの取り消しの先まで一気に進めない。
  */
 export function handlesEscape(key: { repeat: boolean; dialogOpen: boolean }): boolean {
   return !key.repeat && !key.dialogOpen;

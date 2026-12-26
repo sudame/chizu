@@ -1,5 +1,7 @@
 // ボタンを押すと開く、浮いたパネル（道具の 2 段目、レイヤーの選択、収支）。
-// 開いているのは同時に 1 つだけで、パネルの外を押すか Esc を押すと閉じる（Esc の順は escape.ts）。
+// 開いているのは同時に 1 つだけで、パネルの外を押すか Esc を押すと閉じる（escape.ts）。
+
+import { closeWithEscape } from "./escape.ts";
 
 export type Popover = {
   open(): void;
@@ -11,8 +13,6 @@ export type Popovers = {
   /** toggle を押すと panel を出し入れするようにつなぐ。 */
   add(toggle: HTMLElement, panel: HTMLElement): Popover;
   closeAll(): void;
-  closeOnEscape(): boolean;
-  anyOpen(): boolean;
 };
 
 export function createPopovers(doc: Document = document): Popovers {
@@ -36,27 +36,8 @@ export function createPopovers(doc: Document = document): Popovers {
     }
   });
 
-  /** 開いているパネルを閉じる。閉じたものがあれば true。Esc の順は escape.ts が決めて呼ぶ。 */
-  const closeOnEscape = (): boolean => {
-    let closed = false;
-    for (const e of entries) {
-      if (e.popover.isOpen()) {
-        // パネルの中にいたときは、押したボタンへ戻す。外にいたときは動かさない
-        const inside = e.panel.contains(doc.activeElement);
-        e.popover.close();
-        if (inside) {
-          e.toggle.focus();
-        }
-        closed = true;
-      }
-    }
-    return closed;
-  };
-
   return {
     closeAll,
-    closeOnEscape,
-    anyOpen: () => entries.some((e) => e.popover.isOpen()),
     add(toggle, panel) {
       const popover: Popover = {
         open() {
@@ -76,6 +57,17 @@ export function createPopovers(doc: Document = document): Popovers {
       };
       entries.push({ toggle, panel, popover });
       popover.close();
+      closeWithEscape({
+        isOpen: popover.isOpen,
+        close() {
+          // パネルの中にいたときは、押したボタンへ戻す。外にいたときは動かさない
+          const inside = panel.contains(doc.activeElement);
+          popover.close();
+          if (inside) {
+            toggle.focus();
+          }
+        },
+      });
       toggle.addEventListener("click", (event) => {
         if (popover.isOpen()) {
           popover.close();

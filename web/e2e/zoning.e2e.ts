@@ -1,4 +1,4 @@
-import { chooseLayer, pickSpeed, pickTool } from "../scripts/ui.ts";
+import { chooseLayer, openHudDetails, pickSpeed, pickTool } from "../scripts/ui.ts";
 import { stageWeights } from "../src/map/stages.ts";
 import { COMMERCIAL, ROAD, UNTIL_HOMES, WITHOUT_UTILITIES } from "./cities.ts";
 import { colorDistance, GROUND, mixHex, rgb } from "./colors.ts";
@@ -69,7 +69,7 @@ test("住宅の区画に、時間を進めると建物が建ち、数と人口�
   await pickSpeed(page, 288);
   await expect(numbers).toHaveAttribute("data-buildings", /^[1-9]/);
   await expect(page.locator("#overview")).toHaveAttribute("data-population", /^\d+$/);
-  await expect(page.locator("#overview-happiness")).toHaveText(/^幸福度/);
+  await expect(page.locator("#overview-happiness")).toHaveAttribute("title", /^幸福度/);
   await expect(page.locator("#demand .bar").first()).toHaveAttribute("data-demand", /^-?\d+$/);
 });
 
@@ -107,6 +107,24 @@ test("低密度の住宅の建物が、高密度と違う黄緑で描かれる",
       Math.min(...(await game.colorsAt(points)).map((c) => colorDistance(c, lowHome(zoom)))),
     )
     .toBeLessThanOrEqual(4);
+});
+
+test("需要の絵を押すと内訳と塗るボタンが出て、塗るを押すとその区画の道具になる", async ({
+  page,
+  game,
+}) => {
+  await game.open([ROAD], 1);
+  await openHudDetails(page);
+  const factory = page.locator("#demand button").nth(2);
+  const factors = page.locator("#demand-factors");
+  await expect(factors).toBeHidden();
+  await factory.click();
+  await expect(factors).toBeVisible();
+  await expect(factory).toHaveAttribute("aria-expanded", "true");
+  await page.locator("#demand-paint").click();
+  await expect(game.map).toHaveAttribute("data-tool", "zone-Industrial");
+  await factory.click();
+  await expect(factors).toBeHidden();
 });
 
 test("需要の主題図では、建物のない区画を需要の高さの濃さで塗る", async ({ page, game }) => {

@@ -1,5 +1,6 @@
 // 街の数字の表示。建物の数、世帯と職場の上限、区画の種類ごとの需要（CS2 の RCI のような棒）を出す。
 
+import { effectRow } from "./effect-row.ts";
 import type { Notice } from "./notice-center.ts";
 import {
   CITY_STATS_LENGTH,
@@ -123,14 +124,11 @@ export function demandBar(value: number): number {
   return Math.max(-1, Math.min(1, value / DEMAND_FULL_SCALE));
 }
 
-/** 棒の入れ物の高さの半分（ピクセル）。真ん中の線が需要 0 である。 */
-export const BAR_HALF_PX = 20;
-
-/** 建物の数と、住める世帯と職場の上限の 1 行。 */
-export function formatCityNumbers(stats: CityStats): string {
-  const n = (v: number) => v.toLocaleString("ja-JP");
-  return `建物 ${n(stats.buildings)} 棟・住める世帯 ${n(stats.households)}・職場の枠 ${n(stats.workplaces)}`;
-}
+/** 棒が絵の上か下へ伸びる、いちばん長い長さと、絵の高さ（ピクセル）。index.html の #demand とそろえる。 */
+export const BAR_MAX_PX = 36;
+export const TILE_PX = 28;
+/** 棒と絵のすき間（ピクセル）。 */
+export const BAR_GAP_PX = 2;
 
 /**
  * 余りを見る網ごとの供給量と需要。建物がある街では主の網の値で、ほかの網の分は足さない。
@@ -158,42 +156,128 @@ export function formatPeople(people: number): string {
   return `あと 約 ${n(people >= 100 ? Math.floor(people / 10) * 10 : people)} 人分`;
 }
 
-/** 電気と水道の、主の網の供給量と需要の 1 行。ほかに道路網があれば、その数を添える。 */
-export function formatUtilities(stats: CityStats): string {
-  const n = (v: number) => v.toLocaleString("ja-JP");
-  const m = mainView(stats);
-  const others = (count: number) => (count > 0 ? `（ほかの網 ${n(count)}）` : "");
-  const people = (v: number) => (stats.peopleKnown ? `（${formatPeople(v)}）` : "");
-  return `電気 ${n(m.power)} / 需要 ${n(m.demand)}${people(stats.powerPeople)}${others(m.powerOthers)}・水道 ${n(m.water)} / 需要 ${n(m.demand)}${people(stats.waterPeople)}${others(m.waterOthers)}`;
-}
-
 /** 電気と水道の、需要の伸びから見積もった、余りが尽きるまで。 */
 export type UtilityTrends = { power: HeadroomTrend | null; water: HeadroomTrend | null };
 
-/**
- * 電気と水道の、余りが尽きるまでの手がかり。需要が伸びて余りが減っているときだけ、
- * 施設 1 基で増える人数と、このペースで足りなくなるまでの時間（時計の時間）を、種類ごとに 1 行返す。減っていないときは空。
- */
-export function utilityTrendHints(stats: CityStats, trends: UtilityTrends): string[] {
-  if (!stats.peopleKnown) {
-    return [];
-  }
-  const hints: string[] = [];
-  const add = (name: string, facility: string, onePeople: number, trend: HeadroomTrend | null) => {
-    if (trend?.kind !== "shrinking" || onePeople <= 0) {
-      return;
+/** メーターの状態。none は、施設も建物もまだない街である。 */
+export type UtilityLevel = "ok" | "low" | "bad" | "none";
+
+/** 主の網とつながっていない道路網のうち、足りないか余りが少ないものの数。 */
+export type OtherNetworks = { count: number; level: "low" | "bad" };
+
+/** 電気か水道のメーター 1 つ。level と used は主の網のものである。text は、絵と数字だけで出しているものを文にした説明である。 */
+export type UtilityMeter = {
+  level: UtilityLevel;
+  /** 供給量のうち使っている割合（0〜1）。 */
+  used: number;
+  /** 人の絵に添える、余りか不足の人数。住民がいなくて決まらないときは「–」。 */
+  people: string;
+  /** 時計の絵に添える、足りなくなるまでの時間。減っていなければ null。 */
+  until: string | null;
+  /** 道路の絵に添える、困っているほかの道路網。なければ null。 */
+  others: OtherNetworks | null;
+  text: string;
+};
+
+/** 余りの人数を、符号を付けた数だけで出す。丸め方は formatPeople と同じ。 */
+export function signedPeople(people: number): string {
+  const size = Math.abs(people);
+  const round = people < 0 ? Math.ceil : Math.floor;
+  const shown = size >= 100 ? round(size / 10) * 10 : size;
+  return `${people < 0 ? "−" : "+"}${shown.toLocaleString("ja-JP")}`;
+}
+
+/** 尽きるまでの時間を、時計の絵に添える短い形にする。 */
+function shortUntil(text: string): string {
+  return text.startsWith("1 時間も") ? "<1 時間" : text.replace(/^約 |で$/g, "");
+}
+
+/** 電気と水道のメーター。主の網の供給量と需要で見て、ほかの道路網の困りごとは数で添える。 */
+export function utilityMeters(
+  stats: CityStats,
+  trends: UtilityTrends,
+  unsupplied: number,
+): { power: UtilityMeter; water: UtilityMeter } {
+  const m = mainView(stats);
+  const n = (v: number) => v.toLocaleString("ja-JP");
+  const meter = (
+    name: string,
+    facility: string,
+    supply: number,
+    people: number,
+    onePeople: number,
+    trend: HeadroomTrend | null,
+    shortNetworks: number,
+    tightOthers: number,
+    otherNetworks: number,
+  ): UtilityMeter => {
+    if (supply <= 0 && m.demand <= 0) {
+      return {
+        level: "none",
+        used: 0,
+        people: "–",
+        until: null,
+        others: null,
+        text: `${facility}がまだない`,
+      };
     }
-    // 余りの人数と同じく、10 人の位に切り捨てて「約」を付ける
-    const each = (onePeople >= 100 ? Math.floor(onePeople / 10) * 10 : onePeople).toLocaleString(
-      "ja-JP",
-    );
-    hints.push(
-      `${name}：${facility} 1 基で 約 ${each} 人分。このペースだと ${formatTimeUntilOut(trend.ticksUntilOut)}足りなくなる`,
-    );
+    const mainShort = m.demand > supply;
+    // 建った直後の、届き方が決まる前の建物を不足に数えない（utilityShortage と同じ）
+    const othersShort = unsupplied > 0 ? shortNetworks - (mainShort ? 1 : 0) : 0;
+    const low = (supply - m.demand) * 100 < supply * LOW_HEADROOM_PERCENT;
+    const parts = [`${name}：供給 ${n(supply)}、需要 ${n(m.demand)}`];
+    if (stats.peopleKnown) {
+      parts.push(formatPeople(people));
+    }
+    let until: string | null = null;
+    if (stats.peopleKnown && onePeople > 0 && trend?.kind === "shrinking") {
+      until = formatTimeUntilOut(trend.ticksUntilOut);
+      const each = n(onePeople >= 100 ? Math.floor(onePeople / 10) * 10 : onePeople);
+      parts.push(`このペースだと ${until}足りなくなる`, `${facility} 1 基で 約 ${each} 人分`);
+    }
+    let others: OtherNetworks | null = null;
+    if (othersShort > 0) {
+      others = { count: othersShort, level: "bad" };
+      parts.push(`ほかの道路網 ${n(othersShort)} つで足りない`);
+    } else if (tightOthers > 0) {
+      others = { count: tightOthers, level: "low" };
+      parts.push(`ほかの道路網 ${n(tightOthers)} つで余りが少ない`);
+    } else if (otherNetworks > 0) {
+      parts.push(`つながっていない道路網がほかに ${n(otherNetworks)} つ`);
+    }
+    return {
+      level: mainShort ? "bad" : low ? "low" : "ok",
+      used: supply <= 0 ? 1 : Math.min(1, m.demand / supply),
+      people: stats.peopleKnown ? signedPeople(people) : "–",
+      until: until === null ? null : shortUntil(until),
+      others,
+      text: parts.join("。"),
+    };
   };
-  add("電気", "発電所", stats.powerFacilityPeople, trends.power);
-  add("水道", "浄水場", stats.waterFacilityPeople, trends.water);
-  return hints;
+  return {
+    power: meter(
+      "電気",
+      "発電所",
+      m.power,
+      stats.powerPeople,
+      stats.powerFacilityPeople,
+      trends.power,
+      stats.powerShort,
+      stats.powerTightOthers,
+      m.powerOthers,
+    ),
+    water: meter(
+      "水道",
+      "浄水場",
+      m.water,
+      stats.waterPeople,
+      stats.waterFacilityPeople,
+      trends.water,
+      stats.waterShort,
+      stats.waterTightOthers,
+      m.waterOthers,
+    ),
+  };
 }
 
 /** 主の網の需要の控え。renderCityStats が足していく。電気と水道で同じ値である。 */
@@ -322,12 +406,16 @@ export function utilityNotice(
 
 export type BarLayout = { value: number; top: number; height: number };
 
-/** 住宅・商業・工業・オフィスの順の棒の位置。正の需要は真ん中の線から上へ、負の需要は下へ伸ばす。 */
+/** 住宅・商業・工業・オフィスの順の棒の位置。正の需要は絵の上へ、負の需要は絵の下へ伸ばす。 */
 export function demandBars(stats: CityStats): BarLayout[] {
   return stats.demand.map((value) => {
     const v = demandBar(value);
-    const height = Math.abs(v) * BAR_HALF_PX;
-    return { value, top: v >= 0 ? BAR_HALF_PX - height : BAR_HALF_PX, height };
+    const height = Math.abs(v) * BAR_MAX_PX;
+    return {
+      value,
+      top: v >= 0 ? BAR_MAX_PX - height : BAR_MAX_PX + TILE_PX + 2 * BAR_GAP_PX,
+      height,
+    };
   });
 }
 
@@ -389,86 +477,65 @@ export function demandFactorLines(stats: CityStats, zone: number): FactorLine[] 
     .sort((a, b) => Math.abs(b.value) - Math.abs(a.value) || b.value - a.value);
 }
 
-/** 内訳を出す区画。押した区画は固定され、指を置いた区画は置いているあいだだけ出る。 */
-export type FactorView = { pinned: number | null; hover: number | null };
-
-export function shownZone(view: FactorView): number | null {
-  return view.hover ?? view.pinned;
-}
-
-/**
- * 別の区画を押すとそちらに固定される。固定されている区画をもう一度押すと、指を置いたままでも隠れる
- * （指を置いている区画の表示も消す。置き直すと、また出る）。
- */
-export function togglePinned(view: FactorView, zone: number): FactorView {
-  if (view.pinned === zone) {
-    return { pinned: null, hover: null };
-  }
-  return { ...view, pinned: zone };
-}
+/** 区画の種類ごとの、塗る道具の名前と絵。 */
+const ZONE_TOOLS = [
+  { tool: "zone-Residential", icon: "#i-home", color: "#a7c18e" },
+  { tool: "zone-Commercial", icon: "#i-shop", color: "#91a9d4" },
+  { tool: "zone-Industrial", icon: "#i-factory", color: "#c0a462" },
+  { tool: "zone-Office", icon: "#i-office", color: "#84bbc1" },
+] as const;
 
 let latestStats: CityStats | null = null;
-let factorView: FactorView = { pinned: null, hover: null };
+/** 内訳を出している区画。出していなければ null。 */
+let openZone: number | null = null;
 
 function formatSigned(value: number): string {
   return value > 0 ? `+${value.toLocaleString("ja-JP")}` : value.toLocaleString("ja-JP");
 }
 
+const demandButtons = () => document.querySelectorAll<HTMLElement>("#demand button");
+
 /** 内訳の欄を、いま出す区画に合わせて作り直す。出す区画がなければ隠す。 */
 function renderFactors(): void {
   const panel = document.querySelector<HTMLElement>("#demand-factors");
-  if (panel === null) {
+  const list = panel?.querySelector("ul");
+  if (panel === null || list === null || list === undefined) {
     return;
   }
-  const zone = shownZone(factorView);
-  document.querySelectorAll<HTMLElement>("#demand .slot-button").forEach((button, i) => {
-    button.setAttribute("aria-pressed", String(factorView.pinned === i));
+  demandButtons().forEach((button, i) => {
+    button.setAttribute("aria-expanded", String(openZone === i));
   });
-  if (zone === null || latestStats === null) {
-    panel.hidden = true;
-    panel.replaceChildren();
+  panel.hidden = openZone === null || latestStats === null;
+  if (openZone === null || latestStats === null) {
     return;
   }
-  const lines = demandFactorLines(latestStats, zone);
-  const total = latestStats.demand[zone] ?? 0;
+  panel.dataset.zone = String(openZone);
+  const lines = demandFactorLines(latestStats, openZone);
   const widest = Math.max(1, ...lines.map((l) => Math.abs(l.value)));
-  panel.hidden = false;
-  panel.dataset.zone = String(zone);
-  const head = document.createElement("div");
-  head.className = "factors-head";
-  head.textContent = `${ZONE_NAMES[zone]}の需要 ${formatSigned(total)}`;
-  panel.replaceChildren(head);
-  for (const line of lines) {
-    const row = document.createElement("div");
-    row.className = `factor ${line.value > 0 ? "plus" : "minus"}`;
-    const label = document.createElement("span");
-    label.textContent = line.label;
-    const bar = document.createElement("span");
-    bar.className = "factor-bar";
-    bar.style.width = `${Math.max(2, Math.round((Math.abs(line.value) / widest) * 40))}px`;
-    const value = document.createElement("span");
-    value.className = "factor-value";
-    value.textContent = formatSigned(line.value);
-    row.append(label, bar, value);
-    panel.append(row);
+  list.replaceChildren(
+    ...lines.map((l) => effectRow(l.label, l.value / widest, formatSigned(l.value))),
+  );
+  // 塗るボタンは、押しているあいだに作り直すと押したことにならないので、中身だけを替える
+  const paint = document.querySelector<HTMLElement>("#demand-paint");
+  const zone = ZONE_TOOLS[openZone];
+  if (paint !== null && zone !== undefined) {
+    paint.setAttribute("aria-label", `${ZONE_NAMES[openZone]}の区画を塗る`);
+    paint.style.setProperty("--c", zone.color);
+    paint.querySelector("use")?.setAttribute("href", zone.icon);
   }
 }
 
-/** 需要の棒を押すか指を置くと、その区画の内訳が出るようにする。 */
+/** 需要の棒を押すと、その区画の内訳と塗るボタンが出るようにする。もう一度押すと隠れる。 */
 export function setupDemandFactors(): void {
-  document.querySelectorAll<HTMLElement>("#demand .slot-button").forEach((button, i) => {
+  demandButtons().forEach((button, i) => {
     button.addEventListener("click", () => {
-      factorView = togglePinned(factorView, i);
+      openZone = openZone === i ? null : i;
       renderFactors();
     });
-    button.addEventListener("pointerenter", () => {
-      factorView = { ...factorView, hover: i };
-      renderFactors();
-    });
-    button.addEventListener("pointerleave", () => {
-      factorView = { ...factorView, hover: null };
-      renderFactors();
-    });
+  });
+  document.querySelector("#demand-paint")?.addEventListener("click", () => {
+    const tool = openZone === null ? undefined : ZONE_TOOLS[openZone]?.tool;
+    document.querySelector<HTMLElement>(`button[data-tool="${tool}"]`)?.click();
   });
 }
 
@@ -499,27 +566,54 @@ export function utilityNotices(
   ];
 }
 
+function renderUtility(selector: string, meter: UtilityMeter): void {
+  const root = document.querySelector<HTMLElement>(selector);
+  const people = root?.querySelector("[data-people]");
+  const until = root?.querySelector<HTMLElement>("[data-until]");
+  const others = root?.querySelector<HTMLElement>("[data-others]");
+  if (!root || !people || !until || !others) {
+    return;
+  }
+  root.dataset.level = meter.level;
+  root.style.setProperty("--v", meter.used.toFixed(3));
+  root.title = meter.text;
+  root.setAttribute("aria-label", meter.text);
+  people.textContent = meter.people;
+  until.hidden = meter.until === null;
+  const time = until.querySelector("span");
+  if (time !== null) {
+    time.textContent = meter.until;
+  }
+  others.hidden = meter.others === null;
+  others.dataset.level = meter.others?.level;
+  const count = others.querySelector("span");
+  if (count !== null) {
+    count.textContent = String(meter.others?.count ?? 0);
+  }
+}
+
 export function renderCityStats(stats: CityStats, unsupplied = 0, tick = 0): void {
   latestStats = stats;
   renderFactors();
   const numbers = document.querySelector<HTMLElement>("#city-numbers");
   if (numbers !== null) {
-    numbers.textContent = formatCityNumbers(stats);
+    for (const key of ["buildings", "households", "workplaces"] as const) {
+      const el = numbers.querySelector(`[data-number="${key}"]`);
+      if (el !== null) {
+        el.textContent = stats[key].toLocaleString("ja-JP");
+      }
+    }
+    const n = (v: number) => v.toLocaleString("ja-JP");
+    numbers.setAttribute(
+      "aria-label",
+      `建物 ${n(stats.buildings)} 棟、住める世帯 ${n(stats.households)}、職場の枠 ${n(stats.workplaces)}`,
+    );
     // test:wasm が読む
     numbers.dataset.buildings = String(stats.buildings);
   }
-  const utilities = document.querySelector<HTMLElement>("#city-utilities");
-  if (utilities !== null) {
-    utilities.textContent = formatUtilities(stats);
-  }
-  const shortage = utilityShortage(stats, unsupplied);
-  utilities?.classList.toggle("short", shortage !== null);
-  const hints = utilityTrendHints(stats, trackUtilityTrends(stats, tick));
-  const hintBox = document.querySelector<HTMLElement>("#city-utility-hints");
-  if (hintBox !== null) {
-    hintBox.textContent = hints.join("\n");
-    hintBox.hidden = hints.length === 0;
-  }
+  const meters = utilityMeters(stats, trackUtilityTrends(stats, tick), unsupplied);
+  renderUtility("#utility-power", meters.power);
+  renderUtility("#utility-water", meters.water);
   const mini = document.querySelector<HTMLElement>("#hud-demand");
   if (mini !== null) {
     const summary = demandSummary(stats);
@@ -530,14 +624,19 @@ export function renderCityStats(stats: CityStats, unsupplied = 0, tick = 0): voi
     });
   }
   const layouts = demandBars(stats);
-  document.querySelectorAll<HTMLElement>("#demand .bar").forEach((bar, i) => {
+  demandButtons().forEach((button, i) => {
     const layout = layouts[i];
-    if (layout === undefined) {
+    const bar = button.querySelector<HTMLElement>(".bar");
+    if (layout === undefined || bar === null) {
       return;
     }
     bar.style.height = `${layout.height}px`;
     bar.style.top = `${layout.top}px`;
-    bar.title = String(layout.value);
+    bar.dataset.sign = layout.value < 0 ? "minus" : "plus";
     bar.dataset.demand = String(layout.value);
+    const state = layout.value > 0 ? "足りない" : layout.value < 0 ? "余っている" : "足りている";
+    const text = `${ZONE_NAMES[i]}：${state}（需要 ${formatSigned(layout.value)}）`;
+    button.title = text;
+    button.setAttribute("aria-label", text);
   });
 }

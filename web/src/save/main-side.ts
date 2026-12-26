@@ -348,6 +348,10 @@ export function setupSaves(
         startMessage.textContent = `読み込めなかった：${message.message}`;
         progress.hidden = true;
         setStartBusy(false);
+        // 保存が 1 つもなければ、選ぶ画面を開かずに始めている。開いて、やり直せるようにする
+        if (!startDialog.open) {
+          startDialog.showModal();
+        }
         break;
       case "save:started": {
         startDialog.close();
