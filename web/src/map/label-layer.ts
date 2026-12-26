@@ -292,6 +292,8 @@ export class LabelLayer {
     copy.#parking = this.#parking;
     copy.#parkingShown = this.#parkingShown;
     copy.#transit = this.#transit;
+    // 段の境目の近くでは、前の段によって出るラベルが変わる
+    copy.#stage = this.#stage;
     // 1 枠目で置き、出し入れの途中を飛ばして 2 枠目で濃く描く
     copy.frame(camera, viewport, 0);
     copy.frame(camera, viewport, Number.MAX_SAFE_INTEGER);

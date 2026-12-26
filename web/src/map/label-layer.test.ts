@@ -13,6 +13,7 @@ function fakeCanvas(): HTMLCanvasElement {
     height: 0,
     dataset: {},
     getContext: () => ctx,
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
   } as unknown as HTMLCanvasElement;
 }
 
@@ -42,5 +43,20 @@ describe("画像のための写し", () => {
     expect(labels()).toBeFalsy();
     layer.showParking(true);
     expect(labels()).toBe("P 12");
+  });
+
+  test("段の境目の少し手前まで引いた画面でも、画面と同じラベルを入れる", () => {
+    const canvas = fakeCanvas();
+    const layer = new LabelLayer(canvas);
+    const viewport = { width: 400, height: 300 };
+    layer.setBuildings([10, 20, 11, 21, 1, 1, 3], [], new Map());
+    layer.setIndoorParked(new Map([["10,20", 12]]));
+    layer.showParking(true);
+    vi.stubGlobal("window", { devicePixelRatio: 1 });
+    layer.frame({ x: 11, y: 21, zoom: 16 }, viewport, 0);
+    const camera = { x: 11, y: 21, zoom: 11.7 };
+    layer.frame(camera, viewport, 16);
+    expect(canvas.dataset.labels).toBe("P 12");
+    expect(layer.image(camera, viewport, 1).dataset.labels).toBe("P 12");
   });
 });
