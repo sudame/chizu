@@ -716,6 +716,7 @@ impl World {
             front: at,
             toward_road,
             entrance: Some(entrance),
+            level: 1,
         };
         crate::movement::facility_spot(&self.network, &site).map(|p| p.tile)
     }
@@ -745,6 +746,7 @@ impl World {
             front: at,
             toward_road,
             entrance: Some(entrance),
+            level: 1,
         };
         let used = if kind == ServiceKind::Station {
             // 駅は施設の一覧に入れず、線路の網に持つ。駅の線路は、間口に沿う真ん中の列の両端を結ぶ。
@@ -776,6 +778,44 @@ impl World {
         if used == TileUse::Facility {
             self.refresh_environment();
         }
+        ApplyOutcome::Applied
+    }
+
+    /// マス `at` を敷地に含む施設を、段 `level` に上げられるか。上げられるなら、施設の並びの添え字と費用を返す。
+    /// 状態は変えない。`level` はいまの段の 1 つ上でなければならない。
+    pub fn check_upgrade_facility(
+        &self,
+        at: TilePos,
+        level: u8,
+    ) -> Result<(usize, crate::units::Money), DenyReason> {
+        let spot = TileRect::from_corners(at, at);
+        let (i, next) = self
+            .facilities
+            .iter()
+            .enumerate()
+            .find(|(_, f)| overlaps(f.area, spot))
+            .and_then(|(i, f)| f.next_level().map(|n| (i, n)))
+            .filter(|(_, (next, _))| *next == level)
+            .map(|(i, (_, stats))| (i, stats))
+            .ok_or(DenyReason::NoFacilityToUpgrade)?;
+        if self.milestone < next.milestone {
+            return Err(DenyReason::NotUnlocked);
+        }
+        if self.money < next.cost {
+            return Err(DenyReason::NotEnoughMoney);
+        }
+        Ok((i, next.cost))
+    }
+
+    pub(super) fn upgrade_facility(&mut self, at: TilePos, level: u8) -> ApplyOutcome {
+        let (i, cost) = match self.check_upgrade_facility(at, level) {
+            Ok(found) => found,
+            Err(reason) => return ApplyOutcome::Denied(reason),
+        };
+        self.money = self.money - cost;
+        self.facilities[i].level = level;
+        self.update_supply();
+        self.refresh_environment();
         ApplyOutcome::Applied
     }
 

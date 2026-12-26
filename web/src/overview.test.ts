@@ -57,6 +57,12 @@ describe("overview", () => {
     );
   });
 
+  test("次の段階で使えるようになるものも出す", () => {
+    expect(formatNextMilestone(at(300, 1, 9))).toBe(
+      "600 人に届くと、買える土地の枠が 4 増える。発電所と浄水場を段 2 に改良できるようになる",
+    );
+  });
+
   test("幸福度の内訳は通勤・生活サービス・駐車場・暮らし向き・環境の順", () => {
     expect(happinessParts(at(0, 0, 6)).map((p) => p.text)).toEqual([
       "通勤 80 / 100",
@@ -88,7 +94,9 @@ describe("MilestoneTracker", () => {
   test("一度に何段階も進んだら、増えた枠をまとめて知らせる", () => {
     const t = new MilestoneTracker();
     t.observe(at(10, 0, 6));
-    expect(t.observe(at(1_300, 3, 18))?.detail).toBe("買える土地の枠が 12 増えて 18 になった");
+    expect(t.observe(at(1_300, 3, 18))?.detail).toBe(
+      "買える土地の枠が 12 増えて 18 になった。発電所と浄水場を段 2 に改良できるようになった",
+    );
   });
 
   test("人口が減っても段階は戻らないので知らせない", () => {

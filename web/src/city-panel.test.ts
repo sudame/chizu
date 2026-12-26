@@ -73,7 +73,7 @@ describe("街の数字", () => {
       "電気 3,600 / 需要 3,500（ほかの網 1）・水道 3,000 / 需要 3,500",
     );
     expect(utilityLowHeadroom(stats)?.reasons).toEqual([
-      "電気の余りが 2% になった。発電所を足す用意をする",
+      "電気の余りが 2% になった。発電所を足すか、改良する用意をする",
     ]);
   });
 
@@ -86,7 +86,7 @@ describe("街の数字", () => {
       "電気 3,600 / 需要 3,500（あと 約 40 人分）・水道 5,000 / 需要 3,500（あと 約 1,230 人分）",
     );
     expect(utilityLowHeadroom(known)?.reasons).toEqual([
-      "電気の余りが 2% になり、街の成長が鈍っている（あと 約 40 人分）。発電所を足す用意をする",
+      "電気の余りが 2% になり、街の成長が鈍っている（あと 約 40 人分）。発電所を足すか、改良する用意をする",
     ]);
     // 人口が 0 などで人数が決まらないときは出さない
     const unknown = parseCityStats([
@@ -177,7 +177,7 @@ describe("街の数字", () => {
     expect(utilityShortage(stats, 1234)).toEqual({
       headline: "電気か水道が届いていない建物が 1,234 棟ある",
       reasons: [
-        "電気が 1,200 足りない。発電所を足す",
+        "電気が 1,200 足りない。発電所を足すか、改良する",
         "浄水場につながっていない道路網が 1 つある。浄水場を置くか、道路でつなぐ",
       ],
     });
@@ -195,7 +195,7 @@ describe("街の数字", () => {
     expect(utilityLowHeadroom(stats(0, 0, 100))).toBeNull();
     expect(utilityLowHeadroom(stats(3600, 3000, 3000))).toEqual({
       headline: "電気か水道の余りが少なくなっている",
-      reasons: ["水道の余りがなくなり、街の成長が止まっている。浄水場を足す"],
+      reasons: ["水道の余りがなくなり、街の成長が止まっている。浄水場を足すか、改良する"],
     });
     expect(utilityLowHeadroom(stats(3600, 3600, 3300))?.reasons).toHaveLength(2);
     // 需要が供給量を超えたら、これは出さずに足りない知らせに任せる。
@@ -217,7 +217,7 @@ describe("街の数字", () => {
     expect(shortage).not.toBeNull();
     expect(utilityNotice(stats, shortage)?.reasons).toEqual([
       ...(shortage?.reasons ?? []),
-      "水道の余りが 6% になった。浄水場を足す用意をする",
+      "水道の余りが 6% になった。浄水場を足すか、改良する用意をする",
     ]);
   });
 
@@ -384,8 +384,8 @@ describe("city_stats の並びの形", () => {
 
 describe("utilityKey", () => {
   test("理由が増えたら変わり、数だけ変わっても変わらない", () => {
-    const power = "電気が 3 足りない。発電所を足す";
-    const water = "水道が 5 足りない。浄水場を足す";
+    const power = "電気が 3 足りない。発電所を足すか、改良する";
+    const water = "水道が 5 足りない。浄水場を足すか、改良する";
     expect(utilityKey([power], true)).toBe(utilityKey([power.replace("3", "40")], true));
     expect(utilityKey([power], true)).not.toBe(utilityKey([power, water], true));
     expect(utilityKey([power], true)).not.toBe(utilityKey([power], false));

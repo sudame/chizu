@@ -1283,9 +1283,16 @@ function serviceChoice(service: ServiceName, at: Tile) {
 const INSPECT_INTERVAL_MS = 400;
 // 最初はマスで引き、答えが届いたら押したものの識別子で引く。消えたら閉じる
 let inspected: InspectQuery | null = null;
-const inspector = setupInspector(element<HTMLElement>("#inspector"), () => {
-  inspected = null;
-});
+const inspector = setupInspector(
+  element<HTMLElement>("#inspector"),
+  () => {
+    inspected = null;
+  },
+  (command) => {
+    sendCommand(command);
+    requestInspect();
+  },
+);
 /** 検査の欄に出す駅は、その日の乗り降りを添える。駅以外は null。 */
 function stationRides(view: InspectView | null) {
   if (view === null || view.kind !== "station") {
@@ -1697,6 +1704,7 @@ const DONE: Record<CommandMessage["kind"], string> = {
   SetTaxRate: "税率を変えた",
   SetParkingFee: "駐車場の料金を変えた",
   SetFare: "運賃を変えた",
+  UpgradeFacility: "施設を改良した",
 };
 function showOutcome(command: CommandMessage["kind"], outcome: Outcome, reason?: string): void {
   const text: Record<Outcome, string> = {

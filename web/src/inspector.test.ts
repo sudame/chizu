@@ -7,6 +7,7 @@ import {
   parseInspect,
   sameQuery,
   setupInspector,
+  upgradeOffer,
 } from "./inspector.ts";
 import type { InspectQuery } from "./protocol/messages.ts";
 
@@ -72,7 +73,38 @@ describe("parseInspect", () => {
       capacity: 1000,
       upkeepPerDay: 600,
       parking: null,
+      upgrade: null,
     });
+  });
+
+  it("発電所は段を題に出し、次の段の値と費用を添えて改良のボタンを出す", () => {
+    const facility = [2, 1, 5400, 2000, -1, -1, -1, -1, 2, 150_000, 7200, 3600, 40, 0];
+    const view = parseInspect([
+      ...facility,
+      ...Array<number>(INSPECT_LENGTH - facility.length - 2).fill(-1),
+      16,
+      -8,
+    ]);
+    expect(describeInspect(view as NonNullable<typeof view>).title).toBe("発電所（段 2）");
+    expect(upgradeOffer(view)).toEqual({
+      note: "段 3：供給量 7,200、維持費 3,600 / 日。騒音と汚染が 60% 減る",
+      button: "150,000 で段 3 に改良する",
+      command: { kind: "UpgradeFacility", x: 16, y: -8, level: 3 },
+    });
+  });
+
+  it("人口が足りないあいだは改良のボタンを押せず、上げきった施設と公園には出さない", () => {
+    const locked = parseInspect(
+      pad([2, 2, 3000, 600, -1, -1, -1, -1, 1, 19_000, 4500, 1000, 100, 600]),
+    );
+    expect(upgradeOffer(locked)).toEqual({
+      note: "段 2：供給量 4,500、維持費 1,000 / 日",
+      button: "人口 600 人で改良できる",
+      command: null,
+    });
+    expect(upgradeOffer(parseInspect(pad([2, 2, 6000, 1600, -1, -1, -1, -1, 3])))).toBeNull();
+    expect(upgradeOffer(parseInspect(pad([2, 6, 0, 150])))).toBeNull();
+    expect(upgradeOffer(null)).toBeNull();
   });
 
   it("知らない区画や施設は読まない", () => {
@@ -309,8 +341,26 @@ describe("setupInspector", () => {
     parts["[data-inspector-title]"] = title;
     parts["[data-inspector-rows]"] = list;
     parts["[data-inspector-close]"] = close;
+    const note = make();
+    let press = () => {};
+    const button = Object.assign(make(), {
+      disabled: false,
+      addEventListener: (_: string, f: () => void) => {
+        press = f;
+      },
+    });
+    const upgrade = Object.assign(make(), {
+      hidden: true,
+      querySelector: (s: string) => (s === "p" ? note : button),
+    });
+    parts["[data-inspector-upgrade]"] = upgrade;
     (globalThis as { document?: unknown }).document = { createElement: make };
-    const inspector = setupInspector(panel() as unknown as HTMLElement, () => {});
+    const sent: unknown[] = [];
+    const inspector = setupInspector(
+      panel() as unknown as HTMLElement,
+      () => {},
+      (c) => sent.push(c),
+    );
     const at = (n: number) =>
       parseInspect([1, 3, 1, 1, 1, 10, n, ...Array(19).fill(-1), 1, 1]) as NonNullable<
         ReturnType<typeof parseInspect>
@@ -324,6 +374,22 @@ describe("setupInspector", () => {
     inspector.show(at(2));
     expect(list.children.every((c, i) => c === rows[i])).toBe(true);
     expect(rows[1]?.textContent).toBe("2 / 10 人");
+    expect(upgrade.hidden).toBe(true);
+    // 改良できる発電所を見ているあいだだけボタンが出て、押すとコマンドを送る
+    const plant = (population: number) =>
+      parseInspect(
+        pad([2, 1, 3600, 1200, -1, -1, -1, -1, 1, 45_000, 5400, 2000, 100, population]),
+      ) as NonNullable<ReturnType<typeof parseInspect>>;
+    inspector.show(plant(600));
+    expect([upgrade.hidden, button.disabled]).toEqual([false, true]);
+    press();
+    expect(sent).toEqual([]);
+    inspector.show(plant(0));
+    expect(button.disabled).toBe(false);
+    press();
+    expect(sent).toEqual([{ kind: "UpgradeFacility", x: -1, y: -1, level: 2 }]);
+    inspector.show(null);
+    expect(upgrade.hidden).toBe(true);
   });
 });
 

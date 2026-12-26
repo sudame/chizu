@@ -105,6 +105,23 @@ export type FacilityView = {
   upkeepPerDay: number;
   /** 共同の駐車場のときだけ。 */
   parking: ParkingView | null;
+  /** 改良できる施設（発電所と浄水場）のときだけ。 */
+  upgrade: UpgradeView | null;
+};
+
+/** 施設の段と、次の段。 */
+export type UpgradeView = {
+  level: number;
+  /** 上げきっていれば null。 */
+  next: {
+    cost: number;
+    capacity: number;
+    upkeepPerDay: number;
+    /** 騒音と汚染の、段 1 に対する割合（%）。 */
+    emissionPercent: number;
+    /** 上げられるようになる人口。もう上げられるなら 0。 */
+    population: number;
+  } | null;
 };
 
 /** 駅の様子。待っている人、乗り降りの数、徒歩圏の世帯、止まる路線。 */
@@ -189,6 +206,22 @@ export function parseInspect(numbers: ArrayLike<number>): InspectView | null {
       capacity: at(2),
       upkeepPerDay: at(3),
       parking: at(4) >= 0 ? { spaces: at(4), rented: at(5), parked: at(6), visitors: at(7) } : null,
+      upgrade:
+        at(8) >= 1
+          ? {
+              level: at(8),
+              next:
+                at(9) >= 0
+                  ? {
+                      cost: at(9),
+                      capacity: at(10),
+                      upkeepPerDay: at(11),
+                      emissionPercent: at(12),
+                      population: at(13),
+                    }
+                  : null,
+            }
+          : null,
     };
   }
   const zone = ZONES[at(1)];
@@ -360,8 +393,9 @@ export function describeInspect(view: InspectView, rides: StationRides | null = 
         rows: [{ label: "緑の届く範囲", value: `${PARK_RADIUS[view.service]} マス` }, upkeep],
       };
     }
+    const level = view.upgrade === null ? "" : `（段 ${view.upgrade.level}）`;
     return {
-      title: SERVICE_LABEL[view.service],
+      title: `${SERVICE_LABEL[view.service]}${level}`,
       rows: [{ label: "供給量", value: n(view.capacity) }, upkeep],
     };
   }
@@ -415,6 +449,33 @@ export function describeInspect(view: InspectView, rides: StationRides | null = 
   return { title: `住宅（${density}、段階 ${view.level}）`, rows };
 }
 
+/** 施設の欄の下に出す、改良の説明とボタン。command が null なら押せない。 */
+export type UpgradeOffer = {
+  note: string;
+  button: string;
+  command: { kind: "UpgradeFacility"; x: number; y: number; level: number } | null;
+};
+
+/** 改良できない種類の施設と、上げきった施設では null。 */
+export function upgradeOffer(view: InspectView | null): UpgradeOffer | null {
+  if (view?.kind !== "facility" || view.upgrade === null || view.upgrade.next === null) {
+    return null;
+  }
+  const { level, next } = view.upgrade;
+  const cleaner =
+    next.emissionPercent < 100 ? `。騒音と汚染が ${100 - next.emissionPercent}% 減る` : "";
+  const locked = next.population > 0;
+  return {
+    note: `段 ${level + 1}：供給量 ${n(next.capacity)}、維持費 ${n(next.upkeepPerDay)} / 日${cleaner}`,
+    button: locked
+      ? `人口 ${n(next.population)} 人で改良できる`
+      : `${n(next.cost)} で段 ${level + 1} に改良する`,
+    command: locked
+      ? null
+      : { kind: "UpgradeFacility", x: view.target[1], y: view.target[2], level: level + 1 },
+  };
+}
+
 /** 2 つの問い合わせが同じか。 */
 export function sameQuery(a: InspectQuery, b: InspectQuery): boolean {
   if (a.kind === "tile" && b.kind === "tile") {
@@ -458,20 +519,52 @@ export type Inspector = {
 };
 
 /**
- * パネルの中身を作る。閉じるボタンを押したら onClose を呼ぶ。
+ * パネルの中身を作る。閉じるボタンを押したら onClose を、改良のボタンを押したら onUpgrade を呼ぶ。
  * 行の要素は題が変わるか行の並びが変わるときだけ作り直し、そのほかは値が変わった文だけ書き換える。
  * 読み上げ（aria-live）は題に付け、パネルを開いたときと題が変わったときだけ読まれるようにする。
  */
-export function setupInspector(panel: HTMLElement, onClose: () => void): Inspector {
+export function setupInspector(
+  panel: HTMLElement,
+  onClose: () => void,
+  onUpgrade: (command: NonNullable<UpgradeOffer["command"]>) => void,
+): Inspector {
   const title = panel.querySelector<HTMLElement>("[data-inspector-title]");
   const list = panel.querySelector<HTMLElement>("[data-inspector-rows]");
   const closeButton = panel.querySelector<HTMLButtonElement>("[data-inspector-close]");
-  if (title === null || list === null || closeButton === null) {
+  const upgrade = panel.querySelector<HTMLElement>("[data-inspector-upgrade]");
+  const upgradeNote = upgrade?.querySelector<HTMLElement>("p") ?? null;
+  const upgradeButton = upgrade?.querySelector<HTMLButtonElement>("button") ?? null;
+  if (
+    title === null ||
+    list === null ||
+    closeButton === null ||
+    upgrade === null ||
+    upgradeNote === null ||
+    upgradeButton === null
+  ) {
     throw new Error("建物のパネルの要素が足りない");
   }
   let labels: string[] = [];
   let values: HTMLElement[] = [];
+  let offer: UpgradeOffer | null = null;
+  const showOffer = (next: UpgradeOffer | null) => {
+    offer = next;
+    upgrade.hidden = next === null;
+    upgradeButton.disabled = next === null || next.command === null;
+    if (next !== null && upgradeButton.textContent !== next.button) {
+      upgradeButton.textContent = next.button;
+    }
+    if (next !== null && upgradeNote.textContent !== next.note) {
+      upgradeNote.textContent = next.note;
+    }
+  };
+  upgradeButton.addEventListener("click", () => {
+    if (offer !== null && offer.command !== null) {
+      onUpgrade(offer.command);
+    }
+  });
   const close = () => {
+    showOffer(null);
     panel.hidden = true;
     title.textContent = "";
     list.replaceChildren();
@@ -513,6 +606,7 @@ export function setupInspector(panel: HTMLElement, onClose: () => void): Inspect
           dd.textContent = value;
         }
       });
+      showOffer(upgradeOffer(view));
       panel.hidden = false;
       // test:wasm が読む
       panel.dataset.title = text.title;

@@ -657,6 +657,13 @@
         margin: 0;
         text-align: right;
       }
+      .upgrade-note {
+        margin: 8px 0 4px;
+        color: var(--ink-sub);
+      }
+      .upgrade-button {
+        width: 100%;
+      }
 
       /* 下の中央。道具の帯、その上に開く 2 段目、選んだ道具の見積もりを縦に積む */
       #toolstack {
@@ -1245,6 +1252,10 @@
           <button type="button" id="inspector-close" data-inspector-close aria-label="閉じる">×</button>
         </header>
         <dl data-inspector-rows></dl>
+        <div data-inspector-upgrade hidden>
+          <p class="upgrade-note"></p>
+          <button type="button" class="upgrade-button"></button>
+        </div>
       </aside>
     </div>
     <div id="notices">

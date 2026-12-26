@@ -232,7 +232,7 @@ export function utilityShortage(stats: CityStats, unsupplied: number): UtilitySh
   const reasons: string[] = [];
   const add = (name: string, facility: string, gap: number, isolated: number) => {
     if (gap > 0) {
-      reasons.push(`${name}が ${n(gap)} 足りない。${facility}を足す`);
+      reasons.push(`${name}が ${n(gap)} 足りない。${facility}を足すか、改良する`);
     }
     if (isolated > 0) {
       reasons.push(
@@ -285,8 +285,8 @@ export function utilityLowHeadroom(stats: CityStats): UtilityShortage | null {
       // 中核は、余りが 1 割を切ると新築と段階の上昇を間引き、尽きると止める
       reasons.push(
         m.demand >= supply
-          ? `${name}の余りがなくなり、街の成長が止まっている。${facility}を足す`
-          : `${name}の余りが ${left}% ${slow}${rest}。${facility}を足す用意をする`,
+          ? `${name}の余りがなくなり、街の成長が止まっている。${facility}を足すか、改良する`
+          : `${name}の余りが ${left}% ${slow}${rest}。${facility}を足すか、改良する用意をする`,
       );
     }
   };

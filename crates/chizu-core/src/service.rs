@@ -157,6 +157,55 @@ impl ServiceKind {
     }
 }
 
+/// 施設の段の上限。1 が置いたときの段である。
+pub const MAX_FACILITY_LEVEL: u8 = 3;
+
+/// 発電所と浄水場の、段ごとの値。改良しても敷地は変わらない。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FacilityLevel {
+    /// 1 つ下の段からこの段に上げる費用。段 1 では建設費。
+    pub cost: Money,
+    /// 1 日あたりの維持費。
+    pub upkeep: Money,
+    /// 供給量。
+    pub capacity: u64,
+    /// 敷地から出る騒音と汚染の、段 1 に対する割合（%）。
+    pub emission_percent: u32,
+    /// この段に上げられるようになる、人口のマイルストーンの段階。0 なら始めから使える。
+    pub milestone: u32,
+}
+
+impl ServiceKind {
+    /// 段 `level` の値。改良できない種類の施設は段 1 だけを持つ。ない段なら `None`。
+    ///
+    /// 供給量あたりの費用と維持費は、同じ施設を足すより高い。代わりに、敷地も新しい汚染の出どころも増えない。
+    pub fn level(self, level: u8) -> Option<FacilityLevel> {
+        let upgraded = |cost, upkeep, capacity, emission_percent, milestone| {
+            Some(FacilityLevel {
+                cost: Money(cost),
+                upkeep: Money(upkeep),
+                capacity,
+                emission_percent,
+                milestone,
+            })
+        };
+        match (self, level) {
+            (_, 1) => Some(FacilityLevel {
+                cost: self.cost(),
+                upkeep: self.upkeep_per_day(),
+                capacity: self.capacity(),
+                emission_percent: 100,
+                milestone: 0,
+            }),
+            (ServiceKind::PowerPlant, 2) => upgraded(45_000, 2_000, 5_400, 100, 2),
+            (ServiceKind::PowerPlant, 3) => upgraded(150_000, 3_600, 7_200, 40, 5),
+            (ServiceKind::WaterPump, 2) => upgraded(19_000, 1_000, 4_500, 100, 2),
+            (ServiceKind::WaterPump, 3) => upgraded(60_000, 1_600, 6_000, 100, 5),
+            _ => None,
+        }
+    }
+}
+
 /// 建物 1 つの電気と水道の需要。占めるマスの数と段階に比例する。
 pub fn building_demand(b: &Building) -> u64 {
     b.tile_count() * u64::from(b.level)
@@ -171,6 +220,21 @@ pub struct Facility {
     pub toward_road: (i64, i64),
     /// 面した道路の歩道のリンク。道路が分かれると付け直し、道路がなくなると `None` になる。
     pub entrance: Option<LinkId>,
+    /// 段。1 から始まり、[`MAX_FACILITY_LEVEL`] まで上げられる。
+    pub level: u8,
+}
+
+impl Facility {
+    /// いまの段の値。
+    pub fn stats(&self) -> FacilityLevel {
+        self.kind.level(self.level).expect("施設にない段")
+    }
+
+    /// 次の段と、その値。もう上げられなければ `None`。
+    pub fn next_level(&self) -> Option<(u8, FacilityLevel)> {
+        let next = self.level + 1;
+        self.kind.level(next).map(|l| (next, l))
+    }
 }
 
 impl StateHash for Supply {
@@ -181,6 +245,7 @@ impl StateHash for Supply {
 }
 
 impl StateHash for Facility {
+    // 段は、改良した施設があるときだけ `World` がまとめて書く。
     fn write_state(&self, h: &mut StateHasher) {
         h.write(&(self.kind as u8));
         for t in [self.area.min, self.area.max, self.front] {
@@ -442,7 +507,7 @@ fn tally(network: &Network, facilities: &[Facility], buildings: &Buildings) -> T
         if let Some(c) = f.entrance.and_then(|e| comps.of_link(network, e))
             && let Some(slot) = f.kind.utility_slot()
         {
-            balance[c][slot].capacity += f.kind.capacity();
+            balance[c][slot].capacity += f.stats().capacity;
         }
     }
     let placed = buildings
@@ -832,6 +897,7 @@ pub fn supply_balance(
 
 #[cfg(test)]
 mod tests {
+    use super::MAX_FACILITY_LEVEL;
     use super::{
         HeadroomTrend, demand_trend, facility_people, headroom_people, interpolate_demand,
     };
@@ -978,5 +1044,26 @@ mod tests {
         assert_eq!(headroom_people(500, 2300, 0), None);
         assert_eq!(headroom_people(500, 0, 1000), None);
         assert_eq!(headroom_people(500, 0, 0), None);
+    }
+
+    /// 改良は、同じ施設を足すより供給量あたりの費用も維持費も高い。段を上げるほど、供給量は増え続ける。
+    #[test]
+    fn upgrading_costs_more_per_supply_than_adding() {
+        for kind in ServiceKind::UTILITIES {
+            let first = kind.level(1).unwrap();
+            for l in 2..=MAX_FACILITY_LEVEL {
+                let (prev, now) = (kind.level(l - 1).unwrap(), kind.level(l).unwrap());
+                let extra = now.capacity.checked_sub(prev.capacity).unwrap() as i64;
+                let base = first.capacity as i64;
+                assert!(extra > 0);
+                assert!(now.cost.0 * base > first.cost.0 * extra, "{kind:?} {l}");
+                assert!(
+                    (now.upkeep.0 - prev.upkeep.0) * base > first.upkeep.0 * extra,
+                    "{kind:?} {l}"
+                );
+            }
+        }
+        assert_eq!(ServiceKind::PowerPlant.level(MAX_FACILITY_LEVEL + 1), None);
+        assert_eq!(ServiceKind::SmallPark.level(2), None);
     }
 }
