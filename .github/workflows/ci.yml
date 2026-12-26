@@ -75,20 +75,24 @@ jobs:
       fail-fast: false
       matrix:
         # nextest が回す対象を 3 つに分け、それぞれ要るものだけをビルドする。合わせるとすべてになる。
-        # core と integration は長いので、さらに --partition で 2 つに分ける。save を付けたものだけが target のキャッシュを保存する
+        # core と integration は長いので、さらに --partition で分ける。save を付けたものだけが target のキャッシュを保存する
         include:
           - part: unit
             cache: unit
             save: true
             targets: --lib --bins --exclude chizu-core
-          - part: core 1/2
+          - part: core 1/3
             cache: core
             save: true
-            targets: --lib --bins --exclude chizu-cli --exclude chizu-scenario --exclude chizu-wasm --exclude chizu-bench-wasm --partition slice:1/2
-          - part: core 2/2
+            targets: --lib --bins --exclude chizu-cli --exclude chizu-scenario --exclude chizu-wasm --exclude chizu-bench-wasm --partition slice:1/3
+          - part: core 2/3
             cache: core
             save: false
-            targets: --lib --bins --exclude chizu-cli --exclude chizu-scenario --exclude chizu-wasm --exclude chizu-bench-wasm --partition slice:2/2
+            targets: --lib --bins --exclude chizu-cli --exclude chizu-scenario --exclude chizu-wasm --exclude chizu-bench-wasm --partition slice:2/3
+          - part: core 3/3
+            cache: core
+            save: false
+            targets: --lib --bins --exclude chizu-cli --exclude chizu-scenario --exclude chizu-wasm --exclude chizu-bench-wasm --partition slice:3/3
           - part: integration 1/2
             cache: integration
             save: true
