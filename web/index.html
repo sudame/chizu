@@ -4,6 +4,20 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>chizu</title>
+    <meta name="description" content="道路と鉄道を引き、街を育てる。ブラウザですぐに遊べる、地図の都市建設シミュレーター。" />
+    <!-- SNS にリンクを貼ったときのカード。画像の URL は、絶対の URL でないと読まれない -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="chizu" />
+    <meta property="og:locale" content="ja_JP" />
+    <meta property="og:url" content="https://chizu.sudame.net/" />
+    <meta property="og:title" content="chizu：地図の上に、街をつくる" />
+    <meta property="og:description" content="道路と鉄道を引き、街を育てる。ブラウザですぐに遊べる、地図の都市建設シミュレーター。" />
+    <meta property="og:image" content="https://chizu.sudame.net/ogp.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="chizu で作った街の地図" />
+    <meta name="twitter:card" content="summary_large_image" />
     <script>
       // 画面のスクリプトが届かないか、動き出す前に止まると、読み込み画面を消す人がいない。失敗の印に替える
       addEventListener(
@@ -821,7 +835,7 @@
       /* 通知センターの一覧。右上の鐘の下に開く */
       #notice-panel {
         position: fixed;
-        --notice-top: calc(var(--edge) + 32px + var(--gap));
+        --notice-top: calc(var(--edge) + 2 * (32px + var(--gap)));
         top: var(--notice-top);
         right: var(--edge);
         width: min(24em, calc(100vw - 2 * var(--edge)));
@@ -831,9 +845,9 @@
         overflow-y: auto;
         font-size: 13px;
       }
-      /* フィードバックのボタンか GitHub へのリンクが鐘の下にあるときは、その下に開く */
+      /* フィードバックのボタンか GitHub へのリンクがシェアの下にあるときは、その下に開く */
       body:has(#feedback-open:not([hidden]), #issue-open) #notice-panel {
-        --notice-top: calc(var(--edge) + 2 * (32px + var(--gap)));
+        --notice-top: calc(var(--edge) + 3 * (32px + var(--gap)));
       }
       #notice-empty {
         margin: 0;
@@ -939,7 +953,7 @@
         height: 6em;
       }
 
-      /* 右上の小さな丸いボタン。鐘の下に、開発用ではフィードバック、本番では GitHub へのリンクを縦に並べる */
+      /* 右上の小さな丸いボタン。鐘の下にシェア、その下に、開発用ではフィードバック、本番では GitHub へのリンクを縦に並べる */
       #corner {
         position: fixed;
         top: var(--edge);
@@ -950,6 +964,7 @@
         align-items: flex-end;
       }
       #notice-bell,
+      #share-open,
       #feedback-open,
       #issue-open {
         position: relative;
@@ -967,6 +982,7 @@
         cursor: pointer;
       }
       #notice-bell:hover,
+      #share-open:hover,
       #feedback-open:hover,
       #issue-open:hover {
         background: var(--hover);
@@ -1475,24 +1491,65 @@
         gap: 4px;
         align-items: center;
       }
-      /* 施設は種類が多いので 2 列に並べ、帯が地図を隠す高さを抑える */
-      #menu-service:not([hidden]) {
-        display: grid;
-        grid-template-columns: auto auto;
-        gap: 8px 24px;
+      /* 新しく引く道路と、種類を変える道具を 1 段に並べ、地図を隠す高さを抑える */
+      #menu-road {
+        flex-direction: row;
+        gap: 0;
       }
-      .tool-menu .row > span {
-        min-width: 5em;
-        font-size: 12px;
+      #menu-road .row {
+        flex-wrap: nowrap;
+      }
+      /* 種類が多い施設は、組を横に続けて並べ、組のあいだを空ける */
+      #menu-service {
+        flex-flow: wrap;
+        gap: 8px 24px;
+        justify-content: center;
+        max-width: 700px;
+      }
+      #menu-road .row + .row {
+        padding-left: 8px;
+        margin-left: 8px;
+        border-left: 1px solid var(--line);
+      }
+      /* 絵の札。絵で選び、名前は添えるだけにする */
+      .tool-card {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        align-items: center;
+        box-sizing: border-box;
+        min-width: 68px;
+        padding: 4px 4px 2px;
+        font-size: 11px;
+        white-space: nowrap;
+        background: none;
+        border: 2px solid transparent;
+        border-radius: var(--r-panel);
+        cursor: pointer;
+      }
+      .tool-card:hover {
+        background: var(--hover);
+      }
+      .tool-card[aria-pressed="true"] {
+        font-weight: 600;
+        color: var(--accent);
+        background: var(--accent-bg);
+        border-color: var(--accent);
+      }
+      .tool-picture {
+        width: 56px;
+        height: 40px;
+        border-radius: 6px;
+      }
+      .tool-price {
+        font-size: 11px;
+        font-weight: 400;
+        font-variant-numeric: tabular-nums;
         color: var(--ink-sub);
       }
-      .tool-menu .swatch {
-        display: inline-block;
-        width: 10px;
-        height: 10px;
-        margin-right: 6px;
-        border-radius: 50%;
-        vertical-align: baseline;
+      .tool-card[data-poor] .tool-price {
+        font-weight: 600;
+        color: var(--bad);
       }
 
       /* 鉄道の帯の中の路線の一覧。路線が多いときは縦にスクロールする */
@@ -1859,33 +1916,81 @@
 
       /* 新しい街で、最初にすることを 1 つずつ案内する札。上の帯の下に置き、ほかの欄を開いているあいだは譲る */
       #first-steps {
-        width: 340px;
-        max-width: 100%;
-      }
-      #first-steps header {
         display: flex;
-        gap: 8px;
+        flex-wrap: wrap;
+        gap: 4px 12px;
         align-items: center;
-        font-size: 14px;
+        max-width: 100%;
+        padding: 6px 8px 6px 12px;
+        border-radius: var(--r-top);
       }
-      #first-steps header strong {
-        flex: 1;
-      }
-      #first-steps .step-count {
-        padding: 0 8px;
-        font-size: 12px;
-        font-weight: 600;
-        font-variant-numeric: tabular-nums;
-        color: var(--accent);
-        background: var(--accent-bg);
-        border-radius: var(--r-button);
-      }
-      #first-steps .step-count:empty {
+      #first-steps[hidden] {
         display: none;
       }
-      #first-steps p {
-        margin: 4px 0 0;
-        color: var(--ink-sub);
+      #first-steps strong {
+        font-weight: 600;
+      }
+      /* 手順を絵で並べ、済んだものは緑、いまのものは青い地にする */
+      .step-icons {
+        display: flex;
+        gap: 4px;
+        align-items: center;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .step-icon {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 28px;
+        height: 28px;
+        color: #9aa0a6;
+        border-radius: 14px;
+      }
+      .step-icon[data-state="now"] {
+        padding: 0 8px;
+        color: #fff;
+        background: var(--accent);
+      }
+      .step-icon[data-state="done"] {
+        color: var(--good);
+        background: #e6f4ea;
+      }
+      /* 最初の手順の手本 */
+      #coach {
+        position: fixed;
+        inset: 0;
+        z-index: 1;
+        display: none;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+      #coach.shown {
+        display: block;
+      }
+      /* 欄を開いているあいだは、案内の帯と一緒に譲る */
+      body:has(#finance:not([hidden]), #hud-details:not([hidden]), #inspector:not([hidden])) #coach {
+        display: none;
+      }
+      .coach-ring {
+        fill: none;
+        stroke: var(--accent);
+        stroke-width: 3;
+      }
+      .coach-shape {
+        fill: rgb(26 115 232 / 45%);
+        stroke: var(--accent);
+        stroke-width: 2;
+      }
+      .coach-shape.homes {
+        fill: rgb(169 194 79 / 60%);
+        stroke: #7d9430;
+      }
+      .coach-shape.jobs {
+        fill: rgb(145 169 212 / 65%);
+        stroke: #5f7fb8;
       }
       #overlay:has(
           #finance:not([hidden]),
@@ -1920,20 +2025,6 @@
         content: "";
         animation: first-marker 1.6s ease-out infinite;
       }
-      #first-marker span {
-        position: absolute;
-        bottom: 14px;
-        left: 0;
-        padding: 4px 10px;
-        font-size: 13px;
-        font-weight: 600;
-        color: #fff;
-        white-space: nowrap;
-        background: var(--accent);
-        border-radius: var(--r-button);
-        box-shadow: var(--shadow);
-        transform: translateX(-50%);
-      }
       @keyframes first-marker {
         from {
           transform: scale(0.7);
@@ -1951,9 +2042,6 @@
 
       /* 幅 900px 以下では、下の道具の帯が左下と右下の部品に届くので、部品を帯の上へ上げる */
       @media (max-width: 900px) {
-        #menu-service:not([hidden]) {
-          grid-template-columns: auto;
-        }
         /* 下の部品（左下の隅の部品と道具の帯）の上までに収める */
         #overlay {
           max-height: calc(
@@ -1983,12 +2071,15 @@
         }
         /* 上の帯が右の端まで届くので、通知センターの一覧は帯の下に開く */
         body #notice-panel {
-          --notice-top: calc(var(--hudbar-h, 40px) + 2 * var(--edge) + var(--gap));
+          --notice-top: max(
+            calc(var(--hudbar-h, 40px) + 2 * var(--edge) + var(--gap)),
+            calc(var(--edge) + 2 * (32px + var(--gap)))
+          );
         }
         body:has(#feedback-open:not([hidden]), #issue-open) #notice-panel {
           --notice-top: max(
             calc(var(--hudbar-h, 40px) + 2 * var(--edge) + var(--gap)),
-            calc(var(--edge) + 2 * (32px + var(--gap)))
+            calc(var(--edge) + 3 * (32px + var(--gap)))
           );
         }
         /* 左下の部品の上へ積む */
@@ -2027,6 +2118,41 @@
       @media (max-width: 640px) {
         #toolbar .tool {
           width: 44px;
+        }
+        /* 札が何段にもならないよう、組の区切りをやめて詰める */
+        #menu-service {
+          gap: 2px;
+          padding: 8px 4px;
+        }
+        #menu-service .tool-card {
+          min-width: 62px;
+          padding: 2px 1px;
+        }
+        #menu-service .row {
+          display: contents;
+        }
+        /* 施設の札は段が多く、上の案内まで届くので、開いているあいだは案内を隠す */
+        body:has(#menu-service:not([hidden])) #first-steps {
+          visibility: hidden;
+        }
+        /* 道路の 6 枚が 1 段に収まるようにする */
+        #menu-road {
+          padding: 8px;
+        }
+        #menu-road .row {
+          gap: 0;
+        }
+        #menu-road .row + .row {
+          padding-left: 4px;
+          margin-left: 4px;
+        }
+        #menu-road .tool-card {
+          min-width: 0;
+          padding: 4px 1px 2px;
+        }
+        #menu-road .tool-picture {
+          width: 44px;
+          height: 32px;
         }
         #toolbar .tool span {
           position: absolute;
@@ -2101,6 +2227,258 @@
         }
         #hud-toggle {
           padding: 0;
+        }
+      }
+      /* 街をシェアする画面。写す範囲は、実際の画像の札で選ぶ */
+      #share {
+        width: min(720px, calc(100vw - 2 * var(--edge)));
+        max-height: calc(100vh - 2 * var(--edge));
+        overflow-y: auto;
+        padding: 16px;
+      }
+      #share-close {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 32px;
+        height: 32px;
+        padding: 0;
+        margin: -4px -4px 8px auto;
+        color: var(--ink-sub);
+        background: none;
+        border: 0;
+        border-radius: 50%;
+        cursor: pointer;
+      }
+      #share-close:hover {
+        background: var(--hover);
+      }
+      #share-scopes {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      .share-card {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 8px;
+        border: 3px solid transparent;
+        border-radius: var(--r-bar);
+        cursor: pointer;
+      }
+      .share-card:hover {
+        background: var(--hover);
+      }
+      .share-card:has(:checked) {
+        background: var(--accent-bg);
+        border-color: var(--accent);
+      }
+      .share-card:has(:focus-visible) {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .share-card input {
+        position: absolute;
+        opacity: 0;
+      }
+      .share-shot {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        aspect-ratio: 1200 / 630;
+        background: var(--line);
+        border-radius: var(--r-button);
+      }
+      .share-shot canvas {
+        display: block;
+        max-width: 100%;
+        max-height: 100%;
+      }
+      /* 街全体の画像は、札よりいつも横長なので、幅いっぱいに出る。見えている画面の枠は、この画像に合わせて置く */
+      .share-picture {
+        position: relative;
+        width: 100%;
+        overflow: hidden;
+      }
+      #share[data-state="drawing"] .share-shot {
+        animation: share-drawing 1s ease-in-out infinite alternate;
+      }
+      @keyframes share-drawing {
+        to {
+          background: var(--hover);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #share[data-state="drawing"] .share-shot {
+          animation: none;
+        }
+      }
+      /* 街全体の画像の中の、いま見えている画面の位置。画像には入らない */
+      #share-frame {
+        position: absolute;
+        box-sizing: border-box;
+        border: 2px solid var(--accent);
+        border-radius: 3px;
+        box-shadow: 0 0 0 1px rgb(255 255 255 / 80%);
+      }
+      .share-name {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        color: var(--ink-sub);
+      }
+      .share-card:has(:checked) .share-name {
+        font-weight: 600;
+        color: var(--accent);
+      }
+      svg.share-tick {
+        position: absolute;
+        top: -10px;
+        right: -10px;
+        box-sizing: border-box;
+        width: 24px;
+        height: 24px;
+        padding: 3px;
+        color: #fff;
+        stroke-width: 2.6;
+        background: var(--accent);
+        border-radius: 50%;
+        visibility: hidden;
+      }
+      .share-card:has(:checked) svg.share-tick {
+        visibility: visible;
+      }
+      #share-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 12px;
+        align-items: flex-start;
+        justify-content: center;
+        margin-top: 16px;
+      }
+      .share-row {
+        display: flex;
+        gap: 12px;
+      }
+      .share-action {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        align-items: center;
+        width: 64px;
+        padding: 0;
+        font-size: 12px;
+        color: var(--ink-sub);
+        background: none;
+        border: 0;
+        cursor: pointer;
+      }
+      .share-icon {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 48px;
+        height: 48px;
+        color: var(--ink);
+        background: var(--hover);
+        border-radius: 50%;
+      }
+      .share-action:hover > .share-icon {
+        box-shadow: var(--shadow);
+      }
+      .share-action:disabled .share-icon {
+        opacity: 0.4;
+        box-shadow: none;
+      }
+      .share-icon.primary {
+        color: #fff;
+        background: var(--accent);
+      }
+      .share-icon.sns-x {
+        color: #fff;
+        background: #000;
+      }
+      .share-icon.sns-bluesky {
+        color: #fff;
+        background: #1185fe;
+      }
+      .share-icon.sns-x svg:first-child,
+      .share-icon.sns-bluesky svg:first-child {
+        fill: currentcolor;
+        stroke: none;
+      }
+      .share-check,
+      .share-cross,
+      .share-action[data-done] .share-icon svg:first-child,
+      .share-action[data-failed] .share-icon svg:first-child {
+        display: none;
+      }
+      .share-action[data-done] .share-check,
+      .share-action[data-failed] .share-cross {
+        display: block;
+        stroke-width: 2.6;
+      }
+      .share-action[data-done] .share-icon {
+        color: #fff;
+        background: var(--good);
+      }
+      .share-action[data-failed] .share-icon {
+        color: #fff;
+        background: var(--bad);
+      }
+      /* X と Bluesky を押したあとにすること（画像を貼り付ける）を、絵で示す */
+      #share-paste {
+        display: flex;
+        gap: 4px;
+        align-items: center;
+        justify-content: center;
+        padding: 4px 8px;
+        margin: 6px 0 0;
+        color: var(--ink-sub);
+        border-radius: var(--r-button);
+      }
+      #share-paste[data-now] {
+        color: var(--accent);
+        background: var(--accent-bg);
+      }
+      #share-paste svg {
+        width: 16px;
+        height: 16px;
+      }
+      #share-paste kbd {
+        padding: 0 6px;
+        font: inherit;
+        font-size: 11px;
+        font-weight: 600;
+        border: 1px solid currentcolor;
+        border-bottom-width: 2px;
+        border-radius: 4px;
+      }
+      #share-status {
+        min-height: 1.45em;
+        margin: 8px 0 0;
+        font-size: 12px;
+        color: var(--ink-sub);
+        text-align: center;
+      }
+      #share [hidden] {
+        display: none;
+      }
+      @media (max-width: 480px) {
+        #share-scopes {
+          gap: 8px;
+        }
+        .share-card {
+          padding: 4px;
+        }
+        .share-shot {
+          aspect-ratio: 1;
         }
       }
 
@@ -2462,12 +2840,24 @@
         <symbol id="i-adult" viewBox="0 0 20 20"><circle cx="10" cy="4.6" r="3" /><path d="M5 18.5v-5.2a5 5 0 0110 0v5.2z" /></symbol>
         <symbol id="i-elder" viewBox="0 0 20 20"><circle cx="8.6" cy="5.6" r="2.8" /><path d="M3.8 18.5v-4.6a4.8 4.8 0 019.2-1.7v6.3zM15 18.5v-6.3a1.4 1.4 0 012.8 0h-1.2a.2.2 0 00-.4 0v6.3z" /></symbol>
         <symbol id="i-chat" viewBox="0 0 20 20"><path d="M4 4.5h12v8H9.5L6 15.5v-3H4z" /></symbol>
+        <symbol id="i-share" viewBox="0 0 20 20"><path d="M10 12.5V3M6.5 6.2L10 2.8l3.5 3.4M6 9H4.5v8h11V9H14" /></symbol>
+        <symbol id="i-city" viewBox="0 0 20 20"><path d="M2.5 6.5v-4h4M13.5 2.5h4v4M17.5 13.5v4h-4M6.5 17.5h-4v-4" /><path d="M5.5 14V9H9v5M9 14V6h3v8M12 14v-3.5h2.5V14M4.8 14h10.4" /></symbol>
+        <symbol id="i-view" viewBox="0 0 20 20"><path d="M2 10s3-5.2 8-5.2S18 10 18 10s-3 5.2-8 5.2S2 10 2 10z" /><circle cx="10" cy="10" r="2.4" /></symbol>
+        <symbol id="i-copy" viewBox="0 0 20 20"><rect x="7" y="7" width="9.5" height="9.5" rx="1.5" /><path d="M13 7V5A1.5 1.5 0 0011.5 3.5H5A1.5 1.5 0 003.5 5v6.5A1.5 1.5 0 005 13h2" /></symbol>
+        <symbol id="i-save" viewBox="0 0 20 20"><path d="M10 3v9.5M6.5 9.3l3.5 3.400 3.5-3.400M3.5 14v3h13v-3" /></symbol>
+        <symbol id="i-image" viewBox="0 0 20 20"><rect x="2.5" y="4" width="15" height="12" rx="1.5" /><circle cx="7" cy="8" r="1.3" /><path d="M3 14.5l4.5-3.5 3 2 3.5-4 3.5 3.5" /></symbol>
+        <symbol id="i-next" viewBox="0 0 20 20"><path d="M7.5 4.5L13 10l-5.5 5.5" /></symbol>
+        <symbol id="i-check" viewBox="0 0 20 20"><path d="M4 10.5l4 4 8-9" /></symbol>
+        <symbol id="i-close" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15" /></symbol>
+        <!-- X と Bluesky のロゴは Simple Icons（CC0）の形を使う -->
+        <symbol id="i-x" viewBox="0 0 24 24"><path d="M14.234 10.162 22.977 0h-2.072l-7.591 8.824L7.251 0H.258l9.168 13.343L.258 24H2.33l8.016-9.318L16.749 24h6.993zm-2.837 3.299-.929-1.329L3.076 1.56h3.182l5.965 8.532.929 1.329 7.754 11.09h-3.182z" /></symbol>
+        <symbol id="i-bluesky" viewBox="0 0 24 24"><path d="M5.202 2.857C7.954 4.922 10.913 9.11 12 11.358c1.087-2.247 4.046-6.436 6.798-8.501C20.783 1.366 24 .213 24 3.883c0 .732-.42 6.156-.667 7.037-.856 3.061-3.978 3.842-6.755 3.37 4.854.826 6.089 3.562 3.422 6.299-5.065 5.196-7.28-1.304-7.847-2.97-.104-.305-.152-.448-.153-.327 0-.121-.05.022-.153.327-.568 1.666-2.782 8.166-7.847 2.97-2.667-2.737-1.432-5.473 3.422-6.3-2.777.473-5.899-.308-6.755-3.369C.42 10.04 0 4.615 0 3.883c0-3.67 3.217-2.517 5.202-1.026" /></symbol>
       </defs>
     </svg>
     <canvas id="map" data-tool="none"></canvas>
     <canvas id="labels" aria-hidden="true"></canvas>
     <svg id="inspect-links" aria-hidden="true"></svg>
-    <div id="first-marker" aria-hidden="true" hidden><span>ここから</span></div>
+    <div id="first-marker" aria-hidden="true" hidden></div>
     <div id="overlay">
       <div id="hudbar" data-map-panel>
         <!-- お金や日数の文字が伸びてもボタンが動かないように、ボタンを先に置く。押すあいだに動くと、押したことにならない -->
@@ -2603,65 +2993,57 @@
       </div>
       <div id="menu-road" class="tool-menu panel" hidden>
         <div class="row">
-          <span>つくる</span>
-          <button type="button" class="chip" data-tool="road-Small" aria-pressed="false" aria-label="道路 小">小</button>
-          <button type="button" class="chip" data-tool="road-Medium" aria-pressed="false" aria-label="道路 中">中</button>
-          <button type="button" class="chip" data-tool="road-Large" aria-pressed="false" aria-label="道路 大">大</button>
+          <button type="button" class="tool-card" data-tool="road-Small" aria-pressed="false" aria-label="道路 小">小</button>
+          <button type="button" class="tool-card" data-tool="road-Medium" aria-pressed="false" aria-label="道路 中">中</button>
+          <button type="button" class="tool-card" data-tool="road-Large" aria-pressed="false" aria-label="道路 大">大</button>
         </div>
         <div class="row">
-          <span>種類を変える</span>
-          <button type="button" class="chip" data-tool="upgrade-Small" aria-pressed="false">小に変える</button>
-          <button type="button" class="chip" data-tool="upgrade-Medium" aria-pressed="false">中に変える</button>
-          <button type="button" class="chip" data-tool="upgrade-Large" aria-pressed="false">大に変える</button>
+          <button type="button" class="tool-card" data-tool="upgrade-Small" aria-pressed="false" aria-label="小に変える">小</button>
+          <button type="button" class="tool-card" data-tool="upgrade-Medium" aria-pressed="false" aria-label="中に変える">中</button>
+          <button type="button" class="tool-card" data-tool="upgrade-Large" aria-pressed="false" aria-label="大に変える">大</button>
         </div>
       </div>
       <div id="menu-zone" class="tool-menu panel" hidden>
         <div class="row">
-          <button type="button" class="chip" data-tool="zone-ResidentialLow" aria-pressed="false"><span class="swatch" style="background: #a9c24f"></span>住宅（低密度）</button>
-          <button type="button" class="chip" data-tool="zone-Residential" aria-pressed="false"><span class="swatch" style="background: #a7c18e"></span>住宅（高密度）</button>
-          <button type="button" class="chip" data-tool="zone-Commercial" aria-pressed="false"><span class="swatch" style="background: #91a9d4"></span>商業</button>
-          <button type="button" class="chip" data-tool="zone-Industrial" aria-pressed="false"><span class="swatch" style="background: #c0a462"></span>工業</button>
-          <button type="button" class="chip" data-tool="zone-Office" aria-pressed="false"><span class="swatch" style="background: #84bbc1"></span>オフィス</button>
-          <button type="button" class="chip" data-tool="zone-Clear" aria-pressed="false">区画を消す</button>
+          <button type="button" class="tool-card" data-tool="zone-ResidentialLow" aria-pressed="false">住宅（低密度）</button>
+          <button type="button" class="tool-card" data-tool="zone-Residential" aria-pressed="false">住宅（高密度）</button>
+          <button type="button" class="tool-card" data-tool="zone-Commercial" aria-pressed="false">商業</button>
+          <button type="button" class="tool-card" data-tool="zone-Industrial" aria-pressed="false">工業</button>
+          <button type="button" class="tool-card" data-tool="zone-Office" aria-pressed="false">オフィス</button>
+          <button type="button" class="tool-card" data-tool="zone-Clear" aria-pressed="false">区画を消す</button>
         </div>
       </div>
       <div id="menu-service" class="tool-menu panel" hidden>
         <div class="row">
-          <span>電気と水道</span>
-          <button type="button" class="chip" data-tool="service-PowerPlant" aria-pressed="false">発電所</button>
-          <button type="button" class="chip" data-tool="service-WaterPump" aria-pressed="false">浄水場</button>
+          <button type="button" class="tool-card" data-tool="service-PowerPlant" aria-pressed="false">発電所</button>
+          <button type="button" class="tool-card" data-tool="service-WaterPump" aria-pressed="false">浄水場</button>
         </div>
         <div class="row">
-          <span>交通</span>
-          <button type="button" class="chip" data-tool="service-ParkingLot" aria-pressed="false">平面の駐車場</button>
-          <button type="button" class="chip" data-tool="service-ParkingGarage" aria-pressed="false">駐車場ビル</button>
-          <button type="button" class="chip" data-tool="service-Station" aria-pressed="false">駅</button>
+          <button type="button" class="tool-card" data-tool="service-ParkingLot" aria-pressed="false">平面の駐車場</button>
+          <button type="button" class="tool-card" data-tool="service-ParkingGarage" aria-pressed="false">駐車場ビル</button>
+          <button type="button" class="tool-card" data-tool="service-Station" aria-pressed="false">駅</button>
         </div>
         <div class="row">
-          <span>公園</span>
-          <button type="button" class="chip" data-tool="service-SmallPark" aria-pressed="false">小さな公園</button>
-          <button type="button" class="chip" data-tool="service-LargePark" aria-pressed="false">大きな公園</button>
+          <button type="button" class="tool-card" data-tool="service-SmallPark" aria-pressed="false">小さな公園</button>
+          <button type="button" class="tool-card" data-tool="service-LargePark" aria-pressed="false">大きな公園</button>
         </div>
         <div class="row">
-          <span>医療</span>
-          <button type="button" class="chip" data-tool="service-Clinic" aria-pressed="false">診療所</button>
-          <button type="button" class="chip" data-tool="service-Hospital" aria-pressed="false">病院</button>
+          <button type="button" class="tool-card" data-tool="service-Clinic" aria-pressed="false">診療所</button>
+          <button type="button" class="tool-card" data-tool="service-Hospital" aria-pressed="false">病院</button>
         </div>
         <div class="row">
-          <span>ゴミ処理</span>
-          <button type="button" class="chip" data-tool="service-Landfill" aria-pressed="false">埋立地</button>
-          <button type="button" class="chip" data-tool="service-Incinerator" aria-pressed="false">清掃工場</button>
+          <button type="button" class="tool-card" data-tool="service-Landfill" aria-pressed="false">埋立地</button>
+          <button type="button" class="tool-card" data-tool="service-Incinerator" aria-pressed="false">清掃工場</button>
         </div>
         <div class="row">
-          <span>教育</span>
-          <button type="button" class="chip" data-tool="service-SmallSchool" aria-pressed="false">小さな学校</button>
-          <button type="button" class="chip" data-tool="service-LargeSchool" aria-pressed="false">大きな学校</button>
+          <button type="button" class="tool-card" data-tool="service-SmallSchool" aria-pressed="false">小さな学校</button>
+          <button type="button" class="tool-card" data-tool="service-LargeSchool" aria-pressed="false">大きな学校</button>
         </div>
       </div>
       <div id="menu-rail" class="tool-menu panel" hidden>
         <div class="row">
-          <button type="button" class="chip" data-tool="rail" aria-pressed="false">線路を引く</button>
-          <button type="button" class="chip" data-tool="line" aria-pressed="false">路線を引く</button>
+          <button type="button" class="tool-card" data-tool="rail" aria-pressed="false">線路を引く</button>
+          <button type="button" class="tool-card" data-tool="line" aria-pressed="false">路線を引く</button>
         </div>
       </div>
       <div id="lines-panel" class="tool-menu panel" hidden>
@@ -2669,10 +3051,10 @@
       </div>
       <div id="menu-signal" class="tool-menu panel" hidden>
         <div class="row">
-          <button type="button" class="chip" data-tool="signal-on" aria-pressed="false">信号を置く</button>
-          <button type="button" class="chip" data-tool="signal-off" aria-pressed="false">信号を外す</button>
-          <button type="button" class="chip" data-tool="crosswalk-off" aria-pressed="false">横断歩道を外す</button>
-          <button type="button" class="chip" data-tool="crosswalk-on" aria-pressed="false">横断歩道を戻す</button>
+          <button type="button" class="tool-card" data-tool="signal-on" aria-pressed="false">信号を置く</button>
+          <button type="button" class="tool-card" data-tool="signal-off" aria-pressed="false">信号を外す</button>
+          <button type="button" class="tool-card" data-tool="crosswalk-off" aria-pressed="false">横断歩道を外す</button>
+          <button type="button" class="tool-card" data-tool="crosswalk-on" aria-pressed="false">横断歩道を戻す</button>
         </div>
       </div>
       <div id="toolbar" role="toolbar" aria-label="道具">
@@ -2688,6 +3070,8 @@
         <button type="button" class="tool" data-tool="bulldoze" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-bulldoze" /></svg><span>取り壊す</span></button>
       </div>
     </div>
+    <!-- 最初の手順の手本。押すボタンの上にも手を出すので、ほかの部品より前に置く -->
+    <svg id="coach" aria-hidden="true"></svg>
     <div id="map-controls">
       <div class="layer-wrap">
         <button type="button" id="layers-open" data-map-panel class="map-button" aria-label="レイヤー" aria-controls="layer-panel" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-layers" /></svg></button>
@@ -2726,6 +3110,7 @@
     </div>
     <div id="corner">
       <button type="button" id="notice-bell" data-map-panel data-count="0" aria-label="知らせ" title="知らせ" aria-controls="notice-panel" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-bell" /></svg><span id="notice-count" aria-hidden="true" hidden></span></button>
+      <button type="button" id="share-open" data-map-panel aria-label="街をシェアする" title="街をシェアする"><svg class="icon" aria-hidden="true"><use href="#i-share" /></svg></button>
       <!-- dev-only -->
       <button type="button" id="feedback-open" data-map-panel aria-label="フィードバック" title="フィードバック" hidden><svg class="icon" aria-hidden="true"><use href="#i-chat" /></svg></button>
       <!-- /dev-only -->
@@ -2738,6 +3123,36 @@
       <p id="notice-empty">いまの知らせはない</p>
       <ul id="notice-list"></ul>
     </div>
+    <dialog id="share" aria-label="街をシェアする">
+      <button type="button" id="share-close" aria-label="閉じる"><svg class="icon" aria-hidden="true"><use href="#i-close" /></svg></button>
+      <div id="share-scopes" role="radiogroup" aria-label="写す範囲">
+        <label class="share-card" title="街全体">
+          <input type="radio" name="share-scope" value="city" checked />
+          <span class="share-shot"><span class="share-picture" data-shot="city"><span id="share-frame" hidden></span></span></span>
+          <span class="share-name"><svg class="icon" aria-hidden="true"><use href="#i-city" /></svg>街全体</span>
+          <svg class="icon share-tick" aria-hidden="true"><use href="#i-check" /></svg>
+        </label>
+        <label class="share-card" title="見えている画面">
+          <input type="radio" name="share-scope" value="view" />
+          <span class="share-shot" data-shot="view"></span>
+          <span class="share-name"><svg class="icon" aria-hidden="true"><use href="#i-view" /></svg>見えている画面</span>
+          <svg class="icon share-tick" aria-hidden="true"><use href="#i-check" /></svg>
+        </label>
+      </div>
+      <div id="share-actions">
+        <button type="button" class="share-action" data-share="native" title="アプリを選んで画像を送る"><span class="share-icon primary"><svg class="icon" aria-hidden="true"><use href="#i-share" /></svg><svg class="icon share-check" aria-hidden="true"><use href="#i-check" /></svg><svg class="icon share-cross" aria-hidden="true"><use href="#i-close" /></svg></span>送る</button>
+        <div id="share-web">
+          <div class="share-row">
+            <button type="button" class="share-action" data-share="x" title="画像をコピーして、X の投稿の画面を開く"><span class="share-icon sns-x"><svg class="icon" aria-hidden="true"><use href="#i-x" /></svg><svg class="icon share-check" aria-hidden="true"><use href="#i-check" /></svg><svg class="icon share-cross" aria-hidden="true"><use href="#i-close" /></svg></span>X</button>
+            <button type="button" class="share-action" data-share="bluesky" title="画像をコピーして、Bluesky の投稿の画面を開く"><span class="share-icon sns-bluesky"><svg class="icon" aria-hidden="true"><use href="#i-bluesky" /></svg><svg class="icon share-check" aria-hidden="true"><use href="#i-check" /></svg><svg class="icon share-cross" aria-hidden="true"><use href="#i-close" /></svg></span>Bluesky</button>
+          </div>
+          <p id="share-paste" title="投稿の画面が開いたら、画像を貼り付ける"><svg class="icon" aria-hidden="true"><use href="#i-image" /></svg><svg class="icon" aria-hidden="true"><use href="#i-next" /></svg><kbd id="share-paste-key">Ctrl V</kbd><span class="icon-label">投稿の画面が開いたら、画像を貼り付ける</span></p>
+        </div>
+        <button type="button" class="share-action" data-share="copy" title="画像をコピーする"><span class="share-icon"><svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg><svg class="icon share-check" aria-hidden="true"><use href="#i-check" /></svg><svg class="icon share-cross" aria-hidden="true"><use href="#i-close" /></svg></span>コピー</button>
+        <button type="button" class="share-action" data-share="save" title="画像を保存する"><span class="share-icon"><svg class="icon" aria-hidden="true"><use href="#i-save" /></svg><svg class="icon share-check" aria-hidden="true"><use href="#i-check" /></svg><svg class="icon share-cross" aria-hidden="true"><use href="#i-close" /></svg></span>保存</button>
+      </div>
+      <p id="share-status" role="status"></p>
+    </dialog>
     <!-- dev-only -->
     <dialog id="feedback">
       <form method="dialog">

@@ -180,7 +180,7 @@ describe("コマンドの組み立て", () => {
     const buttons = [
       ...html
         .slice(start, html.indexOf("</div>", html.indexOf("</div>", start) + 1))
-        .matchAll(/data-tool="zone-(\w+)"[^>]*>(?:<span[^>]*><\/span>)?([^<]*)</g),
+        .matchAll(/data-tool="zone-(\w+)"[^>]*>([^<]*)</g),
     ].map((m) => [m[1], m[2]]);
     expect(buttons).toEqual([
       ["ResidentialLow", "住宅（低密度）"],
