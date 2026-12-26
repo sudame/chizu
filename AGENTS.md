@@ -74,7 +74,7 @@ mise run bench:draw    # 段ごとに 1 フレームの描画の時間を測る�
 `index.html` の開発用の部品は `<!-- dev-only -->` で、本番だけの部品は `<!-- prod-only -->` で囲む。本番のビルドの形は test:wasm の `e2e/prod-build.e2e.ts` で確かめる。
 
 `test` と `lint` は、`test:*` と `lint:*` のタスクを束ねたものである。CI はそれぞれを別のジョブで呼ぶ。
-`test:wasm` は、`mise run test:wasm -- save.e2e.ts` のようにファイルの名前や `-g` を付けると、一部だけを回せる。CI では、Playwright の `--shard` で 4 つのジョブに分ける。
+`test:wasm` は、`mise run test:wasm -- save.e2e.ts` のようにファイルの名前や `-g` を付けると、一部だけを回せる。CI では、Playwright の `--shard` で 6 つのジョブに分ける。
 CI の WASM は `build` のジョブが 1 回だけビルドし、`lint-web` と `test-wasm` に渡す。一緒に渡す `web/dist` は e2e のモードでビルドし直したもので、本番には出せない。
 
 ブラウザのテストは `web/e2e/` に Playwright Test で書く。
