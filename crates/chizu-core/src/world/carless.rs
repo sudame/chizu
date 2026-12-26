@@ -166,7 +166,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::car_place::fee_cap;
+    use crate::car_place::{CarPlace, fee_cap};
     use crate::car_place::testing::set_home_spaces_limit;
     use crate::clock::TICKS_PER_DAY;
     use crate::command::{Command, ServiceKind, ZoneKind};
@@ -318,8 +318,6 @@ mod tests {
             ApplyOutcome::Applied
         );
         // 範囲の上限の料金を払えるのは、蓄えが SAVINGS_FOR_FULL_BONUS に届いた世帯だけである。まだ誰も届いていない
-        let richest = Money(crate::happiness::SAVINGS_FOR_FULL_BONUS.0 - 1);
-        assert!(i64::from(max) > fee_cap(richest));
         assert_eq!(renters(&w), 12, "見直しを待たずに枠を返した");
         // 上限を超えた世帯は、枠を返すまでも料金を払わない
         assert_eq!(w.finances().parking_fees, Money::ZERO);
@@ -329,8 +327,17 @@ mod tests {
             assert_eq!(c.reason, CarlessReason::FeeTooHigh, "{c:?}");
         }
         run(&mut w, TICKS_PER_DAY);
-        assert_eq!(renters(&w), 0, "見直しで枠を返していない");
-        assert_eq!(w.finances().parking_fees, Money::ZERO);
+        // 見直しのあとも借りているのは、蓄えが増えて料金を払えるようになった世帯だけである
+        let rich = renters(&w);
+        assert!(rich < 12, "見直しで枠を返していない");
+        for h in w.population().household_ids() {
+            if matches!(w.car_places.get(h), Some(CarPlace::Shared(_))) {
+                let savings = w.population().household_money(h).unwrap();
+                assert!(fee_cap(savings) >= i64::from(max), "{savings:?}");
+            }
+        }
+        let paid = i64::try_from(rich).unwrap() * i64::from(max);
+        assert_eq!(w.finances().parking_fees, Money(paid));
         let gave_up = w.carless_households();
         assert!(count(&gave_up, CarlessReason::FeeTooHigh) > 12);
 

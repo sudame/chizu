@@ -28,8 +28,9 @@ pub const SAVINGS_PER_RETIREE: i64 = 30_000;
 pub const THRIFT_PERCENT: core::ops::RangeInclusive<u64> = 50..=150;
 
 /// 住宅の税率が基準（[`REFERENCE_TAX_PERMILLE`]）を 1‰ 上回るごとに、見合った額から減らす割合（‰）。
+/// 1% 高いごとに 1 割減り、10% 高ければなくなる。
 /// 段階の高い職場で蓄えの増えた街でも、税を上げすぎれば人が出ていくようにする。
-pub const SAVINGS_LOST_PER_TAX_PERMILLE: i64 = 5;
+pub const SAVINGS_LOST_PER_TAX_PERMILLE: i64 = 10;
 
 /// 1 日に、見合った額との差の何分の 1 だけ近づくか。
 pub const SAVINGS_SMOOTHING: i64 = 8;
@@ -152,7 +153,7 @@ mod tests {
         let after = w.savings_target(working);
         assert!(after > before, "{before:?} → {after:?}");
 
-        w.tax_permille[ZoneKind::Residential.index()] = 200;
+        w.tax_permille[ZoneKind::Residential.index()] = 150;
         assert_eq!(w.savings_target(working).0, after.0 / 2);
         w.tax_permille[ZoneKind::Residential.index()] = 50;
         assert_eq!(w.savings_target(working), after);

@@ -244,7 +244,7 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  世帯が越してきたときと、自宅の枠を配り直すときと、ゲーム内の 1 日に 1 回である。
                  fee 共同の駐車場の街の料金（借りた枠 1 つあたりの 1 日の額）。SetParkingFee で決める。始めは 10。
                  駐車場ごとの料金は SetLotFee で決め、sharedLots の fee に出る。外来の車からは取らない。
-                 世帯の払える上限は 10 ＋ 40 × 蓄えの割合 ÷ 100 で、蓄えに応じて 10〜49 である。料金が上限を超える世帯は
+                 世帯の払える上限は 10 ＋ 40 × 蓄えの割合 ÷ 100 で、蓄えに応じて 10〜50 である。料金が上限を超える世帯は
                  借りず、借りている世帯も 1 日 1 回の決め直しで枠を返す。料金を変えてもすぐには返さない。
                  料金の収入は financesPerDay.parkingFees（借りられた枠のうち、払える上限以下の世帯の分の、駐車場ごとの料金の和）で、街の所持金に入る。
                  料金が高いほど、借りている世帯の幸福度の駐車場の点が下がる（population.happinessParts）。料金 0 なら下がらない。
@@ -319,7 +319,8 @@ observe の population.happinessCauses（幸福度が満点から下がってい
   前の observe からの動きは sinceLastObserve に出るので、幸福度が下がったら、いちばん大きく減った理由を見る。
   commute の点: longCommute 通勤が 60 分より長い。services の点: noPower 電気がない、noWater 水道がない（上限で抑えられた分を含む）。
   parking の点: carless 車を持てない、farParking 借りた共同の駐車場が遠い、parkingFee 料金が高い。
-  wealth の点: jobless 働く年齢で職がない、notWorkingAge 子どもか高齢者、lowSavings 世帯の蓄えが 100000 より少ない、
+  wealth の点: jobless 働く年齢で職がない、notWorkingAge 子どもか高齢者、lowSavings 世帯の蓄えが 100000 より少ない
+    （蓄えは 1 日ごとに暮らしに見合った額へ近づく。働く人の職場の段階が高いほど増え、住宅の税率が 10% を超えると減る）、
   tax 住宅の税率が 100‰ より高い（低ければ正）。environment の点: littleGreen 公園の緑が足りない、noise 騒音、pollution 汚染。
   public の点: littleHealthcare 求められている医療が十分に届いていない、littleGarbage 求められているゴミ処理が十分に届いていない、littleEducation 求められている教育が十分に届いていない、
   littleFire 求められている消防が十分に届いていない、littlePolice 求められている警察が十分に届いていない。
@@ -679,7 +680,7 @@ observe の removedCrosswalks:
   {"type":"SetParkingFee","fee":0..50}
       共同の駐車場の街の料金（借りた枠 1 つあたりの 1 日の額）を決める。始めは 10。範囲の外は Invalid。
       SetLotFee で自分の料金を決めた駐車場には効かない。
-      料金が世帯の払える上限（蓄えに応じて 10〜49）を超えると、その世帯は借りない。借りている世帯は、
+      料金が世帯の払える上限（蓄えに応じて 10〜50）を超えると、その世帯は借りない。借りている世帯は、
       ゲーム内の 1 日に 1 回の決め直しで枠を返す。いまの料金は observe の parking.fee にある。
   {"type":"SetLotFee","at":[x,y],"fee":0..50|null}
       マス at を敷地に含む共同の駐車場だけの料金を決める。null なら街の料金（SetParkingFee）に従わせる。

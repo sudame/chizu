@@ -89,7 +89,7 @@ pub const SHARED_LOT_RADIUS: u64 = 32;
 pub const BASE_SHARED_LOT_FEE: i64 = 10;
 
 /// 蓄えが `SAVINGS_FOR_FULL_BONUS` に届いた世帯が払える料金（1 日）。料金の範囲の上限（[`crate::command::MAX_PARKING_FEE`]）と同じにして、
-/// 料金を上げるほど借りる世帯が少しずつ減るようにする。越してくる世帯の蓄えはこれより少ないので、範囲の上限では誰も借りない。
+/// 料金を上げるほど借りる世帯が少しずつ減るようにする。範囲の上限で借りるのは、よい職場で働いて蓄えがここまで増えた世帯だけである。
 pub const TOP_SHARED_LOT_FEE: i64 = 50;
 
 /// 蓄え `savings` の世帯が払える、借りた枠 1 つの 1 日の料金の上限。
