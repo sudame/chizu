@@ -68,22 +68,22 @@ export function nearestTarget<T extends TileBox>(
 // chizu-wasm の segment_kind_code の高速道路。種類を変えられない
 const HIGHWAY = 4;
 
+/** 選んだ区間の両端と、その上で押した点にいちばん近いマス。 */
+export type PickedSegment = { from: Tile; to: Tile; near: Tile };
+
 /**
- * 点（マスの座標）にいちばん近い、種類を変えられる道路の区間の両端。reach マスより離れたものは選ばず、
- * なければ null。segments は chizu-wasm の road_segments の並びである。
+ * 点（マスの座標）にいちばん近い道路の区間。reach マスより離れたものは選ばず、なければ null。
+ * 高速道路がいちばん近いときも null にし、そばの道路を代わりに選ばない。segments は chizu-wasm の road_segments の並びである。
  */
 export function segmentAt(
   segments: ArrayLike<number>,
   at: Point,
   reach: number,
-): { from: Tile; to: Tile } | null {
-  let best: { from: Tile; to: Tile } | null = null;
+): PickedSegment | null {
+  let best: PickedSegment | null = null;
   // 道路はマスの中心を通るので、マスの半分までは道路の上に数える
   let bestGap = reach + 0.5;
   for (let i = 0; i + SEGMENT_STRIDE <= segments.length; i += SEGMENT_STRIDE) {
-    if (segments[i + 4] === HIGHWAY) {
-      continue;
-    }
     const from = { x: segments[i] ?? 0, y: segments[i + 1] ?? 0 };
     const to = { x: segments[i + 2] ?? 0, y: segments[i + 3] ?? 0 };
     const [dx, dy] = [to.x - from.x, to.y - from.y];
@@ -91,7 +91,8 @@ export function segmentAt(
     const t = Math.min(1, Math.max(0, (px * dx + py * dy) / Math.max(1, dx * dx + dy * dy)));
     const gap = Math.hypot(px - t * dx, py - t * dy);
     if (gap < bestGap) {
-      best = { from, to };
+      const near = { x: Math.round(from.x + t * dx), y: Math.round(from.y + t * dy) };
+      best = segments[i + 4] === HIGHWAY ? null : { from, to, near };
       bestGap = gap;
     }
   }

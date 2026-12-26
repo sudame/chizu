@@ -1200,6 +1200,8 @@ let pointer: {
   mode: "click" | "pan" | "area";
   /** 押した所から、指やマウスの揺れより大きく動いたか。 */
   dragged: boolean;
+  /** 押した所の、マスより細かい位置。 */
+  startPoint: { x: number; y: number };
   start: Tile;
 } | null = null;
 
@@ -1258,23 +1260,22 @@ function pickStation(): RailStation | null {
 /** 範囲を引く道具で、押した所から引きずっているか。その場で押しただけのときと分ける。 */
 const isDragging = () => pointer?.mode === "area" && pointer.dragged;
 /**
- * 種類を変える道路の直線。引きずっていれば引いた直線で、押すだけなら、カーソルに近い区間の全体にする。
- * 引き始めは区間の途中でもよいので、道路の上へ寄せる。
+ * 種類を変える道路の直線。押すだけなら、押した所に近い区間の全体にする。引きずっていれば、
+ * 押した区間の上から引いた直線にする。その直線が道路を通らなければ、押した区間に戻す。
  */
 function upgradeLine(): { from: Tile; to: Tile } | null {
-  if (cursor === null || cursorPoint === null) {
+  const at = pointer?.mode === "area" ? pointer.startPoint : cursorPoint;
+  if (cursor === null || at === null || tool.kind !== "upgrade" || roadCosts === null) {
     return null;
   }
-  if (pointer !== null && isDragging()) {
-    const radius = roadSnapRadius();
-    const { from } = roadEndpoints(roadIndex, null, pointer.start, noSnap, radius, landAt);
-    const line = roadEndpoints(roadIndex, from, cursor, noSnap, radius, landAt);
-    if (line.to.x !== from.x || line.to.y !== from.y) {
+  const picked = segmentAt(roadSegments, at, targetReach(camera.zoom, touchScreen.matches));
+  if (picked !== null && isDragging()) {
+    const line = roadEndpoints(roadIndex, picked.near, cursor, noSnap, roadSnapRadius(), landAt);
+    if (upgradePlan(roadSegments, roadCosts, tool.road, line.from, line.to).roads > 0) {
       return line;
     }
   }
-  const reach = targetReach(camera.zoom, touchScreen.matches);
-  return segmentAt(roadSegments, cursorPoint, reach);
+  return picked;
 }
 
 function updatePreview(): void {
@@ -2265,6 +2266,7 @@ function liftFinger(id: number): void {
       mode: "pan",
       start: screenToTile(camera, rest.at.x, rest.at.y, viewport()),
       dragged: true,
+      startPoint: camera.screenToWorld(rest.at.x, rest.at.y, viewport()),
     };
   }
 }
@@ -2291,10 +2293,11 @@ mapCanvas.addEventListener("pointerdown", (event) => {
     y: event.clientY,
     mode,
     start: tileAt(event),
+    startPoint: pointAt(event),
     dragged: false,
   };
   cursorTag.move(fingerAt(event));
-  if (tool.kind === "none") {
+  if (tool.kind === "none" || tool.kind === "upgrade") {
     // 指で触ると、動かさないかぎり pointermove が来ない
     cursor = tileAt(event);
   }

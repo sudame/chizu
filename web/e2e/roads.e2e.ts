@@ -237,9 +237,9 @@ test("種類を変える道具は、道路の途中を押すと、その区間�
   await expect.poll(() => game.money()).toBeLessThan(money);
   // もう変わっているので、同じ区間は断る
   expect((await game.outcomeOf(() => game.clickTile(24, 32))).outcome).toBe("Denied");
-  // なぞると、続く区間も変わる
-  const from = await game.screenOf(24.5, 32.5);
-  const to = await game.screenOf(40.5, 32.5);
+  // なぞると、続く区間も変わる。道路から少し外れた所を引いてもよい
+  const from = await game.screenOf(24.5, 33.5);
+  const to = await game.screenOf(40.5, 33.5);
   const dragged = await game.outcomeOf(async () => {
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
