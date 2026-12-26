@@ -28,7 +28,8 @@ test("駅の線路の端から、見積もりを見て線路を引ける", async
   await game.clickTile(30, 30);
   await game.hoverTile(40, 30);
   await expect(game.map).toHaveAttribute("data-rail-placeable", "true");
-  expect(await numberOf(game, "data-preview-cost")).toBeGreaterThan(0);
+  // 中核の答えが届くまでは、引けるとして建設費 0 を出す
+  await expect.poll(() => numberOf(game, "data-preview-cost")).toBeGreaterThan(0);
   const tracks = await numberOf(game, "data-rail-tracks");
   await game.clickTile(40, 30);
   await expect.poll(() => numberOf(game, "data-rail-tracks")).toBeGreaterThan(tracks);

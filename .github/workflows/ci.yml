@@ -187,7 +187,7 @@ jobs:
           install_args: node pnpm
       - run: mise run test:web
 
-  # ブラウザのテストは 1 本でも CPU を使い切るので、同じマシンで並べず、1 つずつ別のマシンで回す
+  # ブラウザのテストは CPU を使い切るので、Playwright の --shard で 3 つのマシンに分ける
   test-wasm:
     name: test-wasm (${{ matrix.part }})
     needs: [build, build-cli]

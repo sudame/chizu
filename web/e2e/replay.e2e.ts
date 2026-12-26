@@ -17,45 +17,38 @@ type MoverKey = "firstWalker" | "firstCar";
 const moverAt = (game: Game, key: MoverKey) =>
   game.map.evaluate((el, k) => (el as HTMLElement).dataset[k] ?? "", key);
 
-/** keys のどれかの移動体が届いているところで止め、その移動体を画面の中へ寄せて、描かれた色を確かめる。 */
+/** keys のどれかの移動体が届いているところで止め、届いているものを 1 つずつ画面の中へ寄せて、描かれた色を確かめる。 */
 async function expectMoverDrawn(game: Game, keys: MoverKey[]): Promise<void> {
   const present = async () => {
-    for (const key of keys) {
-      const at = await moverAt(game, key);
-      if (at !== "") {
-        return { key, at };
-      }
-    }
-    return null;
+    const all = await Promise.all(keys.map(async (key) => ({ key, at: await moverAt(game, key) })));
+    return all.filter(({ at }) => at !== "");
   };
-  let found: { key: MoverKey; at: string } | null = null;
-  await expect(async () => {
-    await expect.poll(present).not.toBeNull();
-    await game.pause();
-    // 止めるまでに範囲から出ることがあるので、いるときに止まるまでやり直す
-    await game.page.waitForTimeout(300);
-    found = await present();
-    if (found === null) {
+  let found: Awaited<ReturnType<typeof present>> = [];
+  // 止めるまでに範囲から出ることがあるので、いるときに止まるまでやり直す
+  for (let i = 0; i < 20 && found.length === 0; i++) {
+    if (i > 0) {
       await game.resume();
     }
-    expect(found).not.toBeNull();
-  }).toPass({ timeout: 60_000 });
-  if (found === null) {
-    return;
+    await expect.poll(async () => (await present()).length).toBeGreaterThan(0);
+    await game.pause();
+    await game.page.waitForTimeout(300);
+    found = await present();
   }
-  const { key, at } = found as { key: MoverKey; at: string };
-  // 地図を動かすと Worker に頼む範囲が変わり、最初の移動体が入れ替わることがあるので、読み直しながら寄せる
-  let target = at;
-  await expect(async () => {
-    target = (await moverAt(game, key)) || target;
-    const [x = 0, y = 0] = target.split(",").map(Number);
-    const p = await game.screenOf(x, y);
-    if (p.x < 10 || p.y < 10 || p.x > 1270 || p.y > 710) {
-      await game.panTo(x, y);
-    }
-    expect(await moverAt(game, key)).toBe(target);
-    expect(moverColorAt([...(await game.colorAt(x, y))])).toBe(true);
-  }).toPass({ timeout: 30_000 });
+  expect(found, "移動体がいるときに止まる").not.toEqual([]);
+  for (const { key, at } of found) {
+    // 地図を動かすと Worker に頼む範囲が変わり、最初の移動体が入れ替わることがあるので、読み直しながら寄せる。
+    // 範囲の外に出て届かないあいだは、止めた直後の位置へ寄せる
+    await expect(async () => {
+      const target = (await moverAt(game, key)) || at;
+      const [x = 0, y = 0] = target.split(",").map(Number);
+      const p = await game.screenOf(x, y);
+      if (p.x < 10 || p.y < 10 || p.x > 1270 || p.y > 710) {
+        await game.panTo(x, y);
+      }
+      expect(await moverAt(game, key)).toBe(target);
+      expect(moverColorAt([...(await game.colorAt(x, y))])).toBe(true);
+    }).toPass({ timeout: 30_000 });
+  }
 }
 
 test("6 日の記録を Worker で再生すると、chizu-cli と同じ状態ハッシュになる", async ({ game }) => {
@@ -82,7 +75,7 @@ for (const [key, label] of [
   });
 }
 
-test("昼の買い物で、歩く人か車が描かれる", async ({ page, game }) => {
+test("昼の買い物で、いる歩く人と車が描かれる", async ({ page, game }) => {
   test.setTimeout(120_000);
   await game.load(replayRecord(`${GOLDEN}/errand.rec`, SEED, NOON));
   await expect(game.saveOpen).toHaveAttribute("data-rules-changed", "false");

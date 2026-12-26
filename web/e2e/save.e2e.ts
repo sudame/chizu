@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { drawSlowly, openHudDetails, pickSpeed } from "../scripts/ui.ts";
+import { drawSlowly, openHudDetails, pickSpeed, pickTool } from "../scripts/ui.ts";
 import { UNTIL_HOMES, WITHOUT_UTILITIES } from "./cities.ts";
 import { buildCity, TICKS_PER_DAY } from "./city.ts";
 import { expect, type Game, test } from "./fixtures.ts";
@@ -13,7 +13,12 @@ const slot = (page: Page, name: string) => startDialog(page).locator(`[data-load
 /** 家の建った街を開き、画面から保存 1 に保存して、保存したハッシュと所持金を返す。止めたまま戻る。 */
 async function saveToSlot1(page: Page, game: Game): Promise<{ hash: string; money: string }> {
   await game.open(WITHOUT_UTILITIES, 4, UNTIL_HOMES);
-  // 読み込んだものと違う街にしてから保存する
+  // 画面から打ったコマンドも保存データに入ることを見るため、道路を引き、時間を進めてから保存する
+  await pickTool(page, "road-Small");
+  await game.clickTile(34, 20);
+  const { outcome } = await game.outcomeOf(() => game.clickTile(34, 32));
+  expect(outcome).toBe("Applied");
+  await page.keyboard.press("Escape");
   const loaded = await game.tick();
   await game.resume();
   await pickSpeed(page, 48);
@@ -73,7 +78,7 @@ test("ゲーム内の日が変わると自動保存され、続きから始め�
   await pickSpeed(page, 48);
   await expect(game.saveOpen).toHaveAttribute("data-auto-saves", /^[1-9]/);
   await expect(game.saveOpen).toHaveAttribute("data-last-slot", "auto");
-  expect(await game.tick()).toBeGreaterThanOrEqual(TICKS_PER_DAY);
+  await expect.poll(() => game.tick()).toBeGreaterThanOrEqual(TICKS_PER_DAY);
   await page.reload();
   await expect(slot(page, "auto")).toBeEnabled();
   await expect(slot(page, "manual-1")).toBeEnabled();
@@ -118,19 +123,24 @@ test("状態ハッシュが食い違っても読み込み、規則が変わっ�
 test("形式の版が違う保存データは、読めないと示す", async ({ page, game }) => {
   const save = buildCity([], 1);
   await game.start();
+  await game.putSave("manual-1", save);
   await game.putSave("manual-2", { ...save, meta: { ...save.meta, formatVersion: 999 } });
   await page.reload();
   await expect(startDialog(page)).toContainText("読めない");
   await expect(slot(page, "manual-2")).toBeDisabled();
+  await expect(slot(page, "manual-1")).toBeEnabled();
 });
 
-test("値の壊れた保存データがあっても起動し、壊れていると示す", async ({ page, game }) => {
+test("値の壊れた保存データは壊れていると示し、ほかの枠は読み込める", async ({ page, game }) => {
   const save = buildCity([], 1);
   await game.start();
+  await game.putSave("manual-1", save);
   await game.putSave("manual-3", { ...save, meta: { ...save.meta, money: "abc" } });
   await page.reload();
   await expect(startDialog(page)).toContainText("壊れている");
   await expect(slot(page, "manual-3")).toBeDisabled();
+  await slot(page, "manual-1").click();
+  await expect(game.saveOpen).toHaveAttribute("data-loaded-hash", save.meta.stateHash);
 });
 
 test("新しく始めると、前の自動保存を「自動保存（前の街）」に残す", async ({ page, game }) => {

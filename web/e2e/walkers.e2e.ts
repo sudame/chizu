@@ -43,7 +43,8 @@ test("行き先に着いた人は消え、等速に戻しても描かれない",
   await expect(page.locator("#hud")).toHaveAttribute("data-speed", "1");
   const tick = await game.tick();
   await expect.poll(() => game.tick()).toBeGreaterThan(tick + 10);
-  await expect(game.map).toHaveAttribute("data-drawn-movers", "0");
+  // 待つと、まだ歩いている人がそのあいだに着いても通るので、いまの値を見る
+  expect(await game.map.getAttribute("data-drawn-movers")).toBe("0");
 });
 
 test.describe("間引かない描画", () => {
