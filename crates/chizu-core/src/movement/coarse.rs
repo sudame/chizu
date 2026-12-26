@@ -486,4 +486,38 @@ mod tests {
         assert_eq!(total(&trips), 0);
         assert!(trips.due.is_empty());
     }
+
+    /// 走り始めた道路、通り抜けた道路、着いた道路のどれでも、車を 1 回ずつ数える。
+    #[test]
+    fn every_road_on_the_way_counts_the_car_once() {
+        for detail in [Detail::Fine, Detail::Links, Detail::Whole] {
+            let mut net = Network::new();
+            for x in [0, 20, 40] {
+                let line = Line::between(TilePos::new(x, 0), TilePos::new(x + 20, 0)).unwrap();
+                net.build_road(&line, RoadKind::Small).unwrap();
+                let side = Line::between(TilePos::new(x + 20, 0), TilePos::new(x + 20, 5)).unwrap();
+                net.build_road(&side, RoadKind::Small).unwrap();
+            }
+            let mut router = AstarRouter::new(&net);
+            let mut trips = Trips::default();
+            let at = |x| SidewalkPos {
+                tile: TilePos::new(x, 0),
+                step: (1, 0),
+                along: LaneOffset(1),
+            };
+            trips.begin_tick(&net, Tick(0), detail);
+            let drives = [(at(2), at(58)), (at(22), at(38))];
+            trips.spawn_drives(&net, &mut router, &drives, Tick(0));
+            for t in 0..=2 * HOUR_TICKS {
+                trips.begin_tick(&net, Tick(t), detail);
+                trips.step(&net, &mut router, Tick(t));
+            }
+            assert!(trips.is_empty());
+            for (x, want) in [(10, 1), (30, 2), (50, 1)] {
+                let id = net.segments_through(TilePos::new(x, 0))[0];
+                let cars: u64 = trips.road_hours(id).cars.iter().sum();
+                assert_eq!(cars, want, "{detail:?} x={x}");
+            }
+        }
+    }
 }
