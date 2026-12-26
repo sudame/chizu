@@ -34,6 +34,7 @@ import { applyInspectReply, type InspectView, setupInspector } from "./inspector
 import { keyAction, PanKeys } from "./keys.ts";
 import { renderLegend } from "./legend.ts";
 import { renderLines } from "./line-panel.ts";
+import { setupLoading } from "./loading.ts";
 import {
   type BulldozePreview,
   bulldozeSummary,
@@ -236,6 +237,13 @@ function element<T extends Element>(selector: string): T {
 }
 
 const status = element<HTMLElement>("#status");
+const loadingScreen = setupLoading(element<HTMLElement>("#loading"));
+/** 動かせなくなったことを示す。 */
+function fail(message: string): void {
+  status.textContent = message;
+  status.dataset.state = "error";
+  loadingScreen.fail(message);
+}
 const hud = element<HTMLElement>("#hud");
 const hudClock = element<HTMLElement>("#hud-clock");
 const hudMoney = element<HTMLElement>("#hud-money");
@@ -793,6 +801,10 @@ function startDrawing(reader: SnapshotReader): void {
       draw(header);
     }
     drawMap(reader, header);
+    // 地形が届く前の枠は何も描いていない。WebGL2 を使えないときは、待っても描けない
+    if (renderer === null || Number(mapCanvas.dataset.drawnChunks) > 0) {
+      loadingScreen.finish();
+    }
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
@@ -2404,8 +2416,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "error") {
-    status.textContent = `WASM を動かせなかった：${message.message}`;
-    status.dataset.state = "error";
+    fail(`WASM を動かせなかった：${message.message}`);
     return;
   }
   roadCosts = parseRoadCostTable(message.roadCosts);
@@ -2415,8 +2426,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   try {
     reader = new SnapshotReader(message.memory, message.snapshotOffset);
   } catch (error) {
-    status.textContent = `三重バッファを読めない：${String(error)}`;
-    status.dataset.state = "error";
+    fail(`三重バッファを読めない：${String(error)}`);
     return;
   }
   // 遊ぶ人には、うまく動いているあいだは何も出さない
@@ -2431,6 +2441,5 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
 });
 
 worker.addEventListener("error", (event) => {
-  status.textContent = `Worker を起こせなかった：${event.message}`;
-  status.dataset.state = "error";
+  fail(`Worker を起こせなかった：${event.message}`);
 });
