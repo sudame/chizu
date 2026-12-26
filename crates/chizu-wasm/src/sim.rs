@@ -115,6 +115,8 @@ pub struct Sim {
     utility_cache: Cell<Option<(u64, [f64; 17])>>,
     /// 線路と駅の版。線路や駅を変えうるコマンドを受けるたびに上げる。画面向けで、状態には入れない。
     rail_revision: u64,
+    /// バスの路線が通る道の控え。`(線路と駅の版, 道)` で、版が変わったときだけ求め直す。
+    bus_routes: std::cell::RefCell<Option<(u64, crate::buses::Routes)>>,
     /// 取り消しとやり直しのための控え。状態にも保存データにも入れない。
     history: History,
     /// 取り消しとやり直しで街を差し替えた回数。中核の版は差し替えると前の値に戻りうるので、画面向けの版に混ぜる。
@@ -156,6 +158,7 @@ impl Sim {
             buildings_version: Cell::new(None),
             utility_cache: Cell::new(None),
             rail_revision: 0,
+            bus_routes: std::cell::RefCell::new(None),
             history: History::default(),
             epoch: 0,
             edge_signatures: BTreeMap::new(),
@@ -211,7 +214,14 @@ impl Sim {
                 | Command::InsertLineStation { .. }
                 | Command::RemoveLine { .. }
                 | Command::SetLineTrains { .. }
-        ) {
+                | Command::CreateBusLine { .. }
+                | Command::ExtendBusLine { .. }
+        ) || self.world.rail().bus_lines().next().is_some()
+            && matches!(
+                command,
+                Command::BuildRoad { .. } | Command::UpgradeRoad { .. }
+            )
+        {
             self.rail_revision += 1;
         }
         if outcome == ApplyOutcome::Applied {
@@ -1088,6 +1098,29 @@ impl Sim {
         out
     }
 
+    fn with_bus_routes<T>(&self, f: impl FnOnce(&World, &crate::buses::Routes) -> T) -> T {
+        let mut cache = self.bus_routes.borrow_mut();
+        if cache.as_ref().is_none_or(|(r, _)| *r != self.rail_revision) {
+            *cache = Some((self.rail_revision, crate::buses::routes(&self.world)));
+        }
+        f(&self.world, &cache.as_ref().expect("入れたばかり").1)
+    }
+
+    /// バス停とバスの路線。並びは [`crate::buses::network`] のとおりである。
+    pub fn bus_network(&self) -> Vec<f64> {
+        self.with_bus_routes(crate::buses::network)
+    }
+
+    /// バス停とバスの路線の、混み具合と乗る人の数。並びは [`crate::buses::stats`] のとおりである。
+    pub fn bus_stats(&self) -> Vec<f64> {
+        self.with_bus_routes(crate::buses::stats)
+    }
+
+    /// マス `at` を指したときに決まる停留所。
+    pub fn bus_probe(&self, at: TilePos) -> crate::buses::Probe {
+        crate::buses::probe(&self.world, at)
+    }
+
     /// 線路を `from` から `to` に引けるかを、状態を変えずに調べる。引けないときは理由の文を、
     /// 引けるなら `None` を返し、どちらも建設費を添える。直線の形が正しくないときの建設費は 0 である。
     pub fn rail_probe(&self, from: TilePos, to: TilePos) -> (Option<String>, i64) {
@@ -1504,6 +1537,9 @@ pub fn deny_text(reason: DenyReason) -> &'static str {
         DenyReason::NotUnlocked => "人口がまだ少なく、使えない",
         DenyReason::NoSharedLot => "ここには、共同の駐車場がない",
         DenyReason::AlreadyBuilt => "名所は街に 1 つだけで、もう建っている",
+        DenyReason::NoBusRoad => "バスは道路に停まる",
+        DenyReason::NoBusStopSpace => "交差点か踏切に近く、バスが停まれない",
+        DenyReason::NoBusRoute => "バスが走れる道がない",
     }
 }
 

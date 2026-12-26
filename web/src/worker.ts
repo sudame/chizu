@@ -130,11 +130,13 @@ function sendRail(sim: Simulation): void {
   const tracks = sim.rail_tracks();
   const stations = sim.rail_stations();
   const lines = sim.rail_lines();
-  reply({ kind: "rail", revision, tracks, stations, lines, crossings }, [
+  const buses = sim.bus_network();
+  reply({ kind: "rail", revision, tracks, stations, lines, crossings, buses }, [
     tracks.buffer,
     stations.buffer,
     lines.buffer,
     crossings.buffer,
+    buses.buffer,
   ]);
 }
 
@@ -246,12 +248,16 @@ function sendRailStats(sim: Simulation, now: number, force = false): void {
   }
   railStatsAt = now;
   const stats = sim.rail_stats();
-  const empty = stats[0] === 0 && stats[1] === 0;
+  const buses = sim.bus_stats();
+  const empty = stats[0] === 0 && stats[1] === 0 && buses[0] === 0 && buses[1] === 0;
   if (empty && !sentRailStats) {
     return;
   }
   sentRailStats = !empty;
-  reply({ kind: "rail-stats", tick: sim.current_tick(), stats }, [stats.buffer]);
+  reply({ kind: "rail-stats", tick: sim.current_tick(), stats, buses }, [
+    stats.buffer,
+    buses.buffer,
+  ]);
 }
 
 // 人口と幸福度は建物の表が変わらなくても動く。住民の数だけ数え直すので、間引いて送る。
@@ -478,6 +484,18 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
         const { x0, y0, x1, y1 } = message;
         const [reason, cost] = sim.rail_probe(x0, y0, x1, y1) as [string | null, number];
         reply({ kind: "rail-probe", x0, y0, x1, y1, reason, cost });
+        break;
+      }
+      case "probe-bus": {
+        const { x, y } = message;
+        const [reason, atX, atY, existing, cost] = sim.bus_probe(x, y) as [
+          string | null,
+          number,
+          number,
+          boolean,
+          number,
+        ];
+        reply({ kind: "bus-probe", x, y, reason, atX, atY, existing, cost });
         break;
       }
       case "probe-road": {

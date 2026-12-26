@@ -6,6 +6,7 @@ import { CHUNK_SIDE, type MoverArea } from "../protocol/messages.ts";
 import { layout, type SnapshotHeader } from "../protocol/snapshot.ts";
 import type { Camera, ChunkRange, Viewport } from "./camera.ts";
 import { SIDEWALK_WIDTH } from "./lanes.ts";
+import { LINE_COLORS } from "./lines.ts";
 import { CAR_COLORS, WALKER_COLOR } from "./mover-colors.ts";
 import { MoverInterpolator, type MoverPaths } from "./mover-interpolation.ts";
 import { hex, hexRgb } from "./palette.ts";
@@ -18,6 +19,9 @@ export const KIND_CAR = 2;
 export const KIND_TRUCK = 4;
 /** 宅配の車。 */
 export const KIND_VAN = 5;
+
+/** 路線バス。路線の色の番号（0〜7）を足した番号で届く。 */
+export const KIND_BUS = 16;
 
 // トラックの、運転席と荷台のあいだのすきま。車の四角の中の座標で書く
 export const TRUCK_GAP = [0.38, 0.5] as const;
@@ -58,6 +62,9 @@ out vec2 v_shadow;
 out vec2 v_half_px;
 flat out uint v_kind;
 flat out vec3 v_color;
+const vec3 BUS[${LINE_COLORS.length}] = vec3[${LINE_COLORS.length}](
+  ${LINE_COLORS.map((c) => glslVec3(hexRgb(c))).join(",\n  ")}
+);
 const vec3 CAR[${CAR_COLORS.length}] = vec3[${CAR_COLORS.length}](
   ${CAR_COLORS.map(glslVec3).join(",\n  ")}
 );
@@ -71,9 +78,13 @@ void main() {
   // 歩道の幅（0.08 マス）に収まる丸にし、車道やマスの外にはみ出さないようにする。
   // 縮小しても形が分かるよう、画面のピクセルの下限を置く
   // トラックは車の 1.6 倍、宅配の車は 1.15 倍の長さにする
-  bool car = kind == ${KIND_CAR}u || kind == ${KIND_TRUCK}u || kind == ${KIND_VAN}u;
+  // バスはいちばん長く、少し広くして、遠目でも車と見分けられるようにする
+  bool bus = kind >= ${KIND_BUS}u;
+  bool car = bus || kind == ${KIND_CAR}u || kind == ${KIND_TRUCK}u || kind == ${KIND_VAN}u;
   vec2 half_px = car
-    ? (kind == ${KIND_TRUCK}u
+    ? (bus
+      ? max(vec2(0.42, 0.085) * u_zoom, vec2(4.5, 1.5))
+      : kind == ${KIND_TRUCK}u
       ? max(vec2(0.32, 0.068) * u_zoom, vec2(3.0, 1.0))
       : kind == ${KIND_VAN}u
       ? max(vec2(0.23, 0.068) * u_zoom, vec2(2.0, 1.0))
@@ -83,7 +94,7 @@ void main() {
   vec2 quad = car && u_fine > 0.0 ? half_px + ${SHADOW_SHIFT_PX}.0 : half_px;
   vec2 local = a_corner * quad;
   // 停止線は車の長さで決まるので、トラックの前の端も車の前の端に合わせ、長い分は後ろへ延ばす
-  float back = kind == ${KIND_TRUCK}u || kind == ${KIND_VAN}u ? half_px.x - max(0.2 * u_zoom, 2.0) : 0.0;
+  float back = bus || kind == ${KIND_TRUCK}u || kind == ${KIND_VAN}u ? half_px.x - max(0.2 * u_zoom, 2.0) : 0.0;
   vec2 p = a_pos * u_zoom + u_offset + along * (local.x - back) + across * local.y;
   p /= u_viewport * 0.5;
   gl_Position = vec4(p.x, -p.y, 0.0, 1.0);
@@ -95,7 +106,7 @@ void main() {
   uint h = a_id * 0x9e3779b1u;
   h = (h ^ (h >> 16u)) * 0x85ebca6bu;
   h ^= h >> 13u;
-  v_color = car ? CAR[h % ${CAR_COLORS.length}u] : ${glslVec3(WALKER_COLOR)};
+  v_color = bus ? BUS[kind - ${KIND_BUS}u] : car ? CAR[h % ${CAR_COLORS.length}u] : ${glslVec3(WALKER_COLOR)};
 }`;
 
 // 車は少し暗い縁と、前（進む向き）の白い窓を描き、向きが分かるようにする。人は白い縁の丸にする。
@@ -126,7 +137,7 @@ float roundedBox(vec2 p, vec2 half_px) {
 }
 void main() {
   vec2 v_corner = v_local / v_half_px;
-  if (v_kind == ${KIND_CAR}u || v_kind == ${KIND_TRUCK}u || v_kind == ${KIND_VAN}u) {
+  if (v_kind >= ${KIND_BUS}u || v_kind == ${KIND_CAR}u || v_kind == ${KIND_TRUCK}u || v_kind == ${KIND_VAN}u) {
     // 角丸の長方形の縁までの距離（画面のピクセル）。内側で負になる
     float sd = roundedBox(v_local, v_half_px);
     // 角の丸みだけを、縁の 1 ピクセルでなめらかに抜く。まっすぐな辺は四角の端で切れる
@@ -146,7 +157,19 @@ void main() {
       coarse = c * 0.7;
       fine = coarse;
     } else {
-      bool truck = v_kind != ${KIND_CAR}u;
+      bool bus = v_kind >= ${KIND_BUS}u;
+      bool truck = !bus && v_kind != ${KIND_CAR}u;
+      if (bus) {
+        // 白い屋根の両脇に路線の色を残し、前に窓を開ける
+        float x = v_corner.x;
+        float y = abs(v_corner.y);
+        if (x > 0.8 && x < 0.94 && y < ${CAR_WINDOW_SIDE}) {
+          fine = vec3(0.23, 0.25, 0.27);
+        } else if (x > -0.86 && x < 0.7 && y < 0.5) {
+          fine = vec3(1.0);
+        }
+        coarse = v_half_px.y >= 2.0 ? fine : c;
+      }
       if (truck) {
         // 荷台を明るくし、運転席とのあいだを暗い線で分ける
         float x = v_corner.x;
@@ -159,11 +182,11 @@ void main() {
         }
         coarse = mix(c, fine, 0.6);
       }
-      if (!truck && v_half_px.x >= 4.0 && v_corner.x > 0.25 && v_corner.x < 0.6) {
+      if (!truck && !bus && v_half_px.x >= 4.0 && v_corner.x > 0.25 && v_corner.x < 0.6) {
         coarse = mix(c, vec3(1.0), 0.55);
       }
       float side = abs(v_corner.y);
-      if (!truck && side < ${CAR_WINDOW_SIDE}) {
+      if (!truck && !bus && side < ${CAR_WINDOW_SIDE}) {
         float x = v_corner.x;
         if (x > ${CAR_FRONT_WINDOW[0]} && x < ${CAR_FRONT_WINDOW[1]}) {
           fine = mix(c, vec3(1.0), 0.55);

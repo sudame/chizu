@@ -3,6 +3,7 @@
 
 import { type LineRef, removeLineCommand, setLineTrainsCommand } from "./map/line-tool.ts";
 import {
+  isBusLine,
   lineColorCode,
   lineLimit,
   lineName,
@@ -110,8 +111,10 @@ export function lineRow(line: RailLineInfo, nameOf: (station: Tile) => string): 
   }
   return {
     name: lineName(line.index),
-    stops: stationChain(line, nameOf),
-    trains: `本数 ${line.trains} / 上限 ${lineLimit(line)}`,
+    stops: isBusLine(line)
+      ? `停留所 ${line.stations.length}${line.looped ? "・環状" : ""}`
+      : stationChain(line, nameOf),
+    trains: isBusLine(line) ? `${line.trains} 台` : `本数 ${line.trains} / 上限 ${lineLimit(line)}`,
     headway:
       line.stopped || line.allowed === 0 || line.headway === 0
         ? ""
@@ -179,7 +182,7 @@ export function renderLines(
     plus.ariaLabel = `${row.name}の本数を増やす`;
     plus.disabled = !row.canAdd;
     plus.addEventListener("click", () => handlers.send(setLineTrainsCommand(ref, line.trains + 1)));
-    const extend = element("button", "chip", "駅を足す");
+    const extend = element("button", "chip", isBusLine(line) ? "延ばす" : "駅を足す");
     extend.type = "button";
     extend.setAttribute(
       "aria-pressed",
@@ -198,7 +201,9 @@ export function renderLines(
     remove.ariaLabel = `${row.name}を消す`;
     remove.addEventListener("click", () => handlers.send(removeLineCommand(ref)));
     // 環状にした路線は延ばせない
-    if (line.looped) {
+    if (isBusLine(line)) {
+      item.append(minus, plus, ...(line.looped ? [] : [extend]), remove);
+    } else if (line.looped) {
       item.append(minus, plus, insert, remove);
     } else {
       item.append(minus, plus, extend, insert, remove);

@@ -254,6 +254,14 @@ pub fn parse(
                 station: station_at(tile(&field, "atX", "atY")?).ok_or(InputError::NoStation)?,
             })
         }
+        "CreateBusLine" => Ok(Command::CreateBusLine {
+            from: tile(&field, "fromX", "fromY")?,
+            to: tile(&field, "toX", "toY")?,
+        }),
+        "ExtendBusLine" => Ok(Command::ExtendBusLine {
+            line: line_id(&field)?,
+            at: tile(&field, "atX", "atY")?,
+        }),
         "RemoveLine" => Ok(Command::RemoveLine {
             line: line_id(&field)?,
         }),
@@ -485,6 +493,13 @@ mod tests {
             index: 4,
             generation: 1,
         };
+        assert_eq!(
+            line("ExtendBusLine", &[("atX", num(5.0)), ("atY", num(-2.0))]),
+            Ok(Command::ExtendBusLine {
+                line: id,
+                at: TilePos::new(5, -2)
+            })
+        );
         assert_eq!(
             line("RemoveLine", &[]),
             Ok(Command::RemoveLine { line: id })

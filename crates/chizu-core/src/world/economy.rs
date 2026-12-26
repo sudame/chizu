@@ -16,6 +16,7 @@ use crate::jobs::workers_by_building;
 use crate::network::{SegmentKind, TILE_MM, road_cost_per_tile};
 use crate::policy::Policy;
 use crate::public_service::PublicService;
+use crate::rail::bus::{BUS_STOP_UPKEEP_PER_DAY, BUS_UPKEEP_PER_DAY};
 use crate::rail::train::TRAIN_UPKEEP_PER_DAY;
 use crate::round;
 use crate::service::MAX_FACILITY_LEVEL;
@@ -275,6 +276,16 @@ impl World {
                 mul(stations, ServiceKind::Station.upkeep_per_day().0),
             ),
             mul(trains, TRAIN_UPKEEP_PER_DAY.0),
+        ));
+        // バスの維持費も、公共交通として鉄道と 1 つにまとめる。
+        let stops = i64::try_from(self.rail.bus_stops().count()).expect("バス停の数があふれた");
+        let buses = i64::try_from(self.rail.buses().count()).expect("バスの数があふれた");
+        f.rail_upkeep = Money(add(
+            f.rail_upkeep.0,
+            add(
+                mul(stops, BUS_STOP_UPKEEP_PER_DAY.0),
+                mul(buses, BUS_UPKEEP_PER_DAY.0),
+            ),
         ));
         f.fares = Money(self.rail.ride_tally().fares_last_day(self.tick));
         for facility in &self.facilities {

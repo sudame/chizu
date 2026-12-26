@@ -193,7 +193,8 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  noRoute 出発のときに経路がなく始められなかった数、avgTravelTicks と avgTravelMinutes 着いた移動の平均の移動時間
                  （1 tick は 12 秒）。着いた移動がなければ null。yesterday は始まって 1 日たつまでは null。
                  byMode 着いた移動の手段ごとの数。walk 歩いて向かった、car 車で走り始めた（駐車場で待ちきれず歩きに
-                 切り替えたものも含む）、rail 鉄道に乗った（駅まで歩き、駅から歩く区切りを含む）。
+                 切り替えたものも含む）、rail 鉄道に乗った（駅まで歩き、駅から歩く区切りを含む。
+                 バスと乗り継いだものも入れる）、bus バスだけに乗った。
                  byPurpose 着いた移動の目的ごとの数。toWork 家から職場へ、errand 通勤でない用（買い物、食事、用事、
                  人に会う、外回り）の行き先へ、back 家か、外回りや昼食から職場へ戻る。
   parking        建物の駐車場。byZone 区画の種類ごとに、spaces 停められる台数の合計（surface 敷地を切り欠いた平面の駐車場、
@@ -482,6 +483,21 @@ observe の rail（線路と駅）:
   longestClosed 1 回に続けて閉じていたいちばん長い tick、carWaitTicks 閉じた踏切の手前で止まった車の延べ tick、
   overrun 列車の体と車か人が同じ踏切にいた tick の数（ふつうは 0）。
 
+observe の bus（路線バス）:
+  stops バス停ごとの id、at バスの停まるマス、waiting 待っている人、boarded と alighted 始まりからの乗った数と降りた数。
+    駅に停まる路線の駅は rail.stations に出て、ここには出ない。
+  lines 路線ごとの id、stops 停まるバス停か駅の id の順、looped 環状か、buses 遊ぶ人が決めた台数（SetLineTrains の値）、
+    running いま走っている台数、roundTripTicks 測った時間を混ぜた 1 周の時間（tick。道が混むと延びる）、
+    headwayTicks 運転間隔の見込み（tick。台数が 0 なら null）、boarded 始まりからの乗った数、transfersIn 乗り換えて列に並んだ数、
+    waiting 待っている人、leftBehindStops 直前に出たバスに乗りきれず人が残った（停留所、向き）の数、
+    loadPermille いちばん混んだバスの乗車率（‰。定員は 80 人）、crowds 区間ごとのふだんの混み具合（rail.lines と同じ形）。
+  buses バスごとの id、line 路線の id、at いまのマス、state（Driving 走っている、Stopped 停留所に停まっている）、
+    nextStop 向かっているか停まっている停留所の id、riders 乗っている人。
+  バスは道路を車と一緒に走り、渋滞に巻き込まれる。住民はバス停まで直線で 40 マスまで歩き、鉄道と同じ物差し（歩く時間、待ち、
+  乗る時間、混み具合、運賃）で、歩きと車と比べて選ぶ。運賃は鉄道と同じで、乗り継いでも 1 回分である。
+  バスの運賃と乗る人の数は financesPerDay.fares と rail.riders に、維持費（バス停 1 日 5、バス 1 台 1 日 60）は
+  financesPerDay.railUpkeep に、鉄道の分と合わせて出る。
+
 observe の removedCrosswalks:
   横断歩道を外した腕のある交差点ごとに、at マス、node ノードの ID、arms 外した腕の向き（SetCrosswalk の arm と同じ名前）。
 
@@ -650,10 +666,24 @@ observe の removedCrosswalks:
       断る理由は ExtendLine と同じ（RailNoRoute、StationInLine、LineLimit、NoSuchLine、NoSuchStation、LineStarvesOther、
       LineStarvesSelf）。
       i が駅の並びの外（駅の数以上）なら Denied（NoSuchStation）。
+  {"type":"CreateBusLine","from":[x,y],"to":[x,y]}
+      道路のマス from と to のそばにバス停を置き、そのあいだを往復するバスの路線を作る。バス 2 台で走り始める。
+      バス停 1 つに 200 かかる。4 マス以内にバス停か駅があれば、新しく置かずにそれに停まる（駅では列車と乗り換えられる）。
+      駅のマスを指してもよい。交差点に近い所を指すと、停まれる所まで 4 マスまでずらす。決まった所は結果の busLine に出る。
+      歩道のある道路のマスでなければ Denied（NoBusRoad）、交差点か踏切に近くて停まれなければ Denied（NoBusStopSpace）、
+      2 つが近すぎれば Denied（StationInLine）、バスが走れる道がなければ Denied（NoBusRoute）、
+      バスの路線が 64 本あれば Denied（LineLimit）。
+  {"type":"ExtendBusLine","line":{"index":n,"generation":g},"at":[x,y]}
+      バスの路線の終点の先に停留所を足す。路線は observe の bus.lines の id で指す。最初の停留所のそばを指すと環状にする
+      （停留所が 3 つ以上の路線だけ）。停留所がもう路線にあれば Denied（StationInLine）、停留所が 32 あるか
+      環状にした路線なら Denied（LineLimit）、路線がなければ Denied（NoSuchLine）。ほかの断る理由は CreateBusLine と同じ。
+      道路か踏切が変わってバスが停まれなくなった停留所は、路線から外れる。残りが 1 つになった路線は消える
+      （結果の shortenedBusLines と removedBusLines に路線の id が出る）。
   {"type":"RemoveLine","line":{"index":n,"generation":g}}
-      路線をなくす。走っている列車も消える。
+      路線をなくす。走っている列車も消える。バスの路線も指せて、どの路線も使わなくなったバス停は消える。
   {"type":"SetLineTrains","line":{"index":n,"generation":g},"trains":0..16}
-      路線を走らせる列車の本数を決める。列車 1 本の維持費は 1 日 300。走るのは、行き詰まりを防ぐ上限（observe の
+      路線を走らせる列車の本数を決める。バスの路線では走らせるバスの台数で、下の上限はなく、減らした分は終点で消える。
+      列車 1 本の維持費は 1 日 300。走るのは、行き詰まりを防ぐ上限（observe の
       rail.lines の cap）までである。待てる所は、ノードとノードのあいだの線路の向きごとで、72m 以上あり、終点の
       折り返す前のホームでないもの（終点の駅は 1 つに数え、駅の線路をほかの路線が通らない終点はホーム 2 つに
       列車が入れるので 2 つに数える）である。ほかの路線と使う待てる所は共有の
@@ -1106,6 +1136,7 @@ fn act(world: &mut World, log: &mut CommandLog, commands: &[Value], verbose: boo
                 None
             };
             let before_lines = line_states(world);
+            let before_buses = bus_line_stops(world);
             let before_crossings: Option<std::collections::BTreeSet<TilePos>> = matches!(
                 command,
                 Command::BuildRoad { .. } | Command::BuildRail { .. }
@@ -1192,6 +1223,7 @@ fn act(world: &mut World, log: &mut CommandLog, commands: &[Value], verbose: boo
             };
             out["outcome"] = json!(outcome);
             note_line_changes(&mut out, world, &before_lines);
+            note_bus_changes(&mut out, world, &before_buses);
             if isolated
                 && outcome == "Applied"
                 && let Command::BuildRoad { from, to, .. } = command
@@ -1723,6 +1755,7 @@ fn day_traffic(d: Option<DayTraffic>) -> Value {
         walked,
         drove,
         rode,
+        bused,
         to_work,
         to_errand,
     } = d;
@@ -1732,7 +1765,7 @@ fn day_traffic(d: Option<DayTraffic>) -> Value {
         "arrived": arrived,
         "abandoned": abandoned,
         "noRoute": no_route,
-        "byMode": {"walk": walked, "car": drove, "rail": rode},
+        "byMode": {"walk": walked, "car": drove, "rail": rode, "bus": bused},
         "byPurpose": {
             "toWork": to_work,
             "errand": to_errand,
@@ -2727,6 +2760,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
         "signals": signals(world),
         "removedCrosswalks": removed_crosswalks(world),
         "rail": rail(world),
+        "bus": bus(world),
     })
 }
 
@@ -2840,6 +2874,90 @@ fn rail(world: &World) -> Value {
     })
 }
 
+/// バス停、バスの路線、バス。
+fn bus(world: &World) -> Value {
+    let rail = world.rail();
+    let rides = rail.ride_tally();
+    let id = |s: chizu_core::StationId| id_json(s.index, s.generation);
+    let waiting = |f: &dyn Fn(chizu_core::StationId, chizu_core::LineId) -> bool| -> usize {
+        let mine = rail.queues().filter(|((s, l, _), _)| f(*s, *l));
+        mine.map(|(_, q)| q.len()).sum()
+    };
+    let stops: Vec<Value> = rail
+        .bus_stops()
+        .map(|(s, at)| {
+            let (boarded, alighted) = rides.station_counts.get(&s).copied().unwrap_or((0, 0));
+            json!({
+                "id": id(s),
+                "at": [at.tile.x, at.tile.y],
+                "waiting": waiting(&|x, _| x == s),
+                "boarded": boarded,
+                "alighted": alighted,
+            })
+        })
+        .collect();
+    let lines: Vec<Value> = rail
+        .bus_lines()
+        .map(|(line, l)| {
+            let left_behind = rail.left_behind().iter();
+            let left_behind = left_behind.filter(|(_, x, _)| *x == line).count();
+            json!({
+                "id": id_json(line.index, line.generation),
+                "stops": l.stops.iter().map(|s| id(*s)).collect::<Vec<_>>(),
+                "looped": l.looped,
+                "buses": l.buses,
+                "running": rail.buses_on(line),
+                "roundTripTicks": l.round_trip_ticks(),
+                "headwayTicks": l.headway_ticks(),
+                "boarded": rides.line_boarded.get(&line).copied().unwrap_or(0),
+                "transfersIn": rides.line_transfers.get(&line).copied().unwrap_or(0),
+                "waiting": waiting(&|_, x| x == line),
+                "leftBehindStops": left_behind,
+                "loadPermille": rail.line_load_permille(line),
+                "crowds": segment_crowds(world, line),
+            })
+        })
+        .collect();
+    let buses: Vec<Value> = rail
+        .buses()
+        .map(|(b, x)| {
+            let state = match x.state {
+                chizu_core::rail::BusState::Driving => "Driving",
+                chizu_core::rail::BusState::Stopped { .. } => "Stopped",
+            };
+            let trips = world.trips();
+            let stopped = trips.curb_at(x.trip).map(|at| at.tile);
+            let at = stopped.or_else(|| Some(trips.get(x.trip)?.position().tile));
+            json!({
+                "id": id_json(b.index, b.generation),
+                "line": id_json(x.line.index, x.line.generation),
+                "at": at.map(|t| [t.x, t.y]),
+                "state": state,
+                "nextStop": rail.bus_target(b).map(id),
+                "riders": rail.aboard(b).len(),
+            })
+        })
+        .collect();
+    json!({"stops": stops, "lines": lines, "buses": buses})
+}
+
+/// 路線の区間ごとの、ふだんの混み具合。
+fn segment_crowds(world: &World, line: chizu_core::LineId) -> Vec<Value> {
+    let crowds = world.rail().segment_crowds(line, world.tick());
+    crowds
+        .iter()
+        .map(|c| {
+            json!({
+                "from": id_json(c.from.index, c.from.generation),
+                "to": id_json(c.to.index, c.to.generation),
+                "permille": c.permille,
+                "peakHour": c.peak_hour,
+                "peakPermille": c.peak_permille,
+            })
+        })
+        .collect()
+}
+
 /// 踏切。
 fn crossings(world: &World) -> Value {
     let rail = world.rail();
@@ -2895,19 +3013,6 @@ fn lines(world: &World) -> Value {
                 .iter()
                 .filter(|(_, line, _)| *line == id)
                 .count();
-            let crowds: Vec<Value> = rail
-                .segment_crowds(id, world.tick())
-                .iter()
-                .map(|c| {
-                    json!({
-                        "from": id_json(c.from.index, c.from.generation),
-                        "to": id_json(c.to.index, c.to.generation),
-                        "permille": c.permille,
-                        "peakHour": c.peak_hour,
-                        "peakPermille": c.peak_permille,
-                    })
-                })
-                .collect();
             json!({
                 "id": id_json(id.index, id.generation),
                 "stations": stations,
@@ -2929,7 +3034,7 @@ fn lines(world: &World) -> Value {
                 "waiting": waiting,
                 "leftBehindStops": left_behind,
                 "loadPermille": rail.line_load_permille(id),
-                "crowds": crowds,
+                "crowds": segment_crowds(world, id),
             })
         })
         .collect();
@@ -3138,6 +3243,44 @@ fn line_states(world: &World) -> LineStates {
 /// どちらもなければ何も足さない。
 fn note_line_changes(out: &mut Value, world: &World, before: &LineStates) {
     compare_lines(out, world, before, &line_states(world));
+}
+
+type BusLineStops = std::collections::BTreeMap<chizu_core::LineId, usize>;
+
+/// バスの路線ごとの、停留所の数。
+fn bus_line_stops(world: &World) -> BusLineStops {
+    let lines = world.rail().bus_lines();
+    lines.map(|(id, l)| (id, l.stops.len())).collect()
+}
+
+/// コマンドでできたバスの路線と停留所の決まった所（busLine）、道路の取り壊しなどでなくなった路線（removedBusLines）、
+/// 停留所が減った路線（shortenedBusLines）を `out` に足す。
+fn note_bus_changes(out: &mut Value, world: &World, before: &BusLineStops) {
+    let after = bus_line_stops(world);
+    let id = |l: &chizu_core::LineId| id_json(l.index, l.generation);
+    let grown = after
+        .iter()
+        .find(|(l, n)| before.get(*l).is_none_or(|b| b < *n));
+    if let Some((line, _)) = grown {
+        let stops = &world.rail().bus_line(*line).expect("路線がない").stops;
+        let tiles = stops.iter().filter_map(|s| world.bus_spot(*s));
+        out["busLine"] = json!({
+            "line": id(line),
+            "stops": tiles.map(|p| [p.tile.x, p.tile.y]).collect::<Vec<_>>(),
+        });
+    }
+    let lost = |keep: &dyn Fn(Option<&usize>, &usize) -> bool| -> Vec<Value> {
+        let hit = before.iter().filter(|(l, n)| keep(after.get(*l), n));
+        hit.map(|(l, _)| id(l)).collect()
+    };
+    for (name, list) in [
+        ("removedBusLines", lost(&|a, _| a.is_none())),
+        ("shortenedBusLines", lost(&|a, n| a.is_some_and(|a| a < n))),
+    ] {
+        if !list.is_empty() {
+            out[name] = json!(list);
+        }
+    }
 }
 
 /// [`note_line_changes`] の比べ。走れなくなった路線は、前に走らせていて、あとも本数が 1 以上の路線である。
@@ -3503,6 +3646,12 @@ fn watched_values(seen: &Value) -> Map<String, Value> {
     }
     if let Some(stations) = seen.pointer("/rail/stations").and_then(Value::as_array) {
         out.insert("rail.stations".into(), json!(stations.len()));
+    }
+    for name in ["stops", "buses"] {
+        let list = seen.pointer(&format!("/bus/{name}"));
+        if let Some(list) = list.and_then(Value::as_array) {
+            out.insert(format!("bus.{name}"), json!(list.len()));
+        }
     }
     out
 }

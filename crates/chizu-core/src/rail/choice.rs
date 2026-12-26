@@ -24,13 +24,12 @@ use smallvec::SmallVec;
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
+use super::bus::{BUS_WALK_RADIUS, capacity};
 use super::crowd::{CROWD_SLOT_TICKS, LineCrowd, crowd_slot, felt_extra};
 use super::line::{RailLine, StepKind};
-use super::rider::{
-    FARE_SECONDS, QueueKey, TRAIN_CAPACITY, Transfer, estimate_segments, money_seconds,
-};
+use super::rider::{FARE_SECONDS, QueueKey, Transfer, estimate_segments, money_seconds};
 use super::{LineId, Rail, StationId};
-use crate::movement::{SidewalkPos, facility_spot, walk_spots, walk_spots_on_link};
+use crate::movement::{SidewalkPos, walk_spots, walk_spots_on_link};
 use crate::network::{LinkId, Network, SegmentId, TILE_MM};
 use crate::routing::{Graph, Scratch, Toward, WALK_SPEED, reach_within, walk_ms};
 use crate::tile::TilePos;
@@ -42,11 +41,30 @@ pub const STATION_WALK_RADIUS: i64 = 64;
 /// 家の正面のマス `at` が、出入口のマス `door` の徒歩圏（直線で [`STATION_WALK_RADIUS`] マス以内）に入るか。
 /// 候補の駅の探し方（[`RailPlanner`]）と、画面の主題図の円と世帯の数が、同じ物差しを使うためにある。
 pub fn in_walk_range(at: TilePos, door: TilePos) -> bool {
-    let (dx, dy) = (door.x - at.x, door.y - at.y);
-    dx * dx + dy * dy <= STATION_WALK_RADIUS * STATION_WALK_RADIUS
+    within(at, door, STATION_WALK_RADIUS)
 }
 
-/// 出発の側と行き先の側で、それぞれ候補にする駅の数。
+/// マス `a` と `b` の直線の距離が `radius` マス以内か。
+pub fn within(a: TilePos, b: TilePos, radius: i64) -> bool {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    dx * dx + dy * dy <= radius * radius
+}
+
+/// 停留所 `id` まで歩く範囲（マス）。バス停は駅より狭い。
+pub fn walk_radius(id: StationId) -> i64 {
+    if id.is_bus() {
+        BUS_WALK_RADIUS
+    } else {
+        STATION_WALK_RADIUS
+    }
+}
+
+/// 停留所 `id` の出入口から歩道のグラフを広げる道のりの上限（mm）。
+fn walk_limit_mm(id: StationId) -> u64 {
+    walk_radius(id).unsigned_abs() * TILE_MM.unsigned_abs() * 3 / 2
+}
+
+/// 出発の側と行き先の側で、それぞれ候補にする駅の数。バス停も、駅とは別にこの数まで候補にする。
 pub const NEAR_STATIONS: usize = 3;
 
 /// 駅の出入口から歩道のグラフを広げる道のりの上限（mm）。徒歩圏（直線で [`STATION_WALK_RADIUS`] マス）の 1.5 倍で
@@ -257,8 +275,19 @@ pub struct DoorWalks {
 impl DoorWalks {
     /// 出入口 `door` から作る。出入口が歩道の上になければ空で、どの建物からも歩いて着かない。
     pub fn build(net: &Network, walk: &Graph, door: SidewalkPos, s: &mut Scratch) -> DoorWalks {
+        DoorWalks::build_within(net, walk, door, STATION_WALK_LIMIT_MM, s)
+    }
+
+    /// [`DoorWalks::build`] と同じだが、`limit_mm` の道のりまで広げる。
+    fn build_within(
+        net: &Network,
+        walk: &Graph,
+        door: SidewalkPos,
+        limit_mm: u64,
+        s: &mut Scratch,
+    ) -> DoorWalks {
         let spots = walk_spots(net, door);
-        let limit = walk_ms(STATION_WALK_LIMIT_MM);
+        let limit = walk_ms(limit_mm);
         let to: Vec<(LinkId, u64)> = spots.iter().map(|(l, before, _)| (*l, *before)).collect();
         let from: Vec<(LinkId, u64)> = spots.iter().map(|(l, _, after)| (*l, *after)).collect();
         let mut cells: Vec<(u64, usize, u32)> = Vec::new();
@@ -377,8 +406,10 @@ impl RailPlanner {
     pub fn build_with(rail: &Rail, net: &Network, transfers: bool) -> RailPlanner {
         let doors: Vec<(StationId, TilePos, SidewalkPos)> = rail
             .stations()
-            .filter_map(|(id, s)| {
-                let door = facility_spot(net, &s.site())?;
+            .map(|(id, _)| id)
+            .chain(rail.bus_stops().map(|(id, _)| id))
+            .filter_map(|id| {
+                let door = rail.stop_door(net, id)?;
                 Some((id, door.tile, door))
             })
             .collect();
@@ -394,6 +425,12 @@ impl RailPlanner {
                     u32::from(line.allowed())
                 },
             })
+            .chain(rail.bus_lines().map(|(id, line)| LineShape {
+                line: id,
+                stops: line.calls(),
+                segments: line.free_ticks().to_vec(),
+                trains: if transfers { u32::from(line.buses) } else { 0 },
+            }))
             .collect();
         RailPlanner::from_shapes(doors, &lines)
     }
@@ -401,17 +438,22 @@ impl RailPlanner {
     /// 駅ごとに、出入口から歩く表（[`DoorWalks`]）を作って持つ。`walk` は `net` の歩道のグラフである。駅ごとに
     /// 別々に広げるので、スレッドに分けても同じ表になる。
     pub fn with_walks(mut self, net: &Network, walk: &Graph) -> RailPlanner {
-        let one = |s: &mut Scratch, door: &SidewalkPos| DoorWalks::build(net, walk, *door, s);
+        let one = |s: &mut Scratch, id: &StationId, door: &SidewalkPos| {
+            DoorWalks::build_within(net, walk, *door, walk_limit_mm(*id), s)
+        };
         #[cfg(feature = "parallel")]
         let walks = self
             .doors
             .par_iter()
-            .map_init(Scratch::default, |s, (_, _, d)| one(s, d))
+            .map_init(Scratch::default, |s, (id, _, d)| one(s, id, d))
             .collect();
         #[cfg(not(feature = "parallel"))]
         let walks = {
             let mut s = Scratch::default();
-            self.doors.iter().map(|(_, _, d)| one(&mut s, d)).collect()
+            self.doors
+                .iter()
+                .map(|(id, _, d)| one(&mut s, id, d))
+                .collect()
         };
         self.walks = Some(WalkTables {
             net_version: net.version(),
@@ -511,9 +553,8 @@ impl RailPlanner {
     /// （同じなら ID の順）に [`NEAR_STATIONS`] つまで返す。値は `doors` の添え字と、歩く時間（移動の秒）である。
     /// 歩く表を持てば、`side` の向きに歩道を歩く時間で、歩いて着けないか、[`STATION_WALK_LIMIT_MM`] を歩く時間より
     /// 長くかかる駅は除く。表を持たなければ、直線の距離からの見積もり（[`walk_seconds`]）である。
-    fn near(&self, at: &WalkEnd, side: Side) -> SmallVec<[(u32, u64); NEAR_STATIONS]> {
+    fn near(&self, at: &WalkEnd, side: Side) -> SmallVec<[(u32, u64); 2 * NEAR_STATIONS]> {
         let (cx, cy) = cell_of(at.tile);
-        let limit = walk_ms(STATION_WALK_LIMIT_MM);
         let mut found: SmallVec<[(u64, StationId, u32); 8]> = SmallVec::new();
         for x in cx - 1..=cx + 1 {
             for y in cy - 1..=cy + 1 {
@@ -522,7 +563,7 @@ impl RailPlanner {
                 };
                 for i in list {
                     let (id, t, _) = self.doors[*i as usize];
-                    if !in_walk_range(at.tile, t) {
+                    if !within(at.tile, t, walk_radius(id)) {
                         continue;
                     }
                     let seconds = match &self.walks {
@@ -533,6 +574,7 @@ impl RailPlanner {
                                 Side::Board => w.to_door(at),
                                 Side::Alight => w.from_door(at),
                             };
+                            let limit = walk_ms(walk_limit_mm(id));
                             let Some(ms) = ms.filter(|ms| *ms <= limit) else {
                                 continue;
                             };
@@ -544,9 +586,15 @@ impl RailPlanner {
             }
         }
         found.sort_unstable();
+        // 駅とバス停を別に数える。近くのバス停が多くても、駅が候補から外れないようにする。
+        let mut taken = [0; 2];
         found
             .into_iter()
-            .take(NEAR_STATIONS)
+            .filter(|(_, id, _)| {
+                let n = &mut taken[usize::from(id.is_bus())];
+                *n += 1;
+                *n <= NEAR_STATIONS
+            })
             .map(|(seconds, _, i)| (i, seconds))
             .collect()
     }
@@ -637,7 +685,7 @@ fn build_table(lines: &[LineShape]) -> Vec<((StationId, StationId), PairRoutes)>
             let live = LineLive::new(l.trains, &l.segments);
             LineInfo {
                 at: l.stops.iter().map(|s| dense(s.station)).collect(),
-                wait: usable.then(|| live.headway() / 2),
+                wait: usable.then(|| live.headway(0) / 2),
                 prefix: live.prefix,
             }
         })
@@ -974,6 +1022,8 @@ pub struct LineLive {
     /// `prefix` と同じ形の、混んでいるために長く感じる分を足した時間の累積の和。いまの時間帯から先の
     /// [`AHEAD_SLOTS`] つぶんを、時間帯の順に持つ。
     felt: [Vec<u64>; AHEAD_SLOTS],
+    /// 同じ時間帯の順の、1 周の時間。
+    laps: [u64; AHEAD_SLOTS],
 }
 
 /// 混み具合の見込みを持つ、いまから先の時間帯の数。家を出てから列車に乗るまでに、駅まで歩いて待つので、
@@ -993,6 +1043,7 @@ impl LineLive {
         let felt = core::array::from_fn(|_| prefix.clone());
         LineLive {
             running,
+            laps: [acc; AHEAD_SLOTS],
             prefix,
             felt,
         }
@@ -1000,20 +1051,29 @@ impl LineLive {
 
     /// [`LineLive::new`] に、tick `now` から先の混み具合の見込み `crowd` を足したもの。
     pub fn with_crowd(running: u32, segments: &[u32], crowd: &LineCrowd, now: u64) -> LineLive {
-        let mut live = LineLive::new(running, segments);
-        for (ahead, felt) in live.felt.iter_mut().enumerate() {
-            let slot = crowd_slot(now + ahead as u64 * CROWD_SLOT_TICKS);
-            let mut extra = 0;
-            for (k, s) in segments.iter().enumerate() {
-                extra += felt_extra(u64::from(*s), crowd.load_permille(k, slot, running));
-                felt[k + 1] += extra;
-            }
-        }
-        live
+        LineLive::by_slot(running, segments, |_| segments.to_vec(), crowd, now)
     }
 
-    pub(crate) fn total(&self) -> u64 {
-        self.prefix.last().copied().unwrap_or(0)
+    /// [`LineLive::with_crowd`] と同じだが、区間の時間も時間帯ごとの見込み `ticks_at` を使う。
+    fn by_slot(
+        running: u32,
+        segments: &[u32],
+        ticks_at: impl Fn(usize) -> Vec<u32>,
+        crowd: &LineCrowd,
+        now: u64,
+    ) -> LineLive {
+        let mut live = LineLive::new(running, segments);
+        for ahead in 0..AHEAD_SLOTS {
+            let slot = crowd_slot(now + ahead as u64 * CROWD_SLOT_TICKS);
+            let (mut felt, mut lap) = (0, 0);
+            for (k, s) in ticks_at(slot).into_iter().map(u64::from).enumerate() {
+                lap += s;
+                felt += s + felt_extra(s, crowd.load_permille(k, slot, running));
+                live.felt[ahead][k + 1] = felt;
+            }
+            live.laps[ahead] = lap;
+        }
+        live
     }
 
     /// 止まる要素の順の番号 `from` から、進む向きに `to` まで乗る時間。`ahead` 番目の時間帯の混み具合で長く感じる分を
@@ -1029,9 +1089,9 @@ impl LineLive {
         })
     }
 
-    /// 運転間隔。
-    fn headway(&self) -> u64 {
-        self.total() / u64::from(self.running.max(1))
+    /// `ahead` 番目の時間帯の運転間隔。
+    fn headway(&self, ahead: usize) -> u64 {
+        self.laps[ahead.min(AHEAD_SLOTS - 1)] / u64::from(self.running.max(1))
     }
 }
 
@@ -1083,24 +1143,26 @@ impl<'a> RideChoice<'a> {
         for (_, t) in rail.trains() {
             *running.entry(t.line).or_default() += 1;
         }
-        let live = rail
-            .lines()
-            .filter(|(_, l)| !l.stopped)
-            .filter_map(|(id, l)| {
-                let n = running.get(&id).copied().unwrap_or(0);
-                (n > 0).then(|| {
-                    (
-                        id,
-                        LineLive::with_crowd(n, l.segment_ticks(), l.crowd(), now.0),
-                    )
-                })
-            })
-            .collect();
+        for (_, b) in rail.buses() {
+            *running.entry(b.line).or_default() += 1;
+        }
+        let count = |id: LineId| running.get(&id).copied().filter(|n| *n > 0);
+        let trains = rail.lines().filter(|(_, l)| !l.stopped);
+        let trains = trains.filter_map(|(id, l)| {
+            let live = LineLive::with_crowd(count(id)?, l.segment_ticks(), l.crowd(), now.0);
+            Some((id, live))
+        });
+        let buses = rail.bus_lines().filter_map(|(id, l)| {
+            let ticks = |slot| l.ticks_at(slot);
+            let live = LineLive::by_slot(count(id)?, l.segment_ticks(), ticks, l.crowd(), now.0);
+            Some((id, live))
+        });
+        let live = trains.chain(buses).collect();
         // 直前の列車に乗りきれずに人が残った所では、少なくとも 1 本見送る。
         let mut passed_up: BTreeMap<QueueKey, u64> =
             rail.left_behind().iter().map(|k| (*k, 1)).collect();
         for (key, q) in rail.queues() {
-            let trains = (q.len() / TRAIN_CAPACITY) as u64;
+            let trains = (q.len() / capacity(key.1)) as u64;
             if trains > 0 {
                 let n = passed_up.entry(*key).or_default();
                 *n = trains.max(*n);
@@ -1138,7 +1200,7 @@ impl<'a> RideChoice<'a> {
     fn leg_cost(&self, at: StationId, d: &Direct, ahead: usize) -> Option<u64> {
         let live = self.live.get(&d.line)?;
         let ride = live.ride(d.board, d.alight, ahead)?;
-        let headway = live.headway();
+        let headway = live.headway(ahead);
         let passed_up = self
             .passed_up
             .get(&(at, d.line, d.dir))
@@ -1250,6 +1312,7 @@ impl<'a> RideChoice<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rail::TRAIN_CAPACITY;
     use crate::units::LaneOffset;
     use std::collections::BTreeMap;
 
@@ -1501,7 +1564,7 @@ mod tests {
                         let to = l.stops[j];
                         if to.station != from {
                             let ride = live.ride(k as u16, j as u16, 0).unwrap();
-                            out.push((to.station, live.headway() / 2 + ride));
+                            out.push((to.station, live.headway(0) / 2 + ride));
                         }
                         if to.terminal {
                             break;
@@ -1538,7 +1601,7 @@ mod tests {
                             let cost = |d: &Direct| {
                                 let l = lines.iter().find(|l| l.line == d.line).unwrap();
                                 let live = LineLive::new(l.trains, &l.segments);
-                                live.headway() / 2 + live.ride(d.board, d.alight, 0).unwrap()
+                                live.headway(0) / 2 + live.ride(d.board, d.alight, 0).unwrap()
                             };
                             (
                                 cost(&t.first) + cost(&t.second),

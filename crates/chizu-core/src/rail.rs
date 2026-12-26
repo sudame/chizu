@@ -100,6 +100,7 @@ pub struct RiderId {
 
 impl_arena_id!(RailNodeId, TrackId, StationId, LineId, TrainId, RiderId);
 
+pub mod bus;
 pub mod choice;
 pub mod crossing;
 pub mod crowd;
@@ -107,6 +108,7 @@ pub mod line;
 pub mod rider;
 pub mod train;
 
+pub use bus::{BUS_CAPACITY, Bus, BusLine, BusState, Buses};
 pub use crossing::{CROSSING_WARN_TICKS, CrossingTally};
 pub use line::{CapLimit, LineCapacity, RailLine, ShortSpan, Step, StepKind, TurnLimit, ZoneShare};
 pub use rider::{
@@ -229,6 +231,8 @@ pub struct Rail {
     exits: Vec<Exit>,
     /// 乗る人の読み取り用の数。状態ハッシュには入れない。
     ride_tally: RideTally,
+    /// バス停とバスの路線とバス。乗る人の表は鉄道と共用する。
+    bus: Buses,
     /// テスト用。終点の駅で折り返せる本数（[`RailLine::turn_cap`]）で走らせる本数を抑えない。行き詰まりを防ぐ
     /// 上限まで列車を走らせて、行き詰まらないことを確かめるのに使う。
     #[cfg(test)]
@@ -320,6 +324,7 @@ impl Rail {
             fare_due: 0,
             exits: Vec::new(),
             ride_tally: RideTally::default(),
+            bus: Buses::default(),
             #[cfg(test)]
             lift_turn_caps: false,
         }
@@ -335,6 +340,7 @@ impl Rail {
             && self.riders.is_consistent()
             && self.net_is_consistent()
             && self.lines_are_consistent()
+            && self.buses_are_consistent()
             && self.riders_are_consistent()
     }
 
@@ -429,7 +435,7 @@ impl Rail {
             })
         });
         let aboard = self.aboard.iter().all(|(train, list)| {
-            self.trains.get(*train).is_some()
+            self.has_vehicle(*train)
                 && list.iter().all(|id| {
                     self.riders
                         .get(*id)
@@ -455,10 +461,13 @@ impl Rail {
             && count == self.by_trip.len()
     }
 
-    /// 線路も駅も一度も置いていないか。置いて取り壊したあとは偽である（ID の使い回しの順が変わるため）。
+    /// 線路も駅もバスの路線も一度も置いていないか。置いて取り壊したあとは偽である（ID の使い回しの順が変わるため）。
     /// 状態ハッシュは、これが真のとき鉄道の欄を書かない。
     pub fn is_unused(&self) -> bool {
-        self.nodes.is_unused() && self.tracks.is_unused() && self.stations.is_unused()
+        self.nodes.is_unused()
+            && self.tracks.is_unused()
+            && self.stations.is_unused()
+            && self.bus.is_unused()
     }
 
     /// 状態ハッシュに鉄道の欄を書かなくてよいか。線路も駅も一度も置いておらず、運賃が初期値のときである。
@@ -903,6 +912,10 @@ impl StateHash for Rail {
         h.write(&self.left_behind);
         h.write(&self.last_stop);
         h.write(&self.fare);
+        // バスの路線を引いたことのない街のハッシュは変えない。
+        if !self.bus.is_unused() {
+            h.write(&self.bus);
+        }
     }
 }
 

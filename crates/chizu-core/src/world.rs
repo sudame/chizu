@@ -147,10 +147,16 @@ pub enum DenyReason {
     NoSharedLot = 35,
     /// 名所は街に 1 つだけで、もう建っている。
     AlreadyBuilt = 36,
+    /// バス停を置ける道路がない。
+    NoBusRoad = 37,
+    /// 交差点か踏切に近くて、バスが路肩に停まれない。
+    NoBusStopSpace = 38,
+    /// バスが停留所のあいだを走れる道がない。
+    NoBusRoute = 39,
 }
 
 impl DenyReason {
-    pub const ALL: [DenyReason; 37] = [
+    pub const ALL: [DenyReason; 40] = [
         DenyReason::NotOwned,
         DenyReason::Water,
         DenyReason::NotEnoughMoney,
@@ -188,6 +194,9 @@ impl DenyReason {
         DenyReason::NotUnlocked,
         DenyReason::NoSharedLot,
         DenyReason::AlreadyBuilt,
+        DenyReason::NoBusRoad,
+        DenyReason::NoBusStopSpace,
+        DenyReason::NoBusRoute,
     ];
 
     pub fn index(self) -> usize {
@@ -268,6 +277,7 @@ pub struct World {
 }
 
 mod bulldoze;
+mod bus;
 pub mod carless;
 mod catchment;
 mod commute;
@@ -289,6 +299,7 @@ mod site;
 mod traffic;
 
 pub use bulldoze::BulldozePreview;
+pub use bus::BusCall;
 pub use catchment::Catchment;
 pub use crossing::CrossingDenial;
 pub use site::{SiteBlock, SitePreview};
@@ -1053,13 +1064,26 @@ impl World {
         // 本数を変えても、上限で抑えられて走らせる本数が変わらなければ、駅の組の表は同じになる。本数で共有の区画の
         // 枠を分けるので、ほかの路線の走らせる本数も変わることがある。
         let allowed = |w: &World| -> Vec<(LineId, u8)> {
-            w.rail.lines().map(|(id, l)| (id, l.allowed())).collect()
+            let trains = w.rail.lines().map(|(id, l)| (id, l.allowed()));
+            let buses = w.rail.bus_lines().map(|(id, l)| (id, l.buses));
+            trains.chain(buses).collect()
         };
         let allowed_before = match command {
             Command::SetLineTrains { .. } => allowed(self),
             _ => Vec::new(),
         };
         let outcome = self.apply_valid(command);
+        if outcome == ApplyOutcome::Applied
+            && matches!(
+                command,
+                Command::BuildRoad { .. }
+                    | Command::UpgradeRoad { .. }
+                    | Command::BuildRail { .. }
+                    | Command::Bulldoze { .. }
+            )
+        {
+            self.prune_bus_lines();
+        }
         self.trips.forget_lots(&self.buildings);
         // 路線か線路か道路か、路線の走らせる本数が変わったら、駅の組の表を作り直す。乗り換えの進路は、走らせる
         // 本数で待ちを見込んで絞るためである。
@@ -1081,6 +1105,8 @@ impl World {
             | Command::CreateLine { .. }
             | Command::ExtendLine { .. }
             | Command::InsertLineStation { .. }
+            | Command::CreateBusLine { .. }
+            | Command::ExtendBusLine { .. }
             | Command::RemoveLine { .. }
             | Command::Bulldoze { .. }
             | Command::PlaceBuilding { .. } => self.planner.forget(),
@@ -1134,7 +1160,13 @@ impl World {
                 after_index,
                 station,
             } => outcome(self.rail.insert_line_station(line, after_index, station)),
+            Command::CreateBusLine { from, to } => outcome(self.create_bus_line(from, to)),
+            Command::ExtendBusLine { line, at } => outcome(self.extend_bus_line(line, at)),
+            Command::RemoveLine { line } if line.is_bus() => outcome(self.remove_bus_line(line)),
             Command::RemoveLine { line } => outcome(self.rail.remove_line(line)),
+            Command::SetLineTrains { line, trains } if line.is_bus() => {
+                outcome(self.rail.set_line_buses(line, trains))
+            }
             Command::SetLineTrains { line, trains } => {
                 outcome(self.rail.set_line_trains(line, trains))
             }
@@ -1239,6 +1271,7 @@ impl World {
         self.end_commutes(ended);
         self.board_riders();
         self.step_trains(tick, crossings);
+        self.update_buses();
         self.release_rail_exits();
         self.grow_buildings();
         self.update_economy();
@@ -1469,10 +1502,13 @@ mod tests {
             | DenyReason::NoFacilityToUpgrade
             | DenyReason::NotUnlocked
             | DenyReason::NoSharedLot
-            | DenyReason::AlreadyBuilt => DenyReason::ALL.contains(&r),
+            | DenyReason::AlreadyBuilt
+            | DenyReason::NoBusRoad
+            | DenyReason::NoBusStopSpace
+            | DenyReason::NoBusRoute => DenyReason::ALL.contains(&r),
         };
         assert!(DenyReason::ALL.into_iter().all(listed));
-        assert_eq!(DenyReason::ALL.len(), 37);
+        assert_eq!(DenyReason::ALL.len(), 40);
     }
     use crate::command::MAX_TAX_PERMILLE;
 

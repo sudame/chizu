@@ -279,6 +279,8 @@ pub fn command_name(command: &Command) -> &'static str {
         Command::CreateLine { .. } => "CreateLine",
         Command::ExtendLine { .. } => "ExtendLine",
         Command::InsertLineStation { .. } => "InsertLineStation",
+        Command::CreateBusLine { .. } => "CreateBusLine",
+        Command::ExtendBusLine { .. } => "ExtendBusLine",
         Command::RemoveLine { .. } => "RemoveLine",
         Command::SetLineTrains { .. } => "SetLineTrains",
         Command::SetFare { .. } => "SetFare",

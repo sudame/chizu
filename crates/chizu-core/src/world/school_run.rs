@@ -15,7 +15,7 @@ use super::World;
 use super::economy::TICKS_PER_HOUR;
 use crate::clock::TICKS_PER_DAY;
 use crate::id::{BuildingId, HouseholdId, TripId};
-use crate::movement::curb::{LeaveCurb, curb_spot, may_stop};
+use crate::movement::curb::{CurbUser, LeaveCurb, curb_spot, may_stop};
 use crate::movement::{SidewalkPos, building_spot, facility_spot};
 use crate::network::TILE_MM;
 use crate::public_service::PublicService;
@@ -139,7 +139,11 @@ impl World {
 
     /// 送り迎えの車の台数。状態は変えない。
     pub fn school_cars(&self) -> SchoolCarCounts {
-        let stopped = self.trips.curb_stops().filter(|(_, s)| s.family).count() as u64;
+        let stopped = self
+            .trips
+            .curb_stops()
+            .filter(|(_, s)| s.user == CurbUser::School)
+            .count() as u64;
         SchoolCarCounts {
             driving: self.school_run.cars.len() as u64 - stopped,
             stopped,
@@ -328,7 +332,7 @@ impl World {
         let ready: Vec<_> = self
             .trips
             .curb_stops()
-            .filter(|(_, s)| s.family)
+            .filter(|(_, s)| s.user == CurbUser::School)
             .filter_map(|(id, s)| {
                 let key = (1 << 32) | u64::from(id.index);
                 let mut r = rng(self.seed, RngPurpose::School, key, s.since);
@@ -406,7 +410,7 @@ mod tests {
     fn stopped(w: &World) -> Vec<(TripId, SidewalkPos)> {
         w.trips()
             .curb_stops()
-            .filter(|(_, s)| s.family)
+            .filter(|(_, s)| s.user == CurbUser::School)
             .map(|(id, s)| (id, s.at))
             .collect()
     }

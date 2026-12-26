@@ -5,6 +5,7 @@
 import { demandBar } from "../city-panel.ts";
 import type { LayerCode, ServiceName } from "../protocol/messages.ts";
 import { PUBLIC_ICONS, PUBLIC_SERVICES, type PublicServiceId } from "../public-services.ts";
+import { BUS_WALK_RADIUS } from "./bus.ts";
 import { HIGHWAY_CODE } from "./lanes.ts";
 import {
   GREEN_LAYER,
@@ -183,7 +184,12 @@ const SERVICE_THEMES: Readonly<Record<ServiceName, ThemeId | null>> = {
 
 /** 道具を持っているあいだだけ出す主題図。施設なら、足りない家が地図に浮かぶものにする。なければ null。 */
 export const toolTheme = (tool: Tool): ThemeId | null =>
-  tool.kind === "service" ? SERVICE_THEMES[tool.service] : null;
+  tool.kind === "service"
+    ? SERVICE_THEMES[tool.service]
+    : // 停留所のあいだと歩く範囲を見ながら引く
+      tool.kind === "bus"
+      ? "transit"
+      : null;
 
 /** 初めて開いたときと、覚えた値を読めないときの主題図。 */
 export const DEFAULT_THEME: ThemeId = "traffic";
@@ -395,27 +401,27 @@ export function themeLegend(
     case "transit":
       return [
         {
-          label: `駅の徒歩圏（${STATION_WALK_RADIUS} マス）と世帯の数`,
+          label: `歩いて乗れる範囲（駅 ${STATION_WALK_RADIUS} マス、バス ${BUS_WALK_RADIUS} マス）`,
           kind: "fill",
           color: cssColor(hex("#1a73e8", 0.35)),
         },
         ...onScale(
           CROWD_LEVELS.map(
             (l): ThemeLegendItem => ({
-              label: `列車：${l.label}`,
+              label: `車内：${l.label}`,
               kind: "edged",
               color: cssColor(hex("#0079c2")),
               accent: cssColor(l.color),
             }),
           ),
-          ["列車 座れる", "乗りきれない"],
+          ["車内 座れる", "乗りきれない"],
         ),
         {
-          label: "駅の丸：大きいほど乗り降りが多い",
+          label: "丸：大きいほど乗り降りが多い",
           kind: "fill",
           color: cssColor(hex("#5f6b7a")),
         },
-        { label: "乗りきれない人がいる駅", kind: "fill", color: cssColor(hex("#ea4335")) },
+        { label: "乗りきれない人がいる所", kind: "fill", color: cssColor(hex("#ea4335")) },
       ];
     case "walkers":
       return [

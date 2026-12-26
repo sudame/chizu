@@ -140,6 +140,13 @@ export type CommandMessage =
       atX: number;
       atY: number;
     }
+  /**
+   * 道路のマス (fromX, fromY) と (toX, toY) のそばにバス停を置き、あいだを往復するバスの路線を作る。
+   * そばにバス停か駅があれば、それに停まる。
+   */
+  | { kind: "CreateBusLine"; fromX: number; fromY: number; toX: number; toY: number }
+  /** バスの路線の終点の先に、マス (atX, atY) のそばの停留所を足す。最初の停留所を指せば環状にする。 */
+  | { kind: "ExtendBusLine"; lineIndex: number; lineGeneration: number; atX: number; atY: number }
   | { kind: "RemoveLine"; lineIndex: number; lineGeneration: number }
   /** 路線を走らせる列車の本数（0〜16）。行き詰まりを防ぐ上限を超える分は、中核が上限に抑える。 */
   | { kind: "SetLineTrains"; lineIndex: number; lineGeneration: number; trains: number }
@@ -276,6 +283,8 @@ export type MainToWorker =
   | { kind: "inspect"; query: InspectQuery }
   /** 線路を (x0, y0) から (x1, y1) に引けるかと建設費を、状態を変えずに中核に問い合わせる。 */
   | { kind: "probe-rail"; x0: number; y0: number; x1: number; y1: number }
+  /** マス (x, y) を指したときに決まるバスの停留所を中核に問い合わせる。 */
+  | { kind: "probe-bus"; x: number; y: number }
   /** 道路のコマンドを適用したときの踏切と路線の上限への響きを、状態を変えずに中核に問い合わせる。key は答えの写しで返る。 */
   | { kind: "probe-road"; key: string; command: CommandMessage }
   /** 長方形 (x0, y0)-(x1, y1) を取り壊したときに消えるものを、状態を変えずに中核に問い合わせる。 */
@@ -348,7 +357,21 @@ export type WorkerToMain =
    * 駅と路線の読み取り用の数（chizu-wasm の rail_stats）。主題図「公共交通」、駅の検査の欄、知らせが読む。
    * 駅や路線があるあいだ、間引いて送る。
    */
-  | { kind: "rail-stats"; tick: number; stats: Float64Array }
+  | { kind: "rail-stats"; tick: number; stats: Float64Array; buses: Float64Array }
+  /**
+   * probe-bus の答え。x と y は問い合わせの写しで、reason は停まれない理由の文（停まれるなら null）、atX と atY は決まる停留所の
+   * マス、existing は既にある停留所か駅か、cost は新しく置く費用である。
+   */
+  | {
+      kind: "bus-probe";
+      x: number;
+      y: number;
+      reason: string | null;
+      atX: number;
+      atY: number;
+      existing: boolean;
+      cost: number;
+    }
   /**
    * probe-rail の答え。x0〜y1 は問い合わせの写しで、reason は引けない理由の文（引けるなら null）、
    * cost は建設費（直線の形が正しくないときは 0）。
@@ -377,6 +400,8 @@ export type WorkerToMain =
       stations: Float64Array;
       lines: Float64Array;
       crossings: Float64Array;
+      /** バス停とバスの路線（chizu-wasm の bus_network）。 */
+      buses: Float64Array;
     }
   /**
    * inspect の答え。query は問い合わせの写しで、info は chizu-wasm の inspect の数。何もなければ空。
@@ -641,7 +666,11 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
         Array.isArray(v.doors)
       );
     case "rail-stats":
-      return Number.isInteger(v.tick) && v.stats instanceof Float64Array;
+      return (
+        Number.isInteger(v.tick) &&
+        v.stats instanceof Float64Array &&
+        v.buses instanceof Float64Array
+      );
     case "inspect":
       return (
         isInspectQuery(v.query) &&
@@ -658,7 +687,18 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
         v.stations.length % RAIL_STATION_STRIDE === 0 &&
         v.lines instanceof Float64Array &&
         v.crossings instanceof Float64Array &&
-        v.crossings.length % RAIL_CROSSING_STRIDE === 0
+        v.crossings.length % RAIL_CROSSING_STRIDE === 0 &&
+        v.buses instanceof Float64Array
+      );
+    case "bus-probe":
+      return (
+        Number.isInteger(v.x) &&
+        Number.isInteger(v.y) &&
+        (v.reason === null || typeof v.reason === "string") &&
+        Number.isInteger(v.atX) &&
+        Number.isInteger(v.atY) &&
+        typeof v.existing === "boolean" &&
+        typeof v.cost === "number"
       );
     case "rail-probe":
       return (

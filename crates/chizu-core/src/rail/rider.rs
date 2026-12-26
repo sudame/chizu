@@ -18,6 +18,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
+use super::bus::{BUS_CAPACITY, capacity};
+use super::choice::StopInfo;
 use super::line::{RailLine, StepKind};
 use super::train::{DWELL_TICKS, Train};
 use super::{LineId, Rail, RiderId, StationId, TrainId};
@@ -167,6 +169,8 @@ pub struct Exit {
     /// 列車に乗ったか。待ちきれずに歩いた人と、乗る前に路線がなくなった人は偽である。乗り換える駅で待っていて
     /// 歩いた人は、1 本目に乗ったので真である。
     pub rode: bool,
+    /// 計画のどの乗車も路線バスか。
+    pub bus: bool,
 }
 
 /// 駅まで歩いた人の数と、実際に歩いた時間と見積もりの和。始まりからの積み上げである。
@@ -380,18 +384,23 @@ impl Rail {
     /// 路線 `id` を走る列車のうち、いちばん混んだ列車の乗車率（‰）。画面の主題図と知らせ、chizu-cli が読む。
     /// 走る列車がなければ 0 である。
     pub fn line_load_permille(&self, id: LineId) -> u64 {
-        let fullest = self
-            .trains()
-            .filter(|(_, t)| t.line == id)
-            .map(|(tid, _)| self.aboard(tid).len())
+        let trains = self.trains().filter(|(_, t)| t.line == id).map(|(t, _)| t);
+        let buses = self.buses().filter(|(_, b)| b.line == id).map(|(b, _)| b);
+        trains
+            .chain(buses)
+            .map(|t| self.train_load_permille(t))
             .max()
-            .unwrap_or(0);
-        (fullest * 1000 / TRAIN_CAPACITY) as u64
+            .unwrap_or(0)
     }
 
     /// 列車 `id` の乗車率（‰）。
     pub fn train_load_permille(&self, id: TrainId) -> u64 {
-        (self.aboard(id).len() * 1000 / TRAIN_CAPACITY) as u64
+        let room = if id.is_bus() {
+            BUS_CAPACITY
+        } else {
+            TRAIN_CAPACITY
+        };
+        (self.aboard(id).len() * 1000 / room) as u64
     }
 
     /// 運賃。
@@ -426,6 +435,7 @@ impl Rail {
                 .lines
                 .get(line)
                 .is_some_and(|l| !l.stopped && l.direct(from, to, dir).is_some())
+            || self.bus_direct(line, from, to, dir).is_some()
     }
 
     /// 乗り換え `t` を、駅 `at` で乗り換えて使えるか。
@@ -504,7 +514,7 @@ impl Rail {
 
     /// 乗る人 `id` を消して、`from` から歩きに戻す。待ち行列と列車の並びからは、呼ぶ側が外しておく。
     /// 読み取り用の数は呼ぶ側で数える。
-    fn evict(&mut self, id: RiderId, from: ExitFrom, rode: bool) {
+    pub(super) fn evict(&mut self, id: RiderId, from: ExitFrom, rode: bool) {
         let r = self.riders.remove(id).expect("乗る人がいない");
         self.by_trip.remove(&r.trip);
         self.exits.push(Exit {
@@ -513,6 +523,7 @@ impl Rail {
             to: r.plan.to,
             from,
             rode,
+            bus: r.plan.line.is_bus() && r.plan.transfer.is_none_or(|t| t.line.is_bus()),
         });
     }
 
@@ -580,13 +591,14 @@ impl Rail {
     }
 
     /// 列車 `train` に、待ち行列 `key` の先頭から定員まで乗せ、乗せた人数を返す。
-    fn board(&mut self, train: TrainId, key: QueueKey, now: u64) -> usize {
+    pub(super) fn board(&mut self, train: TrainId, key: QueueKey, now: u64) -> usize {
         let Some(q) = self.queues.get_mut(&key) else {
             return 0;
         };
         let list = self.aboard.entry(train).or_default();
         let mut n = 0;
-        while list.len() < TRAIN_CAPACITY {
+        let room = capacity(key.1);
+        while list.len() < room {
             let Some(id) = q.pop_front() else {
                 break;
             };
@@ -642,7 +654,30 @@ impl Rail {
         let Some(s) = step.station else {
             return DWELL_TICKS;
         };
-        let terminal = step.kind == StepKind::Terminal;
+        let call = StopInfo {
+            station: s,
+            board_dir,
+            terminal: step.kind == StepKind::Terminal,
+        };
+        let moved = self.exchange_if(id, t.line, call, now, board);
+        let busy = moved.div_ceil(BOARDINGS_PER_TICK);
+        DWELL_TICKS.max(u16::try_from(busy).unwrap_or(u16::MAX))
+    }
+
+    /// 停留所に着いた列車かバス `id` の乗り降りをし、乗り降りした人数を返す。終点では、乗っている人をみな降ろす。
+    pub(super) fn exchange(&mut self, id: TrainId, line: LineId, c: StopInfo, now: u64) -> usize {
+        self.exchange_if(id, line, c, now, true)
+    }
+
+    fn exchange_if(
+        &mut self,
+        id: TrainId,
+        line: LineId,
+        c: StopInfo,
+        now: u64,
+        board: bool,
+    ) -> usize {
+        let (s, terminal) = (c.station, c.terminal);
         let aboard = self.aboard.remove(&id).unwrap_or_default();
         let (out, stay): (Vec<RiderId>, Vec<RiderId>) = aboard
             .into_iter()
@@ -663,12 +698,11 @@ impl Rail {
             self.aboard.insert(id, stay);
         }
         let boarded = if board {
-            self.board(id, (s, t.line, board_dir), now)
+            self.board(id, (s, line, c.board_dir), now)
         } else {
             0
         };
-        let busy = (alighted + boarded).div_ceil(BOARDINGS_PER_TICK);
-        DWELL_TICKS.max(u16::try_from(busy).unwrap_or(u16::MAX))
+        alighted + boarded
     }
 
     /// 乗る人 `id` を、駅 `at` で乗り換え `t` の路線の待ち行列に入れる。乗り換え先の路線で行けなくなっていれば、
@@ -820,8 +854,9 @@ impl Rail {
                 self.aboard.insert(id, stay);
             }
         }
-        let lines = &self.lines;
-        self.left_behind.retain(|(_, l, _)| lines.get(*l).is_some());
+        let mut left = std::mem::take(&mut self.left_behind);
+        left.retain(|(_, l, _)| self.has_line(*l));
+        self.left_behind = left;
         let trains = &self.trains;
         self.last_stop.retain(|t, _| trains.get(*t).is_some());
     }
@@ -859,7 +894,7 @@ fn reaches(line: &RailLine, t: &Train, to: StationId) -> bool {
 }
 
 /// 前の値 `old` に、測った値 `new` を 1/4 の重みで混ぜる。端数は四捨五入する。
-fn mix(old: u32, new: u32) -> u32 {
+pub(super) fn mix(old: u32, new: u32) -> u32 {
     let v = (u64::from(old) * 3 + u64::from(new) + 2) / 4;
     u32::try_from(v).unwrap_or(u32::MAX)
 }

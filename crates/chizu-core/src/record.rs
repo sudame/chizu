@@ -53,11 +53,13 @@
 //! | 19 | `UpgradeFacility` | at `TilePos`、level `u8`（上げた先の段。2〜3） |
 //! | 20 | `SetPolicy` | policy `u8`（`Policy` の値）、on `u8`（0 か 1） |
 //! | 21 | `SetLotFee` | at `TilePos`、own `u8`（0 なら街の料金に従う。1 なら自分の料金）、fee `u16`（own が 0 なら 0） |
+//! | 22 | `CreateBusLine` | from `TilePos`、to `TilePos` |
+//! | 23 | `ExtendBusLine` | line の index `u32`、generation `u16`、at `TilePos` |
 //!
 //! 形式を変えるときは版を上げる。種類の番号は使い回さない。種類を足すだけなら、古い記録はそのまま
 //! 読めるので版は上げない。`PaintZone` の区画に低密度の住宅（5）を足したときも、同じ理由で版を上げていない。
 //! 1 は前から住宅で、いまは高密度の住宅と読む。`BuildRail`（12）と、`PlaceBuilding` の駅（施設の種類 5）を足したときも
-//! 同じ理由で版を上げていない。路線のコマンド（13〜17）、運賃（18）、施設の改良（19）、政策（20）、駐車場ごとの料金（21）も同じである。
+//! 同じ理由で版を上げていない。路線のコマンド（13〜17）、運賃（18）、施設の改良（19）、政策（20）、駐車場ごとの料金（21）、バスの路線（22 と 23）も同じである。
 
 use core::fmt;
 
@@ -491,6 +493,17 @@ fn encode_command(w: &mut Writer, c: &Command) {
             w.u32(station.index);
             w.u16(station.generation);
         }
+        Command::CreateBusLine { from, to } => {
+            w.u8(22);
+            w.tile(from);
+            w.tile(to);
+        }
+        Command::ExtendBusLine { line, at } => {
+            w.u8(23);
+            w.u32(line.index);
+            w.u16(line.generation);
+            w.tile(at);
+        }
         Command::RemoveLine { line } => {
             w.u8(15);
             w.u32(line.index);
@@ -654,6 +667,17 @@ fn decode_command(r: &mut Reader<'_>) -> Result<Command, DecodeError> {
                 fee: own.then_some(fee),
             }
         }
+        22 => Command::CreateBusLine {
+            from: r.tile()?,
+            to: r.tile()?,
+        },
+        23 => Command::ExtendBusLine {
+            line: LineId {
+                index: r.u32()?,
+                generation: r.u16()?,
+            },
+            at: r.tile()?,
+        },
         other => return Err(DecodeError::UnknownCommand(other)),
     };
     Ok(c)
@@ -835,6 +859,17 @@ mod tests {
                     generation: 6,
                 },
             },
+            Command::CreateBusLine {
+                from: TilePos::new(4, -9),
+                to: TilePos::new(60, 12),
+            },
+            Command::ExtendBusLine {
+                line: LineId {
+                    index: crate::rail::bus::BUS_ID | 3,
+                    generation: 1,
+                },
+                at: TilePos::new(-7, 90),
+            },
             Command::SetFare {
                 fare: crate::rail::MAX_FARE,
             },
@@ -965,8 +1000,8 @@ mod tests {
         assert!(invalid_command(&[18, 21, 0])); // 運賃 21
         assert!(CommandLog::decode(&single(0, 0, &[18, 20, 0])).is_ok());
         assert_eq!(
-            CommandLog::decode(&single(0, 0, &[22])),
-            Err(DecodeError::UnknownCommand(22))
+            CommandLog::decode(&single(0, 0, &[24])),
+            Err(DecodeError::UnknownCommand(24))
         );
         // 駐車場ごとの料金の own は 0 か 1 で、0 なら料金も 0 だけを読む。
         let lot_fee = |own: u8, fee: u8| {
@@ -1247,7 +1282,7 @@ mod tests {
                 applied: 9,
                 not_implemented: 0,
                 rejected: 0,
-                denied: 15,
+                denied: 17,
                 denied_by: {
                     let mut by = [0; DenyReason::ALL.len()];
                     by[DenyReason::NoFacilityToUpgrade.index()] = 1;
@@ -1259,7 +1294,8 @@ mod tests {
                     by[DenyReason::NotAdjacent.index()] = 1;
                     // 駅を置けていないので、路線を作れず、路線もない。
                     by[DenyReason::NoSuchStation.index()] = 1;
-                    by[DenyReason::NoSuchLine.index()] = 4;
+                    by[DenyReason::NoSuchLine.index()] = 5;
+                    by[DenyReason::NoBusRoad.index()] = 1;
                     by
                 },
             }

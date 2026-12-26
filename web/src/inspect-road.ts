@@ -11,7 +11,7 @@ import {
 import type { RoadView } from "./inspector.ts";
 
 /** 見出しの数の個数と、道筋の区間 1 つの数の個数。chizu-wasm の inspect_road::HEADER と PATH と同じ。 */
-export const ROAD_HEADER = 69;
+export const ROAD_HEADER = 70;
 const PATH_LENGTH = 6;
 const HOURS = 24;
 
@@ -22,6 +22,7 @@ const MOVERS = [
   ["car", "車"],
   ["truck", "トラック"],
   ["van", "宅配の車"],
+  ["bus", "路線バス"],
 ] as const;
 
 /** 混み具合の割合（千分率）の、混む、詰まるとみなす境目。 */
@@ -51,7 +52,7 @@ export type RoadDetail = {
 /** 数の並びを読む。空か、長さが合わなければ null。 */
 export function parseRoadDetail(data: ArrayLike<number>): RoadDetail | null {
   const at = (i: number) => data[i] ?? 0;
-  const [paths, ends] = [at(62), at(63)];
+  const [paths, ends] = [at(63), at(64)];
   const endsAt = ROAD_HEADER + paths * PATH_LENGTH;
   if (data.length < ROAD_HEADER || data.length !== endsAt + ends * LINK_LENGTH) {
     return null;
@@ -77,7 +78,7 @@ export function parseRoadDetail(data: ArrayLike<number>): RoadDetail | null {
       return { ...line(i), coming: at(i + 4), onward: at(i + 5) };
     }),
     ends: parseLinks(data, endsAt, ends),
-    bounds: rect(65),
+    bounds: rect(66),
   };
 }
 

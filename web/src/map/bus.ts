@@ -1,0 +1,257 @@
+// 路線バスの、届いた数の読み方と、道路を押して路線を引く道具と、停留所の描き方。
+// バスの路線は、鉄道の路線と同じ一覧と主題図に並べるので、同じ形（`RailLineInfo`）にして渡す。
+
+import type { CommandMessage } from "../protocol/messages.ts";
+import type { LineRef } from "./line-tool.ts";
+import { lineColorCode, MAX_LINE_TRAINS, type RailLineInfo } from "./lines.ts";
+import { type Color, hex } from "./palette.ts";
+import { Geometry, type Tile } from "./roads.ts";
+import type { LineStat } from "./transit.ts";
+
+/** バス停まで歩く範囲（マス）。chizu-core の BUS_WALK_RADIUS と同じ。 */
+export const BUS_WALK_RADIUS = 40;
+
+/** chizu-wasm の buses の数の個数。 */
+const NETWORK_STOP = 6;
+const NETWORK_LINE = 8;
+const STATS_STOP = 7;
+const STATS_LINE = 9;
+
+/** バス停。`at` はバスの停まるマス、`step` は道路の向きである。 */
+export type BusStop = { index: number; generation: number; at: Tile; step: Tile };
+
+export type BusNetwork = { stops: BusStop[]; lines: RailLineInfo[] };
+
+/** バス停と路線の数の並びを読む。 */
+export function parseBusNetwork(data: ArrayLike<number>): BusNetwork {
+  const at = (i: number) => data[i] ?? 0;
+  const tile = (i: number): Tile => ({ x: at(i), y: at(i + 1) });
+  const stops = Array.from({ length: at(0) }, (_, k) => {
+    const i = 2 + k * NETWORK_STOP;
+    return { index: at(i), generation: at(i + 1), at: tile(i + 2), step: tile(i + 4) };
+  });
+  const lines: RailLineInfo[] = [];
+  let i = 2 + stops.length * NETWORK_STOP;
+  for (let k = 0; k < at(1); k++) {
+    const buses = at(i + 3);
+    const stations = Array.from({ length: at(i + 6) }, (_, s) => tile(i + NETWORK_LINE + s * 2));
+    const tracksAt = i + NETWORK_LINE + stations.length * 2;
+    const tracks = Array.from({ length: at(i + 7) }, (_, t) => ({
+      a: tile(tracksAt + t * 4),
+      b: tile(tracksAt + t * 4 + 2),
+    }));
+    lines.push({
+      index: at(i),
+      generation: at(i + 1),
+      looped: at(i + 2) === 1,
+      trains: buses,
+      cap: MAX_LINE_TRAINS,
+      allowed: buses,
+      turnCap: MAX_LINE_TRAINS,
+      turnLimit: null,
+      capLimit: null,
+      turnZone: null,
+      stopped: false,
+      headway: at(i + 4),
+      roundTrip: at(i + 5),
+      stations,
+      tracks,
+      waitPlaces: 0,
+      sharedWith: [],
+    });
+    i = tracksAt + tracks.length * 4;
+  }
+  return { stops, lines };
+}
+
+export type BusStopStat = {
+  index: number;
+  generation: number;
+  waiting: number;
+  boarded: number;
+  dayBoarded: number;
+  dayAlighted: number;
+  leftBehind: boolean;
+};
+
+export type BusStats = { stops: BusStopStat[]; lines: LineStat[] };
+
+/** バス停と路線の、混み具合と乗る人の数の並びを読む。 */
+export function parseBusStats(data: ArrayLike<number>): BusStats {
+  const at = (i: number) => data[i] ?? 0;
+  const stops = Array.from({ length: at(0) }, (_, k) => {
+    const i = 2 + k * STATS_STOP;
+    return {
+      index: at(i),
+      generation: at(i + 1),
+      waiting: at(i + 2),
+      boarded: at(i + 3),
+      dayBoarded: at(i + 4),
+      dayAlighted: at(i + 5),
+      leftBehind: at(i + 6) === 1,
+    };
+  });
+  const linesAt = 2 + stops.length * STATS_STOP;
+  let tracksAt = linesAt + at(1) * STATS_LINE;
+  const lines = Array.from({ length: at(1) }, (_, k) => {
+    const i = linesAt + k * STATS_LINE;
+    const count = at(i + 8);
+    const from = tracksAt;
+    tracksAt += count;
+    return {
+      index: at(i),
+      generation: at(i + 1),
+      loadPermille: at(i + 2),
+      boarded: at(i + 3),
+      waiting: at(i + 4),
+      leftBehindStops: at(i + 5),
+      aboard: at(i + 6),
+      running: at(i + 7),
+      trackPermille: Array.from({ length: count }, (_, t) => at(from + t)),
+    };
+  });
+  return { stops, lines };
+}
+
+/** 道路を押してバスの路線を引く道具の、途中の状態。 */
+export type BusDraft = {
+  /** 路線ができるまでの、最初の停留所。 */
+  first: Tile | null;
+  /** 路線を作るコマンドを送り、できた路線がまだ届いていない。 */
+  pending: boolean;
+  /** 延ばす路線。押した所を、終点の先に足していく。 */
+  extend: LineRef | null;
+};
+
+export const EMPTY_BUS_DRAFT: BusDraft = { first: null, pending: false, extend: null };
+
+/** 道路のマス `at` を押したときの、コマンドと次の状態。 */
+export function pressBusStop(
+  draft: BusDraft,
+  at: Tile,
+): { command: CommandMessage | null; draft: BusDraft } {
+  if (draft.pending) {
+    return { command: null, draft };
+  }
+  if (draft.extend !== null) {
+    const { index, generation } = draft.extend;
+    return {
+      command: {
+        kind: "ExtendBusLine",
+        lineIndex: index,
+        lineGeneration: generation,
+        atX: at.x,
+        atY: at.y,
+      },
+      draft,
+    };
+  }
+  const first = draft.first;
+  if (first === null) {
+    return { command: null, draft: { ...draft, first: at } };
+  }
+  return {
+    command: { kind: "CreateBusLine", fromX: first.x, fromY: first.y, toX: at.x, toY: at.y },
+    draft: { first, pending: true, extend: null },
+  };
+}
+
+const refKey = (l: LineRef) => `${l.index}.${l.generation}`;
+
+/** 延ばしている路線。消えていれば null。 */
+export function busTarget(draft: BusDraft, lines: readonly RailLineInfo[]): RailLineInfo | null {
+  const e = draft.extend;
+  return e === null ? null : (lines.find((l) => refKey(l) === refKey(e)) ?? null);
+}
+
+/** 路線の一覧が届いたあとの状態。できた路線は続けて延ばせるようにし、消えたか環状になった路線は手放す。 */
+export function adoptBusLines(
+  draft: BusDraft,
+  lines: readonly RailLineInfo[],
+  known: ReadonlySet<string>,
+): BusDraft {
+  if (draft.pending) {
+    const made = lines.find((l) => !known.has(refKey(l)));
+    return made === undefined
+      ? draft
+      : {
+          first: null,
+          pending: false,
+          extend: { index: made.index, generation: made.generation },
+        };
+  }
+  const target = busTarget(draft, lines);
+  return draft.extend !== null && (target === null || target.looped) ? EMPTY_BUS_DRAFT : draft;
+}
+
+const WHITE: Color = hex("#ffffff");
+const INK: Color = hex("#202124");
+/** どの路線の色でもない、押す前の停留所の色。 */
+const PENDING_COLOR = "#5f6b7a";
+
+/** 停留所の丸い標識。路線の色の丸に白い輪を重ね、縮小しても数ピクセルを残す。 */
+export function stopSign(g: Geometry, x: number, y: number, r: number, color: Color): void {
+  g.disc(x, y, r, WHITE, r * 10, 24);
+  g.disc(x, y, r * 0.78, color, r * 7.8, 24);
+  g.disc(x, y, r * 0.36, WHITE, r * 3.6, 24);
+}
+
+/** 停留所を使う最初の路線の色。 */
+function stopColor(stop: Tile, lines: readonly RailLineInfo[]): Color {
+  const line = lines.find((l) => l.stations.some((s) => s.x === stop.x && s.y === stop.y));
+  return hex(line === undefined ? PENDING_COLOR : lineColorCode(line.index));
+}
+
+/** ふだんの地図の停留所。道路の両側の歩道に標識を立てる。 */
+export function busStopMesh(net: BusNetwork): Geometry {
+  const g = new Geometry(net.stops[0]?.at ?? { x: 0, y: 0 });
+  for (const s of net.stops) {
+    const len = Math.hypot(s.step.x, s.step.y) || 1;
+    const [nx, ny] = [(-s.step.y / len) * 0.44, (s.step.x / len) * 0.44];
+    for (const side of [-1, 1]) {
+      const [x, y] = [s.at.x + 0.5 + nx * side, s.at.y + 0.5 + ny * side];
+      g.disc(x, y, 0.15, INK, 0);
+      g.disc(x, y, 0.13, stopColor(s.at, net.lines), 0);
+      g.disc(x, y, 0.06, WHITE, 0);
+    }
+  }
+  return g;
+}
+
+/** 道具を使っているあいだに重ねる、路線の停留所と、次に決まる停留所と、そこまでの線。 */
+export function busPreview(
+  net: BusNetwork,
+  draft: BusDraft,
+  next: { at: Tile; ok: boolean } | null,
+): Geometry {
+  const target = busTarget(draft, net.lines);
+  const last = target?.stations.at(-1) ?? draft.first;
+  const g = new Geometry(last ?? next?.at ?? net.stops[0]?.at ?? { x: 0, y: 0 });
+  const color = hex(target === null ? "#1a73e8" : lineColorCode(target.index));
+  if (last !== null && last !== undefined && next !== null) {
+    const [r, green, b] = next.ok ? color : hex("#d93025");
+    g.segment(last, next.at, 0.35, [r, green, b, 0.5], 3);
+  }
+  for (const s of net.stops) {
+    stopSign(g, s.at.x + 0.5, s.at.y + 0.5, 0.7, stopColor(s.at, net.lines));
+  }
+  for (const s of target?.stations ?? (draft.first === null ? [] : [draft.first])) {
+    stopSign(g, s.x + 0.5, s.y + 0.5, 1.1, color);
+  }
+  if (next !== null) {
+    if (next.ok) {
+      // 置く前に、ここから乗れる範囲を見せる
+      const [r, green, b] = color;
+      g.circle(
+        next.at.x + 0.5,
+        next.at.y + 0.5,
+        BUS_WALK_RADIUS,
+        [r, green, b, 0.08],
+        [r, green, b, 0.9],
+        2,
+      );
+    }
+    stopSign(g, next.at.x + 0.5, next.at.y + 0.5, 1.1, next.ok ? color : hex("#d93025"));
+  }
+  return g;
+}

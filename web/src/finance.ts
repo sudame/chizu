@@ -267,13 +267,13 @@ export function financeRows(finance: Finance): {
       value: formatSigned(finance.taxes[i] ?? 0),
     })),
     parkingFees: { label: "駐車場の料金", value: formatSigned(finance.parkingFees) },
-    fares: { label: "鉄道の運賃", value: formatSigned(finance.fares) },
+    fares: { label: "公共交通の運賃", value: formatSigned(finance.fares) },
     expenses: [
       { label: "道路の維持費", value: formatSigned(-finance.roadUpkeep) },
       { label: "発電所の維持費", value: formatSigned(-finance.powerUpkeep) },
       { label: "浄水場の維持費", value: formatSigned(-finance.waterUpkeep) },
       { label: "駐車場の維持費", value: formatSigned(-finance.parkingUpkeep) },
-      { label: "鉄道の維持費", value: formatSigned(-finance.railUpkeep) },
+      { label: "公共交通の維持費", value: formatSigned(-finance.railUpkeep) },
       { label: "公園と名所の維持費", value: formatSigned(-finance.parkUpkeep) },
       ...PUBLIC_SERVICES.map(({ upkeepLabel }, i) => ({
         label: upkeepLabel,
@@ -512,7 +512,7 @@ export function setupFinance(
   const fareRow = make("div", "", "finance-row");
   fareRow.dataset.fare = "";
   fareRow.title =
-    "鉄道の 1 回の乗車の運賃。乗ったときに所持金に入る。住民は運賃 1 を 6〜24 秒の遠回り（蓄えの少ない世帯ほど重い）と同じに見て、歩きや車と比べて鉄道を選ぶので、高いほど乗る人が減る。";
+    "鉄道とバスの 1 回の乗車の運賃。乗ったときに所持金に入る。住民は運賃 1 を 6〜24 秒の遠回り（蓄えの少ない世帯ほど重い）と同じに見て、歩きや車と比べて鉄道やバスを選ぶので、高いほど乗る人が減る。";
   const fareMinus = make("button", "−");
   const farePlus = make("button", "＋");
   fareMinus.type = "button";
@@ -536,7 +536,7 @@ export function setupFinance(
   farePlus.addEventListener("click", () => changeFare(1));
   fareRow.append(
     icon("i-rail"),
-    make("span", "鉄道", "finance-name"),
+    make("span", "運賃", "finance-name"),
     fareMinus,
     fareLabel,
     farePlus,

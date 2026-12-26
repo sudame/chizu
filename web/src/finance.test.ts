@@ -32,7 +32,7 @@ import { noticeLook } from "./notice-look.ts";
 import { FINANCE_LENGTH, isWorkerToMain } from "./protocol/messages.ts";
 import { POLICY_ICONS } from "./unlocks.ts";
 
-// 税率の上限、税率 4 つ、税収 4 つ、道路、発電所、浄水場、駐車場の維持費、駐車場の料金、料金の上限、料金の収入、鉄道の維持費、
+// 税率の上限、税率 4 つ、税収 4 つ、道路、発電所、浄水場、駐車場の維持費、駐車場の料金、料金の上限、料金の収入、公共交通の維持費、
 // 運賃、運賃の上限、運賃の収入、公園の維持費。続けて政策ごとに、入れているか、使えるようになる人口、費用。最後に医療、ゴミ処理、教育、消防、警察の維持費
 const SAMPLE = [
   300, 100, 120, 100, 0, 1_000, 400, 300, 0, 180, 1_200, 0, 96, 10, 50, 120, 24, 5, 20, 60, 150, 0,
@@ -171,7 +171,7 @@ describe("文言と数字の整形", () => {
       { label: "発電所の維持費", value: "-1,200" },
       { label: "浄水場の維持費", value: "0" },
       { label: "駐車場の維持費", value: "-96" },
-      { label: "鉄道の維持費", value: "-24" },
+      { label: "公共交通の維持費", value: "-24" },
       { label: "公園と名所の維持費", value: "-150" },
       { label: "医療の維持費", value: "-70" },
       { label: "ゴミ処理の維持費", value: "-20" },
@@ -180,7 +180,7 @@ describe("文言と数字の整形", () => {
       { label: "警察の維持費", value: "-2" },
     ]);
     expect(rows.parkingFees).toEqual({ label: "駐車場の料金", value: "+120" });
-    expect(rows.fares).toEqual({ label: "鉄道の運賃", value: "+60" });
+    expect(rows.fares).toEqual({ label: "公共交通の運賃", value: "+60" });
     expect(rows.net).toEqual({ label: "差し引き", value: "+130" });
   });
 });

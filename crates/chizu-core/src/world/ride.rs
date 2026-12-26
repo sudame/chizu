@@ -57,7 +57,7 @@ impl World {
     /// 駅まで歩く表は、道路の網の版と駅の出入口が前と同じなら使い回す。路線と本数だけを変えたときに、
     /// 歩道を広げ直さないためである。表は網と出入口だけから決まるので、使い回しても作り直しても同じ表になる。
     fn ensure_planner(&mut self) {
-        if self.rail.lines().next().is_none() {
+        if !self.rail.has_lines() {
             self.planner.forget();
             return;
         }
@@ -166,23 +166,30 @@ impl World {
 
     /// 集めた運賃を所持金に入れ、鉄道を離れる人を歩く移動に戻す。
     pub(super) fn release_rail_exits(&mut self) {
+        // 道路が変わって走れなくなったバスは、下で経路を探し直したときに消える。乗っていた人も続けて戻す。
+        while self.release_exits_once() {}
+    }
+
+    /// いま鉄道とバスを離れる人を歩く移動に戻す。離れる人がいなければ偽を返す。
+    fn release_exits_once(&mut self) -> bool {
         let fares = self.rail.take_fares();
         self.money = self.money + fares;
         let exits = self.rail.take_exits();
         if exits.is_empty() {
-            return;
+            return false;
         }
         self.sync_router();
         let mut walks = Vec::new();
         let mut ended = Vec::new();
         for e in exits {
-            let via = if e.rode { Via::Rail } else { Via::Walk };
+            let via = match (e.rode, e.bus) {
+                (false, _) => Via::Walk,
+                (true, false) => Via::Rail,
+                (true, true) => Via::Bus,
+            };
             let from = match e.from {
                 ExitFrom::Door(p) => Some(p),
-                ExitFrom::Station(s) => self
-                    .rail
-                    .station(s)
-                    .and_then(|st| facility_spot(&self.network, &st.site())),
+                ExitFrom::Station(s) => self.rail.stop_door(&self.network, s),
                 ExitFrom::Site(site) => facility_spot(&self.network, &site),
                 ExitFrom::Nowhere => None,
             };
@@ -207,6 +214,7 @@ impl World {
         }
         ended.sort_unstable();
         self.end_commutes(ended);
+        true
     }
 }
 

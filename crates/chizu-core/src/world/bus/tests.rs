@@ -1,0 +1,292 @@
+//! バスの路線を引いて走らせるテスト。
+
+use super::*;
+use crate::TICKS_PER_DAY;
+use crate::command::{Command, RoadKind, SimSpeed};
+use crate::movement::curb::CurbUser;
+use crate::rail::rider_tests::{rail_town, street_town};
+use crate::tile::TileRect;
+use crate::world::ApplyOutcome;
+
+fn at(x: i64, y: i64) -> TilePos {
+    TilePos::new(x, y)
+}
+
+fn ok(outcome: ApplyOutcome) {
+    assert_eq!(outcome, ApplyOutcome::Applied);
+}
+
+fn run(w: &mut World, ticks: u64) {
+    for _ in 0..ticks {
+        w.step();
+    }
+}
+
+/// 約 2km 離れた住宅と工場を通りで結んだ街に、バスの路線を引く。
+fn bus_town(buses: u8) -> (World, LineId) {
+    let (mut w, _) = street_town(5, &[], &[]);
+    let (from, to) = (at(-130, 0), at(130, 0));
+    ok(w.apply(&Command::CreateBusLine { from, to }));
+    let line = w.rail().bus_lines().next().unwrap().0;
+    ok(w.apply(&Command::SetLineTrains {
+        line,
+        trains: buses,
+    }));
+    (w, line)
+}
+
+/// 路線の停留所のマス。
+fn stop_tiles(w: &World, line: LineId) -> Vec<TilePos> {
+    let stops = &w.rail().bus_line(line).unwrap().stops;
+    stops.iter().map(|s| w.bus_spot(*s).unwrap().tile).collect()
+}
+
+fn denied(w: &mut World, c: &Command, r: DenyReason) {
+    let before = w.state_hash();
+    assert_eq!(w.apply(c), ApplyOutcome::Denied(r));
+    assert_eq!(w.state_hash(), before);
+}
+
+#[test]
+fn a_line_puts_its_stops_and_pays_for_them() {
+    let (mut w, _) = street_town(5, &[], &[]);
+    let money = w.money();
+    let (from, to) = (at(-100, 0), at(100, 0));
+    ok(w.apply(&Command::CreateBusLine { from, to }));
+    assert_eq!(money - w.money(), Money(2 * BUS_STOP_COST.0));
+    assert_eq!(w.rail().bus_stops().count(), 2);
+    // 近くを指した路線は、同じバス停を使い、バス停の費用はかからない。
+    let money = w.money();
+    let (from, to) = (at(-98, 0), at(101, 0));
+    ok(w.apply(&Command::CreateBusLine { from, to }));
+    assert_eq!(w.money(), money);
+    assert_eq!(w.rail().bus_stops().count(), 2);
+    // 路線をなくすと、使わなくなったバス停も消える。
+    let lines: Vec<LineId> = w.rail().bus_lines().map(|(id, _)| id).collect();
+    ok(w.apply(&Command::RemoveLine { line: lines[0] }));
+    assert_eq!(w.rail().bus_stops().count(), 2);
+    ok(w.apply(&Command::RemoveLine { line: lines[1] }));
+    assert_eq!(w.rail().bus_stops().count(), 0);
+}
+
+#[test]
+fn bad_places_are_denied_without_changing_the_town() {
+    let (mut w, line) = bus_town(2);
+    let far = at(-130, 0);
+    let new = |to| Command::CreateBusLine { from: far, to };
+    denied(&mut w, &new(at(0, 9)), DenyReason::NoBusRoad);
+    denied(&mut w, &new(at(-128, 0)), DenyReason::StationInLine);
+    denied(&mut w, &new(at(4_000, 0)), DenyReason::NotOwned);
+    let extend = |at| Command::ExtendBusLine { line, at };
+    denied(&mut w, &extend(at(130, 0)), DenyReason::StationInLine);
+    denied(&mut w, &extend(far), DenyReason::StationInLine);
+    // 離れた道路には、バスが着けない。
+    ok(w.apply(&Command::BuildRoad {
+        from: at(-60, 60),
+        to: at(-20, 60),
+        kind: RoadKind::Small,
+    }));
+    denied(&mut w, &new(at(-40, 60)), DenyReason::NoBusRoute);
+    w.money = Money(BUS_STOP_COST.0 - 1);
+    denied(&mut w, &new(at(0, 0)), DenyReason::NotEnoughMoney);
+}
+
+#[test]
+fn buses_run_back_and_forth_and_carry_commuters() {
+    let (mut w, line) = bus_town(4);
+    let mut arrivals = std::collections::BTreeSet::new();
+    let (mut most, mut bused) = (0, 0);
+    for _ in 0..4 * TICKS_PER_DAY {
+        w.step();
+        for (_, b) in w.rail().buses() {
+            if b.state != BusState::Driving {
+                arrivals.insert(b.next);
+            }
+        }
+        most = most.max(w.rail().buses_on(line));
+        bused = bused.max(w.traffic().today.bused);
+    }
+    assert_eq!(arrivals.len(), 2);
+    assert_eq!(most, 4);
+    assert!(bused > 0, "だれもバスで移動していない");
+}
+
+/// 台数を減らすと、余ったバスは終点で消える。0 台にすると、みないなくなる。
+#[test]
+fn fewer_buses_leave_at_the_ends() {
+    let (mut w, line) = bus_town(3);
+    run(&mut w, 2_000);
+    assert_eq!(w.rail().buses_on(line), 3);
+    for n in [1, 0] {
+        ok(w.apply(&Command::SetLineTrains { line, trains: n }));
+        run(&mut w, 2_000);
+        assert_eq!(w.rail().buses_on(line), usize::from(n));
+    }
+    let mut stopped = w.trips().curb_stops();
+    assert!(stopped.all(|(_, s)| s.user != CurbUser::Bus));
+}
+
+#[test]
+fn a_line_can_grow_into_a_loop() {
+    let (mut w, line) = bus_town(2);
+    for (from, to) in [
+        ((-90, 0), (-90, 50)),
+        ((90, 0), (90, 50)),
+        ((-90, 50), (90, 50)),
+    ] {
+        ok(w.apply(&Command::BuildRoad {
+            from: at(from.0, from.1),
+            to: at(to.0, to.1),
+            kind: RoadKind::Small,
+        }));
+    }
+    run(&mut w, 300);
+    ok(w.apply(&Command::ExtendBusLine {
+        line,
+        at: at(0, 50),
+    }));
+    ok(w.apply(&Command::ExtendBusLine {
+        line,
+        at: at(-130, 0),
+    }));
+    let l = w.rail().bus_line(line).unwrap();
+    assert!(l.looped);
+    assert_eq!((l.stops.len(), l.calls().len()), (3, 3));
+    denied(
+        &mut w,
+        &Command::ExtendBusLine { line, at: at(0, 0) },
+        DenyReason::LineLimit,
+    );
+    let paths = w.bus_line_paths(line);
+    let tiles = stop_tiles(&w, line);
+    assert_eq!(paths.len(), 3);
+    for (k, p) in paths.iter().enumerate() {
+        let ends = (*p.first().unwrap(), *p.last().unwrap());
+        assert_eq!(ends, (tiles[(k + 1) % 3], tiles[(k + 2) % 3]));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..3_000 {
+        w.step();
+        seen.extend(w.rail().buses().map(|(_, b)| b.next));
+    }
+    assert_eq!(seen.len(), 3);
+}
+
+/// 停留所の道路を壊すと、その停留所だけが路線から外れる。残りが 1 つになれば、路線もバスもなくなる。
+#[test]
+fn bulldozing_the_road_drops_the_stop() {
+    let (mut w, line) = bus_town(3);
+    for y in [40, -40] {
+        ok(w.apply(&Command::BuildRoad {
+            from: at(0, 0),
+            to: at(0, y),
+            kind: RoadKind::Small,
+        }));
+    }
+    ok(w.apply(&Command::ExtendBusLine {
+        line,
+        at: at(0, 30),
+    }));
+    run(&mut w, 1_500);
+    ok(w.apply(&Command::Bulldoze {
+        area: TileRect::from_corners(at(0, 20), at(0, 20)),
+    }));
+    assert_eq!(stop_tiles(&w, line).len(), 2);
+    run(&mut w, 1_500);
+    assert_eq!(w.rail().buses_on(line), 3);
+    ok(w.apply(&Command::Bulldoze {
+        area: TileRect::from_corners(at(130, 0), at(130, 0)),
+    }));
+    assert_eq!(w.rail().bus_lines().count(), 0);
+    assert_eq!(w.rail().buses().count(), 0);
+    assert_eq!(w.rail().bus_stops().count(), 0);
+    run(&mut w, 100);
+    w.check_refs().unwrap();
+}
+
+/// 駅のそばを指すと、バス停を置かずに駅に停まる。
+#[test]
+fn a_bus_line_can_call_at_a_rail_station() {
+    let (mut w, _, west, _) = rail_town(5, 3);
+    let near = w.bus_spot(west).unwrap().tile;
+    ok(w.apply(&Command::CreateBusLine {
+        from: near,
+        to: at(0, 0),
+    }));
+    let (line, l) = w.rail().bus_lines().next().unwrap();
+    assert_eq!(l.stops[0], west);
+    assert_eq!(w.rail().bus_stops().count(), 1);
+    run(&mut w, 500);
+    assert_eq!(w.rail().buses_on(line), 2);
+    // 駅を壊すと、路線もなくなる。
+    let area = w.rail().station(west).unwrap().area;
+    ok(w.apply(&Command::Bulldoze { area }));
+    assert_eq!(w.rail().bus_lines().count(), 0);
+    run(&mut w, 100);
+    w.check_refs().unwrap();
+}
+
+/// 途中で書き出して読み戻した街も、同じ操作で作り直した街も、同じ街になる。
+#[test]
+fn a_bus_town_is_deterministic_and_survives_a_snapshot() {
+    let (mut a, _) = bus_town(4);
+    let (mut b, _) = bus_town(4);
+    run(&mut a, 3 * TICKS_PER_DAY / 2);
+    run(&mut b, 3 * TICKS_PER_DAY / 2);
+    assert_eq!(a.state_hash(), b.state_hash());
+    a.check_refs().unwrap();
+    let bytes = a.to_snapshot();
+    let mut c = World::from_snapshot(&bytes).unwrap();
+    assert_eq!(a.state_hash(), c.state_hash());
+    run(&mut a, TICKS_PER_DAY / 2);
+    run(&mut c, TICKS_PER_DAY / 2);
+    assert_eq!(a.state_hash(), c.state_hash());
+}
+
+/// 乗り換えの進路を絞る時間は、走って測っても変わらない。変わると、表を作り直した時点によって人の選び方が変わり、
+/// 保存した所から続けた街が食い違う。
+#[test]
+fn measured_times_do_not_change_the_transfer_table() {
+    let (mut w, line) = bus_town(4);
+    let ticks = |w: &World| {
+        let l = w.rail().bus_line(line).unwrap();
+        (l.free_ticks().to_vec(), l.segment_ticks().to_vec())
+    };
+    let (free, live) = ticks(&w);
+    assert_eq!(free, live);
+    run(&mut w, TICKS_PER_DAY);
+    let after = ticks(&w);
+    assert_eq!(after.0, free);
+    assert_ne!(after.1, live);
+}
+
+/// 朝の見込みは、朝に測った日の値になる。測っていない時間帯は、直前に測った値を使う。
+#[test]
+fn rush_hours_have_their_own_times() {
+    let (mut w, line) = bus_town(4);
+    let slot = 8;
+    let l = w.rail().bus_line(line).unwrap();
+    assert_eq!(l.ticks_at(slot), l.segment_ticks());
+    run(&mut w, TICKS_PER_DAY + 1);
+    let known = w.rail().bus_line(line).unwrap().ticks_at(slot);
+    run(&mut w, TICKS_PER_DAY / 4);
+    assert_eq!(w.rail().bus_line(line).unwrap().ticks_at(slot), known);
+}
+
+/// 粗い計算でもバスは走って人を運び、速さを戻しても続く。
+#[test]
+fn buses_keep_running_at_every_speed() {
+    let (mut w, line) = bus_town(3);
+    run(&mut w, 1_000);
+    let mut bused = 0;
+    for speed in [SimSpeed::MAX, SimSpeed::NORMAL] {
+        ok(w.apply(&Command::SetSimSpeed { speed }));
+        for _ in 0..2 * TICKS_PER_DAY {
+            w.step();
+            bused = bused.max(w.traffic().today.bused);
+        }
+        assert_eq!(w.rail().buses_on(line), 3);
+        w.check_refs().unwrap();
+    }
+    assert!(bused > 0);
+}

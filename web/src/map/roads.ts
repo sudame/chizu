@@ -261,6 +261,7 @@ const corners = (sides: number) =>
   });
 const DISC_CORNERS = corners(DISC_SIDES);
 const HEX_CORNERS = corners(6);
+const ROUND_CORNERS = corners(24);
 // 施設の届く範囲の円を描く正多角形の辺の数。半径 32 マスでも角が目立たない
 const CIRCLE_SIDES = 64;
 const CIRCLE_CORNERS = corners(CIRCLE_SIDES);
@@ -441,11 +442,18 @@ export class Geometry {
   }
 
   /**
-   * ワールド座標 (x, y) を中心にした、半径 `half` の丸。`sides` が 8 なら正八角形、6 なら正六角形で近づける。
+   * ワールド座標 (x, y) を中心にした、半径 `half` の丸。`sides` の数の角の正多角形で近づける。大きく見せる印は 24 にする。
    * 半径は画面で `min` ピクセルを下回らない。
    */
-  disc(x: number, y: number, half: number, color: Color, min = MIN_PX, sides: 6 | 8 = 8): void {
-    const corners = sides === 6 ? HEX_CORNERS : DISC_CORNERS;
+  disc(
+    x: number,
+    y: number,
+    half: number,
+    color: Color,
+    min = MIN_PX,
+    sides: 6 | 8 | 24 = 8,
+  ): void {
+    const corners = { 6: HEX_CORNERS, 8: DISC_CORNERS, 24: ROUND_CORNERS }[sides];
     for (let k = 0; k < sides; k++) {
       const [c0, s0] = corners[k] ?? [1, 0];
       const [c1, s1] = corners[k + 1] ?? [1, 0];
@@ -1365,6 +1373,7 @@ const MESH_NAMES = [
   "railStationFine",
   "railLines",
   "railLinesNear",
+  "busStops",
   "minor",
   "major",
   "lanes",
@@ -1453,6 +1462,7 @@ export function roadDrawOrder(zoom: number, blink: 0 | 1 = 0): [MeshName, number
     // 大きい道路の街路樹は寄りから、すべての道路の街路樹は細部から描く
     ["nearTrees", w.nearTrees],
     ["streets", w.fine],
+    ["busStops", w.detail],
     // 信号の灯火は、細部の段で 1 つから 3 つの並びに替わる
     ["signals", w.detail * (1 - w.fine)],
     ["lamps", w.fine],
@@ -1583,6 +1593,11 @@ export class RoadLayer {
   setRailLines(meshes: { far: MeshSource; near: MeshSource }): void {
     this.#upload("railLines", meshes.far);
     this.#upload("railLinesNear", meshes.near);
+  }
+
+  /** 停留所の標識（bus.ts）。 */
+  setBusStops(mesh: MeshSource): void {
+    this.#upload("busStops", mesh);
   }
 
   /** 形の決まっている踏切（rail.ts）。 */

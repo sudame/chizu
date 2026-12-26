@@ -9,7 +9,7 @@ use crate::inspect_detail::{LINK, MAX_LINKS, Role, center, spread};
 /// 地図に描く道筋の区間の数の上限。通る数の多い区間から残す。
 pub const MAX_PATHS: usize = 400;
 /// [`encode`] の見出しの数の個数。
-pub const HEADER: usize = 69;
+pub const HEADER: usize = 70;
 /// 道筋の区間 1 つの数の個数。
 pub const PATH: usize = 6;
 
@@ -182,13 +182,13 @@ mod tests {
         assert!(!found.flows.contains_key(&id));
 
         let v = encode(world, id);
-        let (paths, ends) = (v[62] as usize, v[63] as usize);
+        let (paths, ends) = (v[63] as usize, v[64] as usize);
         assert_eq!(v.len(), HEADER + paths * PATH + ends * LINK);
         assert_eq!(v[8], (world.tick().0 / 300 % 24) as f64);
-        assert_eq!(v[57..62].iter().sum::<f64>(), passing as f64);
+        assert_eq!(v[57..63].iter().sum::<f64>(), passing as f64);
         // 囲む長方形に、行き先がすべて入る
         for e in v[HEADER + paths * PATH..].chunks(LINK) {
-            assert!(v[65] <= e[0] && e[0] <= v[67] && v[66] <= e[1] && e[1] <= v[68]);
+            assert!(v[66] <= e[0] && e[0] <= v[68] && v[67] <= e[1] && e[1] <= v[69]);
         }
     }
 

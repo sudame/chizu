@@ -1,5 +1,6 @@
 //! chizu-core と画面（Web Worker）のあいだの受け渡しの層。
 
+pub mod buses;
 pub mod car_path;
 pub mod command_input;
 pub mod inspect;
@@ -289,6 +290,30 @@ impl Simulation {
     /// 駅と路線の読み取り用の数。並びは `Sim::rail_stats` のとおりである。
     pub fn rail_stats(&self) -> Vec<f64> {
         self.0.rail_stats()
+    }
+
+    /// バス停とバスの路線。並びは `buses::network` のとおりである。
+    pub fn bus_network(&self) -> Vec<f64> {
+        self.0.bus_network()
+    }
+
+    /// バス停とバスの路線の読み取り用の数。並びは `buses::stats` のとおりである。
+    pub fn bus_stats(&self) -> Vec<f64> {
+        self.0.bus_stats()
+    }
+
+    /// マス (x, y) を指したときに決まる停留所を、`[置けない理由の文か null, 停留所の x, y, 既にあるか, 費用]` で返す。
+    pub fn bus_probe(&self, x: i32, y: i32) -> js_sys::Array {
+        let p = self.0.bus_probe(TilePos::new(x.into(), y.into()));
+        [
+            p.reason.map_or(JsValue::NULL, |r| JsValue::from_str(&r)),
+            JsValue::from_f64(p.at.x as f64),
+            JsValue::from_f64(p.at.y as f64),
+            JsValue::from_bool(p.existing),
+            JsValue::from_f64(p.cost as f64),
+        ]
+        .into_iter()
+        .collect()
     }
 
     /// 駅を間口のマス (x, y) に置いたときの、向き 0〜3 ごとの `[出入口の x, y, 徒歩圏の世帯, 車を持てない世帯]`。

@@ -30,7 +30,11 @@ pub(crate) fn rail_town(seed: u64, trains: u8) -> (World, LineId, StationId, Sta
 
 /// [`rail_town`] の通りと区画に、駅を `stations`（駅の線路の西の端の x）に置き、`rails`（x の組）の y = 2 の線路で
 /// 結んだ街。路線はまだない。駅は `stations` の順に返す。
-fn street_town(seed: u64, stations: &[i64], rails: &[(i64, i64)]) -> (World, Vec<StationId>) {
+pub(crate) fn street_town(
+    seed: u64,
+    stations: &[i64],
+    rails: &[(i64, i64)],
+) -> (World, Vec<StationId>) {
     // 高速道路が北から入る種を選ぶ。南から入ると、入口から通りまでの道路が線路を横切る。
     let seed = (seed..)
         .find(|s| crate::world::highway_line(*s).start.y < 0)
