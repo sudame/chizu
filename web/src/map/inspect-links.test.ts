@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InspectLink } from "../inspect-detail.ts";
-import { bundleLinks, linkPath } from "./inspect-links.ts";
+import { bundleLinks, bundlePaths, linkPath } from "./inspect-links.ts";
 
 const link = (over: Partial<InspectLink>): InspectLink => ({
   x: 20,
@@ -35,5 +35,22 @@ describe("bundleLinks", () => {
       [2.5, true],
       [1.5, false],
     ]);
+  });
+});
+
+describe("bundlePaths", () => {
+  it("行く道を来る道の上に置き、多いほど太くする", () => {
+    const path = (coming: number, onward: number) => ({
+      ax: 1,
+      ay: 2,
+      bx: 5,
+      by: 2,
+      coming,
+      onward,
+    });
+    const bundles = bundlePaths([path(0, 12), path(1, 1), path(4, 0), path(0, 15)], { x: 1, y: 2 });
+    expect(bundles.map((b) => b.onward)).toEqual([false, true, true]);
+    expect(bundles[1]?.width).toBeLessThan(bundles[2]?.width ?? 0);
+    expect(bundles[2]?.d).toBe("M0 0L4 0M0 0L4 0");
   });
 });

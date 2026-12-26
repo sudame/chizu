@@ -120,7 +120,7 @@ fn apart(a: TilePos, b: TilePos) -> u64 {
 impl World {
     /// 宅配の車の台数。状態は変えない。
     pub fn vans(&self) -> VanCounts {
-        let stopped = self.trips.curb_stops().count() as u64;
+        let stopped = self.trips.curb_stops().filter(|(_, s)| !s.family).count() as u64;
         VanCounts {
             driving: self.delivery.out.len() as u64 - stopped,
             stopped,
@@ -221,7 +221,7 @@ impl World {
         self.clear_of_crossings(at).then_some(at)
     }
 
-    fn clear_of_crossings(&self, at: SidewalkPos) -> bool {
+    pub(super) fn clear_of_crossings(&self, at: SidewalkPos) -> bool {
         let mut crossings = self.rail.crossings();
         crossings.all(|t| apart(t, at.tile) > CROSSING_TILES)
     }
@@ -283,6 +283,7 @@ impl World {
         let ready: Vec<(TripId, SidewalkPos, u64)> = self
             .trips
             .curb_stops()
+            .filter(|(_, s)| !s.family)
             .filter_map(|(id, s)| Some((id, s.at, self.overstayed(id, s)?)))
             .filter(|(.., over)| over.is_multiple_of(RETRY_TICKS))
             .collect();

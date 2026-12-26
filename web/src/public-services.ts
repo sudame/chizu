@@ -41,3 +41,10 @@ export const PUBLIC_SERVICES: readonly PublicServiceInfo[] = [
     swatch: "#8e24aa",
   },
 ];
+
+/** レイヤーと収支の行に出す絵（index.html の symbol の id）。 */
+export const PUBLIC_ICONS: Readonly<Record<PublicServiceId, string>> = {
+  health: "i-health",
+  garbage: "i-garbage",
+  education: "i-school",
+};

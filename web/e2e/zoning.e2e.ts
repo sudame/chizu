@@ -51,6 +51,20 @@ test("区画を消す道具で、塗った区画が消える", async ({ page, ga
   await game.expectColor(45.5, 34.5, GROUND, 2);
 });
 
+test("道路から少し離して引きずっても、道路の際まで塗る", async ({ page, game }) => {
+  await game.open([ROAD], 1);
+  await game.hideTheme();
+  await pickTool(page, "zone-Commercial");
+  // Alt を押しているあいだは、引きずった範囲のまま送る
+  await page.keyboard.down("Alt");
+  expect((await game.outcomeOf(() => game.dragTiles([40, 35], [50, 37]))).outcome).toBe("Denied");
+  await page.keyboard.up("Alt");
+  const result = await game.outcomeOf(() => game.dragTiles([40, 35], [50, 37]));
+  expect(result).toMatchObject({ command: "PaintZone", outcome: "Applied" });
+  await moveAway(game);
+  await game.expectColor(45.5, 33.5, commercialGround((await game.camera()).zoom), 4);
+});
+
 test("道路から離れた場所は、理由つきで断られる", async ({ page, game }) => {
   await game.open([ROAD], 1);
   await pickTool(page, "zone-Commercial");
