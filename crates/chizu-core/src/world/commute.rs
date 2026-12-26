@@ -7,16 +7,12 @@
 //! 家から職場に着いた移動は、かかった時間を住民の通勤の時間に入れ、幸福度の通勤の点に使う。
 
 use super::World;
-use crate::car_place::{CarPlace, CarPlaces, SHARED_LOT_RADIUS, fee_cap};
+use crate::car_place::{CarPlace, CarPlaces, SHARED_LOT_RADIUS, fee_cap, owns_car};
 use crate::citizens::Activity;
 use crate::id::{CitizenId, HouseholdId, TripId};
 use crate::movement::{CommuteRequest, Commuter, LotId};
-use crate::rng::{RngPurpose, mix_words};
 use crate::tile::TilePos;
 use crate::units::{Money, Tick};
-
-/// 車を持つ世帯の割合（百分率）。
-pub const CAR_OWNERSHIP_PERCENT: u64 = 70;
 
 /// 最高速で、これからの移動の経路を先にまとめて探す間隔（tick）。
 const LOOK_AHEAD: u64 = 20;
@@ -129,10 +125,9 @@ impl World {
         stuck
     }
 
-    /// 世帯 `h` が車を持つか。種と世帯の ID だけで決まり、状態には持たない。
-    fn owns_car(&self, h: HouseholdId) -> bool {
-        let words = [u64::from(h.index), u64::from(h.generation)];
-        mix_words(self.seed, RngPurpose::CarOwnership, &words) % 100 < CAR_OWNERSHIP_PERCENT
+    /// 世帯 `h` が車を持つか（[`owns_car`]）。
+    pub fn owns_car(&self, h: HouseholdId) -> bool {
+        owns_car(self.seed, h)
     }
 
     /// 世帯を街から出す。移動している住民の移動をやめさせ、停めてある車も駐車場から外す。
@@ -218,7 +213,7 @@ impl World {
     }
 
     /// 枠の変わった世帯 `gained`（枠を得たか、借りた枠から自宅の枠に移った世帯）のうち、車を持つ世帯
-    /// （[`CAR_OWNERSHIP_PERCENT`]）の車を、その枠に停めた状態にする。車がもうどこかにある世帯はそのままにする。
+    /// （[`owns_car`]）の車を、その枠に停めた状態にする。車がもうどこかにある世帯はそのままにする。
     /// 停めた住民は、世帯の住民で ID のいちばん小さい人とする。車をなくしたまま走っている世帯には置かない。車を持たない世帯は、今までどおり車で出るときに
     /// 出発の建物から車が現れる。世帯の枠を変えて [`Self::sync_rented`] を呼んだあとに呼ぶ。
     fn place_new_cars(&mut self, gained: &[HouseholdId]) {
@@ -245,10 +240,10 @@ impl World {
         }
     }
 
-    /// 自宅の枠のない、家のある世帯に、共同の駐車場の枠を世帯の ID の順に貸す。家の出入口のマスから
+    /// 車を持つ世帯のうち、自宅の枠のない、家のある世帯に、共同の駐車場の枠を世帯の ID の順に貸す。家の出入口のマスから
     /// [`SHARED_LOT_RADIUS`] マスの中の駐車場を、直線の距離の近い順（同じなら角のマスの順）に試し、
     /// 空きがあって料金が払える上限（[`fee_cap`]）以下なら借りる。どこも借りられなければ枠を持たない。
-    /// 面した道路のない駐車場は貸さない。
+    /// 面した道路のない駐車場は貸さない。車を持たない世帯には、使う場面がほとんどないので貸さない。
     fn rent_shared_lots(&mut self) -> Vec<HouseholdId> {
         let lots = self.shared_lot_sites();
         if lots.is_empty() {
@@ -259,7 +254,7 @@ impl World {
         let fee = i64::from(self.parking_fee);
         let mut renting = Vec::new();
         for h in p.household_ids() {
-            if self.car_places.get(h).is_some() {
+            if self.car_places.get(h).is_some() || !self.owns_car(h) {
                 continue;
             }
             let Some(home) = p.home(h).flatten().and_then(|b| self.buildings.get(b)) else {
@@ -307,7 +302,8 @@ impl World {
             .collect()
     }
 
-    /// ゲーム内の 1 日に 1 回、料金が払える上限を超えた世帯に借りた枠を返させ、枠のない世帯に貸し直す。
+    /// ゲーム内の 1 日に 1 回、料金が払える上限を超えた世帯と、車を持たない世帯（古い版の
+    /// 保存データで借りている）に、借りた枠を返させ、枠のない世帯に貸し直す。
     /// 借りている世帯は、より近い駐車場ができても移らない。共同の駐車場がなければ何もしない。
     pub(super) fn review_shared_lots(&mut self) {
         if !self.facilities.iter().any(|f| f.kind.is_parking()) {
@@ -320,7 +316,8 @@ impl World {
             .iter()
             .filter(|(h, place)| {
                 matches!(place, CarPlace::Shared(_))
-                    && fee > fee_cap(p.household_money(*h).unwrap_or(Money::ZERO))
+                    && (fee > fee_cap(p.household_money(*h).unwrap_or(Money::ZERO))
+                        || !self.owns_car(*h))
             })
             .map(|(h, _)| h)
             .collect();
@@ -468,7 +465,7 @@ fn home_spaces_limit() -> Option<u64> {
 
 #[cfg(test)]
 mod car_tests {
-    use super::CAR_OWNERSHIP_PERCENT;
+    use crate::car_place::CAR_OWNERSHIP_PERCENT;
     use crate::command::ZoneKind;
     use crate::world::people::tests::{city, run_days};
 
@@ -925,6 +922,10 @@ mod car_place_tests {
             w.car_places().iter().all(|(_, p)| p != CarPlace::Home),
             "自宅の枠を持つ世帯がいる"
         );
+        assert!(
+            w.car_places().iter().all(|(h, _)| w.owns_car(h)),
+            "車を持たない世帯が借りている"
+        );
         assert!(parked, "借りた枠に停まった車がない");
         assert!(driving, "借りた世帯の車が走っていない");
         assert!(
@@ -961,6 +962,31 @@ mod car_place_tests {
             counts.get(&garage).copied().unwrap_or(0) > 12,
             "駐車場ビルを借りた世帯が少ない: {counts:?}"
         );
+        HOME_SPACES_LIMIT.with(|l| l.set(None));
+    }
+
+    /// 車を持たない世帯が借りている枠（古い版の保存データ）は、1 日 1 回の見直しで返し、車を持つ世帯が借りる。
+    #[test]
+    fn households_without_a_car_give_back_rented_places() {
+        HOME_SPACES_LIMIT.with(|l| l.set(Some(0)));
+        let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        crate::world::people::tests::run_days(&mut w, 1);
+        place(&mut w, ServiceKind::ParkingLot, (-20, 9));
+        let corner = w.facilities().last().unwrap().area.min;
+        let renter = w.car_places().iter().map(|(h, _)| h).next().unwrap();
+        let other = w
+            .population()
+            .household_ids()
+            .find(|h| !w.owns_car(*h) && w.population().home(*h).flatten().is_some())
+            .expect("車を持たない世帯がいない");
+        w.trips.forget_car(renter);
+        w.car_places.remove(renter);
+        w.car_places.rent(other, corner);
+        w.sync_rented();
+        w.review_shared_lots();
+        assert_eq!(w.car_places().get(other), None);
+        assert_eq!(w.car_places().rented_counts().get(&corner), Some(&12));
+        assert!(w.car_places().iter().all(|(h, _)| w.owns_car(h)));
         HOME_SPACES_LIMIT.with(|l| l.set(None));
     }
 
