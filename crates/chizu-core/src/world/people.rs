@@ -477,6 +477,8 @@ impl World {
             self.emigrate();
         }
         if tick % TICKS_PER_DAY == SHARED_LOT_REVIEW_TICK {
+            // 払える料金は蓄えで決まるので、枠を決め直す前に動かす。
+            self.update_savings();
             self.review_shared_lots();
         }
     }
