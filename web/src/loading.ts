@@ -1,0 +1,42 @@
+// 読み込み画面。ページを開いてから最初の地図が描けるまで、街が描かれていく絵で画面を覆う。
+// 絵と動きは、スクリプトが届く前から出せるように index.html の中だけで作ってある。ここでは終わりと失敗だけを扱う。
+
+/** 溶けて消える長さ。index.html の #loading の transition に、余裕を足した値。 */
+const FADE_MS = 400;
+
+export interface LoadingScreen {
+  /** 地図が見えたので、読み込み画面を消す。2 回目からは何もしない。 */
+  finish: () => void;
+  /** 始められなかったことを示す。もう消したあとと、2 回目からは何もしない。 */
+  fail: (message: string) => void;
+}
+
+export function setupLoading(root: HTMLElement): LoadingScreen {
+  const detail = root.querySelector<HTMLElement>("#loading-error-detail");
+  let open = true;
+  let failed = false;
+  return {
+    finish: () => {
+      if (!open) {
+        return;
+      }
+      open = false;
+      root.dataset.state = "done";
+      setTimeout(() => root.remove(), FADE_MS);
+    },
+    fail: (message) => {
+      if (!open || failed) {
+        return;
+      }
+      failed = true;
+      root.dataset.state = "error";
+      if (detail !== null) {
+        detail.textContent = message;
+      }
+      // 街を選ぶ画面が開いていると、失敗の印とやり直すボタンが下に隠れる
+      for (const dialog of document.querySelectorAll<HTMLDialogElement>("dialog[open]")) {
+        dialog.close();
+      }
+    },
+  };
+}

@@ -7,6 +7,7 @@ import {
   happinessParts,
   MilestoneTracker,
   parseOverview,
+  scoreLevel,
 } from "./overview.ts";
 
 // 区画ごとの数（4 種類 × 3）。駐車場と環境の点数はそのあとにある
@@ -58,6 +59,10 @@ describe("overview", () => {
     const o = parseOverview([12_345, 64]);
     expect(formatPopulation(o)).toBe("人口 12,345");
     expect(formatHappiness(o)).toBe("幸福度 64 / 100");
+  });
+
+  test("点数の段は 40 と 70 で変わる", () => {
+    expect([39, 40, 69, 70].map(scoreLevel)).toEqual(["bad", "low", "low", "good"]);
   });
 
   test("次の段階までの残りを出す", () => {

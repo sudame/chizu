@@ -4,6 +4,19 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>chizu</title>
+    <script>
+      // 画面のスクリプトが届かないか、動き出す前に止まると、読み込み画面を消す人がいない。失敗の印に替える
+      addEventListener(
+        "error",
+        () => {
+          const loading = document.getElementById("loading");
+          if (loading?.dataset.state === "loading") {
+            loading.dataset.state = "error";
+          }
+        },
+        true,
+      );
+    </script>
     <style>
       /* 地図の部品の見た目は docs/map-style.md の「地図の部品」に従う。
          角丸は 3 段（ボタン 8、パネル 12、帯 16〜20）、余白は端から 12、部品どうし 8、字は 11、12、13、14、16 の 5 つに絞る */
@@ -17,6 +30,7 @@
         --accent-bg: #e8f0fe;
         --good: #188038;
         --bad: #b3261e;
+        --warn: #e8710a;
         --shadow: 0 1px 2px rgb(60 64 67 / 30%), 0 2px 6px 2px rgb(60 64 67 / 15%);
         --r-button: 8px;
         --r-panel: 12px;
@@ -140,7 +154,7 @@
         max-height: calc(100vh - 2 * var(--edge) - var(--meta-h, 66px) - var(--gap));
         box-sizing: border-box;
       }
-      /* 欄が縦に積まれて足りなくなるときは、収支の欄だけが縮んでスクロールする */
+      /* 欄が縦に積まれて足りなくなるときは、収支と詳細の欄が縮んでスクロールする */
       #overlay > * {
         flex-shrink: 0;
         pointer-events: auto;
@@ -342,6 +356,8 @@
       #hud-details {
         width: 416px;
         max-width: 100%;
+        min-height: 6em;
+        overflow-y: auto;
       }
       #finance {
         width: 280px;
@@ -349,59 +365,364 @@
         min-height: 6em;
         overflow-y: auto;
       }
-      #overlay > #finance {
+      #overlay > #finance,
+      #overlay > #hud-details {
         flex-shrink: 1;
-      }
-      #hud-extra {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 4px;
-        align-items: center;
-        margin: 0 0 8px;
-      }
-      #hud-extra > .extra-label {
-        margin-right: 4px;
-        font-size: 12px;
-        color: var(--ink-sub);
       }
       #controls {
         display: flex;
         flex-wrap: wrap;
         gap: 4px;
       }
-      #city-numbers,
-      #city-utilities {
-        margin: 0;
+      /* 詳細の欄。絵、棒、メーターで読ませ、文は押したときだけ出す */
+      #hud-details svg.icon {
+        width: 18px;
+        height: 18px;
       }
-      #city-utility-hints {
-        margin: 0;
-        font-size: 12px;
+      #hud-details svg.icon.small {
+        width: 14px;
+        height: 14px;
         color: var(--ink-sub);
-        white-space: pre-line;
-      }
-      #city-utilities.short {
-        color: var(--bad);
-        font-weight: 600;
       }
       #city {
         display: flex;
+        flex-wrap: wrap;
+        gap: 12px 16px;
+        align-items: center;
+      }
+      /* 絵の地。区画は地図と同じ色、電気と水道と幸福度は状態の色にする */
+      .tile {
+        display: grid;
+        flex: none;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        color: var(--ink);
+        background: var(--c, var(--hover));
+        border-radius: var(--r-button);
+      }
+      /* 需要。絵から上へ伸びる棒は足りない量、下へ伸びる棒は余っている量である */
+      #hud-details fieldset {
+        min-width: 0;
+        padding: 0;
+        margin: 0;
+        border: 0;
+      }
+      #demand {
+        display: flex;
+        flex: 1;
+        gap: 2px;
+      }
+      /* 棒が細くなりすぎる幅では、電気と水道を下へ折り返す */
+      #hud-details #demand {
+        min-width: 216px;
+      }
+      #demand .axis {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        height: 104px;
+        font-size: 11px;
+        white-space: nowrap;
+        color: var(--ink-sub);
+      }
+      #demand button {
+        position: relative;
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        justify-content: space-between;
+        align-items: center;
+        min-width: 44px;
+        height: 122px;
+        padding: 38px 0 2px;
+        cursor: pointer;
+        background: none;
+        border: 0;
+        border-radius: var(--r-button);
+      }
+      #demand button:hover {
+        background: var(--hover);
+      }
+      #demand button[aria-expanded="true"] {
+        background: var(--accent-bg);
+      }
+      #demand .bar {
+        position: absolute;
+        left: calc(50% - 10px);
+        width: 20px;
+        height: 0;
+        background: var(--c);
+        border-radius: 4px 4px 0 0;
+      }
+      #demand .bar[data-sign="minus"] {
+        border-radius: 0 0 4px 4px;
+        opacity: 0.55;
+      }
+      #demand .name {
+        font-size: 11px;
+        white-space: nowrap;
+      }
+      /* メーター。空いた所は同じ色の淡い段にする */
+      .meter {
+        --fill: var(--accent);
+        --track: var(--accent-bg);
+        position: relative;
+        display: block;
+        flex: 1;
+        min-width: 24px;
+        height: 10px;
+        overflow: hidden;
+        background: var(--track);
+        border-radius: 5px;
+      }
+      .meter::before {
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: calc(var(--v, 0) * 100%);
+        background: var(--fill);
+        border-radius: 5px;
+        content: "";
+      }
+      [data-level="good"] {
+        --fill: var(--good);
+        --track: #e0f0e4;
+      }
+      [data-level="ok"] {
+        --fill: var(--accent);
+        --track: var(--accent-bg);
+      }
+      [data-level="low"] {
+        --fill: var(--warn);
+        --track: #fde9d9;
+      }
+      [data-level="bad"] {
+        --fill: var(--bad);
+        --track: #fae3e1;
+      }
+      [data-level="none"] {
+        --fill: var(--ink-sub);
+        --track: var(--hover);
+      }
+      [data-level] .meter {
+        --fill: inherit;
+        --track: inherit;
+      }
+      [data-level] > .tile {
+        color: var(--fill);
+        background: var(--track);
+      }
+      #utilities {
+        display: grid;
+        flex: 1;
+        gap: 12px;
+        min-width: 152px;
+      }
+      .utility {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .utility-body {
+        flex: 1;
+        min-width: 0;
+      }
+      /* 余りが 1 割を切ると街の成長が鈍る。その境に線を引く */
+      .utility .meter::after {
+        position: absolute;
+        inset: 0 auto 0 90%;
+        width: 2px;
+        background: var(--panel);
+        content: "";
+      }
+      .figures {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0 10px;
+        margin-top: 4px;
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+      .figure {
+        display: inline-flex;
+        gap: 3px;
+        align-items: center;
+        white-space: nowrap;
+      }
+      .figure[hidden] {
+        display: none;
+      }
+      .effect .figure {
+        min-width: 52px;
+      }
+      #hud-details .figure[data-others] {
+        font-weight: 600;
+        color: var(--fill);
+      }
+      #hud-details .figure[data-others] svg.icon {
+        color: inherit;
+      }
+      .utility[data-level="bad"] .figure:first-child {
+        font-weight: 600;
+        color: var(--bad);
+      }
+      /* 需要の要因と、幸福度の理由。真ん中の線から、上げるものは右、下げるものは左へ伸ばす */
+      .effects {
+        padding: 0;
+        margin: 0;
+        font-size: 12px;
+        list-style: none;
+      }
+      .effect {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        min-height: 22px;
+      }
+      .effect > .effect-label {
+        flex: 1;
+        min-width: 0;
+      }
+      .effect-bar {
+        position: relative;
+        flex: none;
+        width: 96px;
+        height: 8px;
+        background: linear-gradient(var(--line), var(--line)) center / 1px 100% no-repeat;
+      }
+      .effect-bar::before {
+        position: absolute;
+        inset: 0 auto 0 50%;
+        width: calc(var(--v) * 50%);
+        background: var(--good);
+        border-radius: 0 4px 4px 0;
+        content: "";
+      }
+      .effect[data-sign="minus"] .effect-bar::before {
+        right: 50%;
+        left: auto;
+        background: var(--bad);
+        border-radius: 4px 0 0 4px;
+      }
+      .effect-value {
+        flex: none;
+        min-width: 36px;
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+      }
+      #demand-factors {
+        display: flex;
         gap: 12px;
         align-items: center;
-        margin: 0 0 4px;
+        padding: 6px 10px;
+        margin-top: 8px;
+        background: var(--hover);
+        border-radius: var(--r-button);
       }
-      #overview {
-        font-size: 13px;
+      #demand-factors[hidden] {
+        display: none;
       }
-      #overview summary {
+      #demand-factors .effects {
+        flex: 1;
+      }
+      #demand-paint {
+        display: grid;
+        gap: 2px;
+        place-items: center;
+        padding: 4px 8px;
+        font-size: 11px;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: var(--r-button);
         cursor: pointer;
       }
-      #overview p {
-        margin: 2px 0 0;
+      #demand-paint:hover {
+        border-color: var(--accent);
       }
-      #key-help {
+      #city-numbers {
         margin: 8px 0 0;
+      }
+      #overview {
+        display: grid;
+        gap: 10px;
+        padding-top: 10px;
+        margin-top: 10px;
+        border-top: 1px solid var(--line);
+      }
+      .headline {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-variant-numeric: tabular-nums;
+      }
+      .headline strong {
+        min-width: 24px;
+        font-size: 16px;
+        font-weight: 600;
+      }
+      #overview-goal summary {
+        cursor: pointer;
+        list-style: none;
+      }
+      #overview-goal summary::-webkit-details-marker {
+        display: none;
+      }
+      #overview-goal p {
+        margin: 6px 0 0;
         font-size: 12px;
         color: var(--ink-sub);
+      }
+      #overview-parts {
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        gap: 2px;
+      }
+      #overview-parts button {
+        display: grid;
+        gap: 4px;
+        justify-items: center;
+        min-width: 0;
+        padding: 6px 0;
+        font-size: 11px;
+        white-space: nowrap;
+        cursor: pointer;
+        background: none;
+        border: 0;
+        border-radius: var(--r-button);
+      }
+      #overview-parts button:hover {
+        background: var(--hover);
+      }
+      #overview-parts button[aria-pressed="true"] {
+        background: var(--accent-bg);
+      }
+      #overview-parts .meter {
+        width: calc(100% - 8px);
+        height: 6px;
+      }
+      #hud-extra {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        align-items: center;
+        padding-top: 10px;
+        margin-top: 10px;
+        border-top: 1px solid var(--line);
+      }
+      #key-help {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 10px;
+        margin: 8px 0 0;
+        font-size: 11px;
+        color: var(--ink-sub);
+      }
+      #key-help kbd {
+        padding: 0 4px;
+        font: inherit;
+        color: var(--ink);
+        border: 1px solid var(--line);
+        border-radius: 4px;
       }
       /* キーボードのない画面では、キーの案内を出さない */
       @media (hover: none) and (pointer: coarse) {
@@ -409,97 +730,10 @@
           display: none;
         }
       }
-      #overview-parts {
-        margin-top: 2px;
-        max-width: 340px;
-      }
-      #overview-parts ul {
-        margin: 0 0 4px;
-        padding-left: 16px;
-        font-size: 12px;
-        font-variant-numeric: tabular-nums;
-      }
-      #demand {
-        display: flex;
-        gap: 0;
-        align-items: flex-end;
-      }
-      /* 棒は 12px だが、押せる当たりは 32px 角ほどにする */
-      #demand .slot-button {
-        display: block;
-        box-sizing: content-box;
-        min-width: 12px;
-        padding: 4px 10px;
-        margin: -4px 0;
-        font: inherit;
-        color: inherit;
-        cursor: pointer;
-        background: none;
-        border: 0;
-        border-radius: var(--r-button);
-      }
-      #demand .slot-button:hover,
-      #demand .slot-button[aria-pressed="true"] {
-        background: var(--hover);
-      }
-      #demand .slot-button:focus-visible {
-        outline: 2px solid var(--accent);
-      }
-      #demand-factors {
-        margin: 0 0 6px;
-        font-size: 12px;
-      }
-      #demand-factors .factors-head {
-        margin: 0 0 2px;
-        font-weight: 600;
-      }
-      #demand-factors .factor {
-        display: flex;
-        gap: 6px;
-        align-items: center;
-      }
-      #demand-factors .factor > span:first-child {
-        flex: 1;
-      }
-      #demand-factors .factor-bar {
-        height: 6px;
-        border-radius: 3px;
-      }
-      #demand-factors .plus .factor-bar {
-        background: var(--good);
-      }
-      #demand-factors .minus .factor-bar {
-        background: var(--bad);
-      }
-      #demand-factors .factor-value {
-        min-width: 36px;
-        text-align: right;
-        font-variant-numeric: tabular-nums;
-      }
-      #demand-factors .plus .factor-value {
-        color: var(--good);
-      }
-      #demand-factors .minus .factor-value {
-        color: var(--bad);
-      }
-      #demand .slot {
-        display: block;
-        position: relative;
-        width: 12px;
-        height: 40px;
-        border-bottom: 1px solid #888;
-        background: linear-gradient(transparent 19px, #888 19px, #888 20px, transparent 20px);
-      }
-      #demand .bar {
-        position: absolute;
-        left: 0;
-        width: 12px;
-        height: 0;
-      }
-      #demand .label {
-        display: block;
-        font-size: 11px;
-        text-align: center;
+      @media (max-width: 420px) {
+        .effect-bar {
+          width: 56px;
+        }
       }
       #finance h2 {
         margin: 0 0 4px;
@@ -1550,9 +1784,318 @@
           padding: 0;
         }
       }
+
+      /* 読み込み画面。スクリプトを待たずに出すので、絵も動きもこの HTML の中だけで作る。色は地図の色の表に合わせる */
+      #loading {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        overflow: hidden;
+        background: #f4f2ec;
+        transition: opacity 300ms ease-out;
+      }
+      #loading[data-state="done"] {
+        opacity: 0;
+        pointer-events: none;
+      }
+      #loading-town {
+        position: absolute;
+        width: 100%;
+        height: 100%;
+      }
+      #loading-town .road {
+        fill: none;
+        stroke-dasharray: 1;
+        animation: loading-draw 900ms ease-in-out var(--d, 0ms) backwards;
+      }
+      #loading-town .edge {
+        stroke: #d5d1c5;
+        stroke-width: 22;
+      }
+      #loading-town .face {
+        stroke: #fff;
+        stroke-width: 18;
+      }
+      #loading-town .edge.highway {
+        stroke: #d4843a;
+        stroke-width: 30;
+      }
+      #loading-town .face.highway {
+        stroke: #f7b267;
+        stroke-width: 25;
+      }
+      #loading-town .lots > * {
+        stroke-width: 1.5;
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: loading-pop 350ms ease-out var(--d, 0ms) backwards;
+      }
+      #loading-town .home {
+        fill: #d3e3c0;
+        stroke: #a7c18e;
+      }
+      #loading-town .shop {
+        fill: #c9d7ee;
+        stroke: #91a9d4;
+      }
+      #loading-town .factory {
+        fill: #e6d7ae;
+        stroke: #c0a462;
+      }
+      #loading-town .office {
+        fill: #c2e0e3;
+        stroke: #84bbc1;
+      }
+      #loading-town .park {
+        fill: #c8e6c0;
+        stroke: #a9d3a0;
+      }
+      #loading-town .car {
+        /* 走り出すまでは画面の外に置く */
+        transform: translate(-50px, -50px);
+        animation: loading-drive var(--t) linear var(--d) infinite;
+      }
+      /* 回る輪。地図だけだと、もう遊べる画面に見える */
+      #loading-badge {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        display: grid;
+        place-items: center;
+        width: 88px;
+        height: 88px;
+        margin: -44px 0 0 -44px;
+        color: var(--accent);
+        background: var(--panel);
+        border-radius: 50%;
+        box-shadow: var(--shadow);
+      }
+      #loading-badge svg {
+        width: 36px;
+        height: 36px;
+      }
+      #loading-badge::before {
+        position: absolute;
+        inset: 6px;
+        content: "";
+        border: 5px solid var(--accent-bg);
+        border-top-color: var(--accent);
+        border-radius: 50%;
+        animation: loading-spin 900ms linear infinite;
+      }
+      #loading-badge .failed,
+      #loading-error {
+        display: none;
+      }
+      #loading[data-state="error"] #loading-town {
+        filter: grayscale(1);
+        opacity: 0.5;
+      }
+      #loading[data-state="error"] #loading-town * {
+        animation: none;
+      }
+      #loading[data-state="error"] .car,
+      #loading[data-state="error"] .working {
+        display: none;
+      }
+      #loading[data-state="error"] #loading-badge {
+        color: var(--bad);
+      }
+      #loading[data-state="error"] #loading-badge .failed {
+        display: block;
+      }
+      #loading[data-state="error"] #loading-badge::before {
+        border-color: var(--bad);
+        animation: none;
+      }
+      #loading[data-state="error"] #loading-error {
+        position: absolute;
+        top: calc(50% + 60px);
+        left: 50%;
+        display: grid;
+        justify-items: center;
+        gap: 12px;
+        width: min(320px, calc(100vw - 2 * var(--edge)));
+        transform: translateX(-50%);
+      }
+      #loading-retry {
+        display: grid;
+        place-items: center;
+        width: 56px;
+        height: 56px;
+        color: #fff;
+        background: var(--accent);
+        border: 0;
+        border-radius: 50%;
+        box-shadow: var(--shadow);
+        cursor: pointer;
+      }
+      #loading-retry svg {
+        width: 28px;
+        height: 28px;
+      }
+      #loading-error-detail {
+        margin: 0;
+        font-size: 12px;
+        color: var(--ink-sub);
+        text-align: center;
+        overflow-wrap: anywhere;
+      }
+      /* 街を選んでいるあいだは、読み込みではなく人を待っている */
+      body:has(#save-start[open]) #loading-badge {
+        visibility: hidden;
+      }
+      @keyframes loading-draw {
+        from {
+          stroke-dashoffset: 1;
+        }
+      }
+      @keyframes loading-pop {
+        from {
+          opacity: 0;
+          transform: scale(0.4);
+        }
+      }
+      @keyframes loading-drive {
+        from {
+          transform: translate(var(--from));
+        }
+        to {
+          transform: translate(var(--to));
+        }
+      }
+      @keyframes loading-spin {
+        to {
+          transform: rotate(1turn);
+        }
+      }
+      @keyframes loading-breathe {
+        50% {
+          opacity: 0.3;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #loading #loading-town * {
+          animation: none;
+        }
+        #loading #loading-town .car {
+          display: none;
+        }
+        #loading-badge::before {
+          animation: loading-breathe 2s ease-in-out infinite;
+        }
+      }
     </style>
   </head>
   <body>
+    <!-- 読み込み画面。src/loading.ts が、最初の地図を描けたら消す -->
+    <div id="loading" data-state="loading">
+      <svg id="loading-town" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <path fill="#a8cde5" stroke="#8fbcd9" stroke-width="2" d="M-20 700C200 660 380 740 600 712S1000 660 1220 706V1000H-20z" />
+        <g class="lots">
+          <rect class="home" x="18" y="18" width="66" height="73" rx="3" style="--d: 1670ms" />
+          <rect class="home" x="18" y="99" width="66" height="73" rx="3" style="--d: 1760ms" />
+          <rect class="home" x="92" y="18" width="90" height="73" rx="3" style="--d: 1850ms" />
+          <rect class="home" x="92" y="99" width="90" height="73" rx="3" style="--d: 1940ms" />
+          <rect class="home" x="218" y="18" width="74" height="85" rx="3" style="--d: 1490ms" />
+          <rect class="home" x="218" y="111" width="74" height="61" rx="3" style="--d: 1580ms" />
+          <rect class="home" x="300" y="18" width="102" height="85" rx="3" style="--d: 1670ms" />
+          <rect class="home" x="300" y="111" width="102" height="61" rx="3" style="--d: 1760ms" />
+          <rect class="office" x="438" y="18" width="68" height="73" rx="3" style="--d: 1310ms" />
+          <rect class="office" x="438" y="99" width="68" height="73" rx="3" style="--d: 1400ms" />
+          <rect class="office" x="514" y="18" width="68" height="73" rx="3" style="--d: 1490ms" />
+          <rect class="office" x="514" y="99" width="68" height="73" rx="3" style="--d: 1580ms" />
+          <rect class="home" x="618" y="18" width="57" height="61" rx="3" style="--d: 1310ms" />
+          <rect class="home" x="618" y="87" width="57" height="85" rx="3" style="--d: 1400ms" />
+          <rect class="home" x="683" y="18" width="79" height="61" rx="3" style="--d: 1490ms" />
+          <rect class="home" x="683" y="87" width="79" height="85" rx="3" style="--d: 1580ms" />
+          <rect class="home" x="798" y="18" width="74" height="61" rx="3" style="--d: 1490ms" />
+          <rect class="home" x="798" y="87" width="74" height="85" rx="3" style="--d: 1580ms" />
+          <rect class="home" x="880" y="18" width="102" height="61" rx="3" style="--d: 1670ms" />
+          <rect class="home" x="880" y="87" width="102" height="85" rx="3" style="--d: 1760ms" />
+          <rect class="home" x="1018" y="18" width="78" height="85" rx="3" style="--d: 1670ms" />
+          <rect class="home" x="1018" y="111" width="78" height="61" rx="3" style="--d: 1760ms" />
+          <rect class="home" x="1104" y="18" width="78" height="85" rx="3" style="--d: 1850ms" />
+          <rect class="home" x="1104" y="111" width="78" height="61" rx="3" style="--d: 1940ms" />
+          <rect class="home" x="18" y="208" width="78" height="70" rx="3" style="--d: 1550ms" />
+          <rect class="home" x="18" y="286" width="78" height="96" rx="3" style="--d: 1640ms" />
+          <rect class="home" x="104" y="208" width="78" height="70" rx="3" style="--d: 1730ms" />
+          <rect class="home" x="104" y="286" width="78" height="96" rx="3" style="--d: 1820ms" />
+          <rect class="home" x="218" y="208" width="74" height="96" rx="3" style="--d: 1370ms" />
+          <rect class="home" x="218" y="312" width="74" height="70" rx="3" style="--d: 1460ms" />
+          <rect class="home" x="300" y="208" width="102" height="96" rx="3" style="--d: 1550ms" />
+          <rect class="home" x="300" y="312" width="102" height="70" rx="3" style="--d: 1640ms" />
+          <rect class="shop" x="438" y="208" width="79" height="83" rx="3" style="--d: 1190ms" />
+          <rect class="shop" x="438" y="299" width="79" height="83" rx="3" style="--d: 1280ms" />
+          <rect class="shop" x="525" y="208" width="57" height="83" rx="3" style="--d: 1370ms" />
+          <rect class="shop" x="525" y="299" width="57" height="83" rx="3" style="--d: 1460ms" />
+          <rect class="office" x="618" y="208" width="68" height="70" rx="3" style="--d: 1190ms" />
+          <rect class="office" x="618" y="286" width="68" height="96" rx="3" style="--d: 1280ms" />
+          <rect class="office" x="694" y="208" width="68" height="70" rx="3" style="--d: 1370ms" />
+          <rect class="office" x="694" y="286" width="68" height="96" rx="3" style="--d: 1460ms" />
+          <rect class="shop" x="798" y="208" width="74" height="83" rx="3" style="--d: 1370ms" />
+          <rect class="shop" x="798" y="299" width="74" height="83" rx="3" style="--d: 1460ms" />
+          <rect class="shop" x="880" y="208" width="102" height="83" rx="3" style="--d: 1550ms" />
+          <rect class="shop" x="880" y="299" width="102" height="83" rx="3" style="--d: 1640ms" />
+          <rect class="home" x="1018" y="208" width="66" height="70" rx="3" style="--d: 1550ms" />
+          <rect class="home" x="1018" y="286" width="66" height="96" rx="3" style="--d: 1640ms" />
+          <rect class="home" x="1092" y="208" width="90" height="70" rx="3" style="--d: 1730ms" />
+          <rect class="home" x="1092" y="286" width="90" height="96" rx="3" style="--d: 1820ms" />
+          <rect class="factory" x="18" y="418" width="90" height="81" rx="3" style="--d: 1670ms" />
+          <rect class="factory" x="18" y="507" width="90" height="81" rx="3" style="--d: 1760ms" />
+          <rect class="factory" x="116" y="418" width="66" height="81" rx="3" style="--d: 1850ms" />
+          <rect class="factory" x="116" y="507" width="66" height="81" rx="3" style="--d: 1940ms" />
+          <rect class="home" x="218" y="418" width="88" height="68" rx="3" style="--d: 1490ms" />
+          <rect class="home" x="218" y="494" width="88" height="94" rx="3" style="--d: 1580ms" />
+          <rect class="home" x="314" y="418" width="88" height="68" rx="3" style="--d: 1670ms" />
+          <rect class="home" x="314" y="494" width="88" height="94" rx="3" style="--d: 1760ms" />
+          <rect class="shop" x="438" y="418" width="57" height="81" rx="3" style="--d: 1310ms" />
+          <rect class="shop" x="438" y="507" width="57" height="81" rx="3" style="--d: 1400ms" />
+          <rect class="shop" x="503" y="418" width="79" height="81" rx="3" style="--d: 1490ms" />
+          <rect class="shop" x="503" y="507" width="79" height="81" rx="3" style="--d: 1580ms" />
+          <rect class="park" x="618" y="418" width="144" height="170" rx="10" style="--d: 1310ms" />
+          <rect class="factory" x="798" y="418" width="88" height="94" rx="3" style="--d: 1490ms" />
+          <rect class="factory" x="798" y="520" width="88" height="68" rx="3" style="--d: 1580ms" />
+          <rect class="factory" x="894" y="418" width="88" height="94" rx="3" style="--d: 1670ms" />
+          <rect class="factory" x="894" y="520" width="88" height="68" rx="3" style="--d: 1760ms" />
+          <rect class="factory" x="1018" y="418" width="90" height="81" rx="3" style="--d: 1670ms" />
+          <rect class="factory" x="1018" y="507" width="90" height="81" rx="3" style="--d: 1760ms" />
+          <rect class="factory" x="1116" y="418" width="66" height="81" rx="3" style="--d: 1850ms" />
+          <rect class="factory" x="1116" y="507" width="66" height="81" rx="3" style="--d: 1940ms" />
+        </g>
+        <path class="road edge" pathLength="1" d="M600 610V-20" style="--d: 350ms" />
+        <path class="road edge" pathLength="1" d="M-20 400H1220" style="--d: 700ms" />
+        <path class="road edge" pathLength="1" d="M-20 190H1220" style="--d: 900ms" />
+        <path class="road edge" pathLength="1" d="M420 610V-20" style="--d: 900ms" />
+        <path class="road edge" pathLength="1" d="M780 610V-20" style="--d: 1050ms" />
+        <path class="road edge" pathLength="1" d="M200 610V-20" style="--d: 1200ms" />
+        <path class="road edge" pathLength="1" d="M1000 610V-20" style="--d: 1350ms" />
+        <path class="road face" pathLength="1" d="M600 610V-20" style="--d: 350ms" />
+        <path class="road face" pathLength="1" d="M-20 400H1220" style="--d: 700ms" />
+        <path class="road face" pathLength="1" d="M-20 190H1220" style="--d: 900ms" />
+        <path class="road face" pathLength="1" d="M420 610V-20" style="--d: 900ms" />
+        <path class="road face" pathLength="1" d="M780 610V-20" style="--d: 1050ms" />
+        <path class="road face" pathLength="1" d="M200 610V-20" style="--d: 1200ms" />
+        <path class="road face" pathLength="1" d="M1000 610V-20" style="--d: 1350ms" />
+        <path class="road edge highway" pathLength="1" d="M-20 610H1220" style="--d: 0ms" />
+        <path class="road face highway" pathLength="1" d="M-20 610H1220" style="--d: 0ms" />
+        <rect class="car" width="13" height="7" rx="2.5" fill="#5f6b7a" style="--from: -30px, 599px; --to: 1230px, 599px; --t: 5s; --d: 900ms" />
+        <rect class="car" width="13" height="7" rx="2.5" fill="#1a73e8" style="--from: 1230px, 617px; --to: -30px, 617px; --t: 6s; --d: 1300ms" />
+        <rect class="car" width="13" height="7" rx="2.5" fill="#b3261e" style="--from: -30px, 401px; --to: 1230px, 401px; --t: 9s; --d: 1700ms" />
+        <rect class="car" width="13" height="7" rx="2.5" fill="#5f6b7a" style="--from: 1230px, 392px; --to: -30px, 392px; --t: 8s; --d: 2100ms" />
+        <rect class="car" width="7" height="13" rx="2.5" fill="#1e8e3e" style="--from: 601px, 600px; --to: 601px, -30px; --t: 6s; --d: 1900ms" />
+        <rect class="car" width="7" height="13" rx="2.5" fill="#5f6b7a" style="--from: 415px, -30px; --to: 415px, 600px; --t: 7s; --d: 2300ms" />
+        <rect class="car" width="13" height="7" rx="2.5" fill="#1a73e8" style="--from: 1230px, 182px; --to: -30px, 182px; --t: 9s; --d: 2000ms" />
+      </svg>
+      <div id="loading-badge" role="status" aria-label="街を読み込んでいる">
+        <svg class="icon working" aria-hidden="true"><use href="#i-land" /></svg>
+        <svg class="icon failed" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v7.5M10 15.5v.1" /></svg>
+      </div>
+      <div id="loading-error" role="alert">
+        <button type="button" id="loading-retry" aria-label="もう一度読み込む" title="もう一度読み込む" onclick="location.reload()"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10a6 6 0 11-2-4.5M16.5 3v4h-4" /></svg></button>
+        <p id="loading-error-detail">始められなかった</p>
+      </div>
+    </div>
     <svg width="0" height="0" style="position: absolute" aria-hidden="true" focusable="false">
       <defs>
         <symbol id="i-select" viewBox="0 0 20 20"><path d="M5 3l11 6-4.5 1.6L9.5 15z" /></symbol>
@@ -1571,6 +2114,25 @@
         <symbol id="i-redo" viewBox="0 0 20 20"><path d="M13 4l3.5 3.5L13 11M16.5 7.5H8a4.25 4.25 0 000 8.5h4" /></symbol>
         <symbol id="i-more" viewBox="0 0 20 20"><circle cx="4.5" cy="10" r="1" /><circle cx="10" cy="10" r="1" /><circle cx="15.5" cy="10" r="1" /></symbol>
         <symbol id="i-bell" viewBox="0 0 20 20"><path d="M5 14.5V9a5 5 0 0110 0v5.5l1.5 1H3.5zM8.2 17.5h3.6" /></symbol>
+        <symbol id="i-home" viewBox="0 0 20 20"><path d="M3 9.5L10 3.5l7 6M5 8.5v8h10v-8M8.5 16.5v-4.5h3v4.5" /></symbol>
+        <symbol id="i-shop" viewBox="0 0 20 20"><path d="M4 9v7.5h12V9M3 8l1.5-4.5h11L17 8a2.3 2.3 0 01-4.7 0 2.3 2.3 0 01-4.6 0A2.3 2.3 0 013 8zM8 16.5V12h4v4.5" /></symbol>
+        <symbol id="i-factory" viewBox="0 0 20 20"><path d="M3 16.5V9l4.5 2.5V9l4.5 2.5V3.5h3.5l1.5 13zM7 14h1M11.5 14h1" /></symbol>
+        <symbol id="i-office" viewBox="0 0 20 20"><path d="M5 16.5v-13h10v13M3 16.5h14M8 6.5h.8M11.2 6.5h.8M8 9.5h.8M11.2 9.5h.8M8 12.5h.8M11.2 12.5h.8" /></symbol>
+        <symbol id="i-bolt" viewBox="0 0 20 20"><path d="M12.3 2.4L5.1 11.1h4.5l-1.9 6.5 7.2-9.1h-4.5z" /></symbol>
+        <symbol id="i-drop" viewBox="0 0 20 20"><path d="M10 2.4c.8 3 4.9 6.5 4.9 10.3a4.9 4.9 0 01-9.8 0C5.1 8.9 9.2 5.4 10 2.4z" /></symbol>
+        <symbol id="i-people" viewBox="0 0 20 20"><circle cx="10" cy="6.5" r="3" /><path d="M4 17a6 6 0 0112 0" /></symbol>
+        <symbol id="i-flag" viewBox="0 0 20 20"><path d="M5 17.5v-15M5 3.5h10.5l-2.5 3.5 2.5 3.5H5" /></symbol>
+        <symbol id="i-clock" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7" /><path d="M10 6v4l2.8 1.8" /></symbol>
+        <symbol id="i-briefcase" viewBox="0 0 20 20"><rect x="3" y="6.5" width="14" height="10" rx="1.5" /><path d="M7.5 6.5v-3h5v3M3 11h14" /></symbol>
+        <symbol id="i-face-good" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.5" /><path d="M7.3 8v.4M12.7 8v.4M6.5 11.8a4.2 4.2 0 007 0" /></symbol>
+        <symbol id="i-face-mid" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.5" /><path d="M7.3 8v.4M12.7 8v.4M7 12.8h6" /></symbol>
+        <symbol id="i-face-bad" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.5" /><path d="M7.3 8v.4M12.7 8v.4M6.8 13.8a4.2 4.2 0 016.4 0" /></symbol>
+        <symbol id="i-car" viewBox="0 0 20 20"><path d="M3 14.5v-4L5 5.5h10l2 5v4zM3 10.5h14M5 14.5v2M15 14.5v2M6 12.5h.5M13.5 12.5h.5" /></symbol>
+        <symbol id="i-plug" viewBox="0 0 20 20"><path d="M7 2.5v4M13 2.5v4M5 6.5h10v2.5a5 5 0 01-10 0zM10 14v3.5" /></symbol>
+        <symbol id="i-parking" viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="14" rx="3" /><path d="M8 14V6h2.8a2.4 2.4 0 010 4.8H8" /></symbol>
+        <symbol id="i-coin" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.5" /><path d="M7 6l3 4 3-4M10 10v4.5M7.5 10.5h5M7.5 12.7h5" /></symbol>
+        <symbol id="i-leaf" viewBox="0 0 20 20"><path d="M4 16.5C4 7.5 9 4 16.5 3.5 16.5 11 13 15.5 6 14.5M4 16.5c1.5-4 4-6.5 7.5-8" /></symbol>
+        <symbol id="i-health" viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="14" rx="3" /><path d="M10 6.5v7M6.5 10h7" /></symbol>
         <symbol id="i-chat" viewBox="0 0 20 20"><path d="M4 4.5h12v8H9.5L6 15.5v-3H4z" /></symbol>
       </defs>
     </svg>
@@ -1611,32 +2173,70 @@
         <div data-finance-body></div>
       </div>
       <div id="hud-details" data-map-panel class="panel" hidden>
+        <div id="city">
+          <fieldset id="demand" aria-label="区画の種類ごとの需要">
+            <span class="axis" aria-hidden="true"><span>不足</span><span>余り</span></span>
+            <button type="button" aria-expanded="false" aria-controls="demand-factors" style="--c: #a7c18e"><span class="bar"></span><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-home" /></svg></span><span class="name">住宅</span></button>
+            <button type="button" aria-expanded="false" aria-controls="demand-factors" style="--c: #91a9d4"><span class="bar"></span><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-shop" /></svg></span><span class="name">商業</span></button>
+            <button type="button" aria-expanded="false" aria-controls="demand-factors" style="--c: #c0a462"><span class="bar"></span><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-factory" /></svg></span><span class="name">工業</span></button>
+            <button type="button" aria-expanded="false" aria-controls="demand-factors" style="--c: #84bbc1"><span class="bar"></span><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-office" /></svg></span><span class="name">オフィス</span></button>
+          </fieldset>
+          <div id="utilities">
+            <div id="utility-power" class="utility" role="img" data-level="none">
+              <span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-bolt" /></svg></span>
+              <div class="utility-body">
+                <span class="meter"></span>
+                <div class="figures">
+                  <span class="figure"><svg class="icon small" aria-hidden="true"><use href="#i-people" /></svg><span data-people></span></span>
+                  <span class="figure" data-until hidden><svg class="icon small" aria-hidden="true"><use href="#i-clock" /></svg><span></span></span>
+                  <span class="figure" data-others hidden><svg class="icon small" aria-hidden="true"><use href="#i-road" /></svg><span></span></span>
+                </div>
+              </div>
+            </div>
+            <div id="utility-water" class="utility" role="img" data-level="none">
+              <span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-drop" /></svg></span>
+              <div class="utility-body">
+                <span class="meter"></span>
+                <div class="figures">
+                  <span class="figure"><svg class="icon small" aria-hidden="true"><use href="#i-people" /></svg><span data-people></span></span>
+                  <span class="figure" data-until hidden><svg class="icon small" aria-hidden="true"><use href="#i-clock" /></svg><span></span></span>
+                  <span class="figure" data-others hidden><svg class="icon small" aria-hidden="true"><use href="#i-road" /></svg><span></span></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="demand-factors" hidden>
+          <ul class="effects"></ul>
+          <button type="button" id="demand-paint"><span class="tile"><svg class="icon" aria-hidden="true"><use /></svg></span>塗る</button>
+        </div>
+        <p id="city-numbers" class="figures" role="img">
+          <span class="figure" title="建物の数"><svg class="icon small" aria-hidden="true"><use href="#i-office" /></svg><span data-number="buildings">0</span></span>
+          <span class="figure" title="住める世帯の数"><svg class="icon small" aria-hidden="true"><use href="#i-home" /></svg><span data-number="households">0</span></span>
+          <span class="figure" title="職場の枠の数"><svg class="icon small" aria-hidden="true"><use href="#i-briefcase" /></svg><span data-number="workplaces">0</span></span>
+        </p>
+        <div id="overview">
+          <details id="overview-goal">
+            <summary class="headline"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-people" /></svg></span><strong id="overview-population">0</strong><span class="meter"></span><svg class="icon" aria-hidden="true"><use href="#i-flag" /></svg><span id="overview-target"></span></summary>
+            <p id="overview-next"></p>
+          </details>
+          <div id="overview-happiness" class="headline" role="img" data-level="none"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-face-mid" /></svg></span><strong>0</strong><span class="meter"></span></div>
+          <fieldset id="overview-parts" aria-label="幸福度の内訳">
+            <button type="button" data-part="commute" data-level="none" aria-pressed="false"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-car" /></svg></span><span class="meter"></span><span>通勤</span></button>
+            <button type="button" data-part="services" data-level="none" aria-pressed="false"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-plug" /></svg></span><span class="meter"></span><span>電気・水</span></button>
+            <button type="button" data-part="parking" data-level="none" aria-pressed="false"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-parking" /></svg></span><span class="meter"></span><span>駐車場</span></button>
+            <button type="button" data-part="wealth" data-level="none" aria-pressed="false"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-coin" /></svg></span><span class="meter"></span><span>暮らし</span></button>
+            <button type="button" data-part="environment" data-level="none" aria-pressed="false"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-leaf" /></svg></span><span class="meter"></span><span>環境</span></button>
+            <button type="button" data-part="public" data-level="none" aria-pressed="false"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-health" /></svg></span><span class="meter"></span><span>公共</span></button>
+          </fieldset>
+          <ul id="overview-causes" class="effects"></ul>
+        </div>
         <div id="hud-extra">
-          <span class="extra-label">ほかの速度と保存</span>
           <div id="controls">
             <button type="button" class="chip" data-speed="288" title="288 倍（4）" aria-pressed="false">288 倍</button>
           </div>
         </div>
-        <div id="city">
-          <div>
-            <p id="city-numbers">建物 0 棟・住める世帯 0・職場の枠 0</p>
-            <p id="city-utilities">電気 0 / 需要 0・水道 0 / 需要 0</p>
-            <p id="city-utility-hints" hidden></p>
-          </div>
-          <div id="demand" title="区画の種類ごとの需要">
-            <button type="button" class="slot-button" aria-pressed="false" aria-controls="demand-factors" aria-label="住宅の需要の内訳"><span class="slot"><span class="bar" style="background: #a7c18e"></span></span><span class="label">住</span></button>
-            <button type="button" class="slot-button" aria-pressed="false" aria-controls="demand-factors" aria-label="商業の需要の内訳"><span class="slot"><span class="bar" style="background: #91a9d4"></span></span><span class="label">商</span></button>
-            <button type="button" class="slot-button" aria-pressed="false" aria-controls="demand-factors" aria-label="工業の需要の内訳"><span class="slot"><span class="bar" style="background: #c0a462"></span></span><span class="label">工</span></button>
-            <button type="button" class="slot-button" aria-pressed="false" aria-controls="demand-factors" aria-label="オフィスの需要の内訳"><span class="slot"><span class="bar" style="background: #84bbc1"></span></span><span class="label">オ</span></button>
-          </div>
-        </div>
-        <div id="demand-factors" role="status" hidden></div>
-        <details id="overview">
-          <summary><span id="overview-population">人口 0</span>・<span id="overview-happiness">幸福度 0 / 100</span>・<span id="overview-remaining">次の段階まで</span></summary>
-          <p id="overview-next"></p>
-          <div id="overview-parts"></div>
-        </details>
-        <p id="key-help">キー：Space で一時停止、1〜4 で速度、矢印か WASD で地図の移動、＋と−で拡大縮小、R で施設を回す、Esc で戻る</p>
+        <p id="key-help"><span><kbd>Space</kbd> 止める</span><span><kbd>1</kbd>–<kbd>4</kbd> 速さ</span><span><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 動かす</span><span><kbd>＋</kbd><kbd>−</kbd> 拡大</span><span><kbd>R</kbd> 施設を回す</span><span><kbd>Esc</kbd> 戻る</span></p>
       </div>
       <aside id="inspector" data-map-panel class="panel" hidden>
         <header>
@@ -1785,7 +2385,7 @@
       <!-- prod-only -->
       <p id="dev-notice">開発中のため、保存したデータは予告なく消えることがある</p>
       <!-- /prod-only -->
-      <p id="status" data-state="loading">準備している</p>
+      <p id="status" data-state="loading"></p>
       <div id="scale">
         <div data-scale-label>100 m</div>
         <div data-scale-line></div>

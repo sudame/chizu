@@ -308,7 +308,7 @@ function sendOverview(sim: Simulation, now: number, paused: boolean, force = fal
 }
 
 // 幸福度が下がる理由は、住民全員を見て求める。画面が 1 日前と比べられるよう、ゲーム内の 6 時間ごとに送り、
-// 内訳の欄が開いているあいだは、およそ 1 秒に 1 回送る
+// 詳細の欄が開いているあいだは、およそ 1 秒に 1 回送る
 const CAUSES_INTERVAL_MS = 1000;
 const CAUSES_INTERVAL_TICKS = TICKS_PER_DAY / 4;
 let causesActive = false;
@@ -422,9 +422,18 @@ function run(sim: Simulation): {
   };
 }
 
+// スレッドの Worker のスクリプトを取れないと、initThreadPool は失敗せずに待ち続ける
+const THREAD_POOL_TIMEOUT_MS = 30_000;
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("スレッドを起こせない")), ms);
+    work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
 const ready = (async () => {
   const wasm = await init();
-  await initThreadPool(navigator.hardwareConcurrency);
+  await withTimeout(initThreadPool(navigator.hardwareConcurrency), THREAD_POOL_TIMEOUT_MS);
   if (JSON.stringify(JSON.parse(snapshot_layout())) !== JSON.stringify(layout)) {
     throw new Error("三重バッファの配置が WASM と画面で食い違う。WASM をビルドし直す");
   }
