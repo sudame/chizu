@@ -13,6 +13,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use smallvec::SmallVec;
 
@@ -21,7 +23,7 @@ use crate::command::{Heading, InvalidCommand, NodeId, RoadKind};
 use crate::round;
 use crate::state_hash::{StateHash, StateHasher};
 use crate::tile::{CHUNK_SIDE, ChunkCoord, TilePos, TileRect};
-use crate::units::{Mm, Money, WorldPos};
+use crate::units::{LaneOffset, Mm, Money, WorldPos};
 use crate::world::DenyReason;
 
 /// 1 マスの辺の長さ（mm）。
@@ -457,6 +459,37 @@ pub struct Network {
     index: BTreeMap<ChunkCoord, Vec<SegmentId>>,
     /// マスごとの、そのマスを通る区間。ID の順に並べる。`index` と同じく区間から作り直せる。
     tiles: BTreeMap<TilePos, SmallVec<[SegmentId; 2]>>,
+    /// リンクの通り抜けの区間の位置の控え。網から求め直せるので、比べず、状態にも書き出しにも入れない。
+    #[serde(skip)]
+    passages: Passages,
+}
+
+/// リンクごとの、始まりの通り抜けの区間を抜けきる所と、終わりのそれに入る所の控え
+/// （[`crate::movement::stop_line`]）。車 1 台について 1 tick に何度も引くので、初めて引いたときに求めて残す。
+///
+/// 2 つの値を 1 語に詰め、0 をまだ求めていない印にする。どのスレッドが求めても同じ値になるので、
+/// 同時に書いてもよい。
+#[derive(Default)]
+struct Passages(OnceLock<Vec<AtomicU64>>);
+
+impl Clone for Passages {
+    fn clone(&self) -> Passages {
+        Passages::default()
+    }
+}
+
+impl PartialEq for Passages {
+    fn eq(&self, _: &Passages) -> bool {
+        true
+    }
+}
+
+impl Eq for Passages {}
+
+impl core::fmt::Debug for Passages {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Passages")
+    }
 }
 
 impl Default for Network {
@@ -483,7 +516,37 @@ impl Network {
             version: 0,
             index: BTreeMap::new(),
             tiles: BTreeMap::new(),
+            passages: Passages::default(),
         }
+    }
+
+    /// リンク `link` の通り抜けの区間を抜けきる所と入る所。控えがなければ `find` で求めて残す。
+    /// 区間がなければ、残さずに `find` の値を返す。
+    pub(crate) fn passage(
+        &self,
+        link: LinkId,
+        find: impl FnOnce() -> (LaneOffset, LaneOffset),
+    ) -> (LaneOffset, LaneOffset) {
+        if self.segment(link.segment).is_none() {
+            return find();
+        }
+        let table = self.passages.0.get_or_init(|| {
+            let len = self.segments.slots.len() * 2;
+            core::iter::repeat_with(AtomicU64::default)
+                .take(len)
+                .collect()
+        });
+        let cell = &table[link.segment.index as usize * 2 + link.dir as usize];
+        let kept = cell.load(Ordering::Relaxed);
+        if kept != 0 {
+            return (LaneOffset((kept >> 32) as u32), LaneOffset(kept as u32));
+        }
+        let (clear, stop) = find();
+        cell.store(
+            u64::from(clear.0) << 32 | u64::from(stop.0),
+            Ordering::Relaxed,
+        );
+        (clear, stop)
     }
 
     /// 網が変わるたびに 1 上がる版。道路を引く、消す、高速道路を置くたびに上がる。
@@ -523,6 +586,7 @@ impl Network {
 
     fn bump_version(&mut self) {
         self.version = self.version.checked_add(1).expect("網の版があふれた");
+        self.passages = Passages::default();
     }
 
     pub fn node(&self, id: NodeId) -> Option<&Node> {

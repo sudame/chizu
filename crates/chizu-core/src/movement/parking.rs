@@ -1525,18 +1525,15 @@ impl Trips {
                 .map(|(_, a, b, _)| a.resolve_on(net, mode).zip(b.resolve_on(net, mode)))
                 .collect();
             let ends: Vec<Ends> = resolved.iter().flatten().copied().collect();
-            let mut routes = plan(router, net, mode, &ends, false).into_iter();
+            let routes = plan(router, net, mode, &ends, false);
             // 置き直す行はまだ歩いているので、車線の上の車には入らない。
             let on_lanes = mode == LaneMode::Car && !self.is_coarse();
-            let mut ix = on_lanes.then(|| car::LaneIndex::of(&self.rows, net));
-            let (zones, entering) = if on_lanes && !legs.is_empty() {
-                (
-                    super::crossing::jay_zones(net, &self.rows),
-                    car::Entering::of(&self.rows, net, router.connectors()),
-                )
+            let (mut side, zones) = if on_lanes {
+                self.curbside(net, router.connectors(), &routes)
             } else {
                 Default::default()
             };
+            let mut routes = routes.into_iter();
             for ((i, _, to, then), e) in legs.into_iter().zip(resolved) {
                 let found = e.and_then(|_| routes.next().expect("探した経路の数が合わない"));
                 let Some((route, e, jay)) = found else {
@@ -1562,8 +1559,8 @@ impl Trips {
                     continue;
                 }
                 // 出発と同じく、空いた車線に置き、前の車と重なるなら下げ、空きがなければ待たせる。
-                if let Some(ix) = ix.as_mut() {
-                    car::place(&mut self.rows, net, ix, i, &zones, rail, &entering);
+                if on_lanes {
+                    car::place(&mut self.rows, net, &mut side, i, &zones, rail);
                 }
                 let t = self.rows[i].as_mut().expect("置いた主体がない");
                 t.blend = Some(lane_shift::Blend {

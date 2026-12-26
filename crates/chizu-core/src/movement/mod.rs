@@ -77,7 +77,7 @@ use crate::id::{Slots, TripId};
 use crate::network::{Dir, LaneId, LaneMode, LinkId, Network, SegmentId};
 use crate::rng::{RngPurpose, mix_words};
 use crate::routing::{
-    AstarRouter, Connector, Graph, Route, RouteRequest, Router, Scratch, Toward, WALK_SPEED,
+    AstarRouter, Connectors, Graph, Route, RouteRequest, Router, Scratch, Toward, WALK_SPEED,
     one_to_many,
 };
 use crate::state_hash::{StateHash, StateHasher};
@@ -155,7 +155,24 @@ pub struct Trip {
     /// 入れず、比べるときも無視する。
     #[serde(skip)]
     origin: Origin,
+    /// 経路のうち、いまのリンクと次のリンクの控え。
+    #[serde(skip)]
+    near: Near,
 }
+
+/// [`Trip::link`] と [`Trip::next_link`] の控え。1 tick に何度も読むので、経路をたどらずに済むよう行に持つ。
+/// リンクに入るとき（[`Trip::enter`]）と、経路を差し替えたときに求め直す。読み戻した直後は `None` で、
+/// そのあいだは経路から読む。経路から決まる値なので、比べると常に等しい。
+#[derive(Clone, Copy, Debug, Default)]
+struct Near(Option<(LinkId, Option<LinkId>)>);
+
+impl PartialEq for Near {
+    fn eq(&self, _: &Near) -> bool {
+        true
+    }
+}
+
+impl Eq for Near {}
 
 /// 移動の手段。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,7 +307,25 @@ impl Trip {
     }
 
     pub fn link(&self) -> LinkId {
-        self.route.links[self.leg as usize]
+        match self.near.0 {
+            Some((link, _)) => link,
+            None => self.route.links[self.leg as usize],
+        }
+    }
+
+    /// 経路の次のリンク。いまのリンクが最後なら `None`。
+    fn next_link(&self) -> Option<LinkId> {
+        match self.near.0 {
+            Some((_, next)) => next,
+            None => self.route.links.get(self.leg as usize + 1).copied(),
+        }
+    }
+
+    /// いまのリンクと次のリンクの控えを、経路から求め直す。
+    fn note_near(&mut self) {
+        let leg = self.leg as usize;
+        let links = &self.route.links;
+        self.near = Near(Some((links[leg], links.get(leg + 1).copied())));
     }
 
     /// 読み戻した主体の経路、位置、車線が、網 `net` と合うか。
@@ -625,7 +660,7 @@ impl Trip {
     }
 
     fn last_leg(&self) -> bool {
-        self.leg as usize + 1 == self.route.links.len()
+        self.next_link().is_none()
     }
 
     /// 歩く人を 1 tick 進める。着いたかと、この tick の終わりに渡っている所を返す。
@@ -749,7 +784,7 @@ impl Trip {
             return (*far, arms.clone());
         }
         let link = self.link();
-        let next = self.route.links[self.leg as usize + 1];
+        let next = self.next_link().expect("次のリンクがない");
         let len = self.route.links.len();
         let need = (self.leg as usize + 2 == len).then_some(self.walk.far_end);
         let then = self.route.links.get(self.leg as usize + 2).map(|l| {
@@ -768,6 +803,7 @@ impl Trip {
 
     /// いまの経路の番号のリンクに入る。車線を指定しなければ、リンクの最初の車線に入る。
     fn enter(&mut self, net: &Network, offset: LaneOffset, lane: Option<LaneId>) {
+        self.note_near();
         // 呼ぶ側は `leg` を進めてから呼ぶ。直前のリンクでのずれを、新しいリンクへ移すために覚える。
         let from = (self.leg > 0).then(|| self.shift_on_leg(net, self.leg as usize - 1));
         let link = self.link();
@@ -1559,6 +1595,27 @@ impl Trips {
         ids
     }
 
+    /// 経路 `routes` の始まりに車を置くのに要る、車線の様子と、横切る人の衝突区間。
+    fn curbside(
+        &self,
+        net: &Network,
+        connectors: &Connectors,
+        routes: &[Option<Chosen>],
+    ) -> (car::Curbside, BTreeMap<LinkId, Vec<u32>>) {
+        let mut links = routes
+            .iter()
+            .flatten()
+            .map(|(r, _, _)| r.links[0])
+            .peekable();
+        if links.peek().is_none() {
+            return Default::default();
+        }
+        (
+            car::Curbside::of(&self.rows, net, connectors, links),
+            crossing::jay_zones(net, &self.rows),
+        )
+    }
+
     fn spawn_mode(
         &mut self,
         net: &Network,
@@ -1573,19 +1630,16 @@ impl Trips {
             .map(|(a, b)| Some((a.resolve_on(net, mode)?, b.resolve_on(net, mode)?)))
             .collect();
         let ends: Vec<Ends> = resolved.iter().flatten().copied().collect();
-        let mut routes = plan(router, net, mode, &ends, false).into_iter();
+        let routes = plan(router, net, mode, &ends, false);
         // 車は、出発のリンクの車線のうち車の少ない車線に置く。前の車と重なるなら、その後ろの空いた
         // 位置まで下げる。どの車線にも空きがなければ、空くまで待たせる。
         // 歩く主体は車線に置かないので、車線の様子を調べない。
-        let (mut ix, zones, entering) = if mode == LaneMode::Car && !self.is_coarse() {
-            (
-                car::LaneIndex::of(&self.rows, net),
-                crossing::jay_zones(net, &self.rows),
-                car::Entering::of(&self.rows, net, router.connectors()),
-            )
+        let (mut side, zones) = if mode == LaneMode::Car && !self.is_coarse() {
+            self.curbside(net, router.connectors(), &routes)
         } else {
             Default::default()
         };
+        let mut routes = routes.into_iter();
         resolved
             .iter()
             .zip(walks)
@@ -1599,11 +1653,10 @@ impl Trips {
                     car::place(
                         &mut self.rows,
                         net,
-                        &mut ix,
+                        &mut side,
                         id.slot(),
                         &zones,
                         &RailCrossings::default(),
-                        &entering,
                     );
                 }
                 Some(id)
@@ -1706,17 +1759,20 @@ impl Trips {
     fn advance(
         &mut self,
         net: &Network,
-        connectors: &[Connector],
+        connectors: &Connectors,
         now: Tick,
         rail: &RailCrossings,
     ) -> Vec<usize> {
         // 信号の灯火と、歩く人が渡り始めてよいかは、前の tick の車と歩く人の様子だけから決める。
+        // 車は `car::step` まで動かないので、車線の様子は一度だけ求める。
+        let lanes = car::LaneState::of(&self.rows, net);
         let gate = car::gate(
             &self.rows,
             net,
             connectors,
             now,
             car::signal_demand(&self.rows, net),
+            &lanes,
         );
         let advance = |(i, t): (usize, &mut Option<Trip>)| {
             let t = t.as_mut().filter(|t| t.mode == LaneMode::Sidewalk)?;
@@ -1750,6 +1806,7 @@ impl Trips {
             &mut self.rows,
             net,
             connectors,
+            lanes,
             &mut self.rescues,
             now,
             &occupied,
@@ -2042,6 +2099,7 @@ fn make_trip(
         schedule: None,
         blend: None,
         origin: Origin::Door(from),
+        near: Near::default(),
     };
     t.enter(net, from, None);
     t

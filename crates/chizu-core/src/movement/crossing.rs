@@ -580,12 +580,12 @@ pub(super) fn jay_zones(net: &Network, rows: &[Option<super::Trip>]) -> BTreeMap
         if t.mode != crate::network::LaneMode::Sidewalk {
             return None;
         }
-        let (link, at) = (t.link(), t.offset().0);
-        match t.walk.jay {
-            Some(p) if p > 0 => Some(Occ::Jay(link, at)),
-            Some(_) if t.walk.hold => Some(Occ::Hold(link, at)),
-            _ => None,
-        }
+        let of: fn(LinkId, u32) -> Occ = match t.walk.jay? {
+            p if p > 0 => Occ::Jay,
+            _ if t.walk.hold => Occ::Hold,
+            _ => return None,
+        };
+        Some(of(t.link(), t.offset().0))
     });
     Occupied::of(net, occs).zones
 }
