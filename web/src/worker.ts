@@ -23,13 +23,16 @@ import type {
 import { isParking, OVERVIEW_LENGTH, serviceCode } from "./protocol/messages.ts";
 import { layout } from "./protocol/snapshot.ts";
 import { startSimulation } from "./save/worker-side.ts";
-import { stepBudget, tickRate } from "./speed.ts";
+import { advanceWithin, stepBudget, tickRate } from "./speed.ts";
 import { TICKS_PER_DAY } from "./utility-trend.ts";
 
 const SUM_N = 10_000_000;
 const FRAME_MS = 1000 / 60;
 // 処理が追いつかないときに取り戻す遅れの上限（実時間の秒）。超えた分は捨てる
 const MAX_BACKLOG_SECONDS = 0.25;
+// 1 回に続けて tick を進める時間の目安。大きな街の最高速では計算が追いつかず、遅れの上限の分をまとめて進めると、
+// そのあいだ画面の数字が止まり、押したボタンも待たされる
+const MAX_TURN_MS = 100;
 // 1 回に送るチャンクの数の上限。見えていないチャンクの地形は種から作るので、まとめて作ると tick が遅れる
 const CHUNKS_PER_FRAME = 32;
 
@@ -338,7 +341,13 @@ function run(sim: Simulation): {
     const step = stepBudget(budget, now - last, rate, paused, MAX_BACKLOG_SECONDS);
     budget = step.budget;
     last = now;
-    advanceByDay(sim, step.ticks);
+    const done = advanceWithin(
+      step.ticks,
+      MAX_TURN_MS,
+      () => performance.now(),
+      (ticks) => advanceByDay(sim, ticks),
+    );
+    budget += step.ticks - done;
     sendMoverPaths(sim);
     sim.publish();
     sendOutcomes(sim);
