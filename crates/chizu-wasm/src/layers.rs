@@ -10,7 +10,7 @@ use chizu_core::service::{Balance, SupplyBalance, supply_balance};
 use chizu_core::zone::tiles_of;
 use chizu_core::{
     CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Congestion, Reading, SegmentId, SegmentKind, ServiceKind,
-    StateHasher, TilePos, World,
+    StateHasher, TilePos, World, crowd_level,
 };
 use wasm_bindgen::prelude::*;
 
@@ -76,6 +76,11 @@ pub const LAYERS: &[DataLayer] = &[
         code: 7,
         version: environment_version,
         values: |w| environment_values(w, |r| r.green),
+    },
+    DataLayer {
+        code: 8,
+        version: traffic_version,
+        values: walker_values,
     },
 ];
 
@@ -190,7 +195,7 @@ fn supply_values(world: &World, kind: ServiceKind) -> LayerGrid {
     grid
 }
 
-/// 道路網が変わるか、`TRAFFIC_REFRESH_TICKS` が過ぎると変わる。
+/// 道路網が変わるか、`TRAFFIC_REFRESH_TICKS` が過ぎると変わる。歩く人の溜まり場も、同じ間隔で数え直す。
 fn traffic_version(sim: &Sim) -> u64 {
     let mut h = StateHasher::new();
     h.write(&sim.network_version());
@@ -232,6 +237,38 @@ fn environment_values(world: &World, pick: fn(&Reading) -> u8) -> LayerGrid {
 
 fn environment_level(value: u8) -> u8 {
     ENVIRONMENT_LEVELS.iter().filter(|l| value >= **l).count() as u8
+}
+
+/// 溜まり場の丸の半径（マス、平方で比べる）。段階 1〜4 の順で、人の多い所ほど大きく描き、引いても見つけられるようにする。
+const CROWD_RADIUS_SQ: [i64; 4] = [5, 10, 20, 40];
+
+/// 渡るのを待つ歩く人の溜まり場を、待っている所を真ん中にした丸で塗る。値は [`crowd_level`] の段階（1〜4）で、
+/// 重なる所は段階の高いほうにする。
+fn walker_values(world: &World) -> LayerGrid {
+    crowd_grid(&world.walker_crowds())
+}
+
+fn crowd_grid(crowds: &BTreeMap<TilePos, u32>) -> LayerGrid {
+    let mut tiles = BTreeMap::<TilePos, u8>::new();
+    for (at, waiting) in crowds {
+        let level = crowd_level(*waiting);
+        if level == 0 {
+            continue;
+        }
+        let r2 = CROWD_RADIUS_SQ[usize::from(level) - 1];
+        let r = r2.isqrt();
+        for dy in -r..=r {
+            for dx in (-r..=r).filter(|dx| dx * dx + dy * dy <= r2) {
+                let v = tiles.entry(TilePos::new(at.x + dx, at.y + dy)).or_insert(0);
+                *v = (*v).max(level);
+            }
+        }
+    }
+    let mut grid = LayerGrid::default();
+    for (t, v) in tiles {
+        grid.set(t, v);
+    }
+    grid
 }
 
 /// 共同の駐車場の埋まり具合の値。台数に対する、借りられた枠と外来の車（停まっているか押さえているか）の和の割合で決める。
@@ -630,6 +667,33 @@ mod tests {
         assert_eq!((traffic.version)(&sim), v);
         sim.advance(1);
         assert_ne!((traffic.version)(&sim), v);
+    }
+
+    #[test]
+    fn crowds_are_discs_that_grow_with_the_people_and_keep_the_higher_level() {
+        let t = TilePos::new;
+        let at = |grid: &LayerGrid, x: i64, y: i64| {
+            let c = t(x, y).chunk().unwrap();
+            let side = CHUNK_SIDE as i64;
+            let i = (y - i64::from(c.cy) * side) * side + (x - i64::from(c.cx) * side);
+            grid.chunk(c)[i as usize]
+        };
+        // 段階に届かない所は塗らない
+        assert_eq!(
+            crowd_grid(&BTreeMap::from([(t(10, 10), 4)])),
+            LayerGrid::default()
+        );
+        // チャンクの境目（x = 64）をまたいでも、丸が欠けない
+        let small = crowd_grid(&BTreeMap::from([(t(63, 10), 5)]));
+        assert_eq!([at(&small, 61, 9), at(&small, 65, 11)], [1, 1]);
+        assert_eq!([at(&small, 66, 10), at(&small, 65, 12)], [0, 0]);
+        let large = crowd_grid(&BTreeMap::from([(t(63, 10), 100)]));
+        assert_eq!([at(&large, 69, 10), at(&large, 67, 14)], [4, 4]);
+        assert_eq!([at(&large, 70, 10), at(&large, 68, 14)], [0, 0]);
+        // 隣り合う溜まり場が重なる所は、人の多いほうの段階になる
+        let both = crowd_grid(&BTreeMap::from([(t(10, 10), 100), (t(16, 10), 5)]));
+        assert_eq!([at(&both, 16, 10), at(&both, 17, 10)], [4, 1]);
+        assert_eq!(at(&both, 19, 10), 0);
     }
 
     #[test]
