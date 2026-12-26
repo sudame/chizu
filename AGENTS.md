@@ -225,7 +225,7 @@ Issue にそのまま貼れる markdown で出す。何も書かないので、�
 - 毎朝 9 時前（Asia/Tokyo）に動く。脆弱性は OSV で見つけ、待たずに PR を作る。
 - メジャー以外は 1 つの PR にまとめ、出てから 3 日たった版だけを使い、CI が通ったら自動でマージする。メジャーは依存ごとの PR になり、人が見てマージする。
 - wasm-bindgen のクレートと mise の CLI は、別の 1 つの PR でそろえて上げる。
-- `rust-toolchain.toml` の nightly は Renovate では上げない。日付を変えるときは手で書き換える。
+- `rust-toolchain.toml` の nightly の日付も、メジャー以外の更新に含めて自動で上げる。新しい clippy の指摘などで CI が落ちたら、直す PR を先に main に入れる。
 
 メジャー以外は人が見ずにマージされるので、壊れたら test か lint が落ちるようにテストを保つ。
 
