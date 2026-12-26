@@ -3,7 +3,7 @@
 // DOM に触るのは setupFinance だけで、数の読み方と文言は Vitest で確かめられる。
 
 import { FINANCE_LENGTH, type PolicyName, type ZoneName } from "./protocol/messages.ts";
-import { PUBLIC_SERVICES } from "./public-services.ts";
+import { PUBLIC_ICONS, PUBLIC_SERVICES } from "./public-services.ts";
 import { POLICIES } from "./unlocks.ts";
 
 /** 税率は区画の種類ごとに決め、密度では分けない。 */
@@ -337,6 +337,48 @@ function make<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
+const SVG = "http://www.w3.org/2000/svg";
+/** 行の頭に置く絵（index.html の symbol の id）。 */
+function icon(id: string): SVGSVGElement {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("class", "icon finance-icon");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(SVG, "use");
+  use.setAttribute("href", `#${id}`);
+  svg.append(use);
+  return svg;
+}
+
+export const TAX_ICONS = ["i-home", "i-shop", "i-factory", "i-office"] as const;
+/** 維持費の行の絵。並びは `financeRows` の expenses と同じ。 */
+export const EXPENSE_ICONS = [
+  "i-road",
+  "i-bolt",
+  "i-drop",
+  "i-parking",
+  "i-rail",
+  "i-leaf",
+  ...PUBLIC_SERVICES.map(({ id }) => PUBLIC_ICONS[id]),
+];
+export const POLICY_ICONS: Readonly<Record<PolicyName, string>> = {
+  ParkCare: "i-leaf",
+  QuietRoads: "i-sound",
+  CleanIndustry: "i-factory",
+};
+
+/** 棒の長さ（0〜1）。いちばん大きい額をいっぱいにする。 */
+export function barShare(amount: number, most: number): number {
+  return most <= 0 ? 0 : Math.min(1, Math.abs(amount) / most);
+}
+
+/** 金額と、その大きさの棒を書く。0 の行は薄くする。 */
+function showAmount(el: HTMLElement, text: string, amount: number, most: number): void {
+  el.textContent = text;
+  el.style.setProperty("--v", barShare(amount, most).toFixed(3));
+  el.dataset.sign = amount < 0 ? "minus" : amount > 0 ? "plus" : "zero";
+  el.parentElement?.classList.toggle("finance-zero", amount === 0);
+}
+
 /**
  * 開け閉めするパネルを組む。税率のボタンは SetTaxRate を、駐車場の料金のボタンは SetParkingFee を、運賃のボタンは
  * SetFare を send に渡す。
@@ -391,7 +433,7 @@ export function setupFinance(
     };
     minus.addEventListener("click", () => change(-1));
     plus.addEventListener("click", () => change(1));
-    row.append(name, minus, rate, plus, amount);
+    row.append(icon(TAX_ICONS[i] ?? "i-coin"), name, minus, rate, plus, amount);
     taxList.append(row);
     rateLabels.push(rate);
     amounts.push(amount);
@@ -422,7 +464,7 @@ export function setupFinance(
   };
   feeMinus.addEventListener("click", () => changeFee(-1));
   feePlus.addEventListener("click", () => changeFee(1));
-  feeRow.append(make("span", "駐車場"), feeMinus, feeLabel, feePlus, feeAmount);
+  feeRow.append(icon("i-parking"), make("span", "駐車場"), feeMinus, feeLabel, feePlus, feeAmount);
   taxList.append(feeRow);
   // 運賃も駐車場の料金と同じ形の行にする
   const fareRow = make("div", "", "finance-row");
@@ -450,14 +492,14 @@ export function setupFinance(
   };
   fareMinus.addEventListener("click", () => changeFare(-1));
   farePlus.addEventListener("click", () => changeFare(1));
-  fareRow.append(make("span", "鉄道"), fareMinus, fareLabel, farePlus, fareAmount);
+  fareRow.append(icon("i-rail"), make("span", "鉄道"), fareMinus, fareLabel, farePlus, fareAmount);
   taxList.append(fareRow);
 
   for (let i = 0; i < EXPENSE_ROWS; i++) {
     const row = make("div", "", "finance-row");
     const label = make("span");
     const value = make("span", "", "finance-amount");
-    row.append(label, value);
+    row.append(icon(EXPENSE_ICONS[i] ?? "i-coin"), label, value);
     expenseList.append(row);
     expenseValues.push(value);
   }
@@ -478,28 +520,55 @@ export function setupFinance(
       button.disabled = true;
       send(policyCommand(policy, !state.on));
     });
-    row.append(make("span", label), button, note);
+    row.append(icon(POLICY_ICONS[policy]), make("span", label), note, button);
     policyList.append(row, make("p", `${effect}。`, "finance-note finance-effect"));
     return { row, button, note };
   });
+  // 収入と支出を、同じ物差しの 2 本の棒で見比べる
+  const balance = make("div", "", "finance-balance");
+  const side = (sign: "plus" | "minus", name: string) => {
+    const row = make("div", "", "finance-side");
+    row.dataset.sign = sign;
+    row.title = name;
+    const value = make("span");
+    row.append(make("span", name, "finance-sign"), make("span", "", "finance-bar"), value);
+    balance.append(row);
+    return { row, value };
+  };
+  const incomeSide = side("plus", "収入");
+  const expenseSide = side("minus", "支出");
+  balance.title =
+    "金額は 1 日あたりの見込み。駐車場の料金は 1 台 1 日の額。運賃は 1 回の乗車の額で、収入は前の日の分。政策は、入れているあいだ、住民の数に応じた費用が毎日かかる。";
   body.append(
-    make("h3", "収入（税率と駐車場の料金と運賃）"),
+    balance,
+    make("h3", "収入"),
     taxList,
     make("h3", "維持費"),
     expenseList,
     make("h3", "政策"),
     policyList,
     netRow,
-    make(
-      "p",
-      "金額は 1 日あたりの見込み。駐車場の料金は 1 台 1 日の額。運賃は 1 回の乗車の額で、収入は前の日の分。政策は、入れているあいだ、住民の数に応じた費用が毎日かかる。",
-      "finance-note",
-    ),
   );
 
   const render = (finance: Finance) => {
     const rows = financeRows(finance);
     summary.textContent = summaryText(finance);
+    const total = Math.max(finance.income, finance.expenses);
+    incomeSide.value.textContent = formatSigned(finance.income);
+    incomeSide.row.style.setProperty("--v", barShare(finance.income, total).toFixed(3));
+    expenseSide.value.textContent = formatSigned(-finance.expenses);
+    expenseSide.row.style.setProperty("--v", barShare(finance.expenses, total).toFixed(3));
+    const spending = [
+      finance.roadUpkeep,
+      finance.powerUpkeep,
+      finance.waterUpkeep,
+      finance.parkingUpkeep,
+      finance.railUpkeep,
+      finance.parkUpkeep,
+      ...finance.publicUpkeep,
+    ];
+    // 収入の行と支出の行の棒も、同じ物差しで比べられるようにする
+    const most = Math.max(...finance.taxes, finance.parkingFees, finance.fares, ...spending);
     root.classList.toggle("deficit", isDeficit(finance));
     // test:wasm が読む
     root.dataset.net = String(finance.net);
@@ -512,7 +581,7 @@ export function setupFinance(
       }
       const amount = amounts[i];
       if (amount !== undefined) {
-        amount.textContent = rows.taxes[i]?.value ?? "";
+        showAmount(amount, rows.taxes[i]?.value ?? "", finance.taxes[i] ?? 0, most);
       }
       const row = taxList.querySelector<HTMLElement>(`[data-zone="${zone}"]`);
       if (row !== null) {
@@ -521,11 +590,11 @@ export function setupFinance(
       }
     });
     feeLabel.textContent = formatFee(pendingFee.shown(finance.parkingFee));
-    feeAmount.textContent = rows.parkingFees.value;
+    showAmount(feeAmount, rows.parkingFees.value, finance.parkingFees, most);
     feeRow.dataset.parkingFee = String(finance.parkingFee);
     feeRow.dataset.income = String(finance.parkingFees);
     fareLabel.textContent = formatFare(pendingFare.shown(finance.fare));
-    fareAmount.textContent = rows.fares.value;
+    showAmount(fareAmount, rows.fares.value, finance.fares, most);
     fareRow.dataset.fare = String(finance.fare);
     fareRow.dataset.income = String(finance.fares);
     rows.expenses.forEach((r, i) => {
@@ -533,7 +602,7 @@ export function setupFinance(
       const label = value?.previousElementSibling;
       if (value !== undefined && label) {
         label.textContent = r.label;
-        value.textContent = r.value;
+        showAmount(value, r.value, -(spending[i] ?? 0), most);
       }
     });
     policyRows.forEach(({ row, button, note }, i) => {
@@ -545,7 +614,13 @@ export function setupFinance(
       button.textContent = shown.button;
       button.disabled = !shown.enabled;
       button.setAttribute("aria-pressed", String(state.on));
-      note.textContent = shown.note;
+      // まだ使えない政策は、使えるようになる人口を旗で示す
+      note.replaceChildren(
+        ...(shown.enabled
+          ? [shown.note]
+          : [icon("i-flag"), icon("i-people"), formatMoney(state.needs)]),
+      );
+      note.title = shown.note;
       // 切っているあいだの費用は、差し引きに入っていないので薄くする
       row.classList.toggle("off", !state.on);
     });
