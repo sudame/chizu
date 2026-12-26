@@ -331,6 +331,14 @@ export function demandBars(stats: CityStats): BarLayout[] {
   });
 }
 
+/** 上の帯の需要のボタンの、読み上げと指したときの説明の文。 */
+export function demandSummary(stats: CityStats): string {
+  const zones = ZONE_NAMES.map(
+    (name, i) => `${name} ${(stats.demand[i] ?? 0).toLocaleString("ja-JP")}`,
+  );
+  return `需要：${zones.join("、")}（正なら足りない）`;
+}
+
 /** 住宅・商業・工業・オフィスの順の、区画の名前。 */
 export const ZONE_NAMES = ["住宅", "商業", "工業", "オフィス"] as const;
 
@@ -338,7 +346,7 @@ export const ZONE_NAMES = ["住宅", "商業", "工業", "オフィス"] as cons
 const KIND = FACTOR_KIND;
 
 /**
- * 要因の言い方。寄与の符号で意味が変わる要因（幸福度、住宅の税）は言い方を変え、
+ * 要因の言い方。寄与の符号で意味が変わる要因（幸福度、税）は言い方を変え、
  * それ以外は符号に関係のない言い方にする（正のときも負のときも同じ文で読める）。
  * 区画の種類（0 住宅、1 商業、2 工業、3 オフィス）によって、同じ要因でも指すものが違う。
  */
@@ -355,7 +363,7 @@ export function factorLabel(zone: number, kind: number, value: number): string {
       if (zone === 0) {
         return positive ? "税が低い" : "税が高い";
       }
-      return "税が高く、職場を増やしにくい";
+      return positive ? "税が低く、職場を増やしやすい" : "税が高く、職場を増やしにくい";
     case KIND.vacantHomes:
       return "空き家が多い";
     case KIND.jobless:
@@ -511,6 +519,15 @@ export function renderCityStats(stats: CityStats, unsupplied = 0, tick = 0): voi
   if (hintBox !== null) {
     hintBox.textContent = hints.join("\n");
     hintBox.hidden = hints.length === 0;
+  }
+  const mini = document.querySelector<HTMLElement>("#hud-demand");
+  if (mini !== null) {
+    const summary = demandSummary(stats);
+    mini.title = summary;
+    mini.setAttribute("aria-label", summary);
+    mini.querySelectorAll<HTMLElement>(".mini-bars > span").forEach((bar, i) => {
+      bar.style.setProperty("--v", demandBar(stats.demand[i] ?? 0).toFixed(3));
+    });
   }
   const layouts = demandBars(stats);
   document.querySelectorAll<HTMLElement>("#demand .bar").forEach((bar, i) => {

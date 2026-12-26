@@ -56,7 +56,7 @@ export function setupFeedback(deps: FeedbackDeps): void {
   const sendButton = find<HTMLButtonElement>("#feedback-send");
   const result = find<HTMLElement>("#feedback-result");
 
-  // フィードバックを受けるサーバー（開発サーバーと preview）のときだけボタンを出す
+  // 開発用の UI を出すビルドでも、フィードバックを受けるサーバー（開発サーバーと preview）のときだけボタンを出す
   fetch("/__feedback")
     .then((response) => {
       open.hidden = response.status !== 204;

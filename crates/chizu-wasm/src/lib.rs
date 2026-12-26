@@ -12,6 +12,7 @@ pub mod snapshot;
 #[cfg(test)]
 mod test_town;
 pub mod trains;
+pub mod undo;
 pub mod walk_path;
 
 use chizu_core::network::{DIAGONAL_TILE_MM, TILE_MM, road_cost_per_tile};
@@ -106,6 +107,29 @@ impl Simulation {
             .submit(command)
             .map(|seq| seq as f64)
             .map_err(|e| JsError::new(&e.to_string()))
+    }
+
+    /// 次に取り消す操作と、次にやり直す操作を、`[取り消す種類, 戻る先の tick, やり直す種類, 移る先の tick]` で返す。
+    /// 操作がなければ、種類も tick も null である。
+    pub fn next_steps(&self) -> js_sys::Array {
+        let (undo, redo) = self.0.next_steps();
+        [undo, redo]
+            .into_iter()
+            .flat_map(|step| match step {
+                Some((kind, tick)) => [JsValue::from_str(kind), JsValue::from_f64(tick.0 as f64)],
+                None => [JsValue::NULL, JsValue::NULL],
+            })
+            .collect()
+    }
+
+    /// 最後の操作を取り消し、その種類を返す。取り消せる操作がなければ何もしない。
+    pub fn undo(&mut self) -> Option<String> {
+        self.0.undo().map(str::to_owned)
+    }
+
+    /// 最後に取り消した操作をやり直し、その種類を返す。やり直せる操作がなければ何もしない。
+    pub fn redo(&mut self) -> Option<String> {
+        self.0.redo().map(str::to_owned)
     }
 
     /// 適用したコマンドの結果を `{ seq, outcome, reason? }` の配列で取り出す。
@@ -390,6 +414,11 @@ impl Simulation {
     /// 次の段階に届く人口, いまの段階までの枠, 次の段階の枠]`。
     pub fn overview(&self) -> Vec<f64> {
         self.0.overview()
+    }
+
+    /// `[家のある住民の数, 長い通勤の時間の平均, 理由ごとの [幸福度を下げている点, 住民の数]...]`。並びは `sim::Sim::happiness_causes` にある。
+    pub fn happiness_causes(&self) -> Vec<f64> {
+        self.0.happiness_causes()
     }
 
     pub fn set_paused(&mut self, paused: bool) {

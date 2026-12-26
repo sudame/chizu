@@ -52,10 +52,11 @@ sccache_from_conda() {
 }
 
 from_npm() { # mise.toml の名前、パッケージの名前
-  local v root
+  local v name root
   v=$(version_of "$1")
-  root="$tools/$1-$v"
-  npm install -g --silent --prefix "$root" "$2@$v" && link_tool "$1" "$v" "$root/bin/$1"
+  name="${1#npm:}"
+  root="$tools/$name-$v"
+  npm install -g --silent --prefix "$root" "$2@$v" && link_tool "$1" "$v" "$root/bin/$name"
 }
 
 from_pypi() { # mise.toml の名前（パッケージと実行ファイルも同じ名前）
@@ -93,6 +94,7 @@ step mise settings auto_install false
 
 step from_npm pnpm pnpm
 step from_npm biome @biomejs/biome
+step from_npm npm:wrangler wrangler
 step from_pypi rumdl
 step from_pypi arbitre
 step from_conda_or_cargo aqua:nextest-rs/nextest/cargo-nextest cargo-nextest cargo-nextest

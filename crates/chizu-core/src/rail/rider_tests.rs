@@ -147,7 +147,7 @@ fn catchment_counts_households_by_the_door_tile() {
         for (i, d) in doors.iter().enumerate() {
             if choice::in_walk_range(front, *d) {
                 want[i].0 += 1;
-                want[i].1 += u32::from(w.car_places().get(h).is_none());
+                want[i].1 += u32::from(w.car_places().get(h).is_none() && w.owns_car(h));
             }
         }
     }
@@ -1069,9 +1069,9 @@ fn the_fare_weighs_less_on_richer_households() {
         fare_weight_permille(Money(full * 3)),
         FARE_WEIGHT_RICH_PERMILLE
     );
-    // 運賃 5 は、蓄えのない世帯で 80 秒、蓄えの多い世帯で 20 秒になる。
-    assert_eq!(money_seconds(5, Money(0)), 80);
-    assert_eq!(money_seconds(5, Money(full)), 20);
+    // 運賃 5 は、蓄えのない世帯で 120 秒、蓄えの多い世帯で 30 秒になる。
+    assert_eq!(money_seconds(5, Money(0)), 120);
+    assert_eq!(money_seconds(5, Money(full)), 30);
     assert_eq!(money_seconds(0, Money(0)), 0);
 }
 

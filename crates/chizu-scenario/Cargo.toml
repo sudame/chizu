@@ -9,7 +9,8 @@ float_arithmetic = "deny"
 disallowed_types = "deny"
 
 [dependencies]
-chizu-core = { path = "../chizu-core" }
+# ベンチマークが人の多い街を早く作るのに、test-util の口を使う
+chizu-core = { path = "../chizu-core", features = ["test-util"] }
 
 [[bench]]
 name = "citizen_bucket"

@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 
 use super::World;
 use super::commute::lots_in_range;
-use crate::car_place::fee_cap;
 use crate::id::{BuildingId, HouseholdId};
 use crate::tile::TilePos;
 use crate::units::Money;
@@ -18,9 +17,10 @@ use crate::units::Money;
 pub enum CarlessReason {
     /// 家から [`SHARED_LOT_RADIUS`](crate::car_place::SHARED_LOT_RADIUS) マスの中に、共同の駐車場が 1 つもない。
     NoLotInRange,
-    /// 範囲の中に共同の駐車場はあるが、どれも空きがない。
+    /// 範囲の中に料金を払える共同の駐車場はあるが、範囲の中のどの駐車場にも空きがない。
     Full,
-    /// 範囲の中に共同の駐車場はあるが、料金が世帯の払える上限を超える。
+    /// 範囲の中の、空きのある共同の駐車場（どこにも空きがなければすべての駐車場）の料金が、どれも世帯の払える
+    /// 上限を超える。
     FeeTooHigh,
     /// 範囲の中に空きのある共同の駐車場があり、料金も払える。次の決め直し（移住を見る間隔ごと）で借りる。
     Waiting,
@@ -43,7 +43,8 @@ impl CarlessReason {
     }
 }
 
-/// 車を持てない世帯 1 つ。家のある世帯のうち、車を置く枠（自宅の枠も共同の駐車場の枠も）がない世帯である。
+/// 車を持てない世帯 1 つ。家のある、車を持つ世帯のうち、車を置く枠（自宅の枠も共同の駐車場の枠も）がない世帯である。
+/// 初めから車を持たない世帯（[`crate::car_place::owns_car`]）は数えない。
 /// 家のない世帯は、車を持てない世帯に数えない。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Carless {
@@ -112,10 +113,9 @@ impl World {
         let lots = self.shared_lot_sites();
         let unconnected = self.unconnected_lot_sites();
         let rented = self.car_places.rented_counts();
-        let fee = i64::from(self.parking_fee);
         let mut out = Vec::new();
         for h in p.household_ids() {
-            if self.car_places.get(h).is_some() {
+            if self.car_places.get(h).is_some() || !self.owns_car(h) {
                 continue;
             }
             let Some((home, b)) = p
@@ -133,18 +133,23 @@ impl World {
                 } else {
                     CarlessReason::LotNotOnRoad
                 }
-            } else if fee > fee_cap(savings) {
-                CarlessReason::FeeTooHigh
             } else {
-                let has_room = near.iter().any(|(_, c, spaces)| {
-                    let mut lot = self.trips.shared_lot(*c);
-                    lot.rented = rented.get(c).copied().unwrap_or(0);
-                    lot.has_room(*spaces)
-                });
-                if has_room {
+                let affords = |(_, c, _): &(i128, TilePos, u32)| self.affords_lot(*c, savings);
+                let open: Vec<_> = near
+                    .iter()
+                    .filter(|(_, c, spaces)| {
+                        let mut lot = self.trips.shared_lot(*c);
+                        lot.rented = rented.get(c).copied().unwrap_or(0);
+                        lot.has_room(*spaces)
+                    })
+                    .copied()
+                    .collect();
+                if open.iter().any(affords) {
                     CarlessReason::Waiting
-                } else {
+                } else if open.is_empty() && near.iter().any(affords) {
                     CarlessReason::Full
+                } else {
+                    CarlessReason::FeeTooHigh
                 }
             };
             out.push(Carless {
@@ -161,15 +166,18 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::car_place::fee_cap;
     use crate::car_place::testing::set_home_spaces_limit;
     use crate::clock::TICKS_PER_DAY;
     use crate::command::{Command, ServiceKind, ZoneKind};
     use crate::world::ApplyOutcome;
     use crate::world::people::tests::city;
 
+    /// 家のある、車を持つ世帯の数。
     fn housed(w: &World) -> usize {
         let p = w.population();
         p.household_ids()
+            .filter(|h| w.owns_car(*h))
             .filter(|h| {
                 p.home(*h)
                     .flatten()
@@ -196,8 +204,8 @@ mod tests {
         carless.iter().filter(|c| c.reason == reason).count()
     }
 
-    /// 自宅の枠がなく共同の駐車場もない街では、家のある世帯がすべて、範囲に駐車場がない理由で車を持てない。
-    /// 駐車場を置いて借りる世帯が出ても、車を持てない世帯と枠を持つ世帯で、家のある世帯が過不足なく分かれる。
+    /// 自宅の枠がなく共同の駐車場もない街では、家のある、車を持つ世帯がすべて、範囲に駐車場がない理由で車を持てない。
+    /// 駐車場を置いて借りる世帯が出ても、車を持てない世帯と枠を持つ世帯で、家のある、車を持つ世帯が過不足なく分かれる。
     /// 満車になれば、範囲の中の世帯は満車、外の世帯は範囲に駐車場がない理由になる。読み取りは状態を変えない。
     #[test]
     fn carless_households_are_found_with_their_reasons() {
@@ -504,7 +512,7 @@ mod tests {
             tax_permille: w.tax_permille,
             car_places: &w.car_places,
             facilities: &w.facilities,
-            parking_fee: w.parking_fee,
+            lot_fees: &w.lot_fees,
             environment: &w.environment,
         };
         let p = w.population();
@@ -535,7 +543,25 @@ mod tests {
         run(&mut w, TICKS_PER_DAY);
         let before = parking_scores(&w);
         assert!(!before.is_empty());
-        assert!(before.values().all(|(r, s)| !r && *s == PARKING_CARLESS));
+        // 枠のない世帯の点は、車を持つ世帯なら 30、車を持たない世帯なら満点である
+        let without_place = |w: &World, id: crate::id::CitizenId| {
+            if w.owns_car(w.population().citizen(id).unwrap().household) {
+                PARKING_CARLESS
+            } else {
+                crate::citizens::HAPPINESS_MAX
+            }
+        };
+        assert!(
+            before
+                .iter()
+                .all(|(id, (r, s))| !r && *s == without_place(&w, *id))
+        );
+        for owns in [PARKING_CARLESS, crate::citizens::HAPPINESS_MAX] {
+            assert!(
+                before.values().any(|(_, s)| *s == owns),
+                "点が {owns} の住民がいない"
+            );
+        }
 
         let command = Command::PlaceBuilding {
             kind: ServiceKind::ParkingLot,
@@ -556,10 +582,10 @@ mod tests {
         );
         assert!(
             rented
-                .values()
-                .filter(|(r, _)| !r)
-                .all(|(_, s)| *s == PARKING_CARLESS),
-            "車を持てない住民の点が 30 でない"
+                .iter()
+                .filter(|(_, (r, _))| !r)
+                .all(|(id, (_, s))| *s == without_place(&w, *id)),
+            "枠のない住民の点が違う"
         );
 
         // 料金 0 なら高さで下げないので、借りている住民の点は初期値の料金のときより上がる
@@ -608,7 +634,7 @@ mod tests {
     }
 
     /// 越してくる人が見込む駐車場の点は、家のある世帯の点の世帯ごとの平均である。家のある世帯がいなければ満点で、
-    /// みな車を持てなければ 30 になり、共同の駐車場を置くと上がる。見込みの幸福度は、この点と税率、通勤と環境の
+    /// 車を持つ世帯がみな車を持てなければ下がり（車を持たない世帯は満点のままである）、共同の駐車場を置くと上がる。見込みの幸福度は、この点と税率、通勤と環境の
     /// 見込みから決まる。
     #[test]
     fn newcomers_expect_the_parking_of_the_households_in_town() {
@@ -619,7 +645,8 @@ mod tests {
         let empty = w.newcomer_happiness();
         run(&mut w, TICKS_PER_DAY);
         assert!(housed(&w) > 0);
-        assert_eq!(w.newcomer_parking(), PARKING_CARLESS);
+        let before = w.newcomer_parking();
+        assert!(before > PARKING_CARLESS && before < 70, "{before}");
         let carless = w.newcomer_happiness();
         assert!(carless < empty, "{carless} は {empty} より低くない");
 
@@ -644,7 +671,7 @@ mod tests {
         }
         let want = by_household.values().sum::<u64>() / by_household.len() as u64;
         assert_eq!(u64::from(w.newcomer_parking()), want);
-        assert!(w.newcomer_parking() > PARKING_CARLESS);
+        assert!(w.newcomer_parking() > before);
         // 見込みの幸福度は 12 点で 1 点しか動かないので、少し借りただけでは同じこともある
         let tax = w.tax_permille[ZoneKind::Residential.index()];
         let expect = crate::happiness::newcomer_happiness(

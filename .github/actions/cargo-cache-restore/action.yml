@@ -35,12 +35,11 @@ runs:
         restore-keys: cargo-registry-${{ inputs.registry }}-
     # 成果物は profile、依存の feature、rustflags でも変わるので、Cargo.toml と .cargo/config.toml もキーに入れる。
     # ci.yml の actions/cache/save のキーも同じにする。
-    # キーが外れたら前の main のキャッシュから戻し、足りない分だけビルドし直す
+    # キーが外れたら、PR では前の main のキャッシュから戻し、足りない分だけビルドし直す。
+    # main で戻すと、使わなくなった依存まで保存し直して増えていくので、main では空から作る
     - id: target
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: target
         key: cargo-target-${{ github.job }}-${{ inputs.part }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
-        restore-keys: |
-          cargo-target-${{ github.job }}-${{ inputs.part }}-
-          cargo-target-${{ github.job }}-
+        restore-keys: ${{ github.ref != 'refs/heads/main' && format('cargo-target-{0}-{1}-', github.job, inputs.part) || '' }}

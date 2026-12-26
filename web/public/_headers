@@ -1,0 +1,7 @@
+# SharedArrayBuffer を使うので、すべての応答を cross-origin isolated にする。値は vite.config.ts の開発サーバーと同じ
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+
+# /assets/* に長いキャッシュは付けない。この規則は 404 の応答にも付くので、版が入れ替わる途中の 404 をブラウザが覚えてしまう。
+# 付けなければ、Cloudflare は毎回 ETag で確かめさせる

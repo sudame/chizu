@@ -90,8 +90,22 @@ const LOW_DENSITY_SIZES: [(u64, u64); 8] = [
     (1, 1),
 ];
 
-/// 段階が 1 つ上がるまでの時間（tick）。
+/// 需要がほとんどないときに、段階が 1 つ上がるまでの時間（tick）。
 pub const LEVEL_UP_TICKS: u64 = TICKS_PER_DAY;
+
+/// 需要がこの値のとき、段階が 1 つ上がるまでの時間が半分になる。ふだんの街の需要（数十）では 1〜2 割早くなるだけで、
+/// 区画をまとめて外したあとのように需要が跳ねたときに、建ち直りがはっきり速くなる。
+const LEVEL_UP_HALF_DEMAND: u64 = 300;
+
+/// 需要がどれだけ強くても、段階が 1 つ上がるまでに掛かる時間（tick）。ゲーム内の 6 時間である。
+pub const MIN_LEVEL_UP_TICKS: u64 = TICKS_PER_DAY / 4;
+
+/// 区画の需要が `demand` のとき、段階が 1 つ上がるまでの時間（tick）。需要が強いほど短い。
+pub fn level_up_ticks(demand: i64) -> u64 {
+    let demand = u64::try_from(demand).unwrap_or(0);
+    let ticks = LEVEL_UP_TICKS * LEVEL_UP_HALF_DEMAND / LEVEL_UP_HALF_DEMAND.saturating_add(demand);
+    ticks.max(MIN_LEVEL_UP_TICKS)
+}
 
 /// 間口のマスから道路へ向かう 1 歩の候補。この順に調べる。`PlaceBuilding` の `rotation` もこの順である。
 pub(super) const DIRS: [(i64, i64); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
@@ -533,12 +547,12 @@ impl World {
             let b = *self.buildings.get(id).expect("建物がない");
             let supplied = b.supply.power && b.supply.water;
             let full = occupants[id.slot()] >= b.households() + b.workplaces();
-            let wanted = demand(&stats)[b.zone.kind().index()] > 0;
+            let wanted = demand(&stats)[b.zone.kind().index()];
             if supplied
                 && full
-                && wanted
+                && wanted > 0
                 && b.level < b.zone.max_level()
-                && tick.since(b.leveled_at) >= LEVEL_UP_TICKS
+                && tick.since(b.leveled_at) >= level_up_ticks(wanted)
                 && level_room.open(&self.network, b.entrance, growth_step, GrowthTurn::LevelUp)
                 && level_room.take(&self.network, b.entrance, b.tile_count())
             {
@@ -1480,6 +1494,18 @@ mod tests {
                 .is_some_and(|b| b.level > LOW_DENSITY_MAX_LEVEL)),
             "段階 2 の古い高密度の私道の敷地が上がらない"
         );
+    }
+
+    /// 需要が強いほど段階が早く上がる。需要が少し動いただけで大きく変わる所はなく、速さには上限がある。
+    #[test]
+    fn stronger_demand_levels_up_faster() {
+        assert_eq!(level_up_ticks(-50), LEVEL_UP_TICKS);
+        assert_eq!(level_up_ticks(0), LEVEL_UP_TICKS);
+        assert_eq!(level_up_ticks(300), LEVEL_UP_TICKS / 2);
+        assert_eq!(level_up_ticks(100_000), MIN_LEVEL_UP_TICKS);
+        assert_eq!(level_up_ticks(i64::MAX), MIN_LEVEL_UP_TICKS);
+        let ticks: Vec<u64> = (0..2_000).map(level_up_ticks).collect();
+        assert!(ticks.windows(2).all(|p| p[0] >= p[1] && p[0] - p[1] <= 30));
     }
 
     #[test]

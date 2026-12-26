@@ -449,9 +449,57 @@ fn observe_shows_the_tax_effect() {
     );
     cli(&["agent", "act", d, &cmds]);
     let seen = json(&cli(&["agent", "observe", d]));
-    assert_eq!(seen["jobs"]["keptPermille"]["Commercial"], 629);
+    assert_eq!(seen["jobs"]["keptPermille"]["Commercial"], 841);
     assert_eq!(seen["jobs"]["keptPermille"]["Industrial"], 1000);
     assert_eq!(seen["taxEffect"]["residentialDemandShift"], -25);
+}
+
+/// 幸福度が下がっている理由の和は、幸福度の下がった分とほぼ同じで、税率を上げた分は sinceLastObserve に出る。
+#[test]
+fn observe_shows_why_happiness_is_low() {
+    let dir = session("agent-happiness-causes");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "42"]);
+    let empty = json(&cli(&["agent", "observe", d]));
+    assert!(empty["population"]["happinessCauses"].is_null());
+    let highway = empty["highway"].clone();
+    let [x, y] = [0, 1].map(|i| highway["end"][i].as_i64().unwrap());
+    let inward = -highway["outward"][0].as_i64().unwrap();
+    let (a, b) = (x + inward, x + 40 * inward);
+    let cmds = write(
+        &dir.join("c.json"),
+        &serde_json::json!([
+            {"type":"BuildRoad","from":[x,y],"to":[b,y],"kind":"Medium"},
+            {"type":"PaintZone","area":[[a,y+1],[b,y+6]],"zone":"Residential"},
+            {"type":"PaintZone","area":[[a,y-6],[b,y-1]],"zone":"Industrial"},
+            {"type":"PlaceBuilding","kind":"PowerPlant","at":[x+10*inward,y-1],"rotation":2},
+            {"type":"PlaceBuilding","kind":"WaterPump","at":[x+16*inward,y-1],"rotation":2},
+        ])
+        .to_string(),
+    );
+    cli(&["agent", "act", d, &cmds]);
+    cli(&["agent", "advance", d, "7200"]);
+    let seen = json(&cli(&["agent", "observe", d]));
+    assert!(seen["population"]["housedCitizens"].as_u64().unwrap() > 0);
+    let causes = seen["population"]["happinessCauses"].as_object().unwrap();
+    assert_eq!(causes.len(), 13);
+    // 住民のいない街とは比べない
+    let changes = &seen["sinceLastObserve"]["changes"];
+    assert!(changes["population.happinessCauses.lowSavings.happiness"]["delta"].is_null());
+    let sum: f64 = causes
+        .values()
+        .map(|c| c["happiness"].as_f64().unwrap())
+        .sum();
+    let happiness = seen["population"]["happiness"].as_f64().unwrap();
+    assert!((100.0 + sum - happiness).abs() <= 3.0, "{sum} {happiness}");
+    let cmds = write(
+        &dir.join("tax.json"),
+        r#"[{"type":"SetTaxRate","zone":"Residential","permille":150}]"#,
+    );
+    cli(&["agent", "act", d, &cmds]);
+    let seen = json(&cli(&["agent", "observe", d]));
+    let change = &seen["sinceLastObserve"]["changes"]["population.happinessCauses.tax.happiness"];
+    assert!(change["delta"].as_f64().unwrap() < 0.0, "{change}");
 }
 
 /// 公共施設は区画より優先して出る。発電所は道路の下側、浄水場は上側に置く。
@@ -2528,6 +2576,43 @@ fn low_density_homes_show_in_observe_and_map() {
         .collect();
     assert!(body.contains('D') || body.contains('d'), "{map}");
     assert!(!body.contains('R') && !body.contains('r'), "{map}");
+}
+
+/// 駐車場ごとの料金は observe の sharedLots に出て、街の料金を変えても変わらず、null で街の料金に戻る。
+#[test]
+fn act_sets_the_fee_of_one_lot() {
+    let dir = small_town("agent-lot-fee");
+    let d = dir.to_str().unwrap();
+    let act = |commands: &str| {
+        let file = write(&dir.join("c.json"), commands);
+        let acted = json(&cli(&["agent", "act", d, &file]));
+        let outcomes = acted["results"].as_array().unwrap().iter();
+        outcomes
+            .map(|r| r["outcome"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    let fees = || {
+        let o = json(&cli(&["agent", "observe", d]));
+        let lot = &o["parking"]["sharedLots"][0];
+        (lot["fee"].clone(), lot["ownFee"].clone())
+    };
+    let outcomes = act(
+        r#"[{"type":"PlaceBuilding","kind":"ParkingLot","at":[17,1],"rotation":0},
+            {"type":"SetLotFee","at":[18,2],"fee":25},
+            {"type":"SetLotFee","at":[0,0],"fee":25},
+            {"type":"SetLotFee","at":[17,1]},
+            {"type":"SetParkingFee","fee":5}]"#,
+    );
+    assert_eq!(
+        outcomes,
+        ["Applied", "Applied", "Denied", "Invalid", "Applied"]
+    );
+    assert_eq!(fees(), (25.into(), 25.into()));
+    assert_eq!(
+        act(r#"[{"type":"SetLotFee","at":[17,1],"fee":null}]"#),
+        ["Applied"]
+    );
+    assert_eq!(fees(), (5.into(), serde_json::Value::Null));
 }
 
 /// act で駐車場の料金を決めると、observe の parking.fee に出て、範囲の外の料金は断られる。

@@ -387,7 +387,7 @@ export function setupFinance(
   const feeRow = make("div", "", "finance-row");
   feeRow.dataset.parkingFee = "";
   feeRow.title =
-    "共同の駐車場の、借りた枠 1 台あたりの 1 日の料金。世帯は蓄えに応じて 10〜49 まで払い、超えると借りない。借りている世帯も 1 日 1 回の見直しで返す。料金が高いほど、借りている世帯の幸福度が下がる（0 なら下がらない）。";
+    "共同の駐車場の、借りた枠 1 台あたりの 1 日の街の料金。駐車場を押して出る欄で自分の料金を決めた駐車場には効かない。世帯は蓄えに応じて 10〜49 まで払い、超えると借りない。借りている世帯も 1 日 1 回の見直しで返す。料金が高いほど、借りている世帯の幸福度が下がる（0 なら下がらない）。";
   const feeMinus = make("button", "−");
   const feePlus = make("button", "＋");
   feeMinus.type = "button";
@@ -415,7 +415,7 @@ export function setupFinance(
   const fareRow = make("div", "", "finance-row");
   fareRow.dataset.fare = "";
   fareRow.title =
-    "鉄道の 1 回の乗車の運賃。乗ったときに所持金に入る。住民は運賃 1 を 4〜16 秒の遠回り（蓄えの少ない世帯ほど重い）と同じに見て、歩きや車と比べて鉄道を選ぶので、高いほど乗る人が減る。";
+    "鉄道の 1 回の乗車の運賃。乗ったときに所持金に入る。住民は運賃 1 を 6〜24 秒の遠回り（蓄えの少ない世帯ほど重い）と同じに見て、歩きや車と比べて鉄道を選ぶので、高いほど乗る人が減る。";
   const fareMinus = make("button", "−");
   const farePlus = make("button", "＋");
   fareMinus.type = "button";

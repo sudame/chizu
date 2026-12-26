@@ -1,11 +1,13 @@
 # 1 本で何十秒もかかるテストを先に始める。後に残ると、ほかが終わったあとに 1 本だけを待つことになる
 [[profile.default.overrides]]
 filter = '''
-test(=world::people::tests::the_standard_tax_is_close_to_the_best_in_the_long_run)
-| test(=world::people::tests::a_high_tax_pays_at_first_but_stunts_the_city)
+test(=world::people::tests::a_high_tax_pays_at_first_but_stunts_the_city)
 | test(=world::people::tests::switching_workers_still_leave_today)
 | test(=world::people::tests::only_waiting_workers_switch)
 | test(=world::people::tests::workers_move_to_new_nearby_jobs)
+| test(=world::people::tests::income_peaks_a_few_percent_above_the_standard_tax)
+| test(=world::people::tests::demand_settles_for_every_zone_mix)
+| test(=world::people::tests::a_city_started_under_a_higher_tax_still_grows)
 | test(=world::growth::tests::low_density_lots_pack_from_the_row_end_on_every_side)
 | test(=rail::train_tests::lines_sharing_a_middle_station_and_a_terminal_do_not_deadlock)
 | test(=rail::train_tests::mixed_lines_on_four_stations_do_not_deadlock)

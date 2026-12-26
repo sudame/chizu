@@ -5,8 +5,22 @@ import { HIGHWAY_CODE } from "./lanes.ts";
 import type { Tile } from "./roads.ts";
 import { MAX_ROAD_TILES, snapToEightDirections } from "./tools.ts";
 
-/** 吸い付く範囲（マス）。縦横斜めに 1 マスまでである。 */
+/** 寄って見ているときの吸い付く範囲（マス）。縦横斜めに数える。 */
 export const SNAP_RADIUS = 1;
+/** どれだけ引いて見ていても、これより遠くへは吸い付けない（マス）。 */
+export const MAX_SNAP_RADIUS = 6;
+/** 吸い付く範囲の、画面での大きさ（CSS ピクセル）。指は細かく狙えないので広くする。 */
+const SNAP_PX = 8;
+const TOUCH_SNAP_PX = 16;
+
+/**
+ * 倍率に合わせた吸い付く範囲（マス）。引いて見るほど 1 マスが小さくなって狙えないので、
+ * 画面での大きさがそろうように広げる。
+ */
+export function snapRadius(zoom: number, touch: boolean): number {
+  const tiles = Math.round((touch ? TOUCH_SNAP_PX : SNAP_PX) / zoom);
+  return Math.min(MAX_SNAP_RADIUS, Math.max(SNAP_RADIUS, tiles));
+}
 
 /**
  * 道路のマスの種類。node は区間の端（つなげるところ）、road は区間の途中。
@@ -18,6 +32,9 @@ type RoadTileKind = "node" | "road" | "highway" | "outside";
 const RANK: Record<RoadTileKind, number> = { highway: 1, road: 1, node: 2, outside: 3 };
 
 type SegmentLine = { ax: number; ay: number; bx: number; by: number; highway: boolean };
+
+/** マスの土地の様子。まだ届いていないマスは null。 */
+export type LandAt = (t: Tile) => { owned: boolean; water: boolean } | null;
 
 /** 道路が通るマスの索引。 */
 export type RoadIndex = {
@@ -149,24 +166,26 @@ const aligned = (from: Tile, to: Tile) => {
 };
 
 /**
- * `around` の周り（SNAP_RADIUS マス）にある、つなげる道路のマスのうち最良のもの。
- * 端を途中より優先し、同じ種類なら `prefer` に近いものを選ぶ。`accept` が偽のマスは選ばない。
+ * `around` の周り（radius マス）にある、つなげる道路のマスのうち最良のもの。
+ * 近いものを選び、端は 1 マス遠くても途中より優先する。同じなら `prefer` に近いものを選ぶ。
+ * `accept` が偽のマスは選ばない。
  */
 function nearestRoad(
   index: RoadIndex,
   around: Tile,
   prefer: Tile,
+  radius: number,
   accept: (t: Tile) => boolean,
 ): Tile | null {
   let best: { tile: Tile; rank: number; dist: number } | null = null;
-  for (let dy = -SNAP_RADIUS; dy <= SNAP_RADIUS; dy++) {
-    for (let dx = -SNAP_RADIUS; dx <= SNAP_RADIUS; dx++) {
+  for (let dy = -radius; dy <= radius; dy++) {
+    for (let dx = -radius; dx <= radius; dx++) {
       const tile = { x: around.x + dx, y: around.y + dy };
       const kind = connectable(index, tile);
       if (kind === null || !accept(tile)) {
         continue;
       }
-      const rank = kind === "node" ? 0 : 1;
+      const rank = Math.max(Math.abs(dx), Math.abs(dy)) - (kind === "node" ? 1.5 : 0);
       const dist = (tile.x - prefer.x) ** 2 + (tile.y - prefer.y) ** 2;
       if (best === null || rank < best.rank || (rank === best.rank && dist < best.dist)) {
         best = { tile, rank, dist };
@@ -176,25 +195,78 @@ function nearestRoad(
   return best?.tile ?? null;
 }
 
-/** 始点にするマスを、近くの道路の端か区間の上のマスに吸い付ける。道路の上ならそのまま。 */
-export function snapRoadStart(index: RoadIndex, cursor: Tile): Tile {
+/** 周り（radius マス）を通る高速道路の、道路をつなげる端。高速道路がないか、つなげる端がなければ null。 */
+function highwayJoint(index: RoadIndex, around: Tile, radius: number): Tile | null {
+  for (let dy = -radius; dy <= radius; dy++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      for (const id of index.through.get(key(around.x + dx, around.y + dy)) ?? []) {
+        const s = index.segments[id];
+        if (s?.highway !== true) {
+          continue;
+        }
+        for (const end of [
+          { x: s.ax, y: s.ay },
+          { x: s.bx, y: s.by },
+        ]) {
+          if (index.tiles.get(key(end.x, end.y)) === "node") {
+            return end;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * 始点にするマスを、近くの道路の端か区間の上のマスに吸い付ける。道路の上ならそのまま。
+ * 高速道路の途中にはつなげないので、そこを押したら、つなげる端を始点にする。
+ * 買っていない土地では、どのみち道路を始められないので、高速道路の近くを押したときも同じにする。
+ */
+export function snapRoadStart(
+  index: RoadIndex,
+  cursor: Tile,
+  radius = SNAP_RADIUS,
+  land: LandAt = () => null,
+): Tile {
   if (connectable(index, cursor) !== null) {
     return cursor;
   }
-  return nearestRoad(index, cursor, cursor, () => true) ?? cursor;
+  return (
+    nearestRoad(index, cursor, cursor, radius, () => true) ??
+    highwayJoint(index, cursor, land(cursor)?.owned === false ? radius : 0) ??
+    cursor
+  );
 }
+
+/** 始点から見て、a と b が同じ向き（8 方向）にあるか。 */
+const sameDirection = (start: Tile, a: Tile, b: Tile) =>
+  Math.sign(a.x - start.x) === Math.sign(b.x - start.x) &&
+  Math.sign(a.y - start.y) === Math.sign(b.y - start.y);
 
 /**
  * 終点を求める。まず始点から 8 方向のどれかに寄せ、その終点の近くに道路があれば吸い付ける。
  * 吸い付けたあとも始点から縦横か 45 度の直線にならない道路は選ばない。
+ * すぐ隣（SNAP_RADIUS）より遠い道路へは、引いた直線をまっすぐ延ばして届くときだけ吸い付ける。
+ * 曲がった道路にも、もう通り越した道路へ戻る短い道路にもしない。
  */
-export function snapRoadEnd(index: RoadIndex, start: Tile, cursor: Tile): Tile {
+export function snapRoadEnd(
+  index: RoadIndex,
+  start: Tile,
+  cursor: Tile,
+  radius = SNAP_RADIUS,
+): Tile {
   const line = snapToEightDirections(start, cursor);
   if (connectable(index, line) !== null) {
     return line;
   }
-  const near = nearestRoad(index, line, cursor, (t) => {
+  const passed = new Set([...lineTiles(start, line)].map((t) => key(t.x, t.y)));
+  const near = nearestRoad(index, line, cursor, radius, (t) => {
     const len = Math.max(Math.abs(t.x - start.x), Math.abs(t.y - start.y));
+    const back = Math.max(Math.abs(t.x - line.x), Math.abs(t.y - line.y));
+    if (back > SNAP_RADIUS && (passed.has(key(t.x, t.y)) || !sameDirection(start, line, t))) {
+      return false;
+    }
     return len > 0 && len <= MAX_ROAD_TILES && aligned(start, t) && !isRefused(index, start, t);
   });
   return near ?? line;
@@ -226,6 +298,19 @@ export function isDisconnected(index: RoadIndex, from: Tile, to: Tile): boolean 
   return true;
 }
 
+/** 道路が通れない土地の理由。中核も断るものだけを、押す前に示す。通れるか分からないときは null。 */
+export function landRefusal(land: LandAt, from: Tile, to: Tile): string | null {
+  let water = false;
+  for (const t of lineTiles(from, to)) {
+    const at = land(t);
+    if (at?.owned === false) {
+      return "買っていない土地を通る";
+    }
+    water ||= at?.water === true;
+  }
+  return water ? "水辺を通る" : null;
+}
+
 /** つながらない道路をプレビューで知らせる文。 */
 export const DISCONNECTED_NOTICE =
   "既存の道路につながらない：電気と水道が届かず、区画が建たない（Alt を押すと吸い付かない）";
@@ -239,11 +324,15 @@ export function roadEndpoints(
   start: Tile | null,
   cursor: Tile,
   noSnap: boolean,
+  radius = SNAP_RADIUS,
+  land: LandAt = () => null,
 ): { from: Tile; to: Tile } {
   if (start === null) {
-    const from = noSnap ? cursor : snapRoadStart(index, cursor);
+    const from = noSnap ? cursor : snapRoadStart(index, cursor, radius, land);
     return { from, to: from };
   }
-  const to = noSnap ? snapToEightDirections(start, cursor) : snapRoadEnd(index, start, cursor);
+  const to = noSnap
+    ? snapToEightDirections(start, cursor)
+    : snapRoadEnd(index, start, cursor, radius);
   return { from: start, to };
 }

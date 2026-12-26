@@ -3,6 +3,8 @@
  * 帯に出す段と、詳細の欄に出す段を合わせて、1 日 24 分（1 倍）から 5 秒（288 倍）までを分ける。
  */
 
+import { TICKS_PER_SECOND } from "./map/mover-interpolation.ts";
+
 /** 帯に出す速さ。眺める（1 日 24 分）、ふつうに遊ぶ（4 分）、早送り（30 秒）。 */
 export const BAR_SPEEDS = [1, 6, 48] as const;
 /** 詳細の欄に出す速さ。最高速（1 日 5 秒）。chizu-core の SimSpeed::MAX と同じ。 */
@@ -20,6 +22,14 @@ export function nearestSpeed(speed: number): number {
     }
   }
   return best;
+}
+
+/** 1 秒に進める tick 数がこれを超える速さでは、移動を 1 人ずつ動かさない。chizu-core の SimSpeed と同じ。 */
+export const FINE_MAX_TICKS_PER_SECOND = 360;
+
+/** 移動を 1 人ずつ動かさない速さ（いまは最高速だけ）か。chizu-core の SimSpeed::is_coarse と同じ。 */
+export function isCoarseSpeed(speed: number): boolean {
+  return tickRate(TICKS_PER_SECOND, speed) > FINE_MAX_TICKS_PER_SECOND;
 }
 
 export function describeSpeed(speed: number): string {
@@ -45,4 +55,30 @@ export function stepBudget(
   const next = paused ? 0 : Math.min(budget + (elapsedMs / 1000) * rate, rate * maxBacklogSeconds);
   const ticks = Math.floor(next);
   return { ticks, budget: next - ticks };
+}
+
+/** 時間を確かめずに続けて進める tick 数。大きな街では 1 tick に数十ミリ秒かかることがあるので、小さくする。 */
+const TICKS_PER_CHECK = 2;
+
+/**
+ * `ticks` を小分けに進め、`limitMs` を過ぎたら残りを次に回す。進めた tick 数を返す。
+ * 時計を見るのは小分けのあとなので、少なくとも 1 回は進み、最後の小分けのぶんは `limitMs` を超える。
+ */
+export function advanceWithin(
+  ticks: number,
+  limitMs: number,
+  now: () => number,
+  advance: (ticks: number) => void,
+): number {
+  const start = now();
+  let done = 0;
+  while (done < ticks) {
+    const chunk = Math.min(TICKS_PER_CHECK, ticks - done);
+    advance(chunk);
+    done += chunk;
+    if (now() - start >= limitMs) {
+      break;
+    }
+  }
+  return done;
 }

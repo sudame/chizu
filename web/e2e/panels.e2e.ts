@@ -1,3 +1,4 @@
+import { pickTool } from "../scripts/ui.ts";
 import { ROAD } from "./cities.ts";
 import { expect, test } from "./fixtures.ts";
 
@@ -75,13 +76,39 @@ test("キーボードで 2 段目を開くとフォーカスが中へ動き、Es
   await expect(zone).toBeFocused();
 });
 
-test("レイヤーのパネルに 10 の主題図と凡例があり、外を押すと閉じる", async ({ page, game }) => {
+test("レイヤーのパネルに 11 の主題図と凡例があり、外を押すと閉じる", async ({ page, game }) => {
   await game.start();
   const panel = page.locator("#layer-panel");
   await page.locator("#layers-open").click();
   await expect(panel).toBeVisible();
-  await expect(page.locator("#layers button")).toHaveCount(10);
+  await expect(page.locator("#layers button")).toHaveCount(11);
   await expect(panel.locator("#legend")).toHaveCount(1);
   await page.mouse.click(640, 360);
   await expect(panel).toBeHidden();
+});
+
+test("道具を選ぶと使い方が出て、別の道具に替えると前の結果の文が消える", async ({ page, game }) => {
+  await game.open([], 1);
+  const info = page.locator("#tool-info");
+  const message = page.locator("#tool-message");
+  await expect(info).toBeEmpty();
+  await pickTool(page, "bulldoze");
+  await expect(info).toHaveText("壊すものを押すか、引きずって囲む");
+  // 何もない所は壊せないので、断った理由が出る
+  expect((await game.outcomeOf(() => game.clickTile(10, 10))).text).not.toBe("");
+  await pickTool(page, "zone-Commercial");
+  await expect(message).toBeEmpty();
+  await expect(info).toHaveText("道路沿いを引きずって塗る");
+  // 前に通ったマスの見積もりではなく、使い方から始まる
+  await pickTool(page, "service-PowerPlant");
+  await expect(info).toHaveText("置く場所を押す。道路に面した所に置ける");
+  await page.mouse.move(640, 300);
+  await expect(info).toContainText("費用");
+});
+
+test("結果の文は、読み終えたころに消える", async ({ page, game }) => {
+  await game.open([], 1);
+  await pickTool(page, "bulldoze");
+  expect((await game.outcomeOf(() => game.clickTile(10, 10))).text).not.toBe("");
+  await expect(page.locator("#tool-message")).toBeEmpty({ timeout: 15_000 });
 });

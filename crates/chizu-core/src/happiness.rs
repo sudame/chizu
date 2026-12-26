@@ -12,7 +12,7 @@
 //! - 環境：家のまわりの騒音と汚染、公園の緑（[`Reading::score`](crate::environment::Reading::score)）。
 
 use crate::building::{Building, Buildings};
-use crate::car_place::{CarPlace, CarPlaces, fee_cap};
+use crate::car_place::{CarPlace, CarPlaces, LotFees, fee_cap, owns_car};
 use crate::citizens::{
     CitizenChange, CitizenRow, HAPPINESS_MAX, HappinessParts, Population, WORKING_AGES,
 };
@@ -89,7 +89,7 @@ pub struct CitizenContext<'a> {
     /// 置いてある施設。借りた共同の駐車場の正面のマスを引く。
     pub facilities: &'a [Facility],
     /// 共同の駐車場の料金（1 日）。
-    pub parking_fee: u16,
+    pub lot_fees: &'a LotFees,
     /// 街の環境。
     pub environment: &'a Environment,
 }
@@ -118,8 +118,9 @@ pub fn commute_score(seconds: u64) -> u8 {
     (max - (over.min(span) * max / span)) as u8
 }
 
-/// 暮らし向きの点数。職と世帯の蓄えで決め、基準より高い税率は 1‰ ごとに 0.6 点、低い税率は
-/// 1‰ ごとに 0.2 点動かす。
+/// 暮らし向きの点数。職と世帯の蓄えで決め、税率は基準との差 1‰ ごとに 0.4 点動かす。
+/// 基準の上と下で同じ強さから始めて、税率を少しずつ動かしたときの効き方が段にならないようにする。
+/// 基準より高いときは、差の 2 乗の 500 分の 1 をさらに引く。上げるほど 1% の重みが増す。
 pub fn wealth_score(age: u8, employed: bool, savings: Money, tax_permille: u16) -> u8 {
     let base = if !WORKING_AGES.contains(&age) {
         WEALTH_NOT_WORKING_AGE
@@ -131,11 +132,8 @@ pub fn wealth_score(age: u8, employed: bool, savings: Money, tax_permille: u16) 
     let saved = savings.0.clamp(0, SAVINGS_FOR_FULL_BONUS.0);
     let bonus = round::div_floor(saved * SAVINGS_BONUS_MAX, SAVINGS_FOR_FULL_BONUS.0);
     let diff = REFERENCE_TAX_PERMILLE - i64::from(tax_permille);
-    let shift = if diff < 0 {
-        round::div_floor(diff * 3, 5)
-    } else {
-        round::div_floor(diff, 5)
-    };
+    let over = diff.min(0);
+    let shift = round::div_floor(diff * 200 - over * over, 500);
     (base + bonus + shift).clamp(0, i64::from(HAPPINESS_MAX)) as u8
 }
 
@@ -219,8 +217,12 @@ pub fn newcomer_happiness(tax_permille: u16, commute: u8, parking: u8, environme
 }
 
 /// 家 `home` に住む世帯 `household` の駐車場の点数（[`parking_score`]）。世帯の全員が同じ点になる。
+/// 車を持たない世帯は枠がなくても困らないので、枠がなければ満点にする。
 pub fn household_parking(ctx: &CitizenContext, household: HouseholdId, home: &Building) -> u8 {
     let place = ctx.car_places.get(household);
+    if place.is_none() && !owns_car(ctx.seed, household) {
+        return HAPPINESS_MAX;
+    }
     let lot = match place {
         Some(CarPlace::Shared(corner)) => ctx
             .facilities
@@ -233,7 +235,11 @@ pub fn household_parking(ctx: &CitizenContext, household: HouseholdId, home: &Bu
         .population
         .household_money(household)
         .unwrap_or(Money::ZERO);
-    parking_score(place, home.front, lot, ctx.parking_fee, savings)
+    let fee = match place {
+        Some(CarPlace::Shared(corner)) => ctx.lot_fees.of(corner),
+        _ => 0,
+    };
+    parking_score(place, home.front, lot, fee, savings)
 }
 
 /// 住民 1 人の 5 つの点数。
@@ -304,6 +310,10 @@ mod tests {
         assert_eq!(wealth_score(30, true, half, 200), 20);
         assert_eq!(wealth_score(30, true, half, 300), 0);
         assert_eq!(wealth_score(30, true, half, 0), 100);
+        // 基準の上と下で同じ強さから始まり、上げるほど急に下がる。
+        assert_eq!(wealth_score(30, true, half, 90), 84);
+        assert_eq!(wealth_score(30, true, half, 110), 75);
+        assert_eq!(wealth_score(30, true, half, 150), 55);
         // 蓄えは 0 から上限までで 40 点の幅になり、上限より多くても増えない。
         assert_eq!(wealth_score(30, true, Money::ZERO, 100), 60);
         assert_eq!(wealth_score(30, true, Money(250_000), 100), 100);

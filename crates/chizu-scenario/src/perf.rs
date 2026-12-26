@@ -7,17 +7,18 @@ use std::hint::black_box;
 
 use chizu_core::routing::{AstarRouter, Router};
 use chizu_core::{
-    Activity, BUCKET_COUNT, CitizenChange, CitizenId, CitizenRow, Population, RngPurpose,
-    ScheduleState, TICKS_PER_DAY, Tick, Trips, bucket_at, rng,
+    Activity, BUCKET_COUNT, CitizenChange, CitizenId, CitizenRow, Command, Population, RngPurpose,
+    ScheduleState, SimSpeed, TICKS_PER_DAY, Tick, Trips, World, bucket_at, rng,
 };
 
 use chizu_core::network::LaneMode;
 use chizu_core::rail::choice::{RailPlanner, RideChoice, WalkEnd};
 use chizu_core::routing::Graph;
+use chizu_core::world::people::testing::set_always_full;
 
 use crate::{
     RAIL_BENCH_LINES, city_grid_100k, commute_doors, commute_requests, rail_choice_inputs,
-    rail_trains_running, synthetic_population, walk_ends, zoned_grid_city,
+    rail_trains_running, serviced_grid_city, synthetic_population, walk_ends, zoned_grid_city,
 };
 
 /// 測定に使う種。
@@ -104,6 +105,55 @@ pub fn day(citizens: u32, ticks: u64, now: &dyn Fn() -> u64) -> TickStats {
         worst_ns: worst,
         left: w.buildings().len(),
     }
+}
+
+/// 住民が `citizens` 人に届くまで育てた街を、最高速で `ticks` tick 進める。設計 6.1 の最高速の場面である。
+///
+/// 街は [`serviced_grid_city`] で、空き家をすぐに埋めて育てる。ふつうの転入では、10 万人に届くまでに
+/// ずっと長く回すことになるためである。届いたらふつうの転入と転出に戻し、
+/// 越してきたばかりの人の暮らしが落ち着くまで 1 日回してから測る。育てる時間は測らない。
+/// `count` は測り始めたとき、`left` は回し終えたときの住民の数である。
+pub fn max_speed(citizens: usize, ticks: u64, now: &dyn Fn() -> u64) -> TickStats {
+    let mut w = grown_city(citizens);
+    let count = u32::try_from(w.population().citizen_count()).expect("住民が多すぎる");
+    let mut worst = 0;
+    let start = now();
+    for _ in 0..ticks {
+        let t = now();
+        w.step();
+        worst = u64::max(worst, now() - t);
+    }
+    TickStats {
+        count,
+        ticks,
+        total_ns: now() - start,
+        worst_ns: worst,
+        left: w.population().citizen_count(),
+    }
+}
+
+/// 住民が `citizens` 人に届いてから、ふつうの転入と転出で 1 日回した、最高速の街。
+fn grown_city(citizens: usize) -> World {
+    /// 育てるのをあきらめる日数。
+    const MAX_DAYS: u64 = 15;
+    let mut w = serviced_grid_city(SEED);
+    w.apply(&Command::SetSimSpeed {
+        speed: SimSpeed::MAX,
+    });
+    set_always_full(true);
+    while w.population().citizen_count() < citizens {
+        assert!(
+            w.tick().0 < MAX_DAYS * TICKS_PER_DAY,
+            "{MAX_DAYS} 日で {} 人にしか届かない",
+            w.population().citizen_count()
+        );
+        w.step();
+    }
+    set_always_full(false);
+    for _ in 0..TICKS_PER_DAY {
+        w.step();
+    }
+    w
 }
 
 /// 人口 10 万の規模の格子で、歩く人と車を `each` ずつ出し、`ticks` tick 進める。
@@ -357,6 +407,7 @@ pub fn run_all(now: &dyn Fn() -> u64, memory: &dyn Fn() -> Option<u64>) -> Strin
     // 100 万人は 1 日を回すと長すぎるので、1/10 日で 1 日を見積もる。
     let day_1m = day(1_000_000, TICKS_PER_DAY / 10, now);
     let mem_1m = memory();
+    let max_speed_100k = max_speed(100_000, TICKS_PER_DAY, now);
     let movers_20k = movers(10_000, 300, now);
     let batch_1k = route_batch(1_000, 20, now);
     let batch_100k = route_batch(100_000, 3, now);
@@ -364,9 +415,10 @@ pub fn run_all(now: &dyn Fn() -> u64, memory: &dyn Fn() -> Option<u64>) -> Strin
     let choice_100k = rail_choice(250_000, now);
     let rebuild = rail_table_rebuild(10, now);
     format!(
-        r#"{{"day_100k":{},"day_1m":{},"movers_20k":{},"route_batch_1k":{},"route_batch_100k":{},"rail_trains":{},"rail_choice_100k":{},"rail_table_rebuild":{},"memory_bytes":{{"start":{},"after_100k":{},"after_1m":{}}}}}"#,
+        r#"{{"day_100k":{},"day_1m":{},"max_speed_100k":{},"movers_20k":{},"route_batch_1k":{},"route_batch_100k":{},"rail_trains":{},"rail_choice_100k":{},"rail_table_rebuild":{},"memory_bytes":{{"start":{},"after_100k":{},"after_1m":{}}}}}"#,
         day_100k.to_json(),
         day_1m.to_json(),
+        max_speed_100k.to_json(),
         movers_20k.to_json(),
         batch_1k.to_json(),
         batch_100k.to_json(),

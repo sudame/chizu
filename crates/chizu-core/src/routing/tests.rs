@@ -892,11 +892,7 @@ fn placing_a_signal_drops_only_the_car_routes_it_may_change() {
     let mut n = grid(6);
     let mut router = AstarRouter::new(&n);
     router.route_batch(&requests(&n, 300));
-    let walks = router
-        .cache
-        .keys()
-        .filter(|k| k.mode == LaneMode::Sidewalk)
-        .count();
+    let walks = router.cache.recount().1;
     let all = router.cached();
     assert!(walks > 0 && walks < all);
     // 交差点でないノードは信号を置けないので、何も変わらない。
@@ -924,8 +920,11 @@ fn placing_a_signal_drops_only_the_car_routes_it_may_change() {
 
 /// 覚えている結果の大きさが、残っている結果から数え直した値と同じであることを確かめる。
 fn check_cached_size(router: &AstarRouter) {
-    let want: usize = router.cache.values().map(size_of_entry).sum();
-    assert_eq!(router.cached_size(), want);
+    let (cars, walks, size) = router.cache.recount();
+    assert_eq!(
+        (router.cached(), router.cached_size()),
+        (cars + walks, size)
+    );
 }
 
 #[test]
@@ -933,11 +932,7 @@ fn cached_size_follows_the_cache_through_delays_and_bands() {
     let n = grid(6);
     let mut router = AstarRouter::new(&n);
     router.route_batch(&requests(&n, 300));
-    let walks = router
-        .cache
-        .keys()
-        .filter(|k| k.mode == LaneMode::Sidewalk)
-        .count();
+    let walks = router.cache.recount().1;
     assert!(walks > 0 && walks < router.cached());
     check_cached_size(&router);
     // 遅れが変わると車の結果だけを捨てるので、大きさも歩く結果のぶんだけになる。

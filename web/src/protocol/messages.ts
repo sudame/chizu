@@ -1,6 +1,6 @@
 // メインスレッドと Worker のあいだでやりとりするメッセージ。
 
-import { validCityStats } from "./city-stats.ts";
+import { HAPPINESS_CAUSES_LENGTH, validCityStats } from "./city-stats.ts";
 
 export type RoadKindName = "Small" | "Medium" | "Large";
 /** 施設の種類。ServiceKind の値の順で、service_table の並びと同じである。 */
@@ -88,6 +88,8 @@ export type CommandMessage =
   | { kind: "SetParkingFee"; fee: number }
   /** 鉄道の運賃（1 回の乗車の額）。上限は chizu-core の MAX_FARE で、中核が検証する。 */
   | { kind: "SetFare"; fare: number }
+  /** 共同の駐車場 1 つの料金。own が偽なら街の料金に従わせ、fee は見ない。x と y は敷地のどのマスでもよい。 */
+  | { kind: "SetLotFee"; x: number; y: number; own: boolean; fee: number }
   /** マス (x, y) を敷地に含む発電所か浄水場を、同じ敷地のまま段 level に上げる。level はいまの段の 1 つ上で指す。 */
   | { kind: "UpgradeFacility"; x: number; y: number; level: number }
   /** 街の政策を入れるか（on が true）、切る。 */
@@ -236,6 +238,8 @@ export type MainToWorker =
   /** id は画面が振る番号で、結果の通知で返ってくる。 */
   | { kind: "command"; id: number; command: CommandMessage }
   | { kind: "pause"; paused: boolean }
+  /** 最後の操作を取り消すか、最後に取り消した操作をやり直す。できることがなければ何もしない。 */
+  | { kind: "undo" | "redo" }
   /** 施設を間口のマス (x, y) に置けるかを、向きごとに中核に問い合わせる。 */
   | { kind: "probe-service"; service: ServiceName; x: number; y: number }
   /** マス (x, y) にある建物か施設の様子を中核に問い合わせる。 */
@@ -262,7 +266,9 @@ export type MainToWorker =
   /** 開発用に、記録に入れずに歩く人を出す。from と to はマスの座標。 */
   | { kind: "dev-spawn-walks"; from: TileMessage; to: TileMessage; count: number }
   /** 画面に出すデータレイヤー。送るたびに、見えているチャンクの値を送り直してもらう。 */
-  | { kind: "layers"; active: LayerCode[] };
+  | { kind: "layers"; active: LayerCode[] }
+  /** 幸福度の内訳の欄が開いているか。開いているあいだは happiness-causes を細かく送ってもらう。 */
+  | { kind: "watch-happiness"; active: boolean };
 
 export type WorkerToMain =
   | {
@@ -407,6 +413,11 @@ export type WorkerToMain =
       tick: number;
     }
   /**
+   * 幸福度が満点から下がっている理由。causes は chizu-wasm の happiness_causes で、並びは happiness-causes.ts で読む。
+   * tick は求めた時点の Worker の tick である。
+   */
+  | { kind: "happiness-causes"; causes: number[]; tick: number }
+  /**
    * id は画面が振ったコマンドの番号、seq は記録の通し番号。
    * 記録する前に受け付けなかったコマンドには seq がない。
    * reason は、断った理由か、塗り残しの理由か、施設を置いて消えた建物の数の文。
@@ -422,9 +433,37 @@ export type WorkerToMain =
    * Worker が一定の間隔で確かめ、前と数が違うときだけ送る。stats は buildings と同じ並びである。
    */
   | { kind: "cityStats"; stats: number[]; tick: number }
+  /**
+   * 次に取り消す操作と、次にやり直す操作。変わったときに届く。
+   * moved は、いま取り消したかやり直した操作で、街が from の tick から to の tick へ移った。
+   */
+  | {
+      kind: "history";
+      undo: HistoryStep | null;
+      redo: HistoryStep | null;
+      moved: HistoryMove | null;
+    }
   /** dev-spawn-walks で出せた人数。 */
   | { kind: "dev-spawned"; count: number }
   | { kind: "error"; message: string };
+
+/** 取り消すかやり直す操作と、街が移る先の tick。 */
+export type HistoryStep = { command: CommandMessage["kind"]; tick: number };
+
+export type HistoryMove = {
+  action: "undo" | "redo";
+  command: CommandMessage["kind"];
+  from: number;
+  to: number;
+};
+
+function isHistoryStep(value: unknown): boolean {
+  if (value === null) {
+    return true;
+  }
+  const v = value as Record<string, unknown> | undefined;
+  return typeof v?.command === "string" && Number.isInteger(v.tick);
+}
 
 function isChunkData(value: unknown): value is ChunkData {
   if (typeof value !== "object" || value === null) {
@@ -510,6 +549,13 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
         v.stats.every((x) => typeof x === "number") &&
         validCityStats(v.stats)
       );
+    case "happiness-causes":
+      return (
+        typeof v.tick === "number" &&
+        Array.isArray(v.causes) &&
+        v.causes.length === HAPPINESS_CAUSES_LENGTH &&
+        v.causes.every((x) => typeof x === "number")
+      );
     case "overview":
       return (
         Array.isArray(v.overview) &&
@@ -548,6 +594,8 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
         v.values.length === FINANCE_LENGTH &&
         v.values.every((n) => typeof n === "number")
       );
+    case "history":
+      return isHistoryStep(v.undo) && isHistoryStep(v.redo) && typeof v.moved === "object";
     case "dev-spawned":
       return Number.isInteger(v.count);
     case "service-probe":

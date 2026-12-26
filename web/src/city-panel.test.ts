@@ -344,6 +344,11 @@ describe("需要の内訳", () => {
     expect(shownZone(view)).toBeNull();
   });
 
+  test("職場の区画の税は、寄与の符号で言い方を変える", () => {
+    expect(factorLabel(2, FACTOR_KIND.tax, 5)).toBe("税が低く、職場を増やしやすい");
+    expect(factorLabel(2, FACTOR_KIND.tax, -5)).toBe("税が高く、職場を増やしにくい");
+  });
+
   test("符号に関係のない要因の言い方は、寄与が正でも負でも同じである", () => {
     for (const zone of [1, 2, 3]) {
       for (const kind of [FACTOR_KIND.existing, FACTOR_KIND.workers, FACTOR_KIND.shoppers]) {

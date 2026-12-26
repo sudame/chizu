@@ -11,7 +11,7 @@ disallowed_types = "deny"
 [features]
 default = ["parallel"]
 parallel = ["dep:rayon"]
-# 他の crate のテストが、崩れた状態を作る口を使うための feature。
+# 他の crate のテストとベンチマークが、崩れた状態や人の多い街を作る口を使うための feature。
 test-util = []
 
 [dependencies]

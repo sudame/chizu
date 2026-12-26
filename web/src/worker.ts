@@ -8,12 +8,15 @@ import init, {
   thread_count,
   ticks_per_second,
 } from "../wasm/chizu_wasm.js";
+import { DEV_TOOLS } from "./dev-tools.ts";
 import { ChunkSync } from "./map/chunk-sync.ts";
 import { LayerSender, TrafficSender } from "./map/layer-sync.ts";
 import { hasMoverPaths } from "./map/mover-interpolation.ts";
 import type {
   ChunkData,
   CommandMessage,
+  HistoryMove,
+  HistoryStep,
   MainToWorker,
   MoverArea,
   Outcome,
@@ -22,13 +25,16 @@ import type {
 import { isParking, OVERVIEW_LENGTH, serviceCode } from "./protocol/messages.ts";
 import { layout } from "./protocol/snapshot.ts";
 import { startSimulation } from "./save/worker-side.ts";
-import { stepBudget, tickRate } from "./speed.ts";
+import { advanceWithin, stepBudget, tickRate } from "./speed.ts";
 import { TICKS_PER_DAY } from "./utility-trend.ts";
 
 const SUM_N = 10_000_000;
 const FRAME_MS = 1000 / 60;
 // 処理が追いつかないときに取り戻す遅れの上限（実時間の秒）。超えた分は捨てる
 const MAX_BACKLOG_SECONDS = 0.25;
+// 1 回に続けて tick を進める時間の目安。大きな街の最高速では計算が追いつかず、遅れの上限の分をまとめて進めると、
+// そのあいだ画面の数字が止まり、押したボタンも待たされる
+const MAX_TURN_MS = 100;
 // 1 回に送るチャンクの数の上限。見えていないチャンクの地形は種から作るので、まとめて作ると tick が遅れる
 const CHUNKS_PER_FRAME = 32;
 
@@ -301,6 +307,72 @@ function sendOverview(sim: Simulation, now: number, paused: boolean, force = fal
   });
 }
 
+// 幸福度が下がる理由は、住民全員を見て求める。画面が 1 日前と比べられるよう、ゲーム内の 6 時間ごとに送り、
+// 内訳の欄が開いているあいだは、およそ 1 秒に 1 回送る
+const CAUSES_INTERVAL_MS = 1000;
+const CAUSES_INTERVAL_TICKS = TICKS_PER_DAY / 4;
+let causesActive = false;
+let causesSentAt = Number.NEGATIVE_INFINITY;
+let causesSentTick = -1;
+function sendHappinessCauses(sim: Simulation, now: number, force = false): void {
+  const tick = sim.current_tick();
+  const due =
+    Math.floor(tick / CAUSES_INTERVAL_TICKS) !== Math.floor(causesSentTick / CAUSES_INTERVAL_TICKS);
+  const watched =
+    causesActive &&
+    (force || (tick !== causesSentTick && now - causesSentAt >= CAUSES_INTERVAL_MS));
+  if (!due && !watched) {
+    return;
+  }
+  causesSentAt = now;
+  causesSentTick = tick;
+  reply({ kind: "happiness-causes", causes: [...sim.happiness_causes()], tick });
+}
+
+// 次に取り消す操作と、次にやり直す操作。時間がたつと取り消せなくなるので、タイマーからも確かめる
+let sentHistory = "";
+function sendHistory(sim: Simulation, moved: HistoryMove | null = null): void {
+  const steps = sim.next_steps() as (string | number | null)[];
+  const key = steps.join(",");
+  if (key === sentHistory && moved === null) {
+    return;
+  }
+  sentHistory = key;
+  const step = (at: number) =>
+    steps[at] === null
+      ? null
+      : ({ command: steps[at], tick: steps[at + 1] } as unknown as HistoryStep);
+  reply({ kind: "history", undo: step(0), redo: step(2), moved });
+}
+
+function moveInHistory(sim: Simulation, action: "undo" | "redo"): void {
+  const from = sim.current_tick();
+  const command = (action === "undo" ? sim.undo() : sim.redo()) as
+    | HistoryMove["command"]
+    | undefined;
+  if (command !== undefined) {
+    sendHistory(sim, { action, command, from, to: sim.current_tick() });
+  }
+  sendAfterChange(sim);
+}
+
+// 操作で変わったものを、タイマーを待たずにすぐ送る
+function sendAfterChange(sim: Simulation): void {
+  sendOutcomes(sim);
+  sendRoads(sim);
+  sendRail(sim);
+  sendSignals(sim);
+  sendBuildings(sim);
+  sendParked(sim, performance.now(), false, true);
+  sendCityStats(sim, performance.now(), true);
+  sendFinance(sim, performance.now(), true);
+  sendOverview(sim, performance.now(), false, true);
+  sendHappinessCauses(sim, performance.now(), true);
+  layerSender.send(sim, reply, CHUNKS_PER_FRAME);
+  trafficSender.send(sim, reply);
+  sendHistory(sim);
+}
+
 // 実時間に合わせて tick を進める。何 tick 進めるかはここで決め、中核には整数の tick 数だけを渡す
 function run(sim: Simulation): {
   setPaused: (paused: boolean) => void;
@@ -315,7 +387,13 @@ function run(sim: Simulation): {
     const step = stepBudget(budget, now - last, rate, paused, MAX_BACKLOG_SECONDS);
     budget = step.budget;
     last = now;
-    advanceByDay(sim, step.ticks);
+    const done = advanceWithin(
+      step.ticks,
+      MAX_TURN_MS,
+      () => performance.now(),
+      (ticks) => advanceByDay(sim, ticks),
+    );
+    budget += step.ticks - done;
     sendMoverPaths(sim);
     sim.publish();
     sendOutcomes(sim);
@@ -330,6 +408,8 @@ function run(sim: Simulation): {
     sendFinance(sim, now);
     sendRailStats(sim, now);
     sendOverview(sim, now, paused);
+    sendHappinessCauses(sim, now);
+    sendHistory(sim);
     sendChunks(sim);
     layerSender.send(sim, reply, CHUNKS_PER_FRAME, now);
     trafficSender.send(sim, reply, now);
@@ -385,21 +465,19 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
       case "command":
         // 適用はその場で済むので、止めているときも結果と道路をすぐ返す
         submit(sim, message.id, message.command);
-        sendOutcomes(sim);
-        sendRoads(sim);
-        sendRail(sim);
-        sendSignals(sim);
-        sendBuildings(sim);
-        sendParked(sim, performance.now(), false, true);
-        sendCityStats(sim, performance.now(), true);
-        sendFinance(sim, performance.now(), true);
-        sendOverview(sim, performance.now(), false, true);
-        layerSender.send(sim, reply, CHUNKS_PER_FRAME);
-        trafficSender.send(sim, reply);
+        sendAfterChange(sim);
+        break;
+      case "undo":
+      case "redo":
+        moveInHistory(sim, message.kind);
         break;
       case "layers":
         layerSender.setActive(message.active);
         trafficSender.setActive(message.active);
+        break;
+      case "watch-happiness":
+        causesActive = message.active;
+        sendHappinessCauses(sim, performance.now(), true);
         break;
       case "pause":
         setPaused(message.paused);
@@ -454,11 +532,13 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
         setMoverView(sim, message.movers);
         break;
       case "dev-spawn-walks": {
-        const { from, to, count } = message;
-        reply({
-          kind: "dev-spawned",
-          count: sim.spawn_dev_walks(from.x, from.y, to.x, to.y, count),
-        });
+        if (DEV_TOOLS) {
+          const { from, to, count } = message;
+          reply({
+            kind: "dev-spawned",
+            count: sim.spawn_dev_walks(from.x, from.y, to.x, to.y, count),
+          });
+        }
         break;
       }
     }

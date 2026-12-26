@@ -20,6 +20,7 @@
     "e2e",
     "playwright.config.ts",
     "vite.config.ts",
-    "feedback-plugin.ts"
+    "feedback-plugin.ts",
+    "dev-tools.ts"
   ]
 }

@@ -81,7 +81,7 @@ pub struct CarPlaceInfo {
     pub home: u64,
     /// 共同の駐車場の枠を借りている世帯の数。
     pub shared: u64,
-    /// 枠を持たない世帯の数。車を持てない世帯である。
+    /// 車を持つ世帯のうち、枠を持たない世帯の数。車を持てない世帯である。車を持たない世帯は、残りの数になる。
     pub none: u64,
 }
 
@@ -117,6 +117,10 @@ pub struct ParkingInfo {
     pub parked: u64,
     /// 外来の車が停まっているか、向かっていて押さえている台数。
     pub visitors: u64,
+    /// 借りた枠 1 つあたりの 1 日の料金。
+    pub fee: u16,
+    /// 街の料金でなく、自分の料金を決めているか。
+    pub own_fee: bool,
 }
 
 /// 押された駅の様子。
@@ -176,6 +180,8 @@ fn facility_info(world: &World, f: &chizu_core::service::Facility) -> Found {
             rented: u64::from(lot.rented),
             parked: lot.parked(),
             visitors: u64::from(lot.visitors.parked) + u64::from(lot.visitors.reserved),
+            fee: world.lot_fees().of(f.area.min),
+            own_fee: world.lot_fees().own(f.area.min).is_some(),
         }
     });
     Found {
@@ -346,7 +352,8 @@ fn building_info(world: &World, id: BuildingId) -> Option<BuildingInfo> {
         match world.car_places().get(household) {
             Some(CarPlace::Home) => places.home += 1,
             Some(CarPlace::Shared(_)) => places.shared += 1,
-            None => places.none += 1,
+            None if world.owns_car(household) => places.none += 1,
+            None => {}
         }
         for member in pop.members(household).unwrap_or(&[]) {
             let Some(row) = pop.citizen(*member) else {
@@ -392,13 +399,14 @@ const STATION_WALK_AT: usize = 8 + STATION_LINES;
 ///
 /// 建物：`[1, 区画の種類, 段階, 電気, 水道, 上限, 埋まっている数, 住民の数, 幸福度, 通勤の点数,
 /// 生活サービスの点数, 暮らし向きの点数, 通勤の所要時間（時計の秒）, 自宅の枠の数, 自宅の枠を持つ世帯,
-/// 共同の駐車場の枠を借りている世帯, 枠を持たない世帯, 駐車場の点数, 駐車場の平面の台数,
+/// 共同の駐車場の枠を借りている世帯, 車を持つ世帯のうち枠を持たない世帯, 駐車場の点数, 駐車場の平面の台数,
 /// 建物の中の台数, 平面に停めてある台数, 建物の中に停めてある台数, 環境の点数, 騒音, 汚染, 公園の緑]`。自宅の枠の数から枠を持たない世帯までの 4 つは
 /// 住宅だけで、ほかは -1 である。駐車場の点数は、住民のいる住宅だけで、ほかは -1 である。
 /// 環境の点数からあとの 4 つ（22〜25 番目）は、その建物の場所のいまの値（どれも 0〜100）で、住民がいなくても、住宅でなくても入る。
 /// 施設：`[2, 施設の種類, 供給量, 1 日の維持費, 台数, 貸した枠, 停まっている台数, 外来の車,
-/// 段, 次の段に上げる費用, その供給量, その維持費, その騒音と汚染の割合（%）, 上げられるようになる人口（もう上げられるなら 0）, -1, ...]`。
-/// 台数からの 4 つは共同の駐車場だけ、段からの 6 つは改良できる施設だけで、ほかの施設は -1 である。上げきった施設は段だけを持つ。
+/// 段, 次の段に上げる費用, その供給量, その維持費, その騒音と汚染の割合（%）, 上げられるようになる人口（もう上げられるなら 0）,
+/// 料金（借りた枠 1 つの 1 日の額）, 自分の料金を決めているか（0 か 1）, 料金の上限, -1, ...]`。
+/// 台数からの 4 つと料金からの 3 つは共同の駐車場だけ、段からの 6 つは改良できる施設だけで、ほかの施設は -1 である。上げきった施設は段だけを持つ。
 /// 駅：`[3, 待っている人, 乗った人（積み上げ）, 降りた人（積み上げ）, 徒歩圏の世帯（出入口がなければ -1）, そのうち車を持てない世帯,
 /// 乗りきれず人が残ったか（0 か 1）, 止まる路線の数 n（最大 [`STATION_LINES`]）, 路線の添え字 × n, -1, ...,
 /// 歩いて着いた人（18 番目）, 駅まで歩いた時間の平均（時計の秒。着いた人がいなければ -1）, 見積もりとのずれ（時計の秒。
@@ -450,6 +458,11 @@ pub fn encode(found: Option<Found>) -> Vec<f64> {
                     p.rented as f64,
                     p.parked as f64,
                     p.visitors as f64,
+                ]);
+                out[14..17].copy_from_slice(&[
+                    f64::from(p.fee),
+                    f64::from(u8::from(p.own_fee)),
+                    f64::from(chizu_core::command::MAX_PARKING_FEE),
                 ]);
             }
             if let Some(u) = f.upgrade {
@@ -889,13 +902,19 @@ pub(crate) mod tests {
             places.home_spaces, spaces,
             "自宅の枠の数は建物の駐車場の台数"
         );
-        // 自宅の枠を 0 にしてあるので、枠のない世帯が車を持てない
+        // 自宅の枠を 0 にしてあるので、車を持つ世帯が車を持てない
+        let owners = |id| {
+            let pop = world.population();
+            pop.household_ids()
+                .filter(|h| pop.home(*h).flatten() == Some(id) && world.owns_car(*h))
+                .count() as u64
+        };
         assert_eq!(
             (places.home, places.shared, places.none),
-            (0, 0, info.occupied)
+            (0, 0, owners(id))
         );
         let out = encode(inspect(world, at));
-        assert_eq!(out[13..17], [spaces as f64, 0.0, 0.0, info.occupied as f64]);
+        assert_eq!(out[13..17], [spaces as f64, 0.0, 0.0, owners(id) as f64]);
 
         // 駐車場を置いて次の決め直しを過ぎると、借りた世帯は枠を持つ側に移る
         crate::test_town::place_lot(&mut sim, ServiceKind::ParkingLot, 24);
@@ -905,10 +924,15 @@ pub(crate) mod tests {
         for id in homes(world) {
             let (_, info) = building(world, area_min(world, id));
             let p = info.car_places.unwrap();
-            assert_eq!(p.home + p.shared + p.none, info.occupied);
+            let pop = world.population();
+            let owners = pop
+                .household_ids()
+                .filter(|h| pop.home(*h).flatten() == Some(id) && world.owns_car(*h))
+                .count() as u64;
+            assert_eq!(p.home + p.shared + p.none, owners);
             shared += p.shared;
             none += p.none;
-            housed += info.occupied;
+            housed += owners;
         }
         assert_eq!(shared, 12);
         assert_eq!(none + shared, housed);
@@ -940,6 +964,13 @@ pub(crate) mod tests {
                 visitors
             ]
         );
+        assert_eq!(found[14..17], [10.0, 0.0, 50.0]);
+        sim.submit(Command::SetLotFee {
+            at: TilePos::new(24, 9),
+            fee: Some(0),
+        })
+        .unwrap();
+        assert_eq!(sim.inspect(TilePos::new(24, 9))[14..17], [0.0, 1.0, 50.0]);
         // 発電所は、供給量を出し、台数の欄は空
         let plant = sim.inspect(TilePos::new(16, 8));
         assert_eq!(plant[2], ServiceKind::PowerPlant.capacity() as f64);

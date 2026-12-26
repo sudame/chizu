@@ -8,10 +8,13 @@
 //!   所持金は負になってもよい。
 //! - マイルストーン：家のある住民の数が段階に届くと、買えるチャンクの枠と使えるもの（[`unlocks`]）が増える。一度届いた段階は人口が減っても戻らない。
 
+use std::collections::BTreeMap;
+
 use super::{ApplyOutcome, DenyReason, World};
-use crate::car_place::{CarPlace, fee_cap};
+use crate::car_place::CarPlace;
 use crate::clock::TICKS_PER_DAY;
 use crate::command::{ServiceKind, ZoneKind};
+use crate::id::BuildingId;
 use crate::network::{SegmentKind, TILE_MM, road_cost_per_tile};
 use crate::policy::Policy;
 use crate::rail::train::TRAIN_UPKEEP_PER_DAY;
@@ -173,15 +176,29 @@ fn add(a: i64, b: i64) -> i64 {
 
 impl World {
     /// いまの街のままで 1 日たったときの収支の見込み。
+    ///
+    /// 税率を上げた直後は、雇える数を超えて働いている人がまだ職場に残っている。次の職場の見直しで職を失うので、
+    /// その人の賃金と利益は数えない。数えると、上げた直後の見込みだけが実際よりずっと多く出る。
     pub fn finances(&self) -> Finances {
         let p = &self.population;
         // 区画の種類ごとの、税をかける前の額（住宅は賃金、ほかは利益）。
         let mut base = [0_i64; 4];
+        let mut hired = BTreeMap::<BuildingId, u64>::new();
         for id in p.citizen_ids() {
             let row = p.citizen(id).expect("いる住民の行がない");
-            let Some(b) = row.workplace.and_then(|w| self.buildings.get(w)) else {
+            let Some((at, b)) = row
+                .workplace
+                .and_then(|w| Some((w, self.buildings.get(w)?)))
+            else {
                 continue;
             };
+            let left = hired
+                .entry(at)
+                .or_insert_with(|| b.workplaces_at(self.tax_permille[b.zone.kind().index()]));
+            if *left == 0 {
+                continue;
+            }
+            *left -= 1;
             let r = ZoneKind::Residential.index();
             base[r] = add(base[r], wage_per_day(b.level));
             let z = b.zone.kind().index();
@@ -194,17 +211,16 @@ impl World {
             f.taxes[i] = Money(round::div_floor(taxed, 1_000));
         }
         // 料金が払える上限を超えた世帯は、次の見直しで枠を返すまで料金を払わない。
-        let fee = i64::from(self.parking_fee);
-        let rented = self
-            .car_places
-            .iter()
-            .filter(|(h, place)| {
-                matches!(place, CarPlace::Shared(_))
-                    && fee <= fee_cap(p.household_money(*h).unwrap_or(Money::ZERO))
-            })
-            .count();
-        let rented = i64::try_from(rented).expect("借りられた枠の数があふれた");
-        f.parking_fees = Money(mul(rented, i64::from(self.parking_fee)));
+        f.parking_fees = Money(
+            self.car_places
+                .iter()
+                .filter_map(|(h, place)| match place {
+                    CarPlace::Shared(c) => Some((h, c)),
+                    CarPlace::Home => None,
+                })
+                .filter(|(h, c)| self.affords_lot(*c, p.household_money(*h).unwrap_or(Money::ZERO)))
+                .fold(0, |sum, (_, c)| add(sum, i64::from(self.lot_fees.of(c)))),
+        );
         // 1 マスあたりの建設費 × 長さ（mm）を足してから割り、端数を区間ごとに落とさない。
         let mut road = 0_i64;
         for (id, s) in self.network.segments() {

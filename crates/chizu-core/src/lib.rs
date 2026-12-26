@@ -28,7 +28,7 @@ pub mod units;
 pub mod world;
 pub mod zone;
 
-pub use car_place::{CarPlace, CarPlaces};
+pub use car_place::{CarPlace, CarPlaces, LotFees};
 pub use chunk::{Chunk, Layer, LayerTiles, TileUse};
 pub use citizens::{
     Activity, CitizenChange, CitizenRow, HappinessParts, Population, ScheduleState,
@@ -41,9 +41,9 @@ pub use command::{
 pub use environment::{Environment, Park, Reading};
 pub use id::{BuildingId, CitizenId, HouseholdId, TripId};
 pub use movement::{
-    CarPath, Congestion, CurbWait, DailyLotMisses, HouseholdCar, LotId, LotMisses, Mover,
-    ParkingTally, Rescues, SHORTAGE_LOTS_FULL, SharedLot, SidewalkPos, Trip, Trips, VehicleKind,
-    WalkAhead, WalkPath,
+    CROWD_LEVELS, CarPath, Congestion, CurbWait, DailyLotMisses, HouseholdCar, LotId, LotMisses,
+    Mover, ParkingTally, Rescues, SHORTAGE_LOTS_FULL, SharedLot, SidewalkPos, Trip, Trips,
+    VehicleKind, WalkAhead, WalkPath, crowd_level,
 };
 pub use network::{
     Dir, KindChange, Lane, LaneId, LaneMode, Line, LinkId, Network, Node, NodeControl, Segment,

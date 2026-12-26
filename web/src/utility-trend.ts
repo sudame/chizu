@@ -22,16 +22,17 @@ export type DemandSample = { tick: number; demand: number; net: number };
  * 控えを足す。画面に届くのは数字が変わったときだけなので、控えのあいだは値が変わっていない。
  * そのため、1 日前の需要は「1 日前以前でいちばん新しい控えの値」で、間の長さに上限は置かない。
  * 1 日前より古い控えは、1 日前以前でいちばん新しい 1 つだけ残して捨てる。
- * tick が戻ったとき（読み込みや新しい街）は、そこから数え直す。
+ * 取り消しで tick が戻ったときは、先の時点の控えだけを捨てる。
  */
 export function pushDemandSample(
-  series: readonly DemandSample[],
+  samples: readonly DemandSample[],
   tick: number,
   demand: number,
   net: number,
 ): DemandSample[] {
+  const series = samples.filter((s) => s.tick <= tick);
   const last = series[series.length - 1];
-  if (last === undefined || tick < last.tick) {
+  if (last === undefined) {
     return [{ tick, demand, net }];
   }
   // 近すぎる数字は、末尾の控えを新しい値で上書きする（静かな時間の前の最後の変化を残すため）。
