@@ -117,17 +117,17 @@ pub mod testing {
     use std::cell::Cell;
 
     thread_local! {
-        /// 立てると、工場の住民もみな昼に働き、夜の外出もない。
+        /// 立てると、工場の住民もみな昼に働き、夜の外出も物流のトラックもない。
         pub(crate) static DAYTIME_ONLY: Cell<bool> = const { Cell::new(false) };
     }
 
-    /// このスレッドで、夕方と夜の組と、夜の外出をなくすかを決める。街を作る前に呼ぶ。
+    /// このスレッドで、夕方と夜の組、夜の外出、物流のトラックをなくすかを決める。街を作る前に呼ぶ。
     pub fn set_daytime_only(on: bool) {
         DAYTIME_ONLY.with(|d| d.set(on));
     }
 }
 
-/// 夕方と夜の組と、夜の外出をなくすか。テストで車の集中する街を作るのに使い、ふつうは偽である。
+/// 夕方と夜の組、夜の外出、物流のトラックをなくすか。テストで車の集中する街を作るのに使い、ふつうは偽である。
 #[cfg(not(any(test, feature = "test-util")))]
 pub(super) fn daytime_only() -> bool {
     false
