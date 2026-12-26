@@ -1,6 +1,8 @@
 // test:wasm、test:save、test:commute が共有する、画面の部品を操作する小さな関数。
 // 道具の 2 段目、レイヤーのパネル、詳細の欄は、押して開くまで見えないので、開いてから押す。
 
+import { accessSync, constants } from "node:fs";
+import { join } from "node:path";
 import type { Page } from "playwright-core";
 
 const MENUS: Record<string, string> = {
@@ -68,4 +70,16 @@ export async function zoomInTo(page: Page, min: number): Promise<number> {
     );
   }
   return zoom();
+}
+
+/** PATH から実行ファイルを探す。Chrome は mise の tools で入れたものを使う。 */
+export function findOnPath(name: string): string {
+  for (const dir of (process.env.PATH ?? "").split(":")) {
+    const candidate = join(dir, name);
+    try {
+      accessSync(candidate, constants.X_OK);
+      return candidate;
+    } catch {}
+  }
+  throw new Error(`${name} が PATH にない。mise install で入れる`);
 }
