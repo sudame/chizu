@@ -3,8 +3,8 @@
 // 主題図は画面の側だけの設定で、記録にも保存データにも入れない。
 
 import { demandBar } from "../city-panel.ts";
-import type { LayerCode } from "../protocol/messages.ts";
-import { PUBLIC_SERVICES, type PublicServiceId } from "../public-services.ts";
+import type { LayerCode, ServiceName } from "../protocol/messages.ts";
+import { PUBLIC_ICONS, PUBLIC_SERVICES, type PublicServiceId } from "../public-services.ts";
 import { HIGHWAY_CODE } from "./lanes.ts";
 import {
   GREEN_LAYER,
@@ -25,7 +25,7 @@ import {
 import { type Color, facilityStyle, hex } from "./palette.ts";
 import { buildingEdgeColor, roadStyle } from "./roads.ts";
 import { stageWeights } from "./stages.ts";
-import { STATION_WALK_RADIUS } from "./tools.ts";
+import { STATION_WALK_RADIUS, type Tool } from "./tools.ts";
 import { TRAFFIC_UNCOUNTED_COLOR } from "./traffic.ts";
 import { CROWD_LEVELS } from "./transit.ts";
 
@@ -81,12 +81,6 @@ const onScale = (items: ThemeLegendItem[], ends?: Ends): ThemeLegendItem[] =>
     const short = scale === "first" ? ends?.[0] : scale === "last" ? ends?.[1] : undefined;
     return { ...item, scale, ...(short === undefined ? {} : { short }) };
   });
-
-const PUBLIC_ICONS: Readonly<Record<PublicServiceId, string>> = {
-  health: "i-health",
-  garbage: "i-garbage",
-  education: "i-school",
-};
 
 /** パネルに並べる順。 */
 export const THEMES: readonly Theme[] = [
@@ -161,6 +155,31 @@ export function demandShare(level: number): number {
   const l = Math.min(Math.max(level, 0), 1);
   return DEMAND_MIN_SHARE + (1 - DEMAND_MIN_SHARE) * l;
 }
+
+/** 施設ごとの、置く場所を決めるのに見る主題図。 */
+const SERVICE_THEMES: Readonly<Record<ServiceName, ThemeId>> = {
+  PowerPlant: "power",
+  WaterPump: "water",
+  ParkingLot: "parking",
+  ParkingGarage: "parking",
+  Station: "transit",
+  SmallPark: "park",
+  LargePark: "park",
+  Clinic: "health",
+  Hospital: "health",
+  Landfill: "garbage",
+  Incinerator: "garbage",
+  SmallSchool: "education",
+  LargeSchool: "education",
+  FireHouse: "fire",
+  FireStation: "fire",
+  PoliceBox: "police",
+  PoliceStation: "police",
+};
+
+/** 道具を持っているあいだだけ出す主題図。施設なら、足りない家が地図に浮かぶものにする。なければ null。 */
+export const toolTheme = (tool: Tool): ThemeId | null =>
+  tool.kind === "service" ? SERVICE_THEMES[tool.service] : null;
 
 /** 初めて開いたときと、覚えた値を読めないときの主題図。 */
 export const DEFAULT_THEME: ThemeId = "traffic";
@@ -331,7 +350,9 @@ export function themeLegend(
       ];
     case "health":
     case "garbage":
-    case "education": {
+    case "education":
+    case "fire":
+    case "police": {
       const from = PUBLIC_SERVICES.find((s) => s.id === id)?.wantedFrom ?? 0;
       return [
         ...levelLegend(PUBLIC_LEVELS),

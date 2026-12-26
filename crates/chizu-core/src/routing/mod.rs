@@ -344,6 +344,11 @@ impl AstarRouter {
         self.landmarks.car = Guide::default();
     }
 
+    /// 捨てた経路を少しだけ解放する。毎ステップ呼ぶ。
+    pub(crate) fn sweep(&mut self) {
+        self.cache.sweep();
+    }
+
     /// これから `misses` を探す。費用が変わってから十分に探していたら、目印の表を作る。
     fn guide(&mut self, misses: &[Key]) {
         let cars = misses.iter().filter(|k| k.mode == LaneMode::Car).count();
@@ -354,7 +359,7 @@ impl AstarRouter {
         ] {
             guide.searched = guide.searched.saturating_add(n);
             if n > 0 && guide.marks.is_none() && guide.searched >= LANDMARKS_AFTER {
-                guide.marks = Some(Landmarks::of(graph, &mut Scratch::default()));
+                guide.marks = Some(Landmarks::of(graph));
             }
         }
     }
@@ -366,7 +371,7 @@ impl AstarRouter {
             (&mut self.landmarks.car, &self.car),
             (&mut self.landmarks.walk, &self.walk),
         ] {
-            guide.marks = Some(Landmarks::of(graph, &mut Scratch::default()));
+            guide.marks = Some(Landmarks::of(graph));
         }
     }
 

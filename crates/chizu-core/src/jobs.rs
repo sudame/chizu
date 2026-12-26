@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::building::{Building, BuildingCounts, Buildings};
 use crate::citizens::{Activity, Population, WORKING_AGES};
 use crate::id::{BuildingId, CitizenId};
+use crate::movement::map_many;
 use crate::network::TILE_MM;
 use crate::rng::{Pcg32, RngPurpose, rng};
 use crate::tile::TilePos;
@@ -27,7 +28,7 @@ pub fn workers_by_building<'a>(
 ) -> BuildingCounts<'a> {
     let mut out = BuildingCounts::new(buildings);
     for id in population.citizen_ids() {
-        if let Some(w) = population.citizen(id).and_then(|r| r.workplace) {
+        if let Some(w) = population.workplace(id) {
             out.add(w);
         }
     }
@@ -40,6 +41,9 @@ const CELL: i64 = 16;
 /// 空きのある職場がこの数以下なら、輪をたどらずに、空きのあるセルを直接見る。
 /// 数えるのは職場の数なので、狭い範囲に空きが何千もあるときは、輪をたどって打ち切る。
 const DIRECT_OPEN: usize = JOB_CANDIDATES * 8;
+
+/// 候補をまとめて探す人数。多いほどスレッドに分けやすいが、先に探した候補が途中で埋まり、探し直すことが増える。
+const NEAREST_BLOCK: usize = 512;
 
 /// 家から職場までの出入口の直線距離（m）。小数点以下は切り捨てる。
 /// 通勤の手段を決める距離（`movement::commute` の `far_enough`）と同じ式で測る。
@@ -76,6 +80,8 @@ struct OpenJobs {
     open: usize,
     /// 空きのある職場を持つセルの添え字。空きが少ないときに、格子をたどらず直接見るために持つ。
     live: BTreeSet<usize>,
+    /// [`Self::each_nearest`] が候補をまとめて探したあとに、空きが尽きた職場。
+    filled: BTreeSet<BuildingId>,
 }
 
 impl OpenJobs {
@@ -87,6 +93,7 @@ impl OpenJobs {
                 cells: Vec::new(),
                 open: 0,
                 live: BTreeSet::new(),
+                filled: BTreeSet::new(),
             };
         }
         let mut lo = (i64::MAX, i64::MAX);
@@ -111,6 +118,7 @@ impl OpenJobs {
             cells,
             open: open.len(),
             live,
+            filled: BTreeSet::new(),
         }
     }
 
@@ -188,8 +196,35 @@ impl OpenJobs {
         if cell[pos].2 == 0 {
             cell.remove(pos);
             self.open -= 1;
+            self.filled.insert(c.1);
             if cell.is_empty() {
                 self.live.remove(&c.2);
+            }
+        }
+    }
+
+    /// `seekers` のそれぞれについて、順に、家の出入口 `from` に近い候補を [`JOB_CANDIDATES`] 件まで `f` に渡す。
+    /// `f` が真を返すあいだ続ける。
+    ///
+    /// 候補は [`NEAREST_BLOCK`] 人分ずつ、並列に先に探しておく。空きは減るだけなので、先に探した候補の職場が
+    /// どれも埋まっていなければ、番が来てから探したものと同じである。1 つでも埋まっていれば、その人だけ探し直す。
+    fn each_nearest<T: Sync>(
+        &mut self,
+        seekers: &[T],
+        from: impl Fn(&T) -> TilePos + Send + Sync,
+        mut f: impl FnMut(&mut OpenJobs, &T, &[Candidate]) -> bool,
+    ) {
+        for block in seekers.chunks(NEAREST_BLOCK) {
+            self.filled.clear();
+            let this = &*self;
+            let found = map_many(block, |s| this.nearest(from(s), JOB_CANDIDATES));
+            for (s, mut near) in block.iter().zip(found) {
+                if !self.filled.is_empty() && near.iter().any(|c| self.filled.contains(&c.1)) {
+                    near = self.nearest(from(s), JOB_CANDIDATES);
+                }
+                if !f(self, s, &near) {
+                    return;
+                }
             }
         }
     }
@@ -230,34 +265,31 @@ pub fn assign_jobs(
     seed: u64,
     tick: Tick,
 ) -> Vec<(CitizenId, Option<BuildingId>)> {
-    let mut vacancy: BTreeMap<BuildingId, u64> = buildings
-        .iter()
-        .map(|(id, b)| (id, b.workplaces_at(tax_permille[b.zone.kind().index()])))
-        .filter(|(_, n)| *n > 0)
-        .collect();
+    // 建物ごとの残りの空き。建物の添え字で引く。
+    let mut vacancy = vec![0; buildings.slots()];
+    for (id, b) in buildings.iter() {
+        vacancy[id.slot()] = b.workplaces_at(tax_permille[b.zone.kind().index()]);
+    }
     let mut changes = BTreeMap::new();
     let mut seekers = Vec::new();
     let mut employed = Vec::new();
     for id in population.citizen_ids() {
-        let row = population.citizen(id).expect("いる住民の行がない");
-        match row.workplace {
-            Some(w) => match vacancy.get_mut(&w) {
-                Some(left) if *left > 0 => {
-                    *left -= 1;
-                    employed.push((id, w));
-                }
-                _ => {
-                    changes.insert(id, None);
-                    seekers.push(id);
-                }
-            },
+        match population.workplace(id) {
+            Some(w) if buildings.get(w).is_some() && vacancy[w.slot()] > 0 => {
+                vacancy[w.slot()] -= 1;
+                employed.push((id, w));
+            }
+            Some(_) => {
+                changes.insert(id, None);
+                seekers.push(id);
+            }
             None => seekers.push(id),
         }
     }
-    let open: BTreeMap<BuildingId, (TilePos, u64)> = vacancy
-        .into_iter()
-        .filter(|(_, left)| *left > 0)
-        .map(|(id, left)| (id, (buildings.get(id).expect("いる建物").front, left)))
+    let open: BTreeMap<BuildingId, (TilePos, u64)> = buildings
+        .iter()
+        .map(|(id, b)| (id, (b.front, vacancy[id.slot()])))
+        .filter(|(_, (_, left))| *left > 0)
         .collect();
     let mut jobs = OpenJobs::new(&open);
     let home_of = |id: CitizenId| {
@@ -268,43 +300,57 @@ pub fn assign_jobs(
             .and_then(|h| buildings.get(h))
     };
     let r_of = |id: CitizenId| rng(seed, RngPurpose::JobAssignment, u64::from(id.index), tick);
-    for id in seekers {
-        let row = population.citizen(id).expect("いる住民の行がない");
-        let Some(home) = home_of(id) else {
-            continue;
-        };
-        if !WORKING_AGES.contains(&row.age) {
-            continue;
+    let seekers: Vec<(CitizenId, TilePos)> = seekers
+        .into_iter()
+        .filter(|id| {
+            let row = population.citizen(*id).expect("いる住民の行がない");
+            WORKING_AGES.contains(&row.age)
+        })
+        .filter_map(|id| Some((id, home_of(id)?.front)))
+        .collect();
+    jobs.each_nearest(
+        &seekers,
+        |(_, home)| *home,
+        |jobs, (id, _), near| {
+            let Some(c) = pick(near, &mut r_of(*id)) else {
+                return false;
+            };
+            jobs.take(c);
+            changes.insert(*id, Some(c.1));
+            true
+        },
+    );
+    // 今の職場を見直す住民。家と今の職場の出入口と、続きを引く乱数を持つ。
+    let reconsider = |(id, work): &(CitizenId, BuildingId)| {
+        let mut r = r_of(*id);
+        if r.below(100) >= RECONSIDER_PERCENT {
+            return None;
         }
-        let near = jobs.nearest(home.front, JOB_CANDIDATES);
-        let Some(c) = pick(&near, &mut r_of(id)) else {
-            break;
-        };
-        jobs.take(c);
-        changes.insert(id, Some(c.1));
-    }
-    for (id, work) in employed {
-        let row = population.citizen(id).expect("いる住民の行がない");
+        let row = population.citizen(*id).expect("いる住民の行がない");
         // 通勤の途中や、職場や店にいる住民の予定は動かさない。
         if row.trip.is_some() || row.schedule.next != Activity::Work {
-            continue;
+            return None;
         }
-        let mut r = r_of(id);
-        if r.below(100) >= RECONSIDER_PERCENT {
-            continue;
-        }
-        let (Some(home), Some(now)) = (home_of(id), buildings.get(work)) else {
-            continue;
-        };
-        let near = jobs.nearest(home.front, JOB_CANDIDATES);
-        let Some(c) = pick(&near, &mut r) else {
-            continue;
-        };
-        if c.0.saturating_mul(4) <= tile_distance_sq(home.front, now.front) {
-            jobs.take(c);
-            changes.insert(id, Some(c.1));
-        }
-    }
+        let (home, now) = (home_of(*id)?, buildings.get(*work)?);
+        Some((*id, home.front, now.front, r))
+    };
+    let movers: Vec<_> = map_many(&employed, reconsider)
+        .into_iter()
+        .flatten()
+        .collect();
+    jobs.each_nearest(
+        &movers,
+        |(_, home, _, _)| *home,
+        |jobs, (id, home, now, r), near| {
+            if let Some(c) = pick(near, &mut r.clone())
+                && c.0.saturating_mul(4) <= tile_distance_sq(*home, *now)
+            {
+                jobs.take(c);
+                changes.insert(*id, Some(c.1));
+            }
+            true
+        },
+    );
     changes.into_iter().collect()
 }
 
@@ -374,6 +420,46 @@ mod tests {
         check_against_brute_force(600);
         check_against_brute_force(60);
         check_against_brute_force(5);
+    }
+
+    /// 先にまとめて探した候補を使っても、1 人ずつ番が来てから探したときと同じ職場が埋まる。
+    /// 空きより人を多くし、まとめて探したあとに埋まる職場が何度も出るようにする。
+    #[test]
+    fn searching_ahead_picks_the_same_jobs() {
+        let open = random_open(99, 700);
+        let total: u64 = open.values().map(|(_, left)| left).sum();
+        let homes: Vec<(u32, TilePos)> = (0..u32::try_from(total).unwrap() + 100)
+            .map(|i| {
+                let k = i64::from(i);
+                (i, TilePos::new(k * 37 % 300 - 100, k * 53 % 200 - 50))
+            })
+            .collect();
+        assert!(homes.len() > NEAREST_BLOCK * 2);
+        let r_of = |i: u32| rng(1, RngPurpose::JobAssignment, u64::from(i), Tick(0));
+        let mut one_by_one = Vec::new();
+        let mut jobs = OpenJobs::new(&open);
+        for (i, home) in &homes {
+            let Some(c) = pick(&jobs.nearest(*home, JOB_CANDIDATES), &mut r_of(*i)) else {
+                break;
+            };
+            jobs.take(c);
+            one_by_one.push((*i, c.1));
+        }
+        assert_eq!(one_by_one.len() as u64, total);
+        let mut ahead = Vec::new();
+        OpenJobs::new(&open).each_nearest(
+            &homes,
+            |(_, home)| *home,
+            |jobs, (i, _), near| {
+                let Some(c) = pick(near, &mut r_of(*i)) else {
+                    return false;
+                };
+                jobs.take(c);
+                ahead.push((*i, c.1));
+                true
+            },
+        );
+        assert_eq!(ahead, one_by_one);
     }
 
     /// 同じ距離の職場は、建物の ID の小さい順に並ぶ。

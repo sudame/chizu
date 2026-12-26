@@ -1,4 +1,4 @@
-//! 住民の暮らしを支える公共サービス。医療、ゴミ処理、教育がある。
+//! 住民の暮らしを支える公共サービス。医療、ゴミ処理、教育、消防、警察がある。
 //!
 //! 施設（[`ServiceKind::public`]）は、受け持てる人数と、道のりで測った届く範囲を持つ。住宅への届き方は
 //! [`allot`] の 1 つに閉じ込める。
@@ -34,16 +34,22 @@ pub enum PublicService {
     Garbage = 1,
     /// 教育。学校は子どもの数でなく、街の住民の数で受け持つ。子どもの割合はどの住宅でもほぼ同じである。
     Education = 2,
+    /// 消防。
+    Fire = 3,
+    /// 警察。
+    Police = 4,
 }
 
 /// 届き方の質と、求められている割合の上限。
 pub const QUALITY_MAX: u8 = 100;
 
 impl PublicService {
-    pub const ALL: [PublicService; 3] = [
+    pub const ALL: [PublicService; 5] = [
         PublicService::Health,
         PublicService::Garbage,
         PublicService::Education,
+        PublicService::Fire,
+        PublicService::Police,
     ];
 
     pub const fn index(self) -> usize {
@@ -56,6 +62,8 @@ impl PublicService {
             PublicService::Health => 1_500,
             PublicService::Garbage => 6_000,
             PublicService::Education => 4_000,
+            PublicService::Fire => 8_000,
+            PublicService::Police => 12_000,
         }
     }
 
@@ -65,6 +73,8 @@ impl PublicService {
             PublicService::Health => 5_000,
             PublicService::Garbage => 15_000,
             PublicService::Education => 10_000,
+            PublicService::Fire => 18_000,
+            PublicService::Police => 24_000,
         }
     }
 
@@ -74,6 +84,8 @@ impl PublicService {
             PublicService::Health => 6,
             PublicService::Garbage => 5,
             PublicService::Education => 5,
+            PublicService::Fire => 4,
+            PublicService::Police => 4,
         }
     }
 
@@ -136,8 +148,20 @@ pub struct Allotment {
     pub homes: Vec<(BuildingId, u8)>,
     /// このサービスの施設の、`facilities` での添え字と、受け持っている住民の数。
     pub served: Vec<(usize, u64)>,
+    /// 住宅ごとの、受け持つ施設のうちいちばん近いもの。建物の ID の順に並ぶ。
+    pub nearest: Vec<NearestSite>,
     /// どの施設がどの住宅の住民を何人受け持つか。施設は `facilities` での添え字で、近い組から順に並ぶ。
     pub pairs: Vec<(usize, BuildingId, u64)>,
+}
+
+/// 住宅と、それを受け持ついちばん近い施設。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NearestSite {
+    pub home: BuildingId,
+    /// `facilities` での添え字。
+    pub site: usize,
+    /// 道のり（mm）。
+    pub distance: u64,
 }
 
 /// 道路をたどって、1 つの施設から近い順にノードへ届く道のりを求める作業場。施設ごとに使い回す。
@@ -252,10 +276,14 @@ pub fn allot(
     let mut waiting: Vec<u64> = homes.iter().map(|(_, people, _)| *people).collect();
     // 受け持たれた住民の数 × 届く割合（%）を、住宅ごとに足したもの。
     let mut points = vec![0_u64; homes.len()];
+    let mut nearest = vec![None; homes.len()];
     let mut taken_by = Vec::new();
     for (d, h, k) in pairs {
         let (h, k) = (h as usize, k as usize);
         let taken = waiting[h].min(room[k]);
+        if taken > 0 && nearest[h].is_none() {
+            nearest[h] = Some((k, d));
+        }
         waiting[h] -= taken;
         room[k] -= taken;
         if taken > 0 {
@@ -264,6 +292,17 @@ pub fn allot(
         points[h] += taken * reach_percent(d, sites[k].1.reach * tile);
     }
     Allotment {
+        nearest: homes
+            .iter()
+            .zip(nearest)
+            .filter_map(|((home, ..), n)| {
+                n.map(|(k, distance)| NearestSite {
+                    home: *home,
+                    site: sites[k].0,
+                    distance,
+                })
+            })
+            .collect(),
         homes: homes
             .iter()
             .zip(points)
@@ -280,6 +319,12 @@ pub fn allot(
 }
 
 impl ServiceKind {
+    /// 学校か。
+    pub fn is_school(self) -> bool {
+        self.public()
+            .is_some_and(|p| p.service == PublicService::Education)
+    }
+
     /// 公共サービスの施設の値。公共サービスの施設でなければ `None`。
     pub const fn public(self) -> Option<PublicFacility> {
         let (service, capacity, reach) = match self {
@@ -289,6 +334,10 @@ impl ServiceKind {
             ServiceKind::Incinerator => (PublicService::Garbage, 14_000, 320),
             ServiceKind::SmallSchool => (PublicService::Education, 4_000, 96),
             ServiceKind::LargeSchool => (PublicService::Education, 16_000, 256),
+            ServiceKind::FireHouse => (PublicService::Fire, 3_000, 96),
+            ServiceKind::FireStation => (PublicService::Fire, 12_000, 224),
+            ServiceKind::PoliceBox => (PublicService::Police, 1_500, 48),
+            ServiceKind::PoliceStation => (PublicService::Police, 14_000, 256),
             ServiceKind::PowerPlant
             | ServiceKind::WaterPump
             | ServiceKind::ParkingLot

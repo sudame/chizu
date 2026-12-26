@@ -98,7 +98,7 @@ export function currentStep(p: Progress): { index: number; step: Step } {
           ? "働く所の区画を塗る"
           : p.jobs
             ? "住む所の区画を塗る"
-            : "住む所と働く所の区画を塗る",
+            : "家と職場の区画を塗る",
         detail:
           "「区画」から選び、道路沿いを引きずって塗る。住宅に人が住み、商業、工業、オフィスで働く。",
         target: '[data-menu="zone"]',

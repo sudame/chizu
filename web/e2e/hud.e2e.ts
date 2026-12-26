@@ -172,3 +172,39 @@ test("狭い幅で一時停止しても、上の帯の行が増えない", async
     await pause.click();
   }
 });
+
+test("スマホの幅では、桁の多い街でも上の帯は 2 行で、中身がはみ出さない", async ({
+  page,
+  game,
+}) => {
+  await game.start();
+  await page.locator("#pause").click();
+  const heights = new Set<number>();
+  for (const width of [320, 360, 375, 390, 480]) {
+    await page.setViewportSize({ width, height: 800 });
+    const size = await page.evaluate(() => {
+      const text: Record<string, string> = {
+        "#hud-day": "365日",
+        "#hud-money": "999,999",
+        "#hud-deficit": "1.2万",
+        "#hud-population": "12,345",
+      };
+      for (const [selector, value] of Object.entries(text)) {
+        const el = document.querySelector<HTMLElement>(selector);
+        if (el !== null) {
+          el.textContent = value;
+          el.hidden = false;
+        }
+      }
+      const box = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
+      return {
+        height: box("#hudbar")?.height ?? 0,
+        room:
+          (box("#hudbar")?.right ?? 0) - (box("#hud-people")?.right ?? Number.POSITIVE_INFINITY),
+      };
+    });
+    heights.add(size.height);
+    expect.soft(size.room, `幅 ${width} での人口の右の空き`).toBeGreaterThanOrEqual(0);
+  }
+  expect([...heights]).toHaveLength(1);
+});

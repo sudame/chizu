@@ -146,12 +146,15 @@ impl StateHash for Building {
     }
 }
 
-/// 商業の建物の索引の、升の 1 辺のマス数。
-const SHOP_CELL: i64 = 32;
+/// 区画の種類ごとの建物の索引の、升の 1 辺のマス数。
+const ZONE_CELL: i64 = 32;
 
-/// マス `t` のある、商業の建物の索引の升。(y, x) の順である。
-fn shop_cell(t: TilePos) -> (i64, i64) {
-    (t.y.div_euclid(SHOP_CELL), t.x.div_euclid(SHOP_CELL))
+/// 1 つの種類の区画の建物と `front` を、升ごとに ID の順に並べた索引。
+type ZoneCells = BTreeMap<(i64, i64), Vec<(BuildingId, TilePos)>>;
+
+/// マス `t` のある、区画の種類ごとの建物の索引の升。(y, x) の順である。
+fn zone_cell(t: TilePos) -> (i64, i64) {
+    (t.y.div_euclid(ZONE_CELL), t.x.div_euclid(ZONE_CELL))
 }
 
 /// 建物の表。行は ID の添え字の順に並ぶ。
@@ -161,10 +164,10 @@ pub struct Buildings {
     rows: Vec<Option<Building>>,
     /// `front` の (y, x) で引く索引。行から作り直せるので状態ハッシュには入れない。
     by_front: BTreeSet<(i64, i64, BuildingId)>,
-    /// 商業の建物の `front` を、[`SHOP_CELL`] マス四方の升ごとに分けた索引。買い物の行き先は何万回も選ぶので、
-    /// `by_front` から商業だけをより分けない。行から作り直せるので、状態ハッシュにも書き出しにも入れない。
+    /// 区画の種類ごとに、建物の `front` を [`ZONE_CELL`] マス四方の升ごとに分けた索引。外出の行き先は何万回も選ぶので、
+    /// `by_front` から種類の合うものをより分けない。行から作り直せるので、状態ハッシュにも書き出しにも入れない。
     #[serde(skip)]
-    shops: BTreeMap<(i64, i64), Vec<(BuildingId, TilePos)>>,
+    by_zone: [ZoneCells; ZoneKind::ALL.len()],
     /// 街の種。建物の駐車場の台数（[`Building::parking_layout`]）を求めるのに使う。`World` の種を写したもので、
     /// 状態ハッシュにも書き出しにも入れない。読み戻したときは `World` が写し直す。
     #[serde(skip)]
@@ -252,29 +255,32 @@ impl Buildings {
         })
     }
 
-    /// `front` が `area` の中にある商業の建物と、その `front`。順番は決まっていない。
-    pub fn shops_in(&self, area: TileRect) -> impl Iterator<Item = (BuildingId, TilePos)> + '_ {
-        let (lo, hi) = (shop_cell(area.min), shop_cell(area.max));
+    /// `front` が `area` の中にある、区画の種類が `zone` の建物と、その `front`。順番は決まっていない。
+    pub fn zone_in(
+        &self,
+        zone: ZoneKind,
+        area: TileRect,
+    ) -> impl Iterator<Item = (BuildingId, TilePos)> + '_ {
+        let (lo, hi) = (zone_cell(area.min), zone_cell(area.max));
+        let cells = &self.by_zone[zone.index()];
         (lo.0..=hi.0)
-            .flat_map(move |y| self.shops.range((y, lo.1)..=(y, hi.1)))
+            .flat_map(move |y| cells.range((y, lo.1)..=(y, hi.1)))
             .flat_map(|(_, list)| list.iter().copied())
             .filter(move |(_, t)| {
                 (area.min.x..=area.max.x).contains(&t.x) && (area.min.y..=area.max.y).contains(&t.y)
             })
     }
 
-    /// 商業の建物の索引を、行から作り直す。書き出しから読み戻したあとに使う。
-    pub(crate) fn restore_shops(&mut self) {
-        let mut shops: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    /// 区画の種類ごとの建物の索引を、行から作り直す。書き出しから読み戻したあとに使う。
+    pub(crate) fn restore_zones(&mut self) {
+        let mut zones: [ZoneCells; ZoneKind::ALL.len()] = Default::default();
         for (id, b) in self.iter() {
-            if b.zone.kind() == ZoneKind::Commercial {
-                shops
-                    .entry(shop_cell(b.front))
-                    .or_default()
-                    .push((id, b.front));
-            }
+            zones[b.zone.kind().index()]
+                .entry(zone_cell(b.front))
+                .or_default()
+                .push((id, b.front));
         }
-        self.shops = shops;
+        self.by_zone = zones;
     }
 
     pub fn get(&self, id: BuildingId) -> Option<&Building> {
@@ -340,13 +346,13 @@ impl Buildings {
         let ((index, generation), fresh) = self.slots.alloc();
         self.by_front
             .insert((b.front.y, b.front.x, BuildingId { index, generation }));
-        if b.zone.kind() == ZoneKind::Commercial {
-            let list = self.shops.entry(shop_cell(b.front)).or_default();
-            // 読み戻して作り直した索引と同じ、ID の順に保つ。
-            let id = BuildingId { index, generation };
-            let at = list.partition_point(|(i, _)| *i < id);
-            list.insert(at, (id, b.front));
-        }
+        let list = self.by_zone[b.zone.kind().index()]
+            .entry(zone_cell(b.front))
+            .or_default();
+        // 読み戻して作り直した索引と同じ、ID の順に保つ。
+        let id = BuildingId { index, generation };
+        let at = list.partition_point(|(i, _)| *i < id);
+        list.insert(at, (id, b.front));
         if fresh {
             self.rows.push(Some(b));
         } else {
@@ -361,11 +367,12 @@ impl Buildings {
         }
         let b = self.rows[id.slot()].take()?;
         self.by_front.remove(&(b.front.y, b.front.x, id));
-        let cell = shop_cell(b.front);
-        if let Some(list) = self.shops.get_mut(&cell) {
+        let cell = zone_cell(b.front);
+        let cells = &mut self.by_zone[b.zone.kind().index()];
+        if let Some(list) = cells.get_mut(&cell) {
             list.retain(|(i, _)| *i != id);
             if list.is_empty() {
-                self.shops.remove(&cell);
+                cells.remove(&cell);
             }
         }
         Some(b)

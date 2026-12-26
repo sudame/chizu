@@ -26,7 +26,7 @@ describe("parseInspect", () => {
     expect(
       parseInspect([
         1, 1, 2, 1, 0, 8, 3, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, 3, 1, 2, 0, 43, 50, 0, 1, 90,
-        70, 60, 5, 2,
+        70, 60, 50, 40, 5, 2,
       ]),
     ).toEqual({
       kind: "building",
@@ -48,7 +48,7 @@ describe("parseInspect", () => {
       },
       carPlaces: { homeSpaces: 4, home: 1, shared: 0, none: 2 },
       environment: { score: 43, noise: 50, pollution: 0, green: 1 },
-      publicQuality: [90, 70, 60],
+      publicQuality: [90, 70, 60, 50, 40],
       lot: { surface: 3, indoor: 1, surfaceParked: 2, indoorParked: 0 },
     });
   });
@@ -58,7 +58,7 @@ describe("parseInspect", () => {
     expect(empty).toMatchObject({ kind: "building", residents: null });
     const jobless = parseInspect([
       1, 1, 1, 1, 1, 2, 1, 2, 40, 100, 100, 0, -1, -1, -1, -1, -1, 100, -1, -1, -1, -1, -1, -1, -1,
-      -1, 0, 0, 0, 6, 1,
+      -1, 0, 0, 0, 0, 0, 6, 1,
     ]);
     expect(jobless).toMatchObject({ residents: { commuteSeconds: null } });
   });
@@ -83,7 +83,7 @@ describe("parseInspect", () => {
   });
 
   it("発電所は段を題に出し、次の段の値と費用を添えて改良のボタンを出す", () => {
-    const facility = [2, 1, 5400, 2000, -1, -1, -1, -1, 2, 150_000, 7200, 3600, 40, 0];
+    const facility = [2, 1, 10_800, 3600, -1, -1, -1, -1, 2, 220_000, 25_200, 7200, 40, 0];
     const view = parseInspect([
       ...facility,
       ...Array<number>(INSPECT_LENGTH - facility.length - 2).fill(-1),
@@ -92,22 +92,22 @@ describe("parseInspect", () => {
     ]);
     expect(describeInspect(view as NonNullable<typeof view>).title).toBe("発電所（段 2）");
     expect(upgradeOffer(view)).toEqual({
-      note: "段 3：供給量 7,200、維持費 3,600 / 日。騒音と汚染が 60% 減る",
-      button: "150,000 で段 3 に改良する",
+      note: "段 3：供給量 25,200、維持費 7,200 / 日。騒音と汚染が 60% 減る",
+      button: "220,000 で段 3 に改良する",
       command: { kind: "UpgradeFacility", x: 16, y: -8, level: 3 },
     });
   });
 
   it("人口が足りないあいだは改良のボタンを押せず、上げきった施設と公園には出さない", () => {
     const locked = parseInspect(
-      pad([2, 2, 3000, 600, -1, -1, -1, -1, 1, 19_000, 4500, 1000, 100, 600]),
+      pad([2, 2, 3000, 600, -1, -1, -1, -1, 1, 50_000, 9000, 1800, 100, 600]),
     );
     expect(upgradeOffer(locked)).toEqual({
-      note: "段 2：供給量 4,500、維持費 1,000 / 日",
+      note: "段 2：供給量 9,000、維持費 1,800 / 日",
       button: "人口 600 人で改良できる",
       command: null,
     });
-    expect(upgradeOffer(parseInspect(pad([2, 2, 6000, 1600, -1, -1, -1, -1, 3])))).toBeNull();
+    expect(upgradeOffer(parseInspect(pad([2, 2, 21_000, 3600, -1, -1, -1, -1, 3])))).toBeNull();
     expect(upgradeOffer(parseInspect(pad([2, 6, 0, 150])))).toBeNull();
     expect(upgradeOffer(null)).toBeNull();
   });
@@ -123,7 +123,7 @@ describe("describeInspect", () => {
   it("住宅の世帯、住民、幸福度とその要素、電気と水道、通勤を出す", () => {
     const view = parseInspect([
       1, 1, 2, 1, 0, 8, 5, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, 3, 1, 2, 0, 43, 50, 0, 1, 90,
-      70, 60, 5, 2,
+      70, 60, 50, 40, 5, 2,
     ]);
     expect(view).not.toBeNull();
     const text = describeInspect(view as NonNullable<typeof view>);
@@ -141,6 +141,8 @@ describe("describeInspect", () => {
       { label: "医療の届き方", value: "90 / 100" },
       { label: "ゴミ処理の届き方", value: "70 / 100" },
       { label: "教育の届き方", value: "60 / 100" },
+      { label: "消防の届き方", value: "50 / 100" },
+      { label: "警察の届き方", value: "40 / 100" },
       { label: "通勤の所要時間", value: "約 66 分" },
       { label: "環境", value: "43 / 100" },
       { label: "　騒音・汚染・緑", value: "50・0・1" },
@@ -213,7 +215,7 @@ describe("describeInspect", () => {
   it("低密度の住宅（区画の番号 5）は高密度と分けて読み、住宅の欄を出す", () => {
     const view = parseInspect([
       1, 5, 2, 1, 1, 3, 1, 3, 62, 80, 50, 55, 3960, 3, 1, 0, 0, 100, 3, 0, 1, 0, 60, 0, 0, 0, 100,
-      100, 100, 5, 2,
+      100, 100, 100, 100, 5, 2,
     ]);
     expect(view).toMatchObject({ kind: "building", zone: "ResidentialLow" });
     const text = describeInspect(view as NonNullable<typeof view>);
@@ -448,7 +450,7 @@ describe("setupInspector", () => {
     // 改良できる発電所を見ているあいだだけボタンが出て、押すとコマンドを送る
     const plant = (population: number) =>
       parseInspect(
-        pad([2, 1, 3600, 1200, -1, -1, -1, -1, 1, 45_000, 5400, 2000, 100, population]),
+        pad([2, 1, 3600, 1200, -1, -1, -1, -1, 1, 120_000, 10_800, 3600, 100, population]),
       ) as NonNullable<ReturnType<typeof parseInspect>>;
     inspector.show(plant(600));
     expect([upgrade.hidden, button.disabled]).toEqual([false, true]);
@@ -508,7 +510,7 @@ describe("駅", () => {
   const info = (over: Record<number, number> = {}) => {
     const base = [
       3, 12, 340, 310, 480, 60, 0, 2, 0, 1, -1, -1, -1, -1, -1, -1, -1, -1, 120, 1440, 180, 25, -1,
-      -1, -1, -1, -1, -1, -1, 4, 0,
+      -1, -1, -1, -1, -1, -1, -1, -1, 4, 0,
     ];
     return base.map((v, i) => over[i] ?? v);
   };

@@ -65,13 +65,23 @@ pub(super) enum Then {
     Curb,
     /// 拠点へ帰る宅配の車。着いたら車のまま敷地に入り、移動を終える。
     Base,
+    /// 子どもを送り迎えする車。着いたら車線を外れて、学校の前の路肩に停まる。
+    SchoolCurb,
+    /// 送り迎えを終えて家へ帰る車。着いたら車のまま敷地に入り、移動を終える。
+    SchoolHome,
 }
 
 impl Then {
     /// 押さえている駐車場。
     pub(super) fn lot(&self) -> Option<LotId> {
         match self {
-            Then::Arrive | Then::Ride(_) | Then::Unload | Then::Curb | Then::Base => None,
+            Then::Arrive
+            | Then::Ride(_)
+            | Then::Unload
+            | Then::Curb
+            | Then::Base
+            | Then::SchoolCurb
+            | Then::SchoolHome => None,
             Then::Drive { lot, .. } | Then::Walk { lot, .. } => *lot,
         }
     }
@@ -85,7 +95,13 @@ impl Then {
             }
         };
         match self {
-            Then::Arrive | Then::Ride(_) | Then::Unload | Then::Curb | Then::Base => {}
+            Then::Arrive
+            | Then::Ride(_)
+            | Then::Unload
+            | Then::Curb
+            | Then::Base
+            | Then::SchoolCurb
+            | Then::SchoolHome => {}
             Then::Drive { lot, .. } | Then::Walk { lot, .. } => gone(lot),
         }
     }
@@ -131,6 +147,8 @@ impl StateHash for Then {
             Then::Unload => h.write(&6_u8),
             Then::Curb => h.write(&7_u8),
             Then::Base => h.write(&8_u8),
+            Then::SchoolCurb => h.write(&9_u8),
+            Then::SchoolHome => h.write(&10_u8),
         }
     }
 }
@@ -366,7 +384,7 @@ pub(super) fn lot_exists(lot: LotId, buildings: &Buildings, facilities: &[Facili
 
 /// 駐車場 `lot` が、建物 `from` から歩いて車を取りに行ける近さにあるか。どちらの正面のマスも、
 /// [`PARK_RADIUS`] マスの中（縦と横の大きいほうの差）にあるときである。建物 `from` の駐車場はいつも近い。
-pub(super) fn lot_near(
+pub(crate) fn lot_near(
     lot: LotId,
     from: BuildingId,
     buildings: &Buildings,
@@ -1228,7 +1246,13 @@ impl Trips {
             let (mode, to) = match t.then {
                 Then::Drive { park_at, .. } => (LaneMode::Car, park_at),
                 Then::Walk { to, .. } => (LaneMode::Sidewalk, to),
-                Then::Arrive | Then::Ride(_) | Then::Unload | Then::Curb | Then::Base => {
+                Then::Arrive
+                | Then::Ride(_)
+                | Then::Unload
+                | Then::Curb
+                | Then::Base
+                | Then::SchoolCurb
+                | Then::SchoolHome => {
                     return None;
                 }
             };
@@ -1454,8 +1478,8 @@ impl Trips {
         for i in done {
             let t = self.rows[i].as_mut().expect("着いた主体がない");
             match t.then {
-                Then::Arrive | Then::Unload | Then::Base => ended.push(i),
-                Then::Curb => self.stop_at_curb(net, i, now),
+                Then::Arrive | Then::Unload | Then::Base | Then::SchoolHome => ended.push(i),
+                Then::Curb | Then::SchoolCurb => self.stop_at_curb(net, i, now),
                 Then::Ride(plan) => {
                     // 駅の出入口に着いた。移動を休ませ、駅の待ち行列に入れてもらう。ID はそのまま持ち続ける。
                     let (index, generation) = self.slots.current(i).expect("着いた主体がない");

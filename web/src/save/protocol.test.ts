@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   describeSave,
+  describeSavedAt,
   isSaveFromWorker,
   isSaveRecord,
   isSaveToWorker,
   type SaveRecord,
+  savedPicture,
+  savedView,
   unreadableReason,
 } from "./protocol.ts";
 
@@ -59,6 +62,35 @@ describe("保存データ", () => {
     expect(isSaveToWorker({ kind: "save:start", save: null, autoSave: true })).toBe(true);
     expect(isSaveToWorker({ kind: "save:start", save: null })).toBe(false);
     expect(isSaveFromWorker({ kind: "ready" })).toBe(false);
+  });
+
+  it("保存した日時は、今日なら時刻だけ、今年なら年を省く", () => {
+    const at = record.savedAt;
+    expect(describeSavedAt(at, new Date(2026, 10, 1, 23, 0))).toBe("09:05");
+    expect(describeSavedAt(at, new Date(2026, 11, 1))).toBe("11/1 09:05");
+    expect(describeSavedAt(at, new Date(2027, 0, 1))).toBe("2026/11/1 09:05");
+  });
+
+  it("街の絵は、データの URL だけを受け取る", () => {
+    expect(savedPicture("data:image/webp;base64,AAAA")).toBe("data:image/webp;base64,AAAA");
+    for (const other of [undefined, 3, "https://example.com/a.png", "data:text/html;base64,AAAA"]) {
+      expect(savedPicture(other)).toBeNull();
+    }
+  });
+
+  it("見ていた所は、使える値だけを使い、崩れていても街は読む", () => {
+    const view = { x: 10.5, y: -3, zoom: 8 };
+    expect(savedView(view)).toEqual(view);
+    for (const broken of [
+      undefined,
+      null,
+      { x: 1, y: 2 },
+      { ...view, x: Number.NaN },
+      { ...view, zoom: 0 },
+    ]) {
+      expect(savedView(broken)).toBeNull();
+      expect(isSaveRecord({ ...record, view: broken })).toBe(true);
+    }
   });
 
   it("街の状態は、ないか ArrayBuffer のときだけ受け付ける", () => {

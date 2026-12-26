@@ -260,6 +260,12 @@ pub fn parse_input(
     })
 }
 
+/// 新しい街を始めるときの種。
+#[wasm_bindgen]
+pub fn new_game_seed() -> u64 {
+    chizu_core::NEW_GAME_SEED
+}
+
 /// 保存する記録の形式の版。画面は、版の違う保存データを読めないと示すのに使う。
 #[wasm_bindgen]
 pub fn record_format_version() -> u32 {

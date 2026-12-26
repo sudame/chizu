@@ -3,6 +3,7 @@
 
 import { BUILDING_STRIDE, FACILITY_STRIDE } from "../protocol/messages.ts";
 import type { Tile } from "./roads.ts";
+import { isRoadTile, type RoadIndex } from "./snap.ts";
 
 /** 占めるマスの範囲。max のマスも含む。 */
 export type TileBox = { min: Tile; max: Tile };
@@ -27,13 +28,14 @@ function boxAt(rows: ArrayLike<number>, stride: number, { x, y }: Tile): TileBox
   return null;
 }
 
-/** 押せるもの。建物、施設、駅の順に探す（chizu-wasm の `inspect` と同じ順）。何もなければ null。 */
+/** 押せるもの。建物、施設、駅、道路の順に探す（chizu-wasm の `inspect` と同じ順）。道路は指しているマスだけを返す。何もなければ null。 */
 export function pressableAt(
   at: Tile,
   city: {
     buildings: ArrayLike<number>;
     facilities: ArrayLike<number>;
     stations: readonly TileBox[];
+    roads: RoadIndex;
   },
 ): TileBox | null {
   return (
@@ -42,6 +44,6 @@ export function pressableAt(
     city.stations.find(
       ({ min, max }) => at.x >= min.x && at.x <= max.x && at.y >= min.y && at.y <= max.y,
     ) ??
-    null
+    (isRoadTile(city.roads, at) ? { min: at, max: at } : null)
   );
 }

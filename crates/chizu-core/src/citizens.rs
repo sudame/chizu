@@ -42,9 +42,12 @@ pub const HAPPINESS_MAX: u8 = 100;
 pub enum Activity {
     #[default]
     Home = 0,
-    /// 職場または学校。
+    /// 家から職場へ。
     Work = 1,
-    Shop = 2,
+    /// 店、用事のある建物、仕事の相手、会う人の家など、通勤でない用の行き先。
+    Out = 2,
+    /// 外回りや昼食から職場へ戻る。
+    Resume = 3,
 }
 
 /// 住民の予定の状態。
@@ -290,6 +293,13 @@ impl Population {
     pub fn citizen(&self, id: CitizenId) -> Option<CitizenRow> {
         self.contains_citizen(id)
             .then(|| self.citizens.row(id.slot()))
+    }
+
+    /// 住民 `id` の職場。行をまるごと読むより軽い。
+    pub fn workplace(&self, id: CitizenId) -> Option<BuildingId> {
+        self.contains_citizen(id)
+            .then(|| self.citizens.workplace[id.slot()])
+            .flatten()
     }
 
     /// いる住民の ID を ID の順に返す。
@@ -654,7 +664,7 @@ mod tests {
             p.set_schedule(
                 *id,
                 ScheduleState {
-                    next: Activity::Shop,
+                    next: Activity::Out,
                     depart_at: Some(Tick(t)),
                 },
             );

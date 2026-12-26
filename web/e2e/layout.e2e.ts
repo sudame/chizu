@@ -75,10 +75,10 @@ const STATES: { name: string; open: ((page: Page) => Promise<void>)[]; shown: st
   { name: "収支と検査の欄", open: [finance, inspector], shown: ["#finance", "#inspector"] },
 ];
 
-/** 保存の知らせと、通知が 3 つ並んだ一覧を出す。 */
+/** 人口の節目の知らせと、通知が 3 つ並んだ一覧を出す。 */
 function fillNotices(page: Page): Promise<void> {
   return page.evaluate(() => {
-    const notice = document.querySelector<HTMLElement>("#save-notice");
+    const notice = document.querySelector<HTMLElement>("#milestone-notice");
     const list = document.querySelector<HTMLElement>("#notice-list");
     if (notice === null || list === null) {
       throw new Error("知らせの部品がない");
@@ -124,6 +124,7 @@ function measure(page: Page) {
       .map((b) => b.id || b.dataset.tool || b.dataset.menu || b.textContent);
     const parts = [
       "#hudbar",
+      "#history",
       "#first-steps",
       "#hud-details",
       "#finance",
@@ -154,7 +155,9 @@ function measure(page: Page) {
             a.box.top < b.box.bottom &&
             b.box.top < a.box.bottom,
         )
-        .map((b) => `${a.name} と ${b.name}`),
+        .map((b) => `${a.name} と ${b.name}`)
+        // 取り消しのボタンは、広い幅では上の帯の中にある
+        .filter((pair) => pair !== "#hudbar と #history"),
     );
     const find = (name: string) => parts.find((p) => p.name === name)?.box;
     return {

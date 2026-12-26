@@ -104,7 +104,11 @@ mirror_enum!(
         Landfill,
         Incinerator,
         SmallSchool,
-        LargeSchool
+        LargeSchool,
+        FireHouse,
+        FireStation,
+        PoliceBox,
+        PoliceStation
     }
 );
 

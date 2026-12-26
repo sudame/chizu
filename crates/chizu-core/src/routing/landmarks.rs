@@ -36,38 +36,38 @@ pub(crate) struct Landmarks {
 
 impl Landmarks {
     /// グラフ `g` のいまの費用で求める。費用が大きすぎて持てないときと、頂点がないときは `None`。
-    pub fn of(g: &Graph, s: &mut Scratch) -> Option<Landmarks> {
+    ///
+    /// 次の目印を選ぶには前の目印からの費用が要るので、目印からの費用は順に求める。目印までの費用は選び方に
+    /// 使わないので、目印が決まるたびに別のスレッドに任せる。
+    pub fn of(g: &Graph) -> Option<Landmarks> {
         let main = g.main_component();
-        // 前に選んだどの目印からもいちばん遠い頂点を、次の目印にする。始めは番号の最小の頂点から測る。
-        distances(g, *main.first()?, Toward::Forward, s);
-        let mut near: Vec<u64> = main.iter().map(|v| s.dist(*v).unwrap_or(0)).collect();
-        let none = Row {
-            to: [NONE; COUNT],
-            from: [NONE; COUNT],
+        let first = *main.first()?;
+        let mut to: [Option<Vec<u32>>; COUNT] = Default::default();
+        #[cfg(feature = "parallel")]
+        let from = rayon::scope(|scope| {
+            let mut slots = to.iter_mut();
+            choose(g, &main, first, |m| {
+                let slot = slots.next().expect("目印が多すぎる");
+                scope.spawn(move |_| *slot = costs_to(g, m));
+            })
+        })?;
+        #[cfg(not(feature = "parallel"))]
+        let from = {
+            let mut slots = to.iter_mut();
+            choose(g, &main, first, |m| {
+                *slots.next().expect("目印が多すぎる") = costs_to(g, m);
+            })?
         };
-        let mut rows = vec![none; g.vertex_count()];
-        for k in 0..COUNT {
-            let farthest = near
-                .iter()
-                .zip(&main)
-                .max_by_key(|(d, v)| (**d, Reverse(**v)));
-            let m = *farthest?.1;
-            // `to` は `v` を出てから目印を通り終えるまで、`from` は目印に入ってから `v` を通り終えるまでの費用である。
-            distances(g, m, Toward::Backward, s);
-            for (v, row) in (0..).zip(&mut rows) {
-                if let Some(d) = s.dist(v) {
-                    row.to[k] = fit(d - g.cost(v))?;
-                }
-            }
-            distances(g, m, Toward::Forward, s);
-            for (v, row) in (0..).zip(&mut rows) {
-                if let Some(d) = s.dist(v) {
-                    row.from[k] = fit(d)?;
-                }
-            }
-            for (n, v) in near.iter_mut().zip(&main) {
-                let d = u64::from(rows[*v as usize].from[k]);
-                *n = if k == 0 { d } else { d.min(*n) };
+        let mut rows = vec![
+            Row {
+                to: [NONE; COUNT],
+                from: [NONE; COUNT],
+            };
+            g.vertex_count()
+        ];
+        for (k, (to, from)) in to.into_iter().zip(from).enumerate() {
+            for ((row, to), from) in rows.iter_mut().zip(to?).zip(from) {
+                (row.to[k], row.from[k]) = (to, from);
             }
         }
         Some(Landmarks { rows })
@@ -124,6 +124,50 @@ impl Picked<'_> {
         let used = self.active.iter().map(|i| self.table.one(*i, v, target));
         u64::from(used.max().unwrap_or(0))
     }
+}
+
+/// 目印を [`COUNT`] 個選び、決まるたびに `chosen` に渡す。目印ごとの、目印からすべての頂点までの費用を返す。
+fn choose(
+    g: &Graph,
+    main: &[u32],
+    first: u32,
+    mut chosen: impl FnMut(u32),
+) -> Option<Vec<Vec<u32>>> {
+    let mut s = Scratch::default();
+    // 前に選んだどの目印からもいちばん遠い頂点を、次の目印にする。始めは番号の最小の頂点から測る。
+    distances(g, first, Toward::Forward, &mut s);
+    let mut near: Vec<u64> = main.iter().map(|v| s.dist(*v).unwrap_or(0)).collect();
+    let mut out = Vec::with_capacity(COUNT);
+    for k in 0..COUNT {
+        let farthest = near
+            .iter()
+            .zip(main)
+            .max_by_key(|(d, v)| (**d, Reverse(**v)));
+        let m = *farthest?.1;
+        chosen(m);
+        // 目印に入ってから `v` を通り終えるまでの費用。
+        distances(g, m, Toward::Forward, &mut s);
+        let from = costs(g, |v| s.dist(v))?;
+        for (n, v) in near.iter_mut().zip(main) {
+            let d = u64::from(from[*v as usize]);
+            *n = if k == 0 { d } else { d.min(*n) };
+        }
+        out.push(from);
+    }
+    Some(out)
+}
+
+/// 頂点ごとの、出てから目印 `m` を通り終えるまでの費用。
+fn costs_to(g: &Graph, m: u32) -> Option<Vec<u32>> {
+    let mut s = Scratch::default();
+    distances(g, m, Toward::Backward, &mut s);
+    costs(g, |v| s.dist(v).map(|d| d - g.cost(v)))
+}
+
+/// 頂点ごとの費用 `of` を並べる。たどり着けない頂点は [`NONE`] にする。
+fn costs(g: &Graph, of: impl Fn(u32) -> Option<u64>) -> Option<Vec<u32>> {
+    let count = u32::try_from(g.vertex_count()).ok()?;
+    (0..count).map(|v| of(v).map_or(Some(NONE), fit)).collect()
 }
 
 /// 費用を 32 ビットに収める。1 つでも収まらなければ、どの頂点の下限もつじつまが合わなくなるので使わない。

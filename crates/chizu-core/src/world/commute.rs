@@ -1,4 +1,4 @@
-//! 住民の予定と、通勤と買い物の移動のつなぎ。
+//! 住民の予定と、通勤とほかの用の移動のつなぎ。
 //!
 //! 出発の時刻が来た住民は、居場所をすぐには切り替えず、家と職場のあいだの移動を始める。
 //! 移動が終わったら居場所を切り替え、次の出発を積む。移動を作れなかった住民は、その場で着いたものとする。
@@ -52,16 +52,18 @@ impl World {
     fn commute_request(&self, id: CitizenId) -> Option<CommuteRequest> {
         let row = self.population.citizen(id)?;
         let home = self.population.home(row.household).flatten();
+        let here = self.errands.here(id);
         let (from, to) = match row.schedule.next {
             Activity::Work => home.zip(row.workplace),
-            Activity::Home => self.errands.at_shop(id).or(row.workplace).zip(home),
-            Activity::Shop => {
-                let from = if self.errands.leaves_home(id) {
+            Activity::Home => here.or(row.workplace).zip(home),
+            Activity::Resume => here.zip(row.workplace),
+            Activity::Out => {
+                let base = if self.errands.leaves_home(id) {
                     home
                 } else {
                     row.workplace.or(home)
                 };
-                from.zip(self.errands.shop(id))
+                here.or(base).zip(self.errands.next(id))
             }
         }?;
         let place = self.car_places.get(row.household);
@@ -76,6 +78,7 @@ impl World {
             home,
             place,
             owns_car: self.owns_car(row.household),
+            leaves_errand: here.is_some(),
             savings: self
                 .population
                 .household_money(row.household)
@@ -121,7 +124,7 @@ impl World {
                 None => {
                     no_route += 1;
                     stuck.push(r.who.citizen);
-                    if r.who.to == Activity::Home {
+                    if matches!(r.who.to, Activity::Home | Activity::Resume) {
                         stranded.push(r.who.citizen);
                     }
                 }
@@ -196,10 +199,11 @@ impl World {
         self.place_new_cars(&gained);
     }
 
-    /// 住民 `citizen` が、車で帰れないまま家に着いたものとされるとき、自分が停めた車が置き去りになるなら、
+    /// 住民 `citizen` が、車に乗らずに家か職場に着くとき、自分が停めた車が置き去りになるなら、
     /// 車を外して世帯の枠に戻す（[`Self::place_new_cars`] と同じ形）。置き去りとは、家でも職場でもない所に
     /// 停めてあり、どちらからも歩いて取りに行けない遠さにあることである（[`crate::movement::Trips::return_stranded_car`]）。
-    /// 店を取り壊して家に着いたことにしたときと、店から家へ車で向かう経路を作れなかったときに呼ぶ。
+    /// 用から家か職場に戻ったときと、家や職場へ向かう経路を作れなかったときに呼ぶ。用の行き先を続けて回るときに、
+    /// 次の行き先のまわりに停める所がなければ、車を前の行き先に残して歩くので、歩いて戻った住民の車が残りうる。
     pub(super) fn return_stranded_car(&mut self, citizen: CitizenId) {
         let Some(row) = self.population.citizen(citizen) else {
             return;
@@ -378,7 +382,7 @@ impl World {
     pub(super) fn end_commutes(&mut self, ended: Vec<TripId>) {
         let mut arrived = Vec::new();
         for trip in ended {
-            if self.end_haul(trip) || self.end_round(trip) {
+            if self.end_haul(trip) || self.end_round(trip) || self.end_school_car(trip) {
                 continue;
             }
             let Some(c) = self.trips.end_commute(trip, self.tick) else {
@@ -386,7 +390,7 @@ impl World {
             };
             let finished = self.trips.finished(trip);
             if let Some(f) = finished {
-                self.tally_finished(f);
+                self.tally_finished(f, c.to);
             }
             let Some(row) = self.population.citizen(c.citizen) else {
                 continue;
@@ -412,6 +416,10 @@ impl World {
                 // 着いた所に停めた車は、本人がもうそこから出ないので、どこにもないものに戻す。
                 let own = self.own_lot(row.household);
                 self.trips.return_car(row.household, c.citizen, own);
+                // 用から戻る途中だったなら、用はもう終わっている。残すと、出てきた所にいるように見える。
+                if row.schedule.next != Activity::Out {
+                    self.errands.forget(c.citizen);
+                }
             }
         }
         arrived.sort_unstable();

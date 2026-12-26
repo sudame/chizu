@@ -13,6 +13,7 @@ import { closeEscapePanels, closeWithEscape, escapeStep, handlesEscape } from ".
 import { setupFeedback } from "./feedback.ts";
 import {
   balanceNote,
+  compactMoney,
   deficitNote,
   type Finance,
   type FinancePanel,
@@ -35,6 +36,7 @@ import {
 import { setupHudPanel, trackHeight } from "./hud-panel.ts";
 import { inspectCard, setupInspectCard } from "./inspect-card.ts";
 import { type InspectDetail, parseInspectDetail } from "./inspect-detail.ts";
+import { parseRoadDetail, type RoadDetail, roadCard } from "./inspect-road.ts";
 import { applyInspectReply, type InspectView, setupInspector } from "./inspector.ts";
 import { keyAction, PanKeys } from "./keys.ts";
 import { renderLegend } from "./legend.ts";
@@ -71,7 +73,6 @@ import {
   type LineRef,
   lineKey,
   lineToolHint,
-  stationAt,
 } from "./map/line-tool.ts";
 import { lineColorCode, lineMeshes, lineName, parseLines, type RailLineInfo } from "./map/lines.ts";
 import { homeCount, lotKey, parseLots, siteOf } from "./map/lots.ts";
@@ -143,8 +144,10 @@ import {
   type RoadIndex,
   roadEndpoints,
   snapRadius,
+  zoneDepthFrom,
 } from "./map/snap.ts";
 import { showsFine } from "./map/stages.ts";
+import { type Junction, nearestTarget, signalJunctions, targetReach } from "./map/targets.ts";
 import {
   loadTheme,
   renderThemeLegend,
@@ -155,6 +158,7 @@ import {
   themeLegend,
   themeOf,
   themeStorage,
+  toolTheme,
 } from "./map/themes.ts";
 import {
   buildRailCommand,
@@ -198,6 +202,7 @@ import {
   transitMeshes,
   transitTexts,
 } from "./map/transit.ts";
+import { snapZoneToRoad, type ZoneGround } from "./map/zone-snap.ts";
 import { setupNoticeCenter } from "./notice-center.ts";
 import {
   type Overview,
@@ -233,7 +238,8 @@ import {
 import { type SnapshotHeader, SnapshotReader } from "./protocol/snapshot.ts";
 import { GaveUpWindow, RecentRides, railNotices } from "./rail-notice.ts";
 import { parseRoadProbe, RoadProbeGate, roadProbeText } from "./road-probe.ts";
-import { setupSaves } from "./save/main-side.ts";
+import { type SaveLook, setupSaves } from "./save/main-side.ts";
+import { drawCityPicture } from "./save/picture.ts";
 import { setupScaleBar } from "./scale-bar.ts";
 import { SHARE_ADDRESS, type ShareImages, setupShare } from "./share.ts";
 import { cityBox, cityShot, composeImage, type Shot, viewFrame, viewShot } from "./share-image.ts";
@@ -259,9 +265,12 @@ function fail(message: string): void {
   loadingScreen.fail(message);
 }
 const hud = element<HTMLElement>("#hud");
-const hudClock = element<HTMLElement>("#hud-clock");
+const hudDay = element<HTMLElement>("#hud-day");
+const hudTime = element<HTMLElement>("#hud-time");
 const financeToggle = element<HTMLButtonElement>("#finance-toggle");
 const hudMoney = element<HTMLElement>("#hud-money");
+/** 上の帯を 2 行に決める幅。index.html の @media とそろえる。 */
+const narrowScreen = window.matchMedia("(max-width: 480px)");
 const hudDeficit = element<HTMLElement>("#hud-deficit");
 const speedButtons = [...document.querySelectorAll<HTMLButtonElement>("button[data-speed]")];
 const hudSpeed = element<HTMLElement>("#hud-speed");
@@ -300,10 +309,10 @@ const financePanel: FinancePanel = setupFinance(
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-function describeClock(header: SnapshotHeader): string {
+function describeTime(header: SnapshotHeader): string {
   const hour = Math.floor(header.secondOfDay / 3600);
   const minute = Math.floor(header.secondOfDay / 60) % 60;
-  return `${header.day + 1} 日目 ${pad(hour)}:${pad(minute)}`;
+  return ` ${pad(hour)}:${pad(minute)}`;
 }
 
 // 同じ文字なら書き換えない（毎フレーム呼ぶので、レイアウトをやり直させない）
@@ -329,12 +338,16 @@ function alignSpeed(speed: number): void {
 
 function draw(header: SnapshotHeader): void {
   alignSpeed(header.speed);
-  setText(hudClock, describeClock(header));
-  setText(hudMoney, header.money.toLocaleString("ja-JP"));
+  setText(hudTime, describeTime(header));
+  // 狭い幅では桁を縮める。全部の桁は、ボタンの名前と収支の欄にある
+  const compact = narrowScreen.matches;
+  setText(hudDay, compact ? `${header.day + 1}日` : `${header.day + 1} 日目`);
+  setText(hudMoney, compact ? compactMoney(header.money) : header.money.toLocaleString("ja-JP"));
   // 収支が赤字のあいだは、所持金の横に知らせる
   const note = deficitNote(finance);
   const balance = balanceNote(finance);
-  setText(hudDeficit, finance === null ? "" : formatSigned(finance.net));
+  const net = finance?.net ?? 0;
+  setText(hudDeficit, compact ? compactMoney(Math.abs(net), 1e4) : formatSigned(net));
   const moneyLabel = `お金 ${header.money.toLocaleString("ja-JP")}${balance === "" ? "" : `、${balance}`}`;
   if (financeToggle.title !== moneyLabel) {
     financeToggle.title = moneyLabel;
@@ -392,6 +405,19 @@ const firstMarker = element<HTMLElement>("#first-marker");
 const coach = setupCoach(document.querySelector<SVGSVGElement>("#coach") as SVGSVGElement);
 // 新しく始めた街では、道路網が届いたら、高速道路の端が見える所へ地図を動かす
 let frameStart = false;
+// 見ていた所を覚えていない保存データを開いたら、道路と建物が届くのを待って、街全体が収まる所へ地図を動かす
+let frameCityAfter = new Set<"roads" | "buildings">();
+function frameCity(arrived: "roads" | "buildings"): void {
+  if (!frameCityAfter.delete(arrived) || frameCityAfter.size > 0) {
+    return;
+  }
+  const box = cityBox(cityBuildings, cityFacilities, roadSegments, cityTracks);
+  if (box !== null) {
+    camera.fit(box, viewport(), CITY_INSET);
+  }
+}
+/** 街全体を見せるときに空ける、画面の端の幅。上の帯、下の道具、右のボタンの分である。 */
+const CITY_INSET = { left: 32, right: 64, top: 110, bottom: 112 };
 const store = new ChunkStore();
 // Worker から届いた、車を描く道筋
 const moverPaths = new MoverPaths();
@@ -427,6 +453,10 @@ let crossingInfo = new Map<string, RailCrossing>();
 let closedKey: string | null = null;
 // 最後に届いた駅と路線。路線の道具が駅を指すのと、路線の一覧に使う
 let railStations: RailStation[] = [];
+// 信号の道具が相手にする交差点。元の表が変わったときだけ作り直す
+let roadNodes: ArrayLike<number> = [];
+let signalLights: ArrayLike<number> = [];
+let junctions: Junction[] = [];
 let railLines: RailLineInfo[] = [];
 let lineMeshesLast: { far: Geometry; near: Geometry } | null = null;
 // 最後に届いた、駅と路線の読み取り用の数。公共交通の主題図、駅の検査の欄、鉄道の知らせが読む
@@ -434,9 +464,37 @@ let railStats: RailStats | null = null;
 const gaveUpWindow = new GaveUpWindow();
 const recentRides = new RecentRides();
 // 別の街になるので、駅の乗った人と歩いた人の控えは前の街のものを捨てる
-setupSaves(worker, element<HTMLElement>("#controls"), (isNew) => {
+/** 保存データに添える、見ている所と街の絵。 */
+function currentLook(): SaveLook {
+  const tables = {
+    buildings: cityBuildings,
+    facilities: cityFacilities,
+    segments: roadSegments,
+    tracks: cityTracks,
+  };
+  let picture: string | null = null;
+  try {
+    const box = cityBox(cityBuildings, cityFacilities, roadSegments, cityTracks);
+    picture = box === null ? null : drawCityPicture(tables, box);
+  } catch (error) {
+    // 絵は飾りなので、描けなくても街は保存する
+    console.warn("街の絵を描けなかった", error);
+  }
+  return {
+    view: { x: camera.x, y: camera.y, zoom: camera.zoom },
+    picture,
+    population: overview?.population ?? 0,
+  };
+}
+setupSaves(worker, element<HTMLElement>("#controls"), currentLook, (isNew, view) => {
   firstSteps.begin(isNew);
   frameStart = isNew;
+  frameCityAfter = new Set(isNew || view !== null ? [] : (["roads", "buildings"] as const));
+  if (view !== null) {
+    camera.x = view.x;
+    camera.y = view.y;
+    camera.zoom = Math.min(Math.max(view.zoom, MIN_ZOOM), MAX_ZOOM);
+  }
   gaveUpWindow.reset();
   recentRides.reset();
   railStats = null;
@@ -450,7 +508,9 @@ const detail = new DetailCache();
 // 駐車場に停まっている車の頂点（寄りの段から、見えている範囲のぶんだけ作る）
 const parkedCars = new ParkedCache();
 // 主題図。選んだものはブラウザに覚えさせ、次に開いたときも同じものにする
-let theme: ThemeId = loadTheme(themeStorage());
+let chosenTheme: ThemeId = loadTheme(themeStorage());
+// いま出している主題図。施設の道具を持っているあいだは、選んだものの代わりに、その施設の主題図を出す
+let theme: ThemeId = chosenTheme;
 const layersOf = (id: ThemeId): number[] => {
   const layer = themeOf(id).layer;
   return layer === null ? [] : [layer];
@@ -585,7 +645,8 @@ function updateDemandTheme(): void {
     renderer.demand = theme === "demand" ? (demand ?? [0, 0, 0, 0]).map(demandBar) : null;
   }
 }
-setupThemePanel(element<HTMLElement>("#layers"), theme, (id) => {
+const showThemeButton = setupThemePanel(element<HTMLElement>("#layers"), theme, (id) => {
+  chosenTheme = id;
   theme = id;
   saveTheme(themeStorage(), id);
   applyTheme();
@@ -1007,6 +1068,14 @@ function roadPreview(geometry: Geometry, from: Tile, to: Tile, road: RoadKindNam
     ok ? 0 : DASH_PX,
   );
 }
+// 信号を置ける交差点の印。青い枠の四角で、引いて見ても見える大きさ（ピクセル）を下限にする
+const TARGET_HALF = 0.8;
+const TARGET_PX = 6;
+const TARGET_HOLE_HALF = 0.55;
+const TARGET_HOLE_PX = 3.5;
+const TARGET_HOLE_COLOR: Color = [1, 1, 1, 1];
+const TARGET_PICKED_HALF = 1.1;
+const TARGET_PICKED_PX = 9;
 // 横断歩道の道具で変えられる腕の目印と、いま押すと変わる腕の印。置ける仮の表示の色を使う
 const CROSSWALK_HALF = 0.14;
 const CROSSWALK_PICKED_HALF = 0.24;
@@ -1062,6 +1131,27 @@ const landAt: LandAt = ({ x, y }) => {
   const tile = chunk.tiles[(y - cy * CHUNK_SIDE) * CHUNK_SIDE + (x - cx * CHUNK_SIDE)] ?? 0;
   return { owned: chunk.owned, water: (tile & TILE_WATER) !== 0 };
 };
+/** 手元のチャンクの、マスのバイト。届いていないマスは null。 */
+const tileByteAt = ({ x, y }: Tile): number | null => {
+  const cx = Math.floor(x / CHUNK_SIDE);
+  const cy = Math.floor(y / CHUNK_SIDE);
+  const tiles = store.get(cx, cy)?.tiles;
+  return tiles?.[(y - cy * CHUNK_SIDE) * CHUNK_SIDE + (x - cx * CHUNK_SIDE)] ?? null;
+};
+const zoneGround: ZoneGround = {
+  byteAt: tileByteAt,
+  depthFrom: (road, toward) => zoneDepthFrom(roadIndex, road, toward),
+};
+/** 引きずった 2 つの角から、区画を塗る長方形を作る。Alt を押していなければ、すぐそばの道路の際まで伸ばす。 */
+function zoneBox(zone: ZoneName, start: Tile, cursor: Tile): TileBox {
+  const end = clampArea(start, cursor, MAX_ZONE_SIDE);
+  const box = {
+    min: { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y) },
+    max: { x: Math.max(start.x, end.x), y: Math.max(start.y, end.y) },
+  };
+  const code = ZONE_CODE[zone];
+  return code === undefined || noSnap ? box : snapZoneToRoad(box, code, zoneGround, MAX_ZONE_SIDE);
+}
 /** 買ってあって、何も置かれていないマスか。最初の手順の手本を置く所に使う。 */
 function isFreeTile(x: number, y: number): boolean {
   const cx = Math.floor(x / CHUNK_SIDE);
@@ -1138,6 +1228,25 @@ const pointAt = (event: PointerEvent): { x: number; y: number } => {
 };
 
 // 道具の仮の表示と、道路の長さと費用の見積もりを書き直す
+let shownSignal: Tile | null = null;
+let shownStation: Tile | null = null;
+const samePlace = (a: Tile | null, b: Tile | null): boolean => a?.x === b?.x && a?.y === b?.y;
+/**
+ * カーソルに近い交差点。変えられない交差点（置く道具なら、もう信号のある交差点）も選ぶ。
+ * 外すと、その上を押したときに、となりの交差点を変えてしまう。
+ */
+function pickJunction(): Junction | null {
+  return cursorPoint === null || cursor === null
+    ? null
+    : nearestTarget(junctions, cursorPoint, targetReach(camera.zoom, touchScreen.matches));
+}
+/** カーソルに近い駅。 */
+function pickStation(): RailStation | null {
+  return cursorPoint === null || cursor === null
+    ? null
+    : nearestTarget(railStations, cursorPoint, targetReach(camera.zoom, touchScreen.matches));
+}
+
 function updatePreview(): void {
   let geometry: Geometry | null = null;
   let info = "";
@@ -1243,15 +1352,23 @@ function updatePreview(): void {
     }
     const first = lineDraft.first;
     for (const s of railStations) {
+      // 次に押せる駅を縁取る。延ばしている路線の駅は、上で路線の色にしてある
+      if (target === null || !target.stations.some((t) => same(t, s.min))) {
+        g.outline(s.min.x, s.min.y, s.max.x + 1, s.max.y + 1, HINT_EDGE_COLOR, AREA_EDGE_PX);
+      }
       if (first !== null && same(first, s.min)) {
         box(s, PREVIEW_OK_COLOR, PREVIEW_OK_EDGE_COLOR);
       }
     }
-    const hovered = cursor === null ? null : stationAt(railStations, cursor);
+    const hovered = pickStation();
+    shownStation = hovered?.min ?? null;
     if (hovered !== null && !(first !== null && same(first, hovered.min))) {
       box(hovered, HINT_FILL_COLOR, HINT_EDGE_COLOR);
     }
-    info = lineToolHint(lineDraft, stationLabel, (line) => lineName(line.index));
+    info =
+      railStations.length === 0
+        ? "駅がない。先に「施設」から駅を置く"
+        : lineToolHint(lineDraft, stationLabel, (line) => lineName(line.index));
   } else if (tool.kind === "road" && cursor !== null) {
     const { from, to } = roadEndpoints(
       roadIndex,
@@ -1288,11 +1405,15 @@ function updatePreview(): void {
     geometry.square(from, ROAD_VISUAL_HALF, PREVIEW_OK_COLOR, MIN_PX);
   } else if ((tool.kind === "bulldoze" || tool.kind === "zone") && cursor !== null) {
     const start = pointer?.mode === "area" ? pointer.start : cursor;
-    const end = tool.kind === "zone" ? clampArea(start, cursor, MAX_ZONE_SIDE) : cursor;
     geometry = new Geometry(start);
     const area = tool.kind === "zone" ? zoneArea(tool.zone) : null;
-    const min = { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y) };
-    const max = { x: Math.max(start.x, end.x), y: Math.max(start.y, end.y) };
+    const { min, max } =
+      tool.kind === "zone"
+        ? zoneBox(tool.zone, start, cursor)
+        : {
+            min: { x: Math.min(start.x, cursor.x), y: Math.min(start.y, cursor.y) },
+            max: { x: Math.max(start.x, cursor.x), y: Math.max(start.y, cursor.y) },
+          };
     if (tool.kind === "bulldoze") {
       // 実際に消える区間、施設、建物を、範囲より先に（下に）塗る
       const key = requestBulldozePreview(min, max);
@@ -1498,12 +1619,29 @@ function updatePreview(): void {
       : candidates.length === 0
         ? "横断歩道のある交差点がない"
         : "印の腕を押して横断歩道を外す。曲がる車は止まらなくなり、歩く人は交差点を回り込む";
-  } else if (tool.kind === "signal" && cursor !== null) {
-    geometry = new Geometry(cursor);
-    geometry.rect(cursor, cursor, HINT_FILL_COLOR);
-    info = tool.on
-      ? "3 本以上の道路が集まる交差点を押して信号を置く"
-      : "信号のある交差点を押して外す";
+  } else if (tool.kind === "signal") {
+    // 押せる交差点に印を付け、カーソルに近い交差点を大きく示す
+    const { on } = tool;
+    const targets = junctions.filter((j) => j.lit !== on);
+    geometry = new Geometry(targets[0]?.min ?? { x: 0, y: 0 });
+    for (const { min } of targets) {
+      geometry.square(min, TARGET_HALF, HINT_EDGE_COLOR, TARGET_PX);
+      geometry.square(min, TARGET_HOLE_HALF, TARGET_HOLE_COLOR, TARGET_HOLE_PX);
+    }
+    const picked = pickJunction();
+    shownSignal = picked?.min ?? null;
+    if (picked !== null && picked.lit !== on) {
+      geometry.square(picked.min, TARGET_PICKED_HALF, HINT_EDGE_COLOR, TARGET_PICKED_PX);
+    }
+    // test:wasm が読む
+    mapCanvas.dataset.signalTargets = String(targets.length);
+    info = on
+      ? targets.length === 0
+        ? "信号を置ける交差点がない。道路が 3 本以上集まる所に置ける"
+        : "印の交差点を押して信号を置く"
+      : targets.length === 0
+        ? "信号のある交差点がない"
+        : "印の交差点を押して信号を外す";
   } else if (tool.kind === "buy" && cursor !== null) {
     const c = buyChunkCommand(cursor);
     if (c.kind === "BuyChunk") {
@@ -1543,6 +1681,7 @@ function updatePreview(): void {
       buildings: cityBuildings,
       facilities: cityFacilities,
       stations: railStations,
+      roads: roadIndex,
     });
     if (pressable !== null) {
       // 押せるものを薄く縁取り、押しているあいだは濃くする
@@ -1732,7 +1871,7 @@ function serviceChoice(service: ServiceName, { at, rotation }: FacilitySpot) {
 const INSPECT_INTERVAL_MS = 400;
 // 最初はマスで引き、答えが届いたら押したものの識別子で引く。消えたら閉じる
 let inspected: InspectQuery | null = null;
-let inspectedDetail: InspectDetail | null = null;
+let inspectedDetail: InspectDetail | RoadDetail | null = null;
 const inspectorPanel = element<HTMLElement>("#inspector");
 const inspectLinks = new InspectLinks(element<SVGSVGElement>("#inspect-links"));
 const showCard = setupInspectCard(element<HTMLElement>("#inspector [data-inspector-card]"), () => {
@@ -1751,19 +1890,27 @@ function fitInset() {
     bottom: 112,
   };
 }
-/** 押したものの絵と、地図の線を出す。null なら消す。 */
-function showInspected(view: InspectView | null, detail: InspectDetail | null): void {
-  inspectedDetail = view === null ? null : detail;
+/** 押したものの絵と、地図の線を出す。null なら消す。`data` は inspect_detail の数の並び。 */
+function showInspected(view: InspectView | null, data: number[] = []): void {
+  if (view?.kind === "road") {
+    const road = parseRoadDetail(data);
+    inspectedDetail = road;
+    showCard(road === null ? "" : roadCard(view, road));
+    inspectLinks.showRoad(road);
+    return;
+  }
+  const detail = view === null ? null : parseInspectDetail(data);
+  inspectedDetail = detail;
   showCard(view === null ? "" : inspectCard(view, detail));
   const home =
     view?.kind === "building" && (view.zone === "Residential" || view.zone === "ResidentialLow");
-  inspectLinks.show(inspectedDetail, home);
+  inspectLinks.show(detail, home);
 }
 const inspector = setupInspector(
   inspectorPanel,
   () => {
     inspected = null;
-    showInspected(null, null);
+    showInspected(null);
   },
   (command) => {
     sendCommand(command);
@@ -1772,7 +1919,7 @@ const inspector = setupInspector(
 );
 function closeInspector(): void {
   inspected = null;
-  showInspected(null, null);
+  showInspected(null);
   inspector.close();
 }
 closeWithEscape({ isOpen: () => inspected !== null, close: closeInspector });
@@ -1881,12 +2028,20 @@ function selectTool(next: Tool, button: HTMLButtonElement): void {
     renderer.showZonable = next.kind === "zone";
   }
   closeInspector();
+  const nextTheme = toolTheme(next) ?? chosenTheme;
+  if (nextTheme !== theme) {
+    theme = nextTheme;
+    showThemeButton(theme);
+    applyTheme();
+  }
   // 前の道具の結果を、次の道具の結果と取り違えないようにする
   clearToolMessage();
   cancelTool();
 }
 
 function clickTile(at: Tile): void {
+  // 前に押した結果が、次にすることの案内と混ざらないようにする
+  clearToolMessage();
   if (tool.kind === "road" || tool.kind === "upgrade") {
     if (roadStart === null) {
       roadStart = roadAt(at).from;
@@ -1916,7 +2071,8 @@ function clickTile(at: Tile): void {
       }
     }
   } else if (tool.kind === "line") {
-    const station = stationAt(railStations, at);
+    cursor = at;
+    const station = pickStation();
     if (station === null) {
       showToolMessage("駅を押す");
       return;
@@ -1947,7 +2103,9 @@ function clickTile(at: Tile): void {
   } else if (tool.kind === "buy") {
     sendCommand(buyChunkCommand(at));
   } else if (tool.kind === "signal") {
-    sendCommand(signalCommand(at, tool.on));
+    // 交差点のそばを押せば、その交差点にする。近くになければ押したマスのまま送り、断る理由を出す
+    cursor = at;
+    sendCommand(signalCommand(pickJunction()?.min ?? at, tool.on));
   } else if (tool.kind === "crosswalk") {
     // 触って操作する画面では押す前にカーソルが動かないので、押した位置から選び直す
     const arm = cursorPoint === null ? null : pickCrosswalk(crosswalks, cursorPoint, tool.on);
@@ -2131,7 +2289,10 @@ mapCanvas.addEventListener("pointermove", (event) => {
   cursorTag.move(hover);
   cursorPoint = pointAt(event);
   const picked =
-    tool.kind === "crosswalk" && pickCrosswalk(crosswalks, cursorPoint, tool.on) !== shownCrosswalk;
+    (tool.kind === "crosswalk" &&
+      pickCrosswalk(crosswalks, cursorPoint, tool.on) !== shownCrosswalk) ||
+    (tool.kind === "signal" && !samePlace(pickJunction()?.min ?? null, shownSignal)) ||
+    (tool.kind === "line" && !samePlace(pickStation()?.min ?? null, shownStation));
   if (cursor?.x !== at.x || cursor?.y !== at.y || noSnap !== event.altKey || picked) {
     noSnap = event.altKey;
     cursor = at;
@@ -2165,11 +2326,12 @@ mapCanvas.addEventListener("pointerup", (event) => {
     clickTile(tileAt(event));
   } else if (done.mode === "area") {
     const end = tileAt(event);
-    sendCommand(
-      tool.kind === "zone"
-        ? paintZoneCommand(tool.zone, done.start, clampArea(done.start, end, MAX_ZONE_SIDE))
-        : bulldozeCommand(done.start, end),
-    );
+    if (tool.kind === "zone") {
+      const { min, max } = zoneBox(tool.zone, done.start, end);
+      sendCommand(paintZoneCommand(tool.zone, min, max));
+    } else {
+      sendCommand(bulldozeCommand(done.start, end));
+    }
   }
   updatePreview();
 });
@@ -2429,6 +2591,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     trafficLines.setRoads(message.revision, message.segments, message.nodes);
     detail.setRoads(message.segments, message.nodes);
     crosswalks = crosswalkArms(message.segments, message.nodes);
+    roadNodes = message.nodes;
+    junctions = signalJunctions(roadNodes, signalLights);
     firstSteps.roads(message.segments, message.nodes);
     if (frameStart) {
       frameStart = false;
@@ -2439,6 +2603,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
         camera.y = at.y;
       }
     }
+    frameCity("roads");
     // test:wasm が読む
     mapCanvas.dataset.removedCrosswalks = String(crosswalks.filter((arm) => arm.removed).length);
     updatePreview();
@@ -2484,6 +2649,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
       lineDraft = EMPTY_DRAFT;
     }
     showLines();
+    if (tool.kind === "line") {
+      updatePreview();
+    }
     rebuildTransit();
     updateRailNotices();
     // test:wasm が読む
@@ -2523,6 +2691,14 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   }
   if (message.kind === "signals") {
     signals = signalGeometry(message.lights);
+    signalLights = message.lights;
+    // 灯火の色が変わるたびに届くので、信号のある交差点が変わったときだけ描き直す
+    const next = signalJunctions(roadNodes, signalLights);
+    const changed = next.some((j, i) => j.lit !== junctions[i]?.lit);
+    junctions = next;
+    if (tool.kind === "signal" && changed) {
+      updatePreview();
+    }
     detail.setSignals(message.lights);
     renderer?.roads.setSignals(signals);
     // test:wasm が読む
@@ -2533,6 +2709,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     buildings = buildingMeshes(message.buildings, message.facilities, message.lots);
     cityBuildings = message.buildings;
     cityFacilities = message.facilities;
+    frameCity("buildings");
     if (tool.kind === "none" && cursor !== null) {
       updatePreview();
     }
@@ -2697,7 +2874,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     if (!result.stale) {
       inspected = result.query;
       inspector.show(result.view);
-      showInspected(result.view, parseInspectDetail(message.detail));
+      showInspected(result.view, message.detail);
     }
     return;
   }

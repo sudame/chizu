@@ -653,6 +653,7 @@ fn between_150_and_500_m_only_households_with_a_car_drive() {
         home: None,
         place: Some(CarPlace::Home),
         owns_car,
+        leaves_errand: false,
         savings: Money::ZERO,
         parking_fee: 0,
     };
@@ -1019,6 +1020,7 @@ impl Household {
             home: Some(self.home),
             place: Some(CarPlace::Home),
             owns_car: true,
+            leaves_errand: false,
             savings: Money::ZERO,
             parking_fee: 0,
         }
@@ -1126,6 +1128,7 @@ fn a_household_without_a_car_place_walks() {
     assert_eq!(s.trips.household_car(Household::ID), None);
     let not_owning = CommuteRequest {
         owns_car: false,
+        leaves_errand: false,
         ..request
     };
     let (net, router) = (&s.net, &mut s.router);
@@ -1869,6 +1872,7 @@ fn at_2km_the_cheaper_of_car_and_rail_wins() {
                 home: Some(home),
                 place: Some(CarPlace::Home),
                 owns_car,
+                leaves_errand: false,
                 savings: Money::ZERO,
                 parking_fee: 0,
             };
@@ -1983,7 +1987,7 @@ fn a_car_parked_away_from_home_is_not_left_there_for_the_train() {
     let h = Household { home };
     h.park(&mut s, 0, (home, work));
     for (to, activity) in [
-        (shop, crate::citizens::Activity::Shop),
+        (shop, crate::citizens::Activity::Out),
         (home, crate::citizens::Activity::Home),
     ] {
         let mut r = h.request(0, (work, to));

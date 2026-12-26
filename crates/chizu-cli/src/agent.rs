@@ -41,13 +41,15 @@ use chizu_core::{
 use serde_json::{Map, Value, json};
 
 pub const USAGE: &str = r#"使い方:
-  chizu-cli agent new <dir> <種>             セッションを作る（tick 0、空の記録）
+  chizu-cli agent new <dir>                  画面で新しく始めるのと同じ街のセッションを作る（tick 0、空の記録）
+  chizu-cli agent new <dir> <種>             種を決めてセッションを作る。9223372036854775808（2 の 63 乗）以上の種は、
+                                             画面の新しい街と同じ作り方の地形になる。小さい種は、前の作り方の地形になる
   chizu-cli agent new <dir> --from <fb>      フィードバックのディレクトリ <fb> の種、tick、記録を写してセッションを作る
   chizu-cli agent act <dir> <commands.json> [--verbose]
                                              いまの tick でコマンドを順に適用し、記録に足す
   chizu-cli agent advance <dir> <tick 数>    時間を進める（1 tick はゲーム内の 12 秒、1 日は 7200 tick）
   chizu-cli agent observe <dir>              街の様子を JSON で出す（前の observe からの増減つき）
-  chizu-cli agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail|noise|pollution|park|health|garbage|education|walkers]
+  chizu-cli agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail|noise|pollution|park|health|garbage|education|fire|police|walkers]
                                              範囲の地図を、1 マス 1 文字のマス目のテキストで出す
   chizu-cli agent export <dir>               セッションの再現手順を、Issue にそのまま貼れる markdown で出す
 
@@ -134,7 +136,7 @@ observe の growth（新築が電気か水道の余裕で止まっている間�
   画面の知らせを押したときに映る場所と同じ。止まっている網がなければ空の配列。at を map で見れば、どの網かが分かる。
 
 observe の人と車の欄（原因が交通にあるかを見分けるためのもの）:
-  citizenPlaces  住民のいまの居場所ごとの人数。atHome 家、atWork 職場か学校、atShop 仕事の帰りか家から出かけた店、
+  citizenPlaces  住民のいまの居場所ごとの人数。atHome 家、atWork 職場か学校、atErrand 店、用事先、仕事の相手の所、会う人の家など、通勤でない用の行き先、
                  walking 歩いて移動中（車を降りて歩く区切りと、駅まで歩く区切り、駅から歩く区切りを含む）、driving 車で移動中、
                  riding 駅で待っているか列車に乗っている、homeless 家のない世帯の住民。
   traffic.cars   車の台数。total は moving、stopped、waitingAtCurb の和で、この 3 つは重ならない。queued だけは別の物差しで、
@@ -159,6 +161,8 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  unloading 工場か店の敷地で荷を扱っている台数。外の世界への道路がなければ、街の中の工場と店のあいだだけを走る。
   traffic.vans   家を何軒か回る宅配の車。昼に多い。driving 走っている台数（traffic.cars にも入る）、stopped 家の前の
                  路肩に停まっている台数。停まっている車は車線の外にいて、後ろの車を止めないので、traffic.cars には入らない。
+  traffic.schoolCars 遠い家の子どもを学校へ送り迎えする車。7 時台の登校と 15 時台の下校に走る。driving 走っている台数
+                 （traffic.cars にも入る）、stopped 学校の前の路肩に停まっている台数（traffic.cars には入らない）。
   traffic.walkers 車道を渡るところの歩く人。atCrosswalks 交差点の横断歩道を渡っているか渡るのを待っている人、
                  midblock 区間の途中で道路を横切っているか横切るのを待っている人。横断歩道は 3 本以上の道路が集まる
                  交差点の、高速道路でないどの腕にも自動で置かれ、人が渡っているあいだ、その腕から入る車と出る車は止まる。
@@ -171,12 +175,19 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  at 待っているマス。交差点の横断歩道で待つ人は、どの腕を渡るかによらず交差点のマスに数える。
                  people 待っている人数。地図では map の --layer walkers で見る。
                  最高速（288 倍）では、待つ所を 1 人ずつ決めないので、waiting はいつも 0 になる。
-  traffic.trips  通勤や買い物の移動。inProgress 移動中の数（歩くのも含む）。today と yesterday は
+  traffic.busiestRoads  直近 24 時間に通った車の多い道路の区間の上位 10 件。from と to 区間の両端のマス、cars24h 通った車の数、
+                 peakHour いちばん多い時間帯（0〜23）、peakCars その 1 時間の台数、peakPermille その時間帯の、混んでいるほうの
+                 向きの、流せる台数に対する千分率（500 で混み、800 で詰まる目安）。
+                 終わった時間帯だけを数える。引いたばかりか種類を変えたばかりの道路は、そのときからの数になる。
+  traffic.trips  通勤や用の外出の移動。inProgress 移動中の住民の数（歩く人と鉄道の人も含む。
+                 子どもの通学は入らない）。today と yesterday は
                  ゲーム内の日ごとの結果で、arrived 着いた数、abandoned 道路が変わるなどして途中で着けなくなった数、
                  noRoute 出発のときに経路がなく始められなかった数、avgTravelTicks と avgTravelMinutes 着いた移動の平均の移動時間
                  （1 tick は 12 秒）。着いた移動がなければ null。yesterday は始まって 1 日たつまでは null。
                  byMode 着いた移動の手段ごとの数。walk 歩いて向かった、car 車で走り始めた（駐車場で待ちきれず歩きに
                  切り替えたものも含む）、rail 鉄道に乗った（駅まで歩き、駅から歩く区切りを含む）。
+                 byPurpose 着いた移動の目的ごとの数。toWork 家から職場へ、errand 通勤でない用（買い物、食事、用事、
+                 人に会う、外回り）の行き先へ、back 家か、外回りや昼食から職場へ戻る。
   parking        建物の駐車場。byZone 区画の種類ごとに、spaces 停められる台数の合計（surface 敷地を切り欠いた平面の駐車場、
                  indoor 建物の中の駐車場の内訳）、parked 停めてある台数、reserved 向かっている車のために押さえた台数、
                  occupiedPermille 停めてある台数と押さえた台数の和の、台数に対する千分率（台数 0 なら null）、
@@ -303,15 +314,16 @@ observe の population.happinessCauses（幸福度が満点から下がってい
   parking の点: carless 車を持てない、farParking 借りた共同の駐車場が遠い、parkingFee 料金が高い。
   wealth の点: jobless 働く年齢で職がない、notWorkingAge 子どもか高齢者、lowSavings 世帯の蓄えが 100000 より少ない、
   tax 住宅の税率が 100‰ より高い（低ければ正）。environment の点: littleGreen 公園の緑が足りない、noise 騒音、pollution 汚染。
-  public の点: littleHealthcare 求められている医療が十分に届いていない、littleGarbage 求められているゴミ処理が十分に届いていない、littleEducation 求められている教育が十分に届いていない。
+  public の点: littleHealthcare 求められている医療が十分に届いていない、littleGarbage 求められているゴミ処理が十分に届いていない、littleEducation 求められている教育が十分に届いていない、
+  littleFire 求められている消防が十分に届いていない、littlePolice 求められている警察が十分に届いていない。
 
-observe の publicServices（公共サービス。health 医療、garbage ゴミ処理、education 教育）:
-  need 求められている割合（%。医療は人口 1500 までは 0 で、5000 で 100 になるまで一様に上がる。ゴミ処理は 6000 から 15000 まで、教育は 4000 から 10000 まで）、quality 届き方の質の住民ごとの平均（0〜100）、
+observe の publicServices（公共サービス。health 医療、garbage ゴミ処理、education 教育、fire 消防、police 警察）:
+  need 求められている割合（%。医療は人口 1500 までは 0 で、5000 で 100 になるまで一様に上がる。ゴミ処理は 6000 から 15000 まで、教育は 4000 から 10000 まで、消防は 8000 から 18000 まで、警察は 12000 から 24000 まで）、quality 届き方の質の住民ごとの平均（0〜100）、
   citizens 家のある住民の数、served 施設が受け持っている住民の数、capacity 受け持てる人数の合計、
   sites 施設ごとの kind、at、served、capacity、reach（届く範囲。道のりのマス）。
   施設は道のりの近い家から順に受け持ち、埋まると次に近い施設が受け持つ。届き方は reach の半分までは満額で、reach で 0 になるまで弱まる。
-  need × (100 − quality) の分だけ幸福度が下がり、街全体に届かなければ医療は 6 点、ゴミ処理と教育は 5 点ずつ下がる。上げるには、map の --layer health、garbage、education で
-  届いていない家（! と -）を見つけ、医療なら Clinic か Hospital、ゴミ処理なら Landfill か Incinerator、教育なら SmallSchool か LargeSchool を、道のりの届く所に置く。300 tick ごとと、施設を置くか壊したときに求め直す。
+  need × (100 − quality) の分だけ幸福度が下がり、街全体に届かなければ医療は 6 点、ゴミ処理と教育は 5 点ずつ、消防と警察は 4 点ずつ下がる。上げるには、map の --layer health、garbage、education、fire、police で
+  届いていない家（! と -）を見つけ、医療なら Clinic か Hospital、ゴミ処理なら Landfill か Incinerator、教育なら SmallSchool か LargeSchool、消防なら FireHouse か FireStation、警察なら PoliceBox か PoliceStation を、道のりの届く所に置く。300 tick ごとと、施設を置くか壊したときに求め直す。
 
 observe の environment（環境。騒音、汚染、公園）:
   score は 60 ＋ 緑 × 0.4 − 騒音 × 0.35 − 汚染 × 0.5 を 0〜100 に収めた点で、騒音、汚染、緑はどれも 0〜100 である。
@@ -480,7 +492,7 @@ observe の removedCrosswalks:
   ほかに何も載らない空きマスは : にする（画面の「公共交通」の主題図と同じ物差し）。凡例の下に、路線ごとの本数、走っている本数、
   いちばん混んだ列車の乗車率、待っている人、止まっているか走れないかを 1 行ずつ付ける。
   --layer noise、pollution、park を付けると、騒音、汚染、公園の緑の強さを、- + # X の 4 段階で、建物や空きマスの文字の代わりに出す。
-  --layer health、garbage、education を付けると、住民のいる家を医療、ゴミ処理、教育の届き方の質（0〜100）で出す（! は 0、- は 40 未満、+ は 80 未満、# は 80 以上）。
+  --layer health、garbage、education、fire、police を付けると、住民のいる家を医療、ゴミ処理、教育、消防、警察の届き方の質（0〜100）で出す（! は 0、- は 40 未満、+ は 80 未満、# は 80 以上）。
   --layer walkers を付けると、渡るのを待っている歩く人の溜まり場を、待っている人数の段階（- + # X。人数は凡例に出る）にする
   （画面の「歩く人」のレイヤーと同じ数え方。画面は人数の多い所ほど大きい丸で塗るが、map は待っているマスだけを文字にする）。
   --layer traffic の文字は、「-」空いている、「+」やや混んでいる、「#」混んでいる、「X」詰まっている（車が多く、半分以上が止まっている）。
@@ -529,7 +541,7 @@ observe の removedCrosswalks:
       そうでなければ NoZonableTile である。すでに同じ区画が載っているマスは、空きでも建物が建っていても、塗れたものとして数える。
       新しく塗れたマスがなく、塗れなかったマス（道路を除く）もないときは Denied（ZoneUnchanged）である。
       AppliedPartly と、この 2 つの理由と ZoneUnchanged の Denied には、結果に paint が付く（下の「act の結果」）。1 辺は 256 マスまで。
-  {"type":"PlaceBuilding","kind":"PowerPlant"|"WaterPump"|"ParkingLot"|"ParkingGarage"|"Station"|"SmallPark"|"LargePark"|"Clinic"|"Hospital"|"Landfill"|"Incinerator"|"SmallSchool"|"LargeSchool","at":[x,y],"rotation":0..3}
+  {"type":"PlaceBuilding","kind":"PowerPlant"|"WaterPump"|"ParkingLot"|"ParkingGarage"|"Station"|"SmallPark"|"LargePark"|"Clinic"|"Hospital"|"Landfill"|"Incinerator"|"SmallSchool"|"LargeSchool"|"FireHouse"|"FireStation"|"PoliceBox"|"PoliceStation","at":[x,y],"rotation":0..3}
       施設を置く。発電所は 4×4 で 60000、浄水場は 2×2 で 25000。
       ParkingLot は平面の共同の駐車場で 2×2、12 台、3000（維持費 1 日 96）。ParkingGarage は駐車場ビルで 4×4、240 台、
       72000（維持費 1 日 2400。料金 10 で満車なら収支が合う）。共同の駐車場は電気も水道も供給しない。車を持つ世帯のうち自宅の枠のない世帯が枠を借り（月極）、
@@ -550,6 +562,10 @@ observe の removedCrosswalks:
       Incinerator は清掃工場で 5×5、300000（維持費 1 日 12600）、14000 人を受け持つ。汚染は少ない。どちらも 320 マスまで届く。
       SmallSchool は小さな学校で 4×4、45000（維持費 1 日 3200）、住民 4000 人の街を受け持ち、道のりで 96 マスまで届く。
       LargeSchool は大きな学校で幅 8×奥行き 6、280000（維持費 1 日 12000）、住民 16000 人の街を受け持ち、256 マスまで届く。
+      FireHouse は消防分署で 3×3、35000（維持費 1 日 2400）、住民 3000 人を受け持ち、道のりで 96 マスまで届く。
+      FireStation は消防署で幅 6×奥行き 5、240000（維持費 1 日 9000）、住民 12000 人を受け持ち、224 マスまで届く。
+      PoliceBox は交番で 2×2、15000（維持費 1 日 1300）、住民 1500 人を受け持ち、道のりで 48 マスまで届く。
+      PoliceStation は警察署で幅 6×奥行き 5、260000（維持費 1 日 9800）、住民 14000 人を受け持ち、256 マスまで届く。
       Station は鉄道の駅で、間口 10 × 奥行き 3、25000（維持費 1 日 400）。道路の側から、駅舎とホーム、複線の線路、
       ホームの 3 列で、真ん中の列に駅の線路が道路と平行に通る。駅の線路の両端のマス（observe の rail.stations の ends）
       から BuildRail で外へ線路を引いてつなぐ。線路の上には置けない（Occupied）ので、駅を先に置いてから線路をつなぐ。
@@ -660,7 +676,8 @@ observe の removedCrosswalks:
       6〜24 秒にあたる（蓄えの少ない世帯ほど重い）。いまの運賃は observe の rail.fare にある。
   {"type":"UpgradeFacility","at":[x,y],"level":2|3}
       マス at を敷地に含む発電所か浄水場を、同じ敷地のまま段 level に上げる。level はいまの段の 1 つ上で書く。
-      供給量が増え、維持費も上がる。発電所の段 3 は騒音と汚染も減る。施設を足すより供給量あたりの費用は高いが、土地も汚染の出どころも増えない。
+      供給量が増え、維持費も上がる。発電所の段 3 は騒音と汚染も減る。1 回に要るお金は足すより大きいが、
+      供給量あたりの費用は高くならず（段 3 では少し安い）、土地も汚染の出どころも増えない。
       段ごとの値と、いま上げられるかは observe の facilityLevels の next にある。人口のマイルストーンに届いていなければ Denied（NotUnlocked）、
       改良できる施設がないか段が 1 つ上でなければ Denied（NoFacilityToUpgrade）。
   {"type":"SetPolicy","policy":"ParkCare"|"QuietRoads"|"CleanIndustry","on":true|false}
@@ -1672,6 +1689,8 @@ fn day_traffic(d: Option<DayTraffic>) -> Value {
         walked,
         drove,
         rode,
+        to_work,
+        to_errand,
     } = d;
     let avg = (arrived > 0).then_some(travel_ticks as f64 / arrived as f64);
     json!({
@@ -1680,6 +1699,11 @@ fn day_traffic(d: Option<DayTraffic>) -> Value {
         "abandoned": abandoned,
         "noRoute": no_route,
         "byMode": {"walk": walked, "car": drove, "rail": rode},
+        "byPurpose": {
+            "toWork": to_work,
+            "errand": to_errand,
+            "back": arrived.saturating_sub(to_work + to_errand),
+        },
         "avgTravelTicks": avg.map(|t| (t * 10.0).round() / 10.0),
         // 1 tick は 12 秒である。
         "avgTravelMinutes": avg.map(|t| (t * 12.0 / 60.0 * 10.0).round() / 10.0),
@@ -1696,6 +1720,38 @@ fn rank_crowds(crowds: &BTreeMap<TilePos, u32>) -> Vec<Value> {
     rows.into_iter()
         .take(CROWD_LIMIT)
         .map(|(n, x, y)| json!({"at": [x, y], "people": n}))
+        .collect()
+}
+
+/// 直近 24 時間に通った車の多い道路の区間を並べる数の上限。
+const BUSY_ROAD_LIMIT: usize = 10;
+
+fn busiest_roads(world: &World) -> Vec<Value> {
+    let net = world.network();
+    let mut roads: Vec<_> = net
+        .segments()
+        .filter_map(|(id, _)| {
+            let hours = world.road_hours(id)?;
+            let (peak, cars) = chizu_core::peak_hour(&hours)?;
+            let day: u64 = hours.cars.iter().sum();
+            Some((std::cmp::Reverse(day), id, peak, cars, hours.busy[peak]))
+        })
+        .collect();
+    roads.sort_unstable();
+    roads
+        .into_iter()
+        .take(BUSY_ROAD_LIMIT)
+        .filter_map(|(day, id, peak, cars, busy)| {
+            let line = net.segment_line(id)?;
+            Some(json!({
+                "from": [line.start.x, line.start.y],
+                "to": [line.end().x, line.end().y],
+                "cars24h": day.0,
+                "peakHour": peak,
+                "peakCars": cars,
+                "peakPermille": busy,
+            }))
+        })
         .collect()
 }
 
@@ -1717,8 +1773,11 @@ fn traffic(world: &World, before: &CarSample) -> Value {
     } = world.trips().rescues();
     let trucks = world.trucks();
     let vans = world.vans();
+    let school = world.school_cars();
+    let places = world.citizen_places();
     json!({
         "cars": cars(world, before),
+        "busiestRoads": busiest_roads(world),
         "rescues": {
             "teleported": teleported,
             "walkedInstead": walked_instead,
@@ -1726,6 +1785,7 @@ fn traffic(world: &World, before: &CarSample) -> Value {
         },
         "trucks": {"driving": trucks.driving, "unloading": trucks.unloading},
         "vans": {"driving": vans.driving, "stopped": vans.stopped},
+        "schoolCars": {"driving": school.driving, "stopped": school.stopped},
         "walkers": {
             "atCrosswalks": crosswalks,
             "midblock": midblock,
@@ -1733,9 +1793,8 @@ fn traffic(world: &World, before: &CarSample) -> Value {
             "crowds": rank_crowds(&crowds),
         },
         "trips": {
-            // トラックと宅配の車は住民の移動ではないので除く。
-            "inProgress": (world.trips().len() as u64)
-                .saturating_sub(trucks.driving + vans.driving + vans.stopped),
+            // 住民の側から数える。トラック、宅配の車、通学の移動は、住民の予定とつながないので入らない。
+            "inProgress": places.walking + places.driving + places.riding,
             "today": day_traffic(Some(today)),
             "yesterday": day_traffic(yesterday),
         },
@@ -1746,7 +1805,7 @@ fn citizen_places(p: CitizenPlaces) -> Value {
     let CitizenPlaces {
         at_home,
         at_work,
-        at_shop,
+        at_errand,
         walking,
         driving,
         riding,
@@ -1755,7 +1814,7 @@ fn citizen_places(p: CitizenPlaces) -> Value {
     json!({
         "atHome": at_home,
         "atWork": at_work,
-        "atShop": at_shop,
+        "atErrand": at_errand,
         "walking": walking,
         "driving": driving,
         "riding": riding,
@@ -1873,6 +1932,8 @@ fn public_services(world: &World) -> Value {
                 PublicService::Health => "health",
                 PublicService::Garbage => "garbage",
                 PublicService::Education => "education",
+                PublicService::Fire => "fire",
+                PublicService::Police => "police",
             };
             (name.to_owned(), one(s))
         })
@@ -3282,6 +3343,8 @@ const WATCHED: &[&str] = &[
     "/population/happinessCauses/littleHealthcare/happiness",
     "/population/happinessCauses/littleGarbage/happiness",
     "/population/happinessCauses/littleEducation/happiness",
+    "/population/happinessCauses/littleFire/happiness",
+    "/population/happinessCauses/littlePolice/happiness",
     "/publicServices/health/quality",
     "/publicServices/health/served",
     "/publicServices/health/capacity",
@@ -3291,6 +3354,12 @@ const WATCHED: &[&str] = &[
     "/publicServices/education/quality",
     "/publicServices/education/served",
     "/publicServices/education/capacity",
+    "/publicServices/fire/quality",
+    "/publicServices/fire/served",
+    "/publicServices/fire/capacity",
+    "/publicServices/police/quality",
+    "/publicServices/police/served",
+    "/publicServices/police/capacity",
     "/environment/average/noise",
     "/environment/average/pollution",
     "/environment/average/green",
@@ -3833,10 +3902,14 @@ pub fn run(args: &[String]) -> Result<String, String> {
             let saved = read_saved(Path::new(from))?;
             Ok(print(&new_session(dir, saved, Some(from))?))
         }
-        ["new", dir, seed] => {
+        ["new", dir, seed @ ..] if seed.len() <= 1 => {
+            let seed = match seed {
+                [seed] => parse_u64(seed, "種")?,
+                _ => chizu_core::NEW_GAME_SEED,
+            };
             let saved = Saved {
                 state: Map::new(),
-                seed: parse_u64(seed, "種")?,
+                seed,
                 tick: 0,
                 log: CommandLog::new(),
             };

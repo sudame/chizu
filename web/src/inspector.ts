@@ -170,7 +170,21 @@ export type StationView = {
   walkGapSeconds: number | null;
 };
 
-export type InspectView = BuildingView | FacilityView | StationView;
+/** 道路の区間の様子。時間帯ごとの交通量と行き先は inspect-road.ts が読む。 */
+export type RoadView = {
+  kind: "road";
+  target: InspectTarget;
+  /** 道路の種類の名前。 */
+  name: string;
+  /** いまの混み具合。0（空いている）〜3（詰まっている）。 */
+  congestion: number;
+};
+
+export type InspectView = BuildingView | FacilityView | StationView | RoadView;
+
+/** 片側の車線の数ごとの、道路の種類の名前。0 は高速道路。 */
+const ROAD_NAMES = ["高速道路", "小さな道路", "中くらいの道路", "大きな道路"];
+const CONGESTION_NAMES = ["空いている", "やや混んでいる", "混んでいる", "詰まっている"];
 
 const ZONES: Record<number, BuildingView["zone"]> = {
   1: "Residential",
@@ -193,6 +207,10 @@ export function parseInspect(numbers: ArrayLike<number>): InspectView | null {
   }
   const at = (i: number) => numbers[i] ?? -1;
   const target: InspectTarget = [at(0), at(INSPECT_LENGTH - 2), at(INSPECT_LENGTH - 1)];
+  if (at(0) === 4) {
+    const name = ROAD_NAMES[at(1)];
+    return name === undefined ? null : { kind: "road", target, name, congestion: at(2) };
+  }
   if (at(0) === 3) {
     const count = Math.min(Math.max(at(7), 0), STATION_LINES);
     return {
@@ -314,6 +332,10 @@ const SERVICE_LABEL: Record<ServiceName, string> = {
   Incinerator: "清掃工場",
   SmallSchool: "小さな学校",
   LargeSchool: "大きな学校",
+  FireHouse: "消防分署",
+  FireStation: "消防署",
+  PoliceBox: "交番",
+  PoliceStation: "警察署",
 };
 
 const n = (v: number) => v.toLocaleString("ja-JP");
@@ -369,6 +391,12 @@ function lotRows(label: string, lot: LotInfo): InspectRow[] {
 
 /** パネルに出す題と行。 */
 export function describeInspect(view: InspectView): InspectText {
+  if (view.kind === "road") {
+    return {
+      title: view.name,
+      rows: [{ label: "いまの混み具合", value: CONGESTION_NAMES[view.congestion] ?? "" }],
+    };
+  }
   if (view.kind === "station") {
     const rows: InspectRow[] = [
       { label: "待っている人", value: `${n(view.waiting)} 人` },

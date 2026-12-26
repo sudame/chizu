@@ -41,6 +41,8 @@ pub struct CurbStop {
     pub at: SidewalkPos,
     /// 着いた tick。
     pub since: Tick,
+    /// 宅配の車でなく、子どもの送り迎えの車か。停まっている車を持つ側の表と必ず合うので、状態ハッシュには入れない。
+    pub family: bool,
     /// 車線を外れた所から `at` までの距離。描画のためだけの値で、状態ハッシュには入れない。
     pulled: u32,
 }
@@ -108,11 +110,13 @@ impl Trips {
         let (index, generation) = self.slots.current(i).expect("着いた主体がない");
         let id = TripId { index, generation };
         let t = self.rows[i].take().expect("着いた主体がない");
+        let family = t.is_school_car();
         if !t.last_leg() || t.offset < t.dest_offset {
             // 詰まりの救済で着いたことになった車は、ほかの車と同じく行き先へ移す。
             let stop = CurbStop {
                 at: t.dest,
                 since: now,
+                family,
                 pulled: 0,
             };
             self.curb.insert(id, stop);
@@ -124,6 +128,7 @@ impl Trips {
         let stop = CurbStop {
             at: SidewalkPos::along(t.start, t.step, LaneOffset(at)),
             since: now,
+            family,
             pulled: at.saturating_sub(t.offset.0),
         };
         self.curb.insert(id, stop);
@@ -153,10 +158,11 @@ impl Trips {
         };
         let mut t = make_trip(net, route, e, to, now, jay);
         t.via = Via::Car;
-        t.then = if stop_again {
-            parking::Then::Curb
-        } else {
-            parking::Then::Base
+        t.then = match (stop.family, stop_again) {
+            (false, true) => parking::Then::Curb,
+            (false, false) => parking::Then::Base,
+            (true, true) => parking::Then::SchoolCurb,
+            (true, false) => parking::Then::SchoolHome,
         };
         let (from, here) = (lane_shift::curb(net, t.link(), t.step), t.offset.0);
         if self.is_coarse() {
@@ -248,7 +254,11 @@ impl Trips {
                     pos: at.world(),
                     heading: s.at.step,
                     mode: LaneMode::Car,
-                    vehicle: VehicleKind::Van,
+                    vehicle: if s.family {
+                        VehicleKind::Car
+                    } else {
+                        VehicleKind::Van
+                    },
                     stopped: true,
                     shift: (Mm(mix(lane.0, curb.0)), Mm(mix(lane.1, curb.1))),
                     path: None,

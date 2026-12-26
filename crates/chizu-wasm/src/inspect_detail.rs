@@ -23,12 +23,14 @@ pub const MAX_HOUSEHOLDS: usize = 24;
 pub enum Role {
     /// 家と職場。
     Commute = 1,
-    /// 家と、買い物に向かっているか居る店。
-    Shopping = 2,
+    /// 家と、通勤でない用（買い物、通院、人に会う、外回りなど）で向かっているか居る建物。
+    Errand = 2,
     /// 公共サービスの施設と、受け持つ家。
     Service = 3,
     /// 共同の駐車場と、枠を借りている世帯の家。
     Parking = 4,
+    /// 道路と、そこを通る人と車の行き先。
+    Travel = 5,
 }
 
 /// 押したものから引く線の、向こう側の建物。
@@ -76,9 +78,9 @@ pub struct Detail {
     pub stages: [u64; 3],
     /// 職のない働く年齢の人。
     pub jobless: u64,
-    /// 家、職場、店、歩き、車、鉄道の順の、いま居る人数。
+    /// 家、職場、用の行き先、歩き、車、鉄道の順の、いま居る人数。
     pub places: [u64; 6],
-    /// 店の建物だけ。いま店の中にいる客。
+    /// 職場の建物だけ。店の客や仕事の相手など、用で来て、いま中にいる人。
     pub customers: u64,
     /// 幸福度の和と、通勤、電気と水道、駐車場、暮らし向き、環境、公共サービスの点の和。
     happiness: [u64; 7],
@@ -115,7 +117,7 @@ impl Detail {
         let place = match world.citizen_place(id) {
             Some(CitizenPlace::Home) => Some(0),
             Some(CitizenPlace::Work) => Some(1),
-            Some(CitizenPlace::Shop) => Some(2),
+            Some(CitizenPlace::Errand) => Some(2),
             Some(CitizenPlace::Walking) => Some(3),
             Some(CitizenPlace::Driving) => Some(4),
             Some(CitizenPlace::Riding) => Some(5),
@@ -194,7 +196,7 @@ pub fn detail(world: &World, target: Target) -> Detail {
             out.set_links(counts);
             out
         }
-        Target::Station(_) => Detail::default(),
+        Target::Station(_) | Target::Road(_) => Detail::default(),
     }
 }
 
@@ -226,8 +228,8 @@ fn home_detail(world: &World, id: BuildingId) -> Detail {
             out.households.push(members);
         }
     }
-    for (_, shop) in world.errands().filter(|(c, _)| residents.contains(c)) {
-        *counts.entry((Role::Shopping, shop)).or_default() += 1;
+    for (_, place) in world.errands().filter(|(c, _)| residents.contains(c)) {
+        *counts.entry((Role::Errand, place)).or_default() += 1;
     }
     out.set_links(counts);
     out
@@ -246,12 +248,15 @@ fn workplace_detail(world: &World, id: BuildingId) -> Detail {
             *counts.entry((Role::Commute, home)).or_default() += 1;
         }
     }
-    for (c, _) in world.errands().filter(|(_, shop)| *shop == id) {
-        if world.citizen_place(c) == Some(CitizenPlace::Shop) {
-            out.customers += 1;
+    for (c, place) in world.errands() {
+        // 次の行き先を決めてある人も、出るまではここにいる
+        let here = world.errand_place(c) == Some(id);
+        out.customers += u64::from(here);
+        if !here && place != id {
+            continue;
         }
         if let Some(home) = pop.citizen(c).and_then(|r| home_of(world, &r)) {
-            *counts.entry((Role::Shopping, home)).or_default() += 1;
+            *counts.entry((Role::Errand, home)).or_default() += 1;
         }
     }
     out.set_links(counts);
@@ -268,13 +273,20 @@ fn area_of(world: &World, target: Target) -> Option<TileRect> {
             .find(|f| f.area.min == min)
             .map(|f| f.area),
         Target::Station(id) => world.rail().station(id).map(|s| s.area),
+        // 道路は `inspect_road` が受け持つ
+        Target::Road(_) => None,
     }
 }
 
 /// 範囲の中心（マスの単位で、半マスまで）。
-fn center(r: TileRect) -> [f64; 2] {
+pub(crate) fn center(r: TileRect) -> [f64; 2] {
     let mid = |a: i64, b: i64| (a as f64 + b as f64 + 1.0) / 2.0;
     [mid(r.min.x, r.max.x), mid(r.min.y, r.max.y)]
+}
+
+/// 長方形 `[min の x, y, max の x, y]` を、点 `at` が入るまで広げる。
+pub(crate) fn spread(r: [f64; 4], [x, y]: [f64; 2]) -> [f64; 4] {
+    [r[0].min(x), r[1].min(y), r[2].max(x), r[3].max(y)]
 }
 
 /// [`encode`] の見出しの数の個数。
@@ -282,7 +294,7 @@ pub const HEADER: usize = 31;
 /// 線 1 本の数の個数。
 pub const LINK: usize = 5;
 
-/// 画面に渡す数の並び。押されたものが消えていれば空。
+/// 画面に渡す数の並び。押されたものが消えていれば空。道路は [`crate::inspect_road::encode`] の形になる。
 ///
 /// 見出し（[`HEADER`] 個）：`[範囲の min の x, y, max の x, y（max のマスの右下の角）, 人の数, 子ども, 働く年齢, 高齢者,
 /// 職のない働く年齢の人, 家, 職場, 店, 歩き, 車, 鉄道に居る人, 店の客, 幸福度, 通勤, 電気と水道, 駐車場, 暮らし向き, 環境, 公共サービスの点,
@@ -290,6 +302,9 @@ pub const LINK: usize = 5;
 /// 範囲と、削る前の線の向こう側の建物をすべて囲む長方形の min の x, y, max の x, y]`。人がいなければ点は -1、通勤する人がいなければ時間は -1 である。
 /// 続いて世帯ごとに `[人数, (年齢の区分, 幸福度) × 人数]`、線ごとに `[x, y（建物の中心）, 区画, 役割, 人数]`（[`LINK`] 個）が並ぶ。
 pub fn encode(world: &World, target: Target) -> Vec<f64> {
+    if let Target::Road(id) = target {
+        return crate::inspect_road::encode(world, id);
+    }
     let Some(area) = area_of(world, target) else {
         return Vec::new();
     };
@@ -319,13 +334,7 @@ pub fn encode(world: &World, target: Target) -> Vec<f64> {
     ]);
     let mut bounds = [out[0], out[1], out[2], out[3]];
     for b in d.ends.iter().filter_map(|id| world.buildings().get(*id)) {
-        let [x, y] = center(b.area);
-        bounds = [
-            bounds[0].min(x),
-            bounds[1].min(y),
-            bounds[2].max(x),
-            bounds[3].max(y),
-        ];
+        bounds = spread(bounds, center(b.area));
     }
     out.extend(bounds);
     debug_assert_eq!(out.len(), HEADER);

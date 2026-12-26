@@ -28,6 +28,8 @@
     "pollution": 12,
     "littleHealthcare": 13,
     "littleGarbage": 14,
-    "littleEducation": 15
+    "littleEducation": 15,
+    "littleFire": 16,
+    "littlePolice": 17
   }
 }

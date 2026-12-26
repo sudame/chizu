@@ -15,11 +15,11 @@ import { facilityStyle } from "./map/palette.ts";
 import { patchMarkup } from "./patch-dom.ts";
 import { SERVICE_NAMES } from "./protocol/messages.ts";
 
-const n = (v: number) => v.toLocaleString("ja-JP");
+export const n = (v: number) => v.toLocaleString("ja-JP");
 const percent = (v: number, max: number) =>
   max <= 0 ? 0 : Math.round(Math.min(Math.max(v / max, 0), 1) * 100);
 
-const icon = (name: string) =>
+export const icon = (name: string) =>
   `<svg class="icon" aria-hidden="true"><use href="#i-${name}" /></svg>`;
 
 export type Tone = "good" | "mid" | "bad";
@@ -29,12 +29,15 @@ export const toneOf = (score: number): Tone => (score >= 65 ? "good" : score >= 
 
 /** 区画の番号ごとの絵と名前。 */
 const ZONES: Record<number, { icon: string; name: string }> = {
+  0: { icon: "gate", name: "街の外" },
+  255: { icon: "flag", name: "道端" },
   1: { icon: "home", name: "住宅" },
   2: { icon: "shop", name: "店" },
   3: { icon: "factory", name: "工場" },
   4: { icon: "office", name: "オフィス" },
   5: { icon: "home", name: "住宅" },
 };
+export const zoneName = (zone: number) => ZONES[zone]?.name ?? "";
 export const zoneIcon = (zone: number) => ZONES[zone]?.icon ?? "home";
 
 const ZONE_CODES: Record<BuildingView["zone"], number> = {
@@ -52,15 +55,15 @@ const STAGE_NAMES: Record<LifeStage, string> = {
 };
 
 /** 絵と数の小さな組。 */
-const stat = (name: string, value: string, title: string, extra = "") =>
-  `<span class="stat ${extra}" title="${title}" role="img" aria-label="${title} ${value}">${icon(name)}<b>${value}</b></span>`;
+export const stat = (name: string, value: string, title: string, extra = "", unit = "") =>
+  `<span class="stat ${extra}" title="${title}" role="img" aria-label="${title} ${value}${unit}">${icon(name)}<b>${value}${unit === "" ? "" : `<small>${unit}</small>`}</b></span>`;
 
 /** 枠つきの棒。 */
 const gauge = (name: string, value: number, max: number, title: string, tone = "") =>
   `<div class="gauge ${tone}" title="${title}" role="img" aria-label="${title} ${n(value)} / ${n(max)}">${icon(name)}` +
   `<span class="track"><i style="width: ${percent(value, max)}%"></i></span><b>${n(value)}<small>/${n(max)}</small></b></div>`;
 
-const head = (mark: string, face: string) => `<div class="card-head">${mark}${face}</div>`;
+export const head = (mark: string, face: string) => `<div class="card-head">${mark}${face}</div>`;
 
 const zoneMark = (code: number, level: number) =>
   `<span class="mark zone-${code}">${icon(zoneIcon(code))}</span>` +
@@ -112,12 +115,12 @@ function householdGroups(view: BuildingView, d: InspectDetail): string {
 const emptyRoom = () => `<span class="household empty"></span>`;
 
 /** いま居る場所。だれもいない場所は薄くする。 */
-function placesRow(d: InspectDetail, order: readonly ("home" | "work" | "shop")[]): string {
+function placesRow(d: InspectDetail, order: readonly ("home" | "work" | "out")[]): string {
   const p = d.places;
   const names = {
     home: ["home", "家にいる"],
     work: ["briefcase", "職場にいる"],
-    shop: ["shop", "店にいる"],
+    out: ["bag", "出かけ先にいる"],
   } as const;
   const still = order.map((k) => stat(names[k][0], n(p[k]), names[k][1], p[k] === 0 ? "none" : ""));
   const moving = (
@@ -134,11 +137,12 @@ function placesRow(d: InspectDetail, order: readonly ("home" | "work" | "shop")[
 
 const sumBy = (links: readonly InspectLink[]) => links.reduce((s, l) => s + l.count, 0);
 
-/** 通勤する人と、買い物をしている人の数。 */
+/** 通勤する人と、ほかの用で出かけている人の数。 */
 const travellers = (d: InspectDetail) =>
-  (["commute", "shopping"] as const).map((role) =>
-    sumBy(d.links.filter((l) => l.role === role)),
-  ) as [number, number];
+  (["commute", "errand"] as const).map((role) => sumBy(d.links.filter((l) => l.role === role))) as [
+    number,
+    number,
+  ];
 
 /** 家と職場を結ぶ帯。左が家、右が行き先で、真ん中に通勤の時間を置く。押すと、つながる建物がすべて入るまで地図を引く。 */
 function commuteBand(d: InspectDetail, left: string, right: string): string {
@@ -154,15 +158,15 @@ function commuteBand(d: InspectDetail, left: string, right: string): string {
   );
 }
 
-const chip = (zone: number, count: number, title: string) =>
-  `<span class="chip-end zone-${zone}" title="${title}" role="img" aria-label="${title} ${n(count)} 人">${icon(zoneIcon(zone))}<b>${n(count)}</b></span>`;
+export const chip = (zone: number, count: number, title: string, unit = " 人") =>
+  `<span class="chip-end zone-${zone}" title="${title}" role="img" aria-label="${title} ${n(count)}${unit}">${icon(zoneIcon(zone))}<b>${n(count)}</b></span>`;
 
-/** 行き先の職場を、区画の種類ごとにまとめた札。 */
-function workChips(links: readonly InspectLink[]): string {
-  return [2, 3, 4]
-    .map((zone) => [zone, sumBy(links.filter((l) => l.role === "commute" && l.zone === zone))])
+/** 行き先の建物を、区画の種類ごとにまとめた札。 */
+function endChips(links: readonly InspectLink[], role: "commute" | "errand", verb: string): string {
+  return [1, 5, 2, 3, 4]
+    .map((zone) => [zone, sumBy(links.filter((l) => l.role === role && l.zone === zone))])
     .filter(([, count]) => (count ?? 0) > 0)
-    .map(([zone = 2, count = 0]) => chip(zone, count, `${ZONES[zone]?.name ?? ""}に通う`))
+    .map(([zone = 2, count = 0]) => chip(zone, count, `${ZONES[zone]?.name ?? ""}に${verb}`))
     .join("");
 }
 
@@ -180,8 +184,8 @@ function supplyRow(view: BuildingView): string {
 
 function homeCard(view: BuildingView, d: InspectDetail): string {
   const code = ZONE_CODES[view.zone];
-  const [commuters, shoppers] = travellers(d);
-  const works = workChips(d.links) || (shoppers > 0 ? chip(2, shoppers, "買い物に行く") : "");
+  const [commuters, visitors] = travellers(d);
+  const works = endChips(d.links, "commute", "通う") || endChips(d.links, "errand", "出かける");
   return [
     head(zoneMark(code, view.level), faceMark(d.happiness)),
     householdGroups(view, d),
@@ -189,13 +193,13 @@ function homeCard(view: BuildingView, d: InspectDetail): string {
       ? ""
       : commuteBand(
           d,
-          chip(code, commuters || shoppers, commuters > 0 ? "働きに出る" : "買い物に出る"),
+          chip(code, commuters || visitors, commuters > 0 ? "働きに出る" : "出かける"),
           works,
         ),
     d.jobless > 0
       ? `<div class="places">${stat("jobless", n(d.jobless), "職がない", "bad")}</div>`
       : "",
-    d.people > 0 ? placesRow(d, ["home", "work", "shop"]) : "",
+    d.people > 0 ? placesRow(d, ["home", "work", "out"]) : "",
     d.happiness === null ? "" : partBars(d.happiness),
     supplyRow(view),
   ].join("");
@@ -203,17 +207,21 @@ function homeCard(view: BuildingView, d: InspectDetail): string {
 
 function workCard(view: BuildingView, d: InspectDetail): string {
   const code = ZONE_CODES[view.zone];
-  const [commuters, shoppers] = travellers(d);
+  const [commuters, visitors] = travellers(d);
   return [
     head(zoneMark(code, view.level), faceMark(d.happiness)),
     gauge("people", view.occupied, view.capacity, "働く人"),
     commuteBand(
       d,
-      chip(1, commuters || shoppers, commuters > 0 ? "働きに来る" : "買い物に来る"),
+      chip(1, commuters || visitors, commuters > 0 ? "働きに来る" : "用で来る"),
       `<span class="chip-end zone-${code}">${icon(zoneIcon(code))}</span>`,
     ),
     `<div class="places">${stat("briefcase", n(d.places.work), "いま働いている")}${
-      view.zone === "Commercial" ? stat("bag", n(d.customers), "いま店にいる客") : ""
+      view.zone === "Commercial"
+        ? stat("bag", n(d.customers), "いま店にいる客")
+        : d.customers > 0
+          ? stat("bag", n(d.customers), "いま用で来ている人")
+          : ""
     }</div>`,
     supplyRow(view),
   ].join("");
@@ -293,6 +301,10 @@ function stationCard(view: StationView): string {
 export function inspectCard(view: InspectView, detail: InspectDetail | null): string {
   if (view.kind === "station") {
     return stationCard(view);
+  }
+  if (view.kind === "road") {
+    // 道路の絵は inspect-road.ts の roadCard が作る
+    return "";
   }
   if (view.kind === "facility") {
     return facilityCard(view, detail);

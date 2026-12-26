@@ -4,7 +4,7 @@ use super::World;
 use crate::building::Building;
 use crate::citizens::HAPPINESS_MAX;
 use crate::public_service::{
-    self, Allotment, PublicLevels, PublicService, PublicState, allot, score,
+    self, Allotment, NearestSite, PublicLevels, PublicService, PublicState, allot, score,
 };
 use crate::state_hash::StateHasher;
 
@@ -48,6 +48,11 @@ impl World {
             &self.buildings,
             |id| residents.get(id.slot()).copied().unwrap_or(0),
         )
+    }
+
+    /// サービス `service` の、住宅ごとのいちばん近い施設。建物の ID の順に並ぶ。いまの状態から求める。
+    pub(super) fn nearest_sites(&self, service: PublicService) -> Vec<NearestSite> {
+        self.allot_public(service, &self.residents()).nearest
     }
 
     /// 公共サービスの求められ方と、住宅ごとの届き方を求め直す。
@@ -267,7 +272,7 @@ mod tests {
         let upkeep = ServiceKind::Clinic.upkeep_per_day();
         assert_eq!(
             w.finances().public_upkeep,
-            [upkeep, Money::ZERO, Money::ZERO]
+            [upkeep, Money::ZERO, Money::ZERO, Money::ZERO, Money::ZERO]
         );
 
         let back = World::from_snapshot(&w.to_snapshot()).unwrap();
@@ -277,7 +282,7 @@ mod tests {
         let area = TileRect::from_corners(TilePos::new(-59, 20), TilePos::new(-59, 20));
         assert_eq!(w.apply(&Command::Bulldoze { area }), ApplyOutcome::Applied);
         assert!(quality(&w).values().all(|q| *q == 0));
-        assert_eq!(w.finances().public_upkeep, [Money::ZERO; 3]);
+        assert_eq!(w.finances().public_upkeep, [Money::ZERO; 5]);
     }
 
     /// 施設は、自分のサービスだけを受け持つ。

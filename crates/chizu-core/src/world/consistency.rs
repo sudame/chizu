@@ -23,7 +23,7 @@ impl World {
         routing::check(&self.network).map_err(SnapshotError::Network)?;
         let synced = self.router.router.version() == self.network.version();
         // 後の確かめは前の確かめを前提にするので、順に見て、最初に食い違ったところで止める。
-        let checks: [(&'static str, &dyn Fn() -> bool); 12] = [
+        let checks: [(&'static str, &dyn Fn() -> bool); 13] = [
             ("道路網", &|| self.network.is_consistent()),
             ("鉄道", &|| self.rail.is_consistent()),
             ("土地", &|| self.land_is_consistent()),
@@ -42,6 +42,7 @@ impl World {
             }),
             ("物流のトラック", &|| self.trucks_are_consistent()),
             ("宅配の車", &|| self.vans_are_consistent()),
+            ("送り迎えの車", &|| self.school_cars_are_consistent()),
             ("鉄道に乗る人の移動", &|| {
                 // 駅を離れた人は同じ tick のうちに歩く移動へ戻すので、休ませた移動には必ず乗る人がいる。
                 self.trips.suspended_count() == self.rail.rider_count()
@@ -109,11 +110,28 @@ impl World {
 
     /// 宅配の車の移動は、走っているものも路肩に停まっているものも、回る予定と 1 つずつ組になる。
     fn vans_are_consistent(&self) -> bool {
-        let stopped: BTreeSet<TripId> = self.trips.curb_stops().map(|(id, _)| id).collect();
+        let stopped: BTreeSet<TripId> = self.stopped_cars(false);
         let driving = self.trips.iter().filter(|(_, t)| t.is_van()).count();
         self.van_rounds()
             .all(|(id, _)| stopped.contains(&id) || self.trips.get(id).is_some_and(Trip::is_van))
             && self.van_rounds().count() == driving + stopped.len()
+    }
+
+    fn stopped_cars(&self, family: bool) -> BTreeSet<TripId> {
+        let stops = self.trips.curb_stops();
+        stops
+            .filter(|(_, s)| s.family == family)
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// 送り迎えの車も、宅配の車と同じく、覚えている車と 1 つずつ組になる。
+    fn school_cars_are_consistent(&self) -> bool {
+        let stopped = self.stopped_cars(true);
+        let driving = self.trips.iter().filter(|(_, t)| t.is_school_car()).count();
+        self.school_car_trips()
+            .all(|id| stopped.contains(&id) || self.trips.get(id).is_some_and(Trip::is_school_car))
+            && self.school_car_trips().count() == driving + stopped.len()
     }
 
     fn citizens_are_consistent(&self) -> bool {
@@ -135,6 +153,10 @@ impl World {
             && moving == self.trips.commuter_count()
             && p.household_ids()
                 .all(|h| p.home(h).flatten().is_none_or(exists))
+            // いなくなった住民の用は、次に掃除するまで残ることがある。
+            && self
+                .errands()
+                .all(|(id, to)| p.citizen(id).is_none() || exists(to))
     }
 }
 
