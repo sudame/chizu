@@ -365,8 +365,11 @@ export type WorkerToMain =
       lines: Float64Array;
       crossings: Float64Array;
     }
-  /** inspect の答え。query は問い合わせの写しで、info は chizu-wasm の inspect の数。何もなければ空。 */
-  | { kind: "inspect"; query: InspectQuery; info: number[] }
+  /**
+   * inspect の答え。query は問い合わせの写しで、info は chizu-wasm の inspect の数。何もなければ空。
+   * detail は、押したものに関わる人の内訳と線（inspect_detail）。
+   */
+  | { kind: "inspect"; query: InspectQuery; info: number[]; detail: number[] }
   /** bulldoze-preview の答え。x0〜y1 は問い合わせの写しで、info は chizu-wasm の bulldoze_preview の数。 */
   | { kind: "bulldoze-preview"; x0: number; y0: number; x1: number; y1: number; info: number[] }
   /** フィードバックの状態を返せなかった。 */
@@ -631,8 +634,9 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
     case "inspect":
       return (
         isInspectQuery(v.query) &&
-        Array.isArray(v.info) &&
-        v.info.every((n) => typeof n === "number")
+        [v.info, v.detail].every(
+          (list) => Array.isArray(list) && list.every((n) => typeof n === "number"),
+        )
       );
     case "rail":
       return (

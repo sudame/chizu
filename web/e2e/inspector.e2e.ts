@@ -1,4 +1,4 @@
-import { UNTIL_HOMES, WITH_UTILITIES } from "./cities.ts";
+import { CONNECTED, UNTIL_HOMES, WITH_UTILITIES } from "./cities.ts";
 import { expect, test } from "./fixtures.ts";
 
 test("住宅を押すと様子の欄が出て、何もないところを押すと閉じる", async ({ page, game }) => {
@@ -59,4 +59,43 @@ test("検査の欄の右の透明な所では、地図を押せる", async ({ pa
     };
   });
   expect(beside).toEqual({ inside: true, hit: "map" });
+});
+
+test("住民のいる家を押すと、住民と、職場への線が出て、閉じると消える", async ({ page, game }) => {
+  await game.open(CONNECTED, 8, 3 * 7200);
+  const { x, y } = await game.firstBuilding();
+  await game.panTo(x + 20, y);
+  await game.clickTile(x, y);
+  const inspector = page.locator("#inspector");
+  await expect(inspector.locator(".person")).not.toHaveCount(0);
+  const links = page.locator("#inspect-links");
+  await expect(links).toHaveAttribute("data-links", /^[1-9]/);
+  await expect(links.locator("path.flow")).not.toHaveCount(0);
+  await inspector.locator("[data-inspector-close]").click();
+  await expect(links.locator("path")).toHaveCount(0);
+});
+
+test("通勤の帯を押すと、行き先がすべて画面に入るまで地図を引く", async ({ page, game }) => {
+  await game.open(CONNECTED, 32, 3 * 7200);
+  const { x, y } = await game.firstBuilding();
+  await game.panTo(x, y);
+  const before = (await game.camera()).zoom;
+  await game.clickTile(x, y);
+  await page.locator("[data-inspect-fit]").click();
+  await expect.poll(async () => (await game.camera()).zoom).toBeLessThan(before);
+});
+
+test("時間が進んで数が変わっても、通勤の帯のボタンは同じ要素のまま残る", async ({ page, game }) => {
+  await game.open(CONNECTED, 16, 3 * 7200 + 2000);
+  const { x, y } = await game.firstBuilding();
+  await game.panTo(x, y);
+  await game.clickTile(x, y);
+  const card = page.locator("[data-inspector-card]");
+  const fit = await card.locator("[data-inspect-fit]").elementHandle();
+  const before = await card.innerHTML();
+  // 速さを選ぶと、止めていた時計も動き出す
+  await page.locator("#speeds button[data-speed]").last().click();
+  await expect(page.locator("#hud")).toHaveAttribute("data-paused", "false");
+  await expect.poll(() => card.innerHTML()).not.toBe(before);
+  expect(await fit?.evaluate((el) => el.isConnected)).toBe(true);
 });
