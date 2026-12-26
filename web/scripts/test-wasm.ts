@@ -8,7 +8,6 @@
 // フィードバックを送ると、保存した記録を chizu-cli で再生して同じ状態ハッシュになることも確かめる。
 // Chrome は mise の tools で入れた chrome-headless-shell を PATH から探す。
 
-import { execFileSync } from "node:child_process";
 import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright-core";
 import { preview } from "vite";
 import { stageWeights } from "../src/map/stages.ts";
+import { chizuCli } from "./cli.ts";
 import { chooseLayer, pickSpeed, pickTool, zoomInTo } from "./ui.ts";
 
 const TIMEOUT_MS = 30_000;
@@ -75,8 +75,21 @@ function check(ok: boolean, label: string): void {
   }
 }
 
+// 引数でグループの名前を渡すと、そのグループだけを確かめる。渡さなければすべて確かめる。
+// グループは互いに別のページで動くので、別々のプロセスで回せる
+const GROUPS = ["city", "screen", "trains"] as const;
+type Group = (typeof GROUPS)[number];
+const isGroup = (arg: string): arg is Group => GROUPS.some((g) => g === arg);
 // 引数で URL を渡すと、preview を立てずにその URL を開く。開発サーバーを確かめるときに使う
-const givenUrl = process.argv[2];
+const isUrl = (arg: string) => /^https?:/.test(arg);
+const args = process.argv.slice(2);
+const unknown = args.filter((arg) => !isGroup(arg) && !isUrl(arg));
+if (unknown.length > 0) {
+  throw new Error(`知らない引数：${unknown.join(" ")}（グループは ${GROUPS.join("、")}）`);
+}
+const givenUrl = args.find(isUrl);
+const groups = args.filter(isGroup);
+const runs = (group: Group) => groups.length === 0 || groups.includes(group);
 // フィードバックは一時ディレクトリに書かせる。preview はこの値を読んでから立ち上がる
 const feedbackDir = mkdtempSync(join(tmpdir(), "chizu-feedback-"));
 process.env.CHIZU_FEEDBACK_DIR = feedbackDir;
@@ -1091,14 +1104,12 @@ async function checkDevWalks(page: Page, at: string): Promise<void> {
   );
 }
 
-const browser = await chromium.launch({ executablePath: findOnPath("chrome-headless-shell") });
-
-try {
-  const page = await browser.newPage();
+/** 道路を引くところから街を育てるところまでを 1 つのページで続けて確かめ、最後にその記録を chizu-cli で再生する。 */
+async function checkCity(page: Page, pageUrl: string): Promise<void> {
   page.on("console", (message) => console.log(`[console.${message.type()}] ${message.text()}`));
   page.on("pageerror", (error) => console.log(`[pageerror] ${error.message}`));
 
-  await page.goto(url);
+  await page.goto(pageUrl);
   const status = page.locator("#status");
   await status.and(page.locator(":is([data-state=running], [data-state=error])")).waitFor({
     timeout: TIMEOUT_MS,
@@ -2467,6 +2478,21 @@ try {
   check(await inspector.isHidden(), "閉じるボタンでパネルが閉じる");
   await page.mouse.click(building.x, building.y);
   await inspector.waitFor({ state: "visible", timeout: TIMEOUT_MS });
+  // 帯と欄を積む入れ物は、いちばん広い欄の幅まで広がる。欄のない透明な所では、下の地図に届く
+  const beside = await page.evaluate(() => {
+    const panel = document.querySelector("#inspector")?.getBoundingClientRect();
+    const stack = document.querySelector("#overlay")?.getBoundingClientRect();
+    if (panel === undefined || stack === undefined) return null;
+    const x = panel.right + 4;
+    return {
+      inside: x < stack.right,
+      hit: document.elementFromPoint(x, panel.bottom - 20)?.id ?? "",
+    };
+  });
+  check(
+    beside?.inside === true && beside.hit === "map",
+    `検査の欄の右の透明な所では、地図を押せる（${JSON.stringify(beside)}）`,
+  );
   const empty = tilePoint(60, 50);
   await page.mouse.click(empty.x, empty.y);
   await inspector.waitFor({ state: "hidden", timeout: TIMEOUT_MS });
@@ -2730,9 +2756,9 @@ try {
   await page.locator("#layers-open").click();
   check(
     (await page.locator("#layer-panel").isVisible()) &&
-      (await page.locator("#layers button").count()) === 7 &&
+      (await page.locator("#layers button").count()) === 10 &&
       (await page.locator("#layer-panel #legend").count()) === 1,
-    "レイヤーのボタンで、なし、交通、電気、水道、駐車場、公共交通、需要を選ぶパネルが開き、凡例も中にある",
+    "レイヤーのボタンで、なし、交通、電気、水道、駐車場、公共交通、騒音、汚染、公園、需要を選ぶパネルが開き、凡例も中にある",
   );
   await page.mouse.click(cx, cy);
   check(!(await page.locator("#layer-panel").isVisible()), "パネルの外（地図）を押すと閉じる");
@@ -2766,24 +2792,7 @@ try {
       typeof fb.camera?.zoom === "number",
     "書いた文とカメラの位置が保存される",
   );
-  const replayed = execFileSync(
-    "cargo",
-    [
-      "run",
-      "--quiet",
-      "-p",
-      "chizu-cli",
-      "--",
-      join(saved, "commands.rec"),
-      fb.seed,
-      String(fb.tick),
-    ],
-    {
-      cwd: fileURLToPath(new URL("../..", import.meta.url)),
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "inherit"],
-    },
-  ).trim();
+  const replayed = chizuCli([join(saved, "commands.rec"), fb.seed, String(fb.tick)]).trim();
   check(
     replayed === fb.stateHash,
     `保存した記録を chizu-cli で再生すると同じ状態ハッシュになる（${replayed} と ${fb.stateHash}、tick ${fb.tick}）`,
@@ -2794,14 +2803,26 @@ try {
   const afterClose = await ticksIn(500);
   check(afterClose > 0, `フィードバックの欄を閉じると再開する（${afterClose} tick）`);
 
-  // 歩く人を出す道具は記録に入らず、上の再生の確かめと食い違うので、新しいページで確かめる
   await page.close();
-  await checkHudPanel(await browser.newPage(), url);
-  await checkDevWalks(await browser.newPage(), url);
-  await checkRail(await browser.newPage(), url);
-  await checkTrains(await browser.newPage(), url);
-  await checkCrossings(await browser.newPage(), url);
-  await checkLabels(await browser.newPage(), url);
+}
+
+const browser = await chromium.launch({ executablePath: findOnPath("chrome-headless-shell") });
+
+try {
+  if (runs("city")) {
+    await checkCity(await browser.newPage(), url);
+  }
+  if (runs("screen")) {
+    await checkHudPanel(await browser.newPage(), url);
+    // 歩く人を出す道具は記録に入らず、checkCity の再生の確かめと食い違うので、別のページで確かめる
+    await checkDevWalks(await browser.newPage(), url);
+    await checkRail(await browser.newPage(), url);
+    await checkLabels(await browser.newPage(), url);
+  }
+  if (runs("trains")) {
+    await checkTrains(await browser.newPage(), url);
+    await checkCrossings(await browser.newPage(), url);
+  }
 } finally {
   await browser.close();
   await server?.close();

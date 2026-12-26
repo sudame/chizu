@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::building::{Building, Buildings};
+use crate::building::{Building, BuildingCounts, Buildings};
 use crate::citizens::{Activity, Population, WORKING_AGES};
 use crate::id::{BuildingId, CitizenId};
 use crate::network::TILE_MM;
@@ -21,16 +21,14 @@ pub const JOB_CANDIDATES: usize = 24;
 pub const RECONSIDER_PERCENT: u32 = 5;
 
 /// 建物ごとの、そこで働く住民の数。消えた建物を指す住民は数えない。
-pub fn workers_by_building(
+pub fn workers_by_building<'a>(
     population: &Population,
-    buildings: &Buildings,
-) -> BTreeMap<BuildingId, u64> {
-    let mut out = BTreeMap::new();
+    buildings: &'a Buildings,
+) -> BuildingCounts<'a> {
+    let mut out = BuildingCounts::new(buildings);
     for id in population.citizen_ids() {
-        if let Some(w) = population.citizen(id).and_then(|r| r.workplace)
-            && buildings.get(w).is_some()
-        {
-            *out.entry(w).or_insert(0) += 1;
+        if let Some(w) = population.citizen(id).and_then(|r| r.workplace) {
+            out.add(w);
         }
     }
     out

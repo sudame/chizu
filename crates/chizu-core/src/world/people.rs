@@ -12,10 +12,12 @@
 //!   勤務の時間帯（[`Shift`]）は職場の区画で決まる。家を出る時刻は、その頂のまわりに山の形に散らす。
 //!   帰りに出る時刻は、職場に着いた時刻に勤務の長さと残業を足して決める。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::World;
-use crate::building::{BASE_RESIDENTIAL_DEMAND, CityStats, happiness_pull, residential_tax_pull};
+use crate::building::{
+    BASE_RESIDENTIAL_DEMAND, BuildingCounts, CityStats, happiness_pull, residential_tax_pull,
+};
 use crate::citizens::{Activity, MAX_HOUSEHOLD_SIZE, ScheduleState, WORKING_AGES, draw_household};
 use crate::citizens::{HAPPINESS_MAX, HappinessParts};
 use crate::clock::TICKS_PER_DAY;
@@ -42,7 +44,7 @@ pub const MIGRANTS_PER_DEMAND: u64 = 4;
 pub const MIGRANTS_PER_VACANCY: u64 = 8;
 
 /// 世帯の住民の幸福度の平均がこれより低いと、世帯は街を出ていくことがある。
-/// 標準の税率（10%）で暮らす住民の幸福度の平均（84 前後）より十分低い値にしてあり、標準の街の住民はほとんど出ていかない。
+/// 標準の税率（10%）で暮らす住民の幸福度の平均（75〜85 ほど）より十分低い値にしてあり、標準の街の住民はほとんど出ていかない。
 /// 税率を上げて幸福度が下がるか、職を失って暮らし向きが下がると、下がったぶんに応じて出ていく世帯が増える。
 pub const LEAVE_BELOW: u8 = 52;
 
@@ -51,6 +53,7 @@ pub const LEAVE_PERMILLE_PER_POINT: u32 = 2;
 
 /// 越してきた人の見込みの幸福度が [`LEAVE_BELOW`] をこの点数だけ上回れば、移住の数を減らさない。
 /// 上回る点数がこれより少なければ、その割合まで減らす。
+/// 標準の税率で、車を持てない世帯も騒音も汚染も公園もない街の見込み（85）では 1 割ほど減り、公園を置くと減らなくなる。
 pub const APPEAL_FULL_MARGIN: u64 = 36;
 
 /// 家のない世帯が街を出ていくまでの時間（tick）。ゲーム内の 1 日である。
@@ -135,6 +138,8 @@ pub struct MigrationOutlook {
     pub newcomer_happiness: u8,
     /// 越してくる人が見込む駐車場の点数（[`World::newcomer_parking`]）。
     pub newcomer_parking: u8,
+    /// 越してくる人が見込む環境の点数（[`World::newcomer_environment`]）。
+    pub newcomer_environment: u8,
 }
 
 /// 始まりからの転入と転出の積み上げ。読み取り用で、状態ハッシュには入れない。
@@ -217,12 +222,12 @@ impl World {
         s
     }
 
-    /// 家のある住民の幸福度の平均と、通勤・生活サービス・駐車場・暮らし向きの点数の平均。端数は切り捨てる。
+    /// 家のある住民の幸福度の平均と、通勤・生活サービス・駐車場・暮らし向き・環境の点数の平均。端数は切り捨てる。
     /// 幸福度は [`CityStats::happiness`] と同じく、住民ごとに [`happiness::total`] を出してから平均する。
     /// 家のある住民がいなければ中立の値である。画面に出すだけで、状態には混ぜない。
     pub fn happiness_summary(&self) -> (u8, HappinessParts) {
         let p = &self.population;
-        let (mut sum, mut total, mut housed) = ([0_u64; 4], 0_u64, 0_u64);
+        let (mut sum, mut total, mut housed) = ([0_u64; 5], 0_u64, 0_u64);
         for id in p.citizen_ids() {
             let row = p.citizen(id).expect("いる住民の行がない");
             let home = p.home(row.household).flatten();
@@ -232,6 +237,7 @@ impl World {
                 sum[1] += u64::from(h.services);
                 sum[2] += u64::from(h.parking);
                 sum[3] += u64::from(h.wealth);
+                sum[4] += u64::from(h.environment);
                 total += u64::from(happiness::total(h));
                 housed += 1;
             }
@@ -250,6 +256,7 @@ impl World {
                 services: avg(sum[1]),
                 parking: avg(sum[2]),
                 wealth: avg(sum[3]),
+                environment: avg(sum[4]),
             },
         )
     }
@@ -269,6 +276,7 @@ impl World {
             car_places: &self.car_places,
             facilities: &self.facilities,
             parking_fee: self.parking_fee,
+            environment: &self.environment,
         };
         let (mut sum, mut housed) = (0_u64, 0_u64);
         for h in p.household_ids() {
@@ -284,11 +292,28 @@ impl World {
         }
     }
 
+    /// 越してくる人が見込む環境の点数。家のある世帯の、家の環境の点数を平均して端数を切り捨てる。
+    /// 家のある世帯がいなければ、何もない所の点数にする。
+    pub fn newcomer_environment(&self) -> u8 {
+        let p = &self.population;
+        let (mut sum, mut housed) = (0_u64, 0_u64);
+        for h in p.household_ids() {
+            if let Some(home) = p.home(h).flatten().and_then(|b| self.buildings.get(b)) {
+                sum += u64::from(self.environment.at(home.front).score());
+                housed += 1;
+            }
+        }
+        match housed {
+            0 => crate::environment::CLEAN_SCORE,
+            n => (sum / n) as u8,
+        }
+    }
+
     /// 越してくる人の見込みの幸福度（[`happiness::newcomer_happiness`]）。住宅の税率と
-    /// [`Self::newcomer_parking`] で決まる。
+    /// [`Self::newcomer_parking`]、[`Self::newcomer_environment`] で決まる。
     pub fn newcomer_happiness(&self) -> u8 {
         let tax = self.tax_permille[ZoneKind::Residential.index()];
-        happiness::newcomer_happiness(tax, self.newcomer_parking())
+        happiness::newcomer_happiness(tax, self.newcomer_parking(), self.newcomer_environment())
     }
 
     /// いま職場にいる住民の数。移動している住民と、帰りに寄った店にいる住民は数えない。
@@ -343,6 +368,7 @@ impl World {
             car_places: &self.car_places,
             facilities: &self.facilities,
             parking_fee: self.parking_fee,
+            environment: &self.environment,
         };
         let leaving: Vec<HouseholdId> = p
             .household_ids()
@@ -454,11 +480,11 @@ impl World {
             .filter(|(_, n)| n.outside)
             .map(|(id, _)| comps.find(id.index as usize))
             .collect();
-        let mut occupied = BTreeMap::<BuildingId, u64>::new();
+        let mut occupied = BuildingCounts::new(&self.buildings);
         let p = &self.population;
         for h in p.household_ids() {
             if let Some(home) = p.home(h).flatten() {
-                *occupied.entry(home).or_insert(0) += 1;
+                occupied.add(home);
             }
         }
         self.buildings
@@ -470,9 +496,7 @@ impl World {
                     .is_some_and(|c| outside.contains(&c))
             })
             .filter_map(|(id, b)| {
-                let free = b
-                    .households()
-                    .saturating_sub(occupied.get(&id).copied().unwrap_or(0));
+                let free = b.households().saturating_sub(occupied.get(id));
                 (free > 0).then_some((id, free))
             })
             .collect()
@@ -611,6 +635,7 @@ impl World {
             blocked_households: wanting.saturating_sub(room),
             newcomer_happiness: self.newcomer_happiness(),
             newcomer_parking: self.newcomer_parking(),
+            newcomer_environment: self.newcomer_environment(),
         }
     }
 
@@ -677,12 +702,12 @@ impl World {
     }
 
     /// 建物ごとの、住む世帯か働く住民の数。段階を上げるかの判定に使う。
-    pub(super) fn occupants(&self) -> BTreeMap<BuildingId, u64> {
+    pub(super) fn occupants(&self) -> BuildingCounts<'_> {
         let mut out = workers_by_building(&self.population, &self.buildings);
         let p = &self.population;
         for h in p.household_ids() {
             if let Some(home) = p.home(h).flatten() {
-                *out.entry(home).or_insert(0) += 1;
+                out.add(home);
             }
         }
         out
@@ -696,6 +721,7 @@ pub(crate) mod tests {
     use crate::command::{Command, RoadKind, ServiceKind, Zone};
     use crate::tile::{TilePos, TileRect};
     use crate::world::ApplyOutcome;
+    use std::collections::BTreeMap;
 
     fn apply(w: &mut World, c: Command) {
         assert_eq!(w.apply(&c), ApplyOutcome::Applied, "{c:?}");
@@ -1405,6 +1431,7 @@ pub(crate) mod tests {
                 services: 0,
                 parking: 0,
                 wealth: 0,
+                environment: 0,
             };
             w.population_mut().apply_change(
                 id,
@@ -1478,6 +1505,7 @@ pub(crate) mod tests {
                     services: lo,
                     parking: hi,
                     wealth: hi,
+                    environment: hi,
                 }
             } else {
                 HappinessParts {
@@ -1485,6 +1513,7 @@ pub(crate) mod tests {
                     services: hi,
                     parking: lo,
                     wealth: lo,
+                    environment: lo,
                 }
             };
             w.population_mut().apply_change(
@@ -1570,9 +1599,7 @@ pub(crate) mod tests {
         let workers = crate::jobs::workers_by_building(p, b);
         let open: Vec<TilePos> = b
             .iter()
-            .filter(|(id, x)| {
-                x.workplaces_at(tax[x.zone.kind().index()]) > workers.get(id).copied().unwrap_or(0)
-            })
+            .filter(|(id, x)| x.workplaces_at(tax[x.zone.kind().index()]) > workers.get(*id))
             .map(|(_, x)| x.front)
             .collect();
         assert!(!open.is_empty());
