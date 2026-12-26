@@ -6,7 +6,7 @@
 //!   24 で割り切れない端数は持ち越すので、何時間たっても 1 日あたりの見込みとずれない。
 //!   鉄道の運賃は、乗った tick に所持金へ入れる。見込みの運賃の行は前の日の収入で、1 時間ごとの足し引きには入れない。
 //!   所持金は負になってもよい。
-//! - マイルストーン：家のある住民の数が段階に届くと、買えるチャンクの枠が増える。一度届いた段階は人口が減っても戻らない。
+//! - マイルストーン：家のある住民の数が段階に届くと、買えるチャンクの枠と使えるもの（[`unlocks`]）が増える。一度届いた段階は人口が減っても戻らない。
 
 use super::World;
 use crate::car_place::{CarPlace, fee_cap};
@@ -15,6 +15,7 @@ use crate::command::{ServiceKind, ZoneKind};
 use crate::network::{SegmentKind, TILE_MM, road_cost_per_tile};
 use crate::rail::train::TRAIN_UPKEEP_PER_DAY;
 use crate::round;
+use crate::service::MAX_FACILITY_LEVEL;
 use crate::units::Money;
 
 /// 1 日の時間の数。
@@ -86,6 +87,27 @@ pub fn chunk_slots(k: u32) -> u32 {
             .and_then(|extra| extra.checked_add(MILESTONES[MILESTONES.len() - 1].1))
             .expect("枠の数があふれた"),
     }
+}
+
+/// 人口のマイルストーンに届くと使えるようになるもの。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unlock {
+    /// 発電所と浄水場を、この段に上げられる。
+    FacilityLevel(u8),
+}
+
+/// 使えるようになるものと、そのマイルストーンの段階。段階の小さい順に並ぶ。
+///
+/// 段階そのものは、使えるものの側の表（[`ServiceKind::level`]）に書いてある。ここは一覧にするだけである。
+pub fn unlocks() -> Vec<(u32, Unlock)> {
+    let mut out: Vec<(u32, Unlock)> = (2..=MAX_FACILITY_LEVEL)
+        .filter_map(|l| {
+            let stats = ServiceKind::PowerPlant.level(l)?;
+            Some((stats.milestone, Unlock::FacilityLevel(l)))
+        })
+        .collect();
+    out.sort_by_key(|(milestone, _)| *milestone);
+    out
 }
 
 /// 職場の段階ごとの、働く住民 1 人の 1 日の賃金。
@@ -205,7 +227,7 @@ impl World {
         let day = self.tick.0 / TICKS_PER_DAY;
         f.fares = Money(self.rail.ride_tally().fares_yesterday(day));
         for facility in &self.facilities {
-            let upkeep = facility.kind.upkeep_per_day();
+            let upkeep = facility.stats().upkeep;
             match facility.kind.utility_slot() {
                 Some(i) => f.facility_upkeep[i] = f.facility_upkeep[i] + upkeep,
                 None if facility.kind.park().is_some() => {
@@ -290,6 +312,91 @@ mod tests {
         }
         assert_eq!(milestone_population(11), 150_000);
         assert_eq!(chunk_slots(11), 93);
+    }
+
+    #[test]
+    fn unlocks_match_both_utilities_and_come_in_order() {
+        let list = unlocks();
+        assert!(list.is_sorted_by_key(|(m, _)| *m));
+        for (m, u) in list {
+            assert!(m > 0);
+            let Unlock::FacilityLevel(l) = u;
+            for kind in ServiceKind::UTILITIES {
+                assert_eq!(kind.level(l).map(|s| s.milestone), Some(m), "{kind:?}");
+            }
+        }
+    }
+
+    /// 発電所と浄水場は、マイルストーンに届いて所持金があれば、同じ敷地のまま 1 段ずつ上げられる。
+    #[test]
+    fn utilities_level_up_in_place_after_the_milestone() {
+        let mut w = World::new_with_money(3, Money(1_000_000));
+        let road = Command::BuildRoad {
+            from: TilePos::new(0, 0),
+            to: TilePos::new(40, 0),
+            kind: RoadKind::Medium,
+        };
+        assert_eq!(w.apply(&road), ApplyOutcome::Applied);
+        for (kind, x) in [
+            (ServiceKind::PowerPlant, 6),
+            (ServiceKind::WaterPump, 12),
+            (ServiceKind::SmallPark, 16),
+        ] {
+            let at = TilePos::new(x, -1);
+            let place = Command::PlaceBuilding {
+                kind,
+                at,
+                rotation: 2,
+            };
+            assert_eq!(w.apply(&place), ApplyOutcome::Applied);
+        }
+        let up = |w: &mut World, x: i64, y: i64, level: u8| {
+            w.apply(&Command::UpgradeFacility {
+                at: TilePos::new(x, y),
+                level,
+            })
+        };
+        let denied = |w: &mut World, x: i64, y: i64, level: u8, reason| {
+            let before = w.clone();
+            assert_eq!(up(w, x, y, level), ApplyOutcome::Denied(reason));
+            assert_eq!(*w, before);
+        };
+        let hash = w.state_hash();
+        denied(&mut w, 6, -1, 2, DenyReason::NotUnlocked);
+        w.milestone = 2;
+        // 道路、公園、2 段上は上げられない。
+        denied(&mut w, 0, 0, 2, DenyReason::NoFacilityToUpgrade);
+        denied(&mut w, 16, -1, 2, DenyReason::NoFacilityToUpgrade);
+        denied(&mut w, 6, -1, 3, DenyReason::NoFacilityToUpgrade);
+        assert_eq!(up(&mut w, 0, 0, 4), ApplyOutcome::Rejected);
+        assert_eq!(up(&mut w, 0, 0, 1), ApplyOutcome::Rejected);
+
+        // 敷地のどのマスでも指せる。
+        let plant = w.facilities()[0];
+        let area = plant.area;
+        let before = w.money();
+        assert_eq!(up(&mut w, area.max.x, area.min.y, 2), ApplyOutcome::Applied);
+        let two = ServiceKind::PowerPlant.level(2).unwrap();
+        assert_eq!(w.money(), before - two.cost);
+        assert_eq!(w.facilities()[0].area, area);
+        assert_eq!(w.facilities()[0].stats(), two);
+        assert_eq!(w.finances().facility_upkeep[0], two.upkeep);
+        assert_ne!(w.state_hash(), hash);
+        // 同じコマンドがもう 1 度届いても、費用を取らない。
+        denied(&mut w, 6, -1, 2, DenyReason::NoFacilityToUpgrade);
+        denied(&mut w, 6, -1, 3, DenyReason::NotUnlocked);
+        w.milestone = 5;
+        w.money = two.cost;
+        denied(&mut w, 6, -1, 3, DenyReason::NotEnoughMoney);
+        w.money = Money(1_000_000);
+        assert_eq!(up(&mut w, 6, -1, 3), ApplyOutcome::Applied);
+        denied(&mut w, 6, -1, 3, DenyReason::NoFacilityToUpgrade);
+        assert_eq!(up(&mut w, 12, -1, 2), ApplyOutcome::Applied);
+
+        // 段は書き出しに残る。
+        let back = World::from_snapshot(&w.to_snapshot()).unwrap();
+        assert_eq!(back.facilities()[0].level, 3);
+        assert_eq!(back.state_hash(), w.state_hash());
     }
 
     #[test]

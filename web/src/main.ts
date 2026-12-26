@@ -203,6 +203,7 @@ import { parseRoadProbe, RoadProbeGate, roadProbeText } from "./road-probe.ts";
 import { setupSaves } from "./save/main-side.ts";
 import { setupScaleBar } from "./scale-bar.ts";
 import { BAR_SPEEDS, describeSpeed, nearestSpeed } from "./speed.ts";
+import { canUpgradeAt } from "./unlocks.ts";
 
 function element<T extends Element>(selector: string): T {
   const found = document.querySelector<T>(selector);
@@ -410,6 +411,8 @@ const noticePopover = popovers.add(
   element<HTMLElement>("#notice-bell"),
   element<HTMLElement>("#notice-panel"),
 );
+// overview で届いた、人口のマイルストーンの段階
+let milestone = 0;
 // 知らせの覚えに使う、overview で届いた最後のゲームの tick
 let latestTick = 0;
 const noticeCenter = setupNoticeCenter(
@@ -1284,9 +1287,16 @@ function serviceChoice(service: ServiceName, at: Tile) {
 const INSPECT_INTERVAL_MS = 400;
 // 最初はマスで引き、答えが届いたら押したものの識別子で引く。消えたら閉じる
 let inspected: InspectQuery | null = null;
-const inspector = setupInspector(element<HTMLElement>("#inspector"), () => {
-  inspected = null;
-});
+const inspector = setupInspector(
+  element<HTMLElement>("#inspector"),
+  () => {
+    inspected = null;
+  },
+  (command) => {
+    sendCommand(command);
+    requestInspect();
+  },
+);
 /** 検査の欄に出す駅は、その日の乗り降りを添える。駅以外は null。 */
 function stationRides(view: InspectView | null) {
   if (view === null || view.kind !== "station") {
@@ -1698,6 +1708,7 @@ const DONE: Record<CommandMessage["kind"], string> = {
   SetTaxRate: "税率を変えた",
   SetParkingFee: "駐車場の料金を変えた",
   SetFare: "運賃を変えた",
+  UpgradeFacility: "施設を改良した",
 };
 function showOutcome(command: CommandMessage["kind"], outcome: Outcome, reason?: string): void {
   const text: Record<Outcome, string> = {
@@ -1866,7 +1877,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     const stats = parseCityStats(message.stats);
     unsupplied = unsuppliedCount(message.buildings);
     renderCityStats(stats, unsupplied, message.tick);
-    noticeCenter.set("utility", utilityNotices(stats, unsupplied));
+    noticeCenter.set("utility", utilityNotices(stats, unsupplied, canUpgradeAt(milestone)));
     demand = [...stats.demand];
     updateDemandTheme();
     // test:wasm が読む
@@ -1901,7 +1912,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     const stats = parseCityStats(message.stats);
     refreshProbe(message.tick);
     renderCityStats(stats, unsupplied, message.tick);
-    noticeCenter.set("utility", utilityNotices(stats, unsupplied));
+    noticeCenter.set("utility", utilityNotices(stats, unsupplied, canUpgradeAt(milestone)));
     demand = [...stats.demand];
     updateDemandTheme();
     return;
@@ -1914,7 +1925,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "overview") {
-    renderOverview(parseOverview(message.overview));
+    const overview = parseOverview(message.overview);
+    milestone = overview.milestone;
+    renderOverview(overview);
     lotShortageSince = trackLotShortage(lotShortageSince, message.lotShortage, message.tick);
     latestTick = message.tick;
     refreshProbe(message.tick);

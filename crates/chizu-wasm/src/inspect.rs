@@ -5,6 +5,8 @@
 use chizu_core::building::Building;
 use chizu_core::clock::GAME_SECONDS_PER_TICK;
 use chizu_core::happiness::{commute_time, total};
+use chizu_core::service::FacilityLevel;
+use chizu_core::world::economy::milestone_population;
 use chizu_core::{
     BuildingId, CarPlace, Reading, StationId, TilePos, TileRect, World, Zone, ZoneKind,
 };
@@ -92,6 +94,16 @@ pub struct FacilityInfo {
     pub upkeep_per_day: i64,
     /// 共同の駐車場だけ。
     pub parking: Option<ParkingInfo>,
+    /// 改良できる種類の施設（発電所と浄水場）だけ。
+    pub upgrade: Option<UpgradeInfo>,
+}
+
+/// 施設の段と、次の段。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UpgradeInfo {
+    pub level: u8,
+    /// 次の段の値と、その段に上げられるようになる人口（もう上げられるなら 0）。上げきっていれば `None`。
+    pub next: Option<(FacilityLevel, u64)>,
 }
 
 /// 共同の駐車場の埋まり具合。
@@ -170,9 +182,21 @@ fn facility_info(world: &World, f: &chizu_core::service::Facility) -> Found {
         target: Target::Facility(f.area.min),
         info: Inspected::Facility(FacilityInfo {
             kind: f.kind,
-            capacity: f.kind.capacity(),
-            upkeep_per_day: f.kind.upkeep_per_day().0,
+            capacity: f.stats().capacity,
+            upkeep_per_day: f.stats().upkeep.0,
             parking,
+            upgrade: f.kind.level(2).map(|_| UpgradeInfo {
+                level: f.level,
+                next: f.next_level().map(|(_, next)| {
+                    let locked = world.milestone() < next.milestone;
+                    let population = if locked {
+                        milestone_population(next.milestone)
+                    } else {
+                        0
+                    };
+                    (next, population)
+                }),
+            }),
         }),
     }
 }
@@ -372,8 +396,9 @@ const STATION_WALK_AT: usize = 8 + STATION_LINES;
 /// 建物の中の台数, 平面に停めてある台数, 建物の中に停めてある台数, 環境の点数, 騒音, 汚染, 公園の緑]`。自宅の枠の数から枠を持たない世帯までの 4 つは
 /// 住宅だけで、ほかは -1 である。駐車場の点数は、住民のいる住宅だけで、ほかは -1 である。
 /// 環境の点数からあとの 4 つ（22〜25 番目）は、その建物の場所のいまの値（どれも 0〜100）で、住民がいなくても、住宅でなくても入る。
-/// 施設：`[2, 施設の種類, 供給量, 1 日の維持費, 台数, 貸した枠, 停まっている台数, 外来の車, -1, ...]`。
-/// 台数からあとの 4 つは共同の駐車場だけで、ほかの施設は -1 である。
+/// 施設：`[2, 施設の種類, 供給量, 1 日の維持費, 台数, 貸した枠, 停まっている台数, 外来の車,
+/// 段, 次の段に上げる費用, その供給量, その維持費, その騒音と汚染の割合（%）, 上げられるようになる人口（もう上げられるなら 0）, -1, ...]`。
+/// 台数からの 4 つは共同の駐車場だけ、段からの 6 つは改良できる施設だけで、ほかの施設は -1 である。上げきった施設は段だけを持つ。
 /// 駅：`[3, 待っている人, 乗った人（積み上げ）, 降りた人（積み上げ）, 徒歩圏の世帯（出入口がなければ -1）, そのうち車を持てない世帯,
 /// 乗りきれず人が残ったか（0 か 1）, 止まる路線の数 n（最大 [`STATION_LINES`]）, 路線の添え字 × n, -1, ...,
 /// 歩いて着いた人（18 番目）, 駅まで歩いた時間の平均（時計の秒。着いた人がいなければ -1）, 見積もりとのずれ（時計の秒。
@@ -426,6 +451,18 @@ pub fn encode(found: Option<Found>) -> Vec<f64> {
                     p.parked as f64,
                     p.visitors as f64,
                 ]);
+            }
+            if let Some(u) = f.upgrade {
+                out[8] = f64::from(u.level);
+                if let Some((next, population)) = u.next {
+                    out[9..14].copy_from_slice(&[
+                        next.cost.0 as f64,
+                        next.capacity as f64,
+                        next.upkeep.0 as f64,
+                        f64::from(next.emission_percent),
+                        population as f64,
+                    ]);
+                }
             }
         }
         Inspected::Building(b) => {
@@ -623,6 +660,21 @@ pub(crate) mod tests {
         let (a, b) = (found[INSPECT_LENGTH - 2], found[INSPECT_LENGTH - 1]);
         assert_eq!(sim.inspect_target(2.0, a, b), found);
         assert!(sim.inspect_target(2.0, a + 1.0, b).is_empty());
+        // 段 1 で、次の段の値と、まだ届いていない人口が並ぶ
+        let next = kind.level(2).unwrap();
+        let needed = milestone_population(next.milestone) as f64;
+        assert_eq!(
+            found[8..15],
+            [
+                1.0,
+                next.cost.0 as f64,
+                next.capacity as f64,
+                next.upkeep.0 as f64,
+                f64::from(next.emission_percent),
+                needed,
+                -1.0
+            ]
+        );
     }
 
     #[test]

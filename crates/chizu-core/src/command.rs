@@ -14,6 +14,7 @@ use crate::clock::TICKS_PER_SECOND_AT_NORMAL_SPEED;
 use crate::network::{Line, MAX_ROAD_TILES};
 use crate::rail::line::MAX_LINE_TRAINS;
 use crate::rail::{LineId, MAX_FARE, StationId};
+use crate::service::MAX_FACILITY_LEVEL;
 use crate::tile::{ChunkCoord, TilePos, TileRect, WORLD_LIMIT};
 use crate::zone::{MAX_ZONE_SIDE, rect_size};
 
@@ -379,6 +380,12 @@ pub enum Command {
     SetFare {
         fare: u16,
     },
+    /// マス `at` を敷地に含む発電所か浄水場を、同じ敷地のまま段 `level` に上げる。`level` はいまの段の 1 つ上で指す。
+    /// 上げた先の段で指すので、同じコマンドが 2 度届いても 2 段は上がらない。
+    UpgradeFacility {
+        at: TilePos,
+        level: u8,
+    },
 }
 
 /// コマンドの値が受け付ける範囲の外にある。
@@ -406,6 +413,8 @@ pub enum InvalidCommand {
     TooManyTrains(u8),
     /// 運賃が `MAX_FARE` を超えている。
     FareTooHigh(u16),
+    /// 施設の段が、上げられる段（`2..=MAX_FACILITY_LEVEL`）の外にある。
+    BadFacilityLevel(u8),
 }
 
 impl fmt::Display for InvalidCommand {
@@ -453,6 +462,12 @@ impl fmt::Display for InvalidCommand {
             InvalidCommand::FareTooHigh(fare) => {
                 write!(f, "運賃 {fare} は上限の {MAX_FARE} を超えている")
             }
+            InvalidCommand::BadFacilityLevel(level) => {
+                write!(
+                    f,
+                    "施設の段 {level} は 2 から {MAX_FACILITY_LEVEL} の外にある"
+                )
+            }
         }
     }
 }
@@ -467,7 +482,9 @@ impl Command {
             | Command::UpgradeRoad { from, to, .. }
             | Command::BuildRail { from, to } => from.in_world() && to.in_world(),
             Command::Bulldoze { area } | Command::PaintZone { area, .. } => area.in_world(),
-            Command::PlaceBuilding { at, .. } => at.in_world(),
+            Command::PlaceBuilding { at, .. } | Command::UpgradeFacility { at, .. } => {
+                at.in_world()
+            }
             Command::BuyChunk { coord } => coord.in_world(),
             Command::SetSignal { .. }
             | Command::SetCrosswalk { .. }
@@ -541,6 +558,13 @@ impl Command {
                     Ok(())
                 } else {
                     Err(InvalidCommand::FareTooHigh(fare))
+                }
+            }
+            Command::UpgradeFacility { level, .. } => {
+                if (2..=MAX_FACILITY_LEVEL).contains(&level) {
+                    Ok(())
+                } else {
+                    Err(InvalidCommand::BadFacilityLevel(level))
                 }
             }
             // 種類の enum と `SimSpeed` は、型そのものが範囲の外の値を持てない。ID はどの値も指せる（ないものは断る）。

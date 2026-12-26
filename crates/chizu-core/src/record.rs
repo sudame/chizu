@@ -50,11 +50,12 @@
 //! | 16 | `SetLineTrains` | line の index `u32`、generation `u16`、trains `u8`（0〜16） |
 //! | 17 | `InsertLineStation` | line の index `u32`、generation `u16`、after_index `u8`、station の index `u32`、generation `u16` |
 //! | 18 | `SetFare` | fare `u16`（0〜20） |
+//! | 19 | `UpgradeFacility` | at `TilePos`、level `u8`（上げた先の段。2〜3） |
 //!
 //! 形式を変えるときは版を上げる。種類の番号は使い回さない。種類を足すだけなら、古い記録はそのまま
 //! 読めるので版は上げない。`PaintZone` の区画に低密度の住宅（5）を足したときも、同じ理由で版を上げていない。
 //! 1 は前から住宅で、いまは高密度の住宅と読む。`BuildRail`（12）と、`PlaceBuilding` の駅（施設の種類 5）を足したときも
-//! 同じ理由で版を上げていない。路線のコマンド（13〜17）と運賃（18）も同じである。
+//! 同じ理由で版を上げていない。路線のコマンド（13〜17）、運賃（18）、施設の改良（19）も同じである。
 
 use core::fmt;
 
@@ -502,6 +503,11 @@ fn encode_command(w: &mut Writer, c: &Command) {
             w.u8(18);
             w.u16(fare);
         }
+        Command::UpgradeFacility { at, level } => {
+            w.u8(19);
+            w.tile(at);
+            w.u8(level);
+        }
     }
 }
 
@@ -613,6 +619,10 @@ fn decode_command(r: &mut Reader<'_>) -> Result<Command, DecodeError> {
             trains: r.u8()?,
         },
         18 => Command::SetFare { fare: r.u16()? },
+        19 => Command::UpgradeFacility {
+            at: r.tile()?,
+            level: r.u8()?,
+        },
         other => return Err(DecodeError::UnknownCommand(other)),
     };
     Ok(c)
@@ -797,6 +807,10 @@ mod tests {
             Command::SetFare {
                 fare: crate::rail::MAX_FARE,
             },
+            Command::UpgradeFacility {
+                at: TilePos::new(-3, 7),
+                level: 2,
+            },
         ]
     }
 
@@ -908,9 +922,20 @@ mod tests {
         assert!(invalid_command(&[18, 21, 0])); // 運賃 21
         assert!(CommandLog::decode(&single(0, 0, &[18, 20, 0])).is_ok());
         assert_eq!(
-            CommandLog::decode(&single(0, 0, &[19])),
-            Err(DecodeError::UnknownCommand(19))
+            CommandLog::decode(&single(0, 0, &[20])),
+            Err(DecodeError::UnknownCommand(20))
         );
+        // 施設の段は 2〜3 だけを読む。
+        let level = |n: u8| {
+            let mut c = vec![19];
+            c.extend_from_slice(&[0; 16]);
+            c.push(n);
+            c
+        };
+        for n in [0, 1, 4] {
+            assert!(invalid_command(&level(n)), "段 {n}");
+        }
+        assert!(CommandLog::decode(&single(0, 0, &level(3))).is_ok());
         // 列車の本数は 0〜16 だけを読む。
         let trains = |n: u8| {
             let mut c = vec![16];
@@ -1166,9 +1191,10 @@ mod tests {
                 applied: 9,
                 not_implemented: 0,
                 rejected: 0,
-                denied: 11,
+                denied: 12,
                 denied_by: {
                     let mut by = [0; DenyReason::ALL.len()];
+                    by[DenyReason::NoFacilityToUpgrade.index()] = 1;
                     by[DenyReason::NotJunction.index()] = 2;
                     by[DenyReason::NoRoadAccess.index()] = 2;
                     by[DenyReason::NothingToBulldoze.index()] = 1;
@@ -1308,6 +1334,12 @@ mod tests {
             line.clone().prop_map(|line| Command::RemoveLine { line }),
             (line, 0_u8..=20).prop_map(|(line, trains)| Command::SetLineTrains { line, trains }),
             (0_u16..=crate::rail::MAX_FARE).prop_map(|fare| Command::SetFare { fare }),
+            (-80_i64..80, -80_i64..80, 0_u8..=4).prop_map(|(x, y, level)| {
+                Command::UpgradeFacility {
+                    at: TilePos::new(x, y),
+                    level,
+                }
+            }),
         ]
     }
 

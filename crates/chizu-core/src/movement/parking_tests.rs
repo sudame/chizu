@@ -1422,6 +1422,7 @@ fn shared_lot(s: &Street, front_x: i64) -> Facility {
             dir: Dir::Backward,
             mode: LaneMode::Sidewalk,
         }),
+        level: 1,
     }
 }
 

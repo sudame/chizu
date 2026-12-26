@@ -183,6 +183,17 @@ describe("街の数字", () => {
     });
   });
 
+  test("改良が使える街では、足すほかに改良も勧める", () => {
+    const short = parseCityStats([5, 0, 0, 0, 0, 0, 0, 0, 0, 3000, 1, 0, 0, 0, 1200, 0]);
+    expect(utilityShortage(short, 1, true)?.reasons).toEqual([
+      "電気が 1,200 足りない。発電所を足すか、改良する",
+    ]);
+    const tight = parseCityStats([5, 0, 0, 0, 0, 0, 0, 3600, 3000, 3000]);
+    expect(utilityLowHeadroom(tight, true)?.reasons).toEqual([
+      "水道の余りがなくなり、街の成長が止まっている。浄水場を足すか、改良する",
+    ]);
+  });
+
   test("理由がないうちは、数が正でも知らせない", () => {
     expect(utilityShortage(parseCityStats([]), 3)).toBeNull();
   });

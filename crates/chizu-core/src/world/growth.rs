@@ -726,6 +726,7 @@ impl World {
             front: at,
             toward_road,
             entrance: Some(entrance),
+            level: 1,
         };
         crate::movement::facility_spot(&self.network, &site).map(|p| p.tile)
     }
@@ -755,6 +756,7 @@ impl World {
             front: at,
             toward_road,
             entrance: Some(entrance),
+            level: 1,
         };
         let used = if kind == ServiceKind::Station {
             // 駅は施設の一覧に入れず、線路の網に持つ。駅の線路は、間口に沿う真ん中の列の両端を結ぶ。
@@ -786,6 +788,44 @@ impl World {
         if used == TileUse::Facility {
             self.refresh_environment();
         }
+        ApplyOutcome::Applied
+    }
+
+    /// マス `at` を敷地に含む施設を、段 `level` に上げられるか。上げられるなら、施設の並びの添え字と費用を返す。
+    /// 状態は変えない。`level` はいまの段の 1 つ上でなければならない。
+    pub fn check_upgrade_facility(
+        &self,
+        at: TilePos,
+        level: u8,
+    ) -> Result<(usize, crate::units::Money), DenyReason> {
+        let spot = TileRect::from_corners(at, at);
+        let (i, next) = self
+            .facilities
+            .iter()
+            .enumerate()
+            .find(|(_, f)| overlaps(f.area, spot))
+            .and_then(|(i, f)| f.next_level().map(|n| (i, n)))
+            .filter(|(_, (next, _))| *next == level)
+            .map(|(i, (_, stats))| (i, stats))
+            .ok_or(DenyReason::NoFacilityToUpgrade)?;
+        if self.milestone < next.milestone {
+            return Err(DenyReason::NotUnlocked);
+        }
+        if self.money < next.cost {
+            return Err(DenyReason::NotEnoughMoney);
+        }
+        Ok((i, next.cost))
+    }
+
+    pub(super) fn upgrade_facility(&mut self, at: TilePos, level: u8) -> ApplyOutcome {
+        let (i, cost) = match self.check_upgrade_facility(at, level) {
+            Ok(found) => found,
+            Err(reason) => return ApplyOutcome::Denied(reason),
+        };
+        self.money = self.money - cost;
+        self.facilities[i].level = level;
+        self.update_supply();
+        self.refresh_environment();
         ApplyOutcome::Applied
     }
 
@@ -2386,6 +2426,53 @@ mod tests {
             assert_eq!(res.no_water > 0, water_short, "{kind:?} {res:?}");
             assert_eq!(res.no_power + res.no_water, res.blocked, "{kind:?} {res:?}");
         }
+    }
+
+    /// 施設を改良すると、次の見直しを待たずに、足りなかった電気が届き、発電所のそばの汚染が減る。
+    #[test]
+    fn upgrading_takes_effect_at_once() {
+        let mut w = served_street();
+        run(&mut w, 40 * GROWTH_INTERVAL);
+        w.money = crate::units::Money(1_000_000);
+        w.milestone = 5;
+        let plants = |w: &World| -> Vec<TilePos> {
+            w.facilities()
+                .iter()
+                .filter(|f| f.kind == ServiceKind::PowerPlant)
+                .map(|f| f.area.min)
+                .collect()
+        };
+        let [plant] = plants(&w)[..] else {
+            panic!("発電所が 1 つでない")
+        };
+        // 段 1 では足りず、段 2 なら足りる量まで、1 棟の需要を増やす。
+        let total: u64 = w.buildings().iter().map(|(_, b)| building_demand(b)).sum();
+        let (id, tiles) = w
+            .buildings()
+            .iter()
+            .map(|(id, b)| (id, b.tile_count()))
+            .max_by_key(|(_, t)| *t)
+            .unwrap();
+        let level = 1 + (4_500_u64.checked_sub(total).unwrap()) / tiles;
+        w.buildings.get_mut(id).unwrap().level = u8::try_from(level).unwrap();
+        w.update_supply();
+        let unpowered = |w: &World| {
+            w.buildings()
+                .iter()
+                .filter(|(_, b)| !b.supply.power)
+                .count()
+        };
+        assert!(unpowered(&w) > 0);
+        let up = |w: &mut World, level| {
+            let c = Command::UpgradeFacility { at: plant, level };
+            assert_eq!(w.apply(&c), ApplyOutcome::Applied);
+        };
+        up(&mut w, 2);
+        assert_eq!(unpowered(&w), 0);
+        let pollution = |w: &World| w.environment().at(plant).pollution;
+        let before = pollution(&w);
+        up(&mut w, 3);
+        assert!(pollution(&w) < before, "{before} → {}", pollution(&w));
     }
 
     /// 需要のない区画は、余裕がなくても施設を置いて直る話ではないので、止まっている間口に数えない。
