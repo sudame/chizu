@@ -370,7 +370,7 @@ impl World {
             tax_permille: self.tax_permille,
             car_places: &self.car_places,
             facilities: &self.facilities,
-            parking_fee: self.parking_fee,
+            lot_fees: &self.lot_fees,
             environment: &self.environment,
         };
         let [sum, housed] = p.sum_households(|h| {
@@ -467,7 +467,7 @@ impl World {
             tax_permille: self.tax_permille,
             car_places: &self.car_places,
             facilities: &self.facilities,
-            parking_fee: self.parking_fee,
+            lot_fees: &self.lot_fees,
             environment: &self.environment,
         };
         let leaves = |h: &HouseholdId| {

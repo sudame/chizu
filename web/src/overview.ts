@@ -22,6 +22,9 @@ export type Overview = {
   /** いまの段階までで買える土地の枠の数と、次の段階で買える枠の数。 */
   slots: number;
   nextSlots: number;
+  /** 次に買うチャンクの値段と、いままでに買ったチャンクの数。 */
+  chunkPrice: number;
+  bought: number;
 };
 
 export function parseOverview(values: number[]): Overview {
@@ -32,13 +35,15 @@ export function parseOverview(values: number[]): Overview {
     commute: at(2),
     services: at(3),
     wealth: at(4),
-    // 駐車場と環境はあとから足した要素で、区画ごとの数のあと（固定の並びの最後）にある
+    // 駐車場と環境はあとから足した要素で、区画ごとの数のあとにある
     parking: at(21),
     environment: at(22),
     milestone: at(5),
     nextPopulation: at(6),
     slots: at(7),
     nextSlots: at(8),
+    chunkPrice: at(23),
+    bought: at(24),
   };
 }
 
@@ -58,6 +63,11 @@ export function formatHappiness(o: Overview): string {
 /** 次の段階までの残り。 */
 export function formatRemaining(o: Overview): string {
   return `次の段階まであと ${n(Math.max(0, o.nextPopulation - o.population))} 人`;
+}
+
+/** 上の帯で、人口の横に出す次の目標。 */
+export function formatGoal(o: Overview): string {
+  return `/ ${n(o.nextPopulation)}`;
 }
 
 /** 次の段階に届く人口と、そこで増える土地の枠と、使えるようになるもの。 */
@@ -216,6 +226,11 @@ export function renderOverview(o: Overview): void {
   };
   set("#overview-population", formatPopulation(o));
   set("#hud-population", formatPopulation(o));
+  const goal = document.querySelector<HTMLElement>("#hud-goal");
+  if (goal !== null) {
+    goal.textContent = formatGoal(o);
+    goal.title = formatNextMilestone(o);
+  }
   set("#overview-happiness", formatHappiness(o));
   set("#overview-remaining", formatRemaining(o));
   set("#overview-next", formatNextMilestone(o));

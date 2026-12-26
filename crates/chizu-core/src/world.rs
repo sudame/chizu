@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::building::Buildings;
-use crate::car_place::CarPlaces;
+use crate::car_place::{CarPlaces, LotFees};
 use crate::environment::{Environment, REFRESH_TICKS};
 use crate::service::Facility;
 
@@ -142,10 +142,12 @@ pub enum DenyReason {
     NoFacilityToUpgrade = 33,
     /// 人口のマイルストーンに届いていないので、まだ使えない。
     NotUnlocked = 34,
+    /// 料金を決めるマスに、共同の駐車場がない。
+    NoSharedLot = 35,
 }
 
 impl DenyReason {
-    pub const ALL: [DenyReason; 35] = [
+    pub const ALL: [DenyReason; 36] = [
         DenyReason::NotOwned,
         DenyReason::Water,
         DenyReason::NotEnoughMoney,
@@ -181,6 +183,7 @@ impl DenyReason {
         DenyReason::LineStarvesSelf,
         DenyReason::NoFacilityToUpgrade,
         DenyReason::NotUnlocked,
+        DenyReason::NoSharedLot,
     ];
 
     pub fn index(self) -> usize {
@@ -208,8 +211,8 @@ pub struct World {
     speed: SimSpeed,
     money: Money,
     tax_permille: [u16; 4],
-    /// 共同の駐車場の、借りた枠 1 つあたりの 1 日の料金。街で 1 つである。
-    parking_fee: u16,
+    /// 共同の駐車場の、借りた枠 1 つあたりの 1 日の料金。
+    lot_fees: LotFees,
     /// 入れている街の政策。
     policies: Policies,
     /// メモリに置いているチャンク。いまは買った土地だけを置く。
@@ -244,6 +247,8 @@ pub struct World {
     errands: errand::Errands,
     /// 物流のトラック。
     freight: freight::Freight,
+    /// 宅配の車の、回る予定。
+    delivery: delivery::Delivery,
     /// 通勤の移動の結果の集計。読み取り用で、状態ハッシュには入れない。
     traffic: traffic::TrafficTally,
     /// 始まりからの転入と転出の世帯と住民の数。読み取り用で、状態ハッシュには入れない。
@@ -260,6 +265,7 @@ mod catchment;
 mod commute;
 mod consistency;
 mod crossing;
+pub mod delivery;
 pub mod economy;
 mod errand;
 pub mod freight;
@@ -371,7 +377,7 @@ impl World {
             speed: SimSpeed::NORMAL,
             money: INITIAL_MONEY,
             tax_permille: [INITIAL_TAX_PERMILLE; 4],
-            parking_fee: INITIAL_PARKING_FEE,
+            lot_fees: LotFees::new(INITIAL_PARKING_FEE),
             policies: Policies::default(),
             chunks,
             chunks_bought: 0,
@@ -392,6 +398,7 @@ impl World {
             delays: Delays::default(),
             errands: Default::default(),
             freight: Default::default(),
+            delivery: Default::default(),
             traffic: Default::default(),
             migration_totals: Default::default(),
             router,
@@ -842,9 +849,14 @@ impl World {
         self.tax_permille[zone.index()]
     }
 
-    /// 共同の駐車場の、借りた枠 1 つあたりの 1 日の料金。
+    /// 共同の駐車場の、借りた枠 1 つあたりの 1 日の街の料金。自分の料金を決めた駐車場は [`LotFees::of`] で引く。
     pub fn parking_fee(&self) -> u16 {
-        self.parking_fee
+        self.lot_fees.city()
+    }
+
+    /// 共同の駐車場の料金。
+    pub fn lot_fees(&self) -> &LotFees {
+        &self.lot_fees
     }
 
     /// 入れている街の政策。
@@ -904,7 +916,15 @@ impl World {
             edge(rect.max.x.saturating_add(1)),
             edge(rect.max.y.saturating_add(1)),
         );
-        self.trips.movers_in(&self.network, min, max)
+        let mut found = self.trips.movers_in(&self.network, min, max);
+        let stopped = self.trips.curb_movers(&self.network, self.tick);
+        if !stopped.is_empty() {
+            let inside =
+                |m: &Mover| (min.x..max.x).contains(&m.pos.x) && (min.y..max.y).contains(&m.pos.y);
+            found.extend(stopped.into_iter().filter(inside));
+            found.sort_by_key(|m| m.id);
+        }
+        found
     }
 
     /// 歩く人 `id` の、交差点の前後で歩道の角を回って描くための道筋（[`crate::WalkPath`]）。状態は変えない。
@@ -948,6 +968,11 @@ impl World {
     /// 次に買うチャンクの値段。買うたびに一定額ずつ上がる。
     pub fn next_chunk_price(&self) -> Money {
         CHUNK_BASE_PRICE + Money(CHUNK_PRICE_STEP.0 * i64::from(self.chunks_bought))
+    }
+
+    /// 買ったチャンクの数。始めたときに買ってあるチャンクは数えない。
+    pub fn chunks_bought(&self) -> u32 {
+        self.chunks_bought
     }
 
     /// まだ買っておらず、買った土地と辺を接するチャンクか。
@@ -1025,6 +1050,7 @@ impl World {
             Command::SetSimSpeed { .. }
             | Command::SetTaxRate { .. }
             | Command::SetParkingFee { .. }
+            | Command::SetLotFee { .. }
             | Command::SetFare { .. }
             | Command::PaintZone { .. }
             | Command::UpgradeFacility { .. }
@@ -1070,9 +1096,10 @@ impl World {
             }
             // 上限を超えた世帯が枠を返すのは、1 日 1 回の見直しのときである。
             Command::SetParkingFee { fee } => {
-                self.parking_fee = fee;
+                self.lot_fees.set_city(fee);
                 ApplyOutcome::Applied
             }
+            Command::SetLotFee { at, fee } => self.set_lot_fee(at, fee),
             Command::SetFare { fare } => {
                 self.rail.set_fare(fare);
                 ApplyOutcome::Applied
@@ -1134,8 +1161,8 @@ impl World {
         }
         let (seed, tick, tax_permille) = (self.seed, self.tick, self.tax_permille);
         let buildings = &self.buildings;
-        let (car_places, facilities, parking_fee) =
-            (&self.car_places, &self.facilities[..], self.parking_fee);
+        let (car_places, facilities, lot_fees) =
+            (&self.car_places, &self.facilities[..], &self.lot_fees);
         let environment = &self.environment;
         // 点数は 1 日に少しずつしか動かないので、一括の計算では住民 1 人を見直す間を空ける。
         let bucket = if !coarse {
@@ -1155,7 +1182,7 @@ impl World {
                         tax_permille,
                         car_places,
                         facilities,
-                        parking_fee,
+                        lot_fees,
                         environment,
                     };
                     update(&ctx, id, row)
@@ -1180,6 +1207,7 @@ impl World {
         }
         self.update_people();
         self.update_freight();
+        self.update_delivery();
         let crossings = self.crossings_at_tick_start();
         let (net, router) = (&self.network, &mut self.router.router);
         let ended = match &crossings {
@@ -1240,7 +1268,7 @@ impl World {
             speed: self.speed,
             money: self.money,
             tax_permille: self.tax_permille,
-            parking_fee: self.parking_fee,
+            lot_fees: self.lot_fees.clone(),
             policies: self.policies,
             chunks: self.chunks.clone(),
             chunks_bought: self.chunks_bought,
@@ -1261,6 +1289,7 @@ impl World {
             delays: Delays::default(),
             errands: Default::default(),
             freight: Default::default(),
+            delivery: Default::default(),
             traffic: Default::default(),
             migration_totals: Default::default(),
             router: RouterSlot {
@@ -1308,6 +1337,11 @@ impl StateHash for World {
                 h.write(&self.policies.is_on(p));
             }
         }
+        // 自分の料金を決めた駐車場のない街も同じである。
+        if !self.lot_fees.overrides().is_empty() {
+            h.write(&4_u8);
+            h.write(self.lot_fees.overrides());
+        }
     }
 }
 
@@ -1319,7 +1353,7 @@ impl World {
         h.write(&self.speed.multiplier());
         h.write(&self.money);
         h.write(&self.tax_permille);
-        h.write(&self.parking_fee);
+        h.write(&self.lot_fees.city());
         h.write(&self.chunks);
         h.write(&self.chunks_bought);
         h.write(&self.milestone);
@@ -1335,6 +1369,10 @@ impl World {
         if !self.freight.is_empty() {
             h.write(&2_u8);
             h.write(&self.freight);
+        }
+        if !self.delivery.is_empty() {
+            h.write(&3_u8);
+            h.write(&self.delivery);
         }
         h.write(&self.buildings);
         h.write(&self.facilities);
@@ -1392,10 +1430,11 @@ mod tests {
             | DenyReason::CrossingTooClose
             | DenyReason::LineStarvesSelf
             | DenyReason::NoFacilityToUpgrade
-            | DenyReason::NotUnlocked => DenyReason::ALL.contains(&r),
+            | DenyReason::NotUnlocked
+            | DenyReason::NoSharedLot => DenyReason::ALL.contains(&r),
         };
         assert!(DenyReason::ALL.into_iter().all(listed));
-        assert_eq!(DenyReason::ALL.len(), 35);
+        assert_eq!(DenyReason::ALL.len(), 36);
     }
     use crate::command::MAX_TAX_PERMILLE;
 

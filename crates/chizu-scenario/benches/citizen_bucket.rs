@@ -22,8 +22,8 @@ fn citizen_bucket(c: &mut Criterion) {
     let tax_permille = ZoneKind::ALL.map(|z| city.tax_permille(z));
     let mut p = city.population().clone();
     let buildings = city.buildings();
-    let (car_places, facilities, parking_fee) =
-        (city.car_places(), city.facilities(), city.parking_fee());
+    let (car_places, facilities, lot_fees) =
+        (city.car_places(), city.facilities(), city.lot_fees());
     let environment = city.environment();
     let mut tick = city.tick();
     group.bench_function(BenchmarkId::new("standard", "city_100k"), |b| {
@@ -37,7 +37,7 @@ fn citizen_bucket(c: &mut Criterion) {
                     tax_permille,
                     car_places,
                     facilities,
-                    parking_fee,
+                    lot_fees,
                     environment,
                 };
                 update_citizen(&ctx, id, row)

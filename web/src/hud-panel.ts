@@ -31,19 +31,23 @@ function browserStorage(): Storage | null {
   }
 }
 
-/** 欄を出し入れするボタンと、欄の中身をつなぐ。 */
-export function setupHudPanel(toggle: HTMLButtonElement, panel: HTMLElement): void {
+/** 欄を出し入れするボタン（どれを押しても同じ）と、欄の中身をつなぐ。 */
+export function setupHudPanel(toggles: HTMLButtonElement[], panel: HTMLElement): void {
   const storage = browserStorage();
   const apply = (collapsed: boolean) => {
     panel.hidden = collapsed;
-    toggle.setAttribute("aria-expanded", String(!collapsed));
+    for (const toggle of toggles) {
+      toggle.setAttribute("aria-expanded", String(!collapsed));
+    }
   };
   apply(readCollapsed(storage));
-  toggle.addEventListener("click", () => {
-    const collapsed = !panel.hidden;
-    apply(collapsed);
-    writeCollapsed(storage, collapsed);
-  });
+  for (const toggle of toggles) {
+    toggle.addEventListener("click", () => {
+      const collapsed = !panel.hidden;
+      apply(collapsed);
+      writeCollapsed(storage, collapsed);
+    });
+  }
 }
 
 /**

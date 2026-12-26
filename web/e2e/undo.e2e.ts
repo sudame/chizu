@@ -57,8 +57,8 @@ test("時間がたってから取り消すと、戻る時刻を見せてから�
   await pickTool(page, "zone-Clear");
   await game.outcomeOf(() => game.dragTiles([40, 33], [50, 36]));
   const at = await game.tick();
+  // 止めているときに速度を選ぶと、その速度で動きはじめる
   await pickSpeed(page, 48);
-  await game.resume();
   await expect.poll(() => game.tick()).toBeGreaterThan(at + 400);
   await game.pause();
   await page.locator("#undo").hover();

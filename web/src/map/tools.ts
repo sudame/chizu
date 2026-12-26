@@ -97,6 +97,33 @@ export function buildRoadCommand(kind: RoadKindName, from: Tile, to: Tile): Comm
   return { kind: "BuildRoad", road: kind, fromX: from.x, fromY: from.y, toX: to.x, toY: to.y };
 }
 
+/** 道具を選んだばかりで、見積もりも始点もないときに出す使い方。路線と横断歩道は、選んだときから別の案内を出す。 */
+export function toolHint(tool: Tool): string {
+  switch (tool.kind) {
+    case "none":
+      return "";
+    case "road":
+      return "始点を押し、次に終点を押す。続けて引ける";
+    case "rail":
+      return "始点を押し、次に終点を押す。縦横と 45 度に引ける";
+    case "upgrade":
+      return "変えたい道路の端を押し、なぞってもう一度押す";
+    case "line":
+      return "つなぐ駅を順に押す";
+    case "zone":
+      return tool.zone === "Clear" ? "消したい区画を引きずって囲む" : "道路沿いを引きずって塗る";
+    case "bulldoze":
+      return "壊すものを押すか、引きずって囲む";
+    case "service":
+      return "道路の近くを押すと、道路沿いに置く";
+    case "buy":
+      return "買った土地の隣を押す";
+    case "signal":
+    case "crosswalk":
+      return "交差点を押す";
+  }
+}
+
 export function buildRailCommand(from: Tile, to: Tile): CommandMessage {
   return { kind: "BuildRail", fromX: from.x, fromY: from.y, toX: to.x, toY: to.y };
 }

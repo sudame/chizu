@@ -23,6 +23,8 @@
         --r-bar: 16px;
         --r-top: 20px;
         --edge: 12px;
+        /* 地図に浮かべた主題図の凡例の幅の上限 */
+        --legend-width: 232px;
         --gap: 8px;
         font:
           13px/1.45 system-ui,
@@ -236,6 +238,46 @@
         color: var(--accent);
         background: var(--accent-bg);
       }
+      /* 需要の棒。真ん中の線が需要 0 で、足りない区画は上へ、余っている区画は下へ伸びる。押すと詳細の欄が開く */
+      #hud-demand {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        height: 28px;
+        padding: 0 8px;
+        font-size: 12px;
+        color: var(--ink-sub);
+        background: none;
+        border: 0;
+        border-radius: 14px;
+        cursor: pointer;
+      }
+      #hud-demand:hover {
+        background: var(--hover);
+      }
+      .mini-bars {
+        display: flex;
+        gap: 3px;
+        height: 22px;
+        background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+      }
+      .mini-bars > span {
+        position: relative;
+        width: 6px;
+      }
+      .mini-bars > span::before {
+        position: absolute;
+        top: calc(50% - max(0, var(--v, 0)) * 50%);
+        bottom: calc(50% + min(0, var(--v, 0)) * 50%);
+        left: 0;
+        width: 100%;
+        background: var(--c);
+        content: "";
+      }
+      #hud-goal {
+        font-size: 12px;
+        color: var(--ink-sub);
+      }
       #pause,
       #history button {
         padding: 0;
@@ -264,6 +306,9 @@
         color: var(--ink-sub);
         background: rgb(255 255 255 / 85%);
         border-radius: var(--r-button);
+      }
+      #status:empty {
+        display: none;
       }
       #status[data-state="error"] {
         font-size: 13px;
@@ -594,6 +639,9 @@
         cursor: pointer;
       }
       dialog {
+        box-sizing: border-box;
+        width: min(460px, calc(100vw - 2 * var(--edge)));
+        padding: 20px;
         color: var(--ink);
         border: 0;
         border-radius: var(--r-panel);
@@ -602,9 +650,54 @@
       dialog::backdrop {
         background: rgb(32 33 36 / 30%);
       }
+      .dialog-title {
+        margin: 0 0 8px;
+        font-size: 16px;
+        font-weight: 600;
+      }
+      dialog p:empty {
+        margin: 0;
+      }
+      /* 保存の枠。名前と中身を左に、ボタンを右に置く */
+      .save-row {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        justify-content: space-between;
+        padding: 8px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .save-row strong,
+      .save-row span {
+        display: block;
+      }
+      .save-row span {
+        font-size: 12px;
+        color: var(--ink-sub);
+      }
+      dialog > .chip {
+        margin-top: 16px;
+      }
+      .save-row .chip {
+        flex: none;
+      }
+      #save-progress {
+        display: block;
+        width: 100%;
+        margin-top: 16px;
+      }
+      #save-progress[hidden] {
+        display: none;
+      }
+      .chip.primary:not(:disabled) {
+        font-weight: 600;
+        color: #ffffff;
+        background: var(--accent);
+        border-color: transparent;
+      }
       #feedback textarea {
         box-sizing: border-box;
-        width: min(28em, 100%);
+        width: 100%;
         height: 6em;
       }
 
@@ -708,6 +801,16 @@
         margin: 8px 0 4px;
         color: var(--ink-sub);
       }
+      #inspector .lot-fee-row {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        margin: 8px 0 4px;
+      }
+      #inspector .lot-fee-row > span:first-child {
+        margin-right: auto;
+        color: var(--ink-sub);
+      }
       .upgrade-button {
         width: 100%;
         padding: 6px 8px;
@@ -738,15 +841,20 @@
         gap: 0 12px;
         justify-content: center;
         padding: 6px 14px;
+        /* 右下の凡例に届かない幅で折り返す */
+        max-width: calc(100vw - 2 * (var(--edge) + 40px + 2 * var(--gap) + var(--legend-width)));
         font-size: 13px;
         font-variant-numeric: tabular-nums;
       }
-      #tool-status:not(:has(> :not(:empty))) {
+      #tool-info:empty {
         display: none;
       }
-      #tool-info:empty,
+      /* 読み上げが次の結果に気づけるよう、空のあいだも消さずに見えなくする */
+      #tool-status:not(:has(> :not(:empty))),
       #tool-message:empty {
-        display: none;
+        position: absolute;
+        padding: 0;
+        clip-path: inset(50%);
       }
       #toolbar {
         pointer-events: auto;
@@ -959,11 +1067,15 @@
       }
       #theme-legend {
         position: absolute;
-        top: 0;
+        bottom: 0;
         right: calc(100% + var(--gap));
+        /* 下の道具の帯の上に出る見積もりと並ぶので、横に伸ばさず縦に並べる */
+        flex-flow: column;
+        align-items: flex-start;
+        justify-content: center;
         box-sizing: border-box;
         width: max-content;
-        max-width: calc(100vw - 2 * var(--edge) - 40px - var(--gap));
+        max-width: var(--legend-width);
         min-height: 40px;
         padding: 6px 12px;
         background: var(--panel);
@@ -974,13 +1086,20 @@
         margin-top: 8px;
       }
       /* 凡例は押せる部品ではないので、下の地図への操作を妨げない。
-         道具の 2 段目とレイヤーのパネルを開いているあいだは、重なるので隠す */
+         道具の 2 段目、レイヤーのパネル、通知の一覧を開いているあいだは、重なるので隠す */
       #theme-legend {
         pointer-events: none;
       }
       body[data-layers-open] #theme-legend,
+      body[data-notices-open] #theme-legend,
       body[data-menu-open] #theme-legend {
         display: none;
+      }
+      /* 路線の一覧は幅があるので、並ばない幅では凡例を隠す。凡例はレイヤーのパネルで見られる */
+      @media (max-width: 1200px) {
+        body:has(#lines-panel:not([hidden])) #theme-legend {
+          display: none;
+        }
       }
       .theme-legend li {
         display: flex;
@@ -1103,6 +1222,7 @@
         border-top: 0;
       }
 
+      #inspector .lot-fee-row button,
       #finance .finance-row button {
         width: 24px;
         height: 24px;
@@ -1112,6 +1232,7 @@
         border-radius: var(--r-button);
         cursor: pointer;
       }
+      #inspector .lot-fee-row button:hover,
       #finance .finance-row button:hover {
         background: var(--hover);
       }
@@ -1260,9 +1381,12 @@
               4 * var(--gap)
           );
         }
-        #map-controls,
-        #map-meta {
+        #map-controls {
           bottom: calc(var(--bar-h, 64px) + var(--edge) + var(--gap));
+        }
+        /* 見積もりと結果の文の上へ積む */
+        #map-meta {
+          bottom: calc(var(--toolbar-h, 64px) + var(--edge) + var(--gap));
         }
         /* 上の帯に重ならない高さまでにする。80px は、下に並ぶ拡大と縮小のボタンの高さ */
         #layer-panel {
@@ -1315,6 +1439,10 @@
         #theme-legend {
           display: none;
         }
+        /* 右下の拡大と縮小のボタンに届かない幅で折り返す */
+        #tool-status {
+          max-width: calc(100vw - 2 * (var(--edge) + 40px + var(--gap)));
+        }
       }
       /* 幅 640px 以下では、道具の帯を絵だけにし、上の帯は折り返す */
       @media (max-width: 640px) {
@@ -1344,13 +1472,37 @@
         #hud-toggle {
           padding: 0;
         }
-        /* 帯が折り返すので、速度の文字をボタンの行に出し、行が増えないようにする */
+        /* 時計、お金、人口、需要の棒を、ボタンの下の行から順に詰めて並べる */
         #hud {
-          order: 1;
-          padding-left: 8px;
+          display: contents;
         }
-        .vsep {
+        #hud > *,
+        #hud-demand {
+          order: 1;
+          margin-left: 8px;
+        }
+        #hud > * {
+          font-size: 14px;
+          font-variant-numeric: tabular-nums;
+          white-space: nowrap;
+        }
+        #hud-demand {
+          order: 2;
+          padding: 0;
+        }
+        .vsep,
+        #hud-goal,
+        .demand-word {
           display: none;
+        }
+        /* 路線の一覧が右下のボタンに届くので、開いているあいだは隠す */
+        body:has(#lines-panel:not([hidden])) #map-controls {
+          visibility: hidden;
+        }
+        /* 止めたときに帯の行が増えないよう、速度の文字は見せず、押した状態のボタンで示す */
+        #hud-speed {
+          position: absolute;
+          clip-path: inset(50%);
         }
       }
       /* 幅 420px 以下では、道具が 8 つ並ぶ帯が折り返さないよう、ボタンを細くして間を詰める */
@@ -1360,6 +1512,16 @@
         }
         #toolbar .tool {
           width: 38px;
+        }
+        /* 上の帯の 1 行目に、速度、取り消し、「⋯」のボタンが収まるように詰める */
+        #hudbar {
+          column-gap: 2px;
+        }
+        #speeds button[data-speed] {
+          width: 38px;
+        }
+        #hud-toggle {
+          padding: 0;
         }
       }
     </style>
@@ -1403,6 +1565,7 @@
           <button type="button" id="redo" aria-label="やり直す" disabled><svg class="icon" aria-hidden="true"><use href="#i-redo" /></svg></button>
         </div>
         <button type="button" id="hud-toggle" aria-label="詳細" aria-controls="hud-details" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-more" /></svg></button>
+        <button type="button" id="hud-demand" aria-label="需要" aria-controls="hud-details" aria-expanded="false"><span class="demand-word">需要</span><span class="mini-bars" aria-hidden="true"><span style="--c: #a7c18e"></span><span style="--c: #91a9d4"></span><span style="--c: #c0a462"></span><span style="--c: #84bbc1"></span></span></button>
         <span class="vsep" aria-hidden="true"></span>
         <p id="hud">
           <span id="hud-clock">1 日目 00:00</span>
@@ -1412,7 +1575,7 @@
             <span id="hud-deficit" hidden></span>
           </button>
           <span class="vsep" aria-hidden="true"></span>
-          <span id="hud-population">人口 0</span>
+          <span id="hud-people"><span id="hud-population">人口 0</span> <span id="hud-goal"></span></span>
         </p>
         <span id="hud-speed" hidden>速度 1 倍</span>
       </div>
@@ -1458,6 +1621,15 @@
         <div data-inspector-upgrade hidden>
           <p class="upgrade-note"></p>
           <button type="button" class="upgrade-button"></button>
+        </div>
+        <div data-inspector-fee hidden>
+          <div class="lot-fee-row">
+            <span>料金</span>
+            <button type="button" data-lot-fee="-1" aria-label="この駐車場の料金を下げる">−</button>
+            <span data-lot-fee-value></span>
+            <button type="button" data-lot-fee="1" aria-label="この駐車場の料金を上げる">＋</button>
+          </div>
+          <button type="button" class="upgrade-button" data-lot-fee-reset>街の料金に戻す</button>
         </div>
       </aside>
     </div>
@@ -1565,7 +1737,7 @@
       <!-- prod-only -->
       <p id="dev-notice">開発中のため、保存したデータは予告なく消えることがある</p>
       <!-- /prod-only -->
-      <p id="status" data-state="loading">WASM を読み込んでいる</p>
+      <p id="status" data-state="loading">準備している</p>
       <div id="scale">
         <div data-scale-label>100 m</div>
         <div data-scale-line></div>
