@@ -59,6 +59,15 @@ pub fn target(net: &Network, link: LinkId, step: (i8, i8), index: usize) -> (i64
     left_of(step, lateral_mm(net, link, index))
 }
 
+/// リンク `link` を `step` の向きに走ってきて、路肩に停まった車のずれ。車道の端に車の真ん中を合わせ、隣を走る車と
+/// 重ならないよう、左の半分を歩道に載せる。
+pub fn curb(net: &Network, link: LinkId, step: (i8, i8)) -> (i64, i64) {
+    let half_lane = net
+        .segment(link.segment)
+        .map_or(0, |s| s.kind.lane_width_mm() / 2);
+    left_of(step, lateral_mm(net, link, 0) + half_lane)
+}
+
 /// リンクの始まりから `offset` だけ進んだ所のずれ。`blend` があれば、そこから `target` へ少しずつ移す。
 pub fn blended(target: (i64, i64), blend: Option<Blend>, offset: u32) -> (i64, i64) {
     let Some(b) = blend else {

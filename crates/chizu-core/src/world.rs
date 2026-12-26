@@ -250,6 +250,8 @@ pub struct World {
     errands: errand::Errands,
     /// 物流のトラック。
     freight: freight::Freight,
+    /// 宅配の車の、回る予定。
+    delivery: delivery::Delivery,
     /// 通勤の移動の結果の集計。読み取り用で、状態ハッシュには入れない。
     traffic: traffic::TrafficTally,
     /// 始まりからの転入と転出の世帯と住民の数。読み取り用で、状態ハッシュには入れない。
@@ -266,6 +268,7 @@ mod catchment;
 mod commute;
 mod consistency;
 mod crossing;
+pub mod delivery;
 pub mod economy;
 mod errand;
 pub mod freight;
@@ -400,6 +403,7 @@ impl World {
             delays: Delays::default(),
             errands: Default::default(),
             freight: Default::default(),
+            delivery: Default::default(),
             traffic: Default::default(),
             migration_totals: Default::default(),
             router,
@@ -918,7 +922,15 @@ impl World {
             edge(rect.max.x.saturating_add(1)),
             edge(rect.max.y.saturating_add(1)),
         );
-        self.trips.movers_in(&self.network, min, max)
+        let mut found = self.trips.movers_in(&self.network, min, max);
+        let stopped = self.trips.curb_movers(&self.network, self.tick);
+        if !stopped.is_empty() {
+            let inside =
+                |m: &Mover| (min.x..max.x).contains(&m.pos.x) && (min.y..max.y).contains(&m.pos.y);
+            found.extend(stopped.into_iter().filter(inside));
+            found.sort_by_key(|m| m.id);
+        }
+        found
     }
 
     /// 歩く人 `id` の、交差点の前後で歩道の角を回って描くための道筋（[`crate::WalkPath`]）。状態は変えない。
@@ -1204,6 +1216,7 @@ impl World {
         }
         self.update_people();
         self.update_freight();
+        self.update_delivery();
         let crossings = self.crossings_at_tick_start();
         let (net, router) = (&self.network, &mut self.router.router);
         let ended = match &crossings {
@@ -1286,6 +1299,7 @@ impl World {
             delays: Delays::default(),
             errands: Default::default(),
             freight: Default::default(),
+            delivery: Default::default(),
             traffic: Default::default(),
             migration_totals: Default::default(),
             router: RouterSlot {
@@ -1370,6 +1384,10 @@ impl World {
         if !self.freight.is_empty() {
             h.write(&2_u8);
             h.write(&self.freight);
+        }
+        if !self.delivery.is_empty() {
+            h.write(&3_u8);
+            h.write(&self.delivery);
         }
         h.write(&self.buildings);
         h.write(&self.facilities);

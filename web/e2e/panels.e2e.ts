@@ -101,7 +101,7 @@ test("道具を選ぶと使い方が出て、別の道具に替えると前の�
   await expect(info).toHaveText("道路沿いを引きずって塗る");
   // 前に通ったマスの見積もりではなく、使い方から始まる
   await pickTool(page, "service-PowerPlant");
-  await expect(info).toHaveText("置く場所を押す。道路に面した所に置ける");
+  await expect(info).toHaveText("道路の近くを押すと、道路沿いに置く");
   await page.mouse.move(640, 300);
   await expect(info).toContainText("費用");
 });

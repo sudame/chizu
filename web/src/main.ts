@@ -126,6 +126,8 @@ import {
   buildRoadIndex,
   DISCONNECTED_NOTICE,
   EMPTY_ROAD_INDEX,
+  type FacilitySpot,
+  facilitySpot,
   isDisconnected,
   type LandAt,
   landRefusal,
@@ -926,6 +928,7 @@ let pointer: {
 // 地図の上で最後に見た、ポインターの画面での位置と、そのときのカメラ
 let hover: { x: number; y: number } | null = null;
 let hoverCamera = "";
+let hoverRadius = 0;
 /** ポインターを止めたまま地図のほうが動いたとき（キーでの移動や拡大）も、指しているマスと仮の表示を合わせる。 */
 function followCursor(): void {
   const key = `${camera.x},${camera.y},${camera.zoom}`;
@@ -933,9 +936,13 @@ function followCursor(): void {
     return;
   }
   hoverCamera = key;
+  const radius = roadSnapRadius();
+  const rescaled = radius !== hoverRadius;
+  hoverRadius = radius;
   cursorPoint = camera.screenToWorld(hover.x, hover.y, viewport());
   const at = screenToTile(camera, hover.x, hover.y, viewport());
-  if (cursor?.x !== at.x || cursor.y !== at.y) {
+  // 寄せる範囲は倍率で変わるので、同じマスでも見せ直す
+  if (cursor?.x !== at.x || cursor.y !== at.y || rescaled) {
     cursor = at;
     updatePreview();
   }
@@ -1146,18 +1153,20 @@ function updatePreview(): void {
     );
   } else if (tool.kind === "service" && cursor !== null && services !== null) {
     const info = services[tool.service];
-    requestProbe(tool.service, cursor);
-    const choice = serviceChoice(tool.service, cursor);
-    const { min, max } = serviceFootprint(cursor, choice.rotation, info.width, info.depth);
+    const spot = serviceSpot(tool.service, cursor);
+    const { at } = spot;
+    requestProbe(tool.service, at);
+    const choice = serviceChoice(tool.service, spot);
+    const { min, max } = serviceFootprint(at, choice.rotation, info.width, info.depth);
     geometry = new Geometry(min);
     const base = facilityCircleColor(serviceCode(tool.service));
     const color: Color = choice.placeable ? [base[0], base[1], base[2], 0.7] : PREVIEW_BAD_COLOR;
     const parking = isParking(tool.service);
     if (parking) {
-      // 借りる世帯を探す範囲を、施設の丸の色の円で見せる。カーソルのマスの真ん中から測る
+      // 借りる世帯を探す範囲を、施設の丸の色の円で見せる。間口のマスの真ん中から測る
       geometry.circle(
-        cursor.x + 0.5,
-        cursor.y + 0.5,
+        at.x + 0.5,
+        at.y + 0.5,
         SHARED_LOT_RADIUS,
         [base[0], base[1], base[2], PARKING_RANGE_FILL_ALPHA],
         [base[0], base[1], base[2], 1],
@@ -1178,7 +1187,7 @@ function updatePreview(): void {
     // 駅は、中核が乗る駅を探す物差し（家の正面から駅の出入口まで）と同じ出入口から円を描く。出入口は中核の答えから受ける
     let stationDoor: number[] | null = null;
     if (tool.service === "Station") {
-      const fresh = probe?.service === tool.service && probe.x === cursor.x && probe.y === cursor.y;
+      const fresh = probe?.service === tool.service && probe.x === at.x && probe.y === at.y;
       stationDoor = fresh && probe !== null ? (probe.doors[choice.rotation] ?? null) : null;
       if (stationDoor !== null) {
         geometry.circle(
@@ -1192,8 +1201,7 @@ function updatePreview(): void {
       }
     }
     geometry.rect(min, max, color);
-    const siteFresh =
-      probe?.service === tool.service && probe.x === cursor.x && probe.y === cursor.y;
+    const siteFresh = probe?.service === tool.service && probe.x === at.x && probe.y === at.y;
     const site = siteFresh ? parseServiceSite(probe?.sites[choice.rotation]) : null;
     // 置くと消える建物と、置けない理由になったマスを、敷地の上に重ねて示す
     for (const b of site?.buildings ?? []) {
@@ -1231,7 +1239,7 @@ function updatePreview(): void {
       cost = `${publicReachNote(info)}・${cost}`;
     }
     if (parking) {
-      const fresh = probe?.service === tool.service && probe.x === cursor.x && probe.y === cursor.y;
+      const fresh = probe?.service === tool.service && probe.x === at.x && probe.y === at.y;
       const carless = fresh && probe !== null ? probe.carless : null;
       cost = `${parkingRangeNote(carless, info.spaces)}・${cost}`;
       // test:wasm が読む
@@ -1429,10 +1437,45 @@ function forgetProbes(): void {
   }
 }
 
+/** 寄って見ているときの、施設を寄せる範囲（敷地の端からのマス）。 */
+const FACILITY_SNAP_RADIUS = 2;
+/** 施設と駅の敷地。重ねて置けないので、寄せる先から外す。 */
+let facilitySites: { min: Tile; max: Tile }[] = [];
+
+/** 施設を道路沿いへ寄せた置き方。Alt を押しているか、近くに寄せる先がなければ null。 */
+function snappedSpot(service: ServiceName, at: Tile, rotation: number | null): FacilitySpot | null {
+  const info = services?.[service];
+  if (info === undefined || noSnap) {
+    return null;
+  }
+  // 敷地の端から少し外れても寄せる。向きを決めたときは、道路の反対側にも届かせる
+  const near = Math.max(FACILITY_SNAP_RADIUS, roadSnapRadius());
+  const radius = rotation === null ? near : near + info.depth + 1;
+  return facilitySpot(roadIndex, at, info, radius, rotation, landAt, facilitySites);
+}
+
+/** 施設を置くマスと向き。寄せる先がなければ、指したマスのままにする。 */
+function serviceSpot(service: ServiceName, at: Tile): FacilitySpot {
+  return snappedSpot(service, at, manualRotation) ?? { at, rotation: manualRotation };
+}
+
+/** R で回した次の向き。道路沿いへ寄せているあいだは、寄せる先のある向きだけを回る（道路の反対側など）。 */
+function nextRotation(service: ServiceName): number {
+  if (cursor === null) {
+    return 1;
+  }
+  const at = cursor;
+  const current = serviceChoice(service, serviceSpot(service, at)).rotation;
+  const turned = [1, 2, 3].map((step) => (current + step) % 4);
+  const next = turned.find((r) => snappedSpot(service, at, r) !== null);
+  // いまの向きのほかに寄せる先がなければ、回さない
+  return next ?? (snappedSpot(service, at, current) !== null ? current : (current + 1) % 4);
+}
+
 /** 置く向き。中核の答えがまだ届いていないマスでは、置けないものとして扱う。 */
-function serviceChoice(service: ServiceName, at: Tile) {
+function serviceChoice(service: ServiceName, { at, rotation }: FacilitySpot) {
   const fresh = probe?.service === service && probe.x === at.x && probe.y === at.y;
-  return chooseRotation(fresh && probe !== null ? probe.results : [], manualRotation);
+  return chooseRotation(fresh && probe !== null ? probe.results : [], rotation);
 }
 
 // 「見る」で押したマス。パネルを出しているあいだ、数百 ms ごとに中核へ問い合わせ直す
@@ -1647,7 +1690,10 @@ function clickTile(at: Tile): void {
     devWalks.click(at);
   } else if (tool.kind === "service") {
     // 答えの届いていないマスでも送り、置けるかは中核に決めさせる
-    sendCommand(placeServiceCommand(tool.service, at, serviceChoice(tool.service, at).rotation));
+    const spot = serviceSpot(tool.service, at);
+    sendCommand(
+      placeServiceCommand(tool.service, spot.at, serviceChoice(tool.service, spot).rotation),
+    );
   } else if (tool.kind === "none") {
     // 何もないところを押すと、答えが空で返ってきてパネルが閉じる
     inspected = { kind: "tile", x: at.x, y: at.y };
@@ -1684,7 +1730,15 @@ function escapeOnce(): void {
 }
 
 mapCanvas.addEventListener("contextmenu", (event) => event.preventDefault());
+/** Alt を押すか離したら、ポインターを動かさなくても、寄せるかどうかを見せ直す。 */
+function setNoSnap(on: boolean): void {
+  if (noSnap !== on) {
+    noSnap = on;
+    updatePreview();
+  }
+}
 window.addEventListener("keydown", (event) => {
+  setNoSnap(event.altKey);
   // 文字を打っているあいだは、道具のキーとして扱わない
   const target = event.target;
   if (
@@ -1707,8 +1761,7 @@ window.addEventListener("keydown", (event) => {
       escapeOnce();
     }
   } else if ((event.key === "r" || event.key === "R") && tool.kind === "service") {
-    const current = cursor !== null ? serviceChoice(tool.service, cursor).rotation : 0;
-    manualRotation = (current + 1) % 4;
+    manualRotation = nextRotation(tool.service);
     updatePreview();
   } else if (document.querySelector("dialog[open]") === null) {
     // キーボードで選んでいる部品があれば、矢印と Space はその部品のものにする
@@ -1739,7 +1792,10 @@ window.addEventListener("keydown", (event) => {
     }
   }
 });
-window.addEventListener("keyup", (event) => panKeys.release(event.code));
+window.addEventListener("keyup", (event) => {
+  panKeys.release(event.code);
+  setNoSnap(event.altKey);
+});
 // 押したままほかの窓へ移ると keyup が届かない
 window.addEventListener("blur", () => panKeys.clear());
 // マウスや指で押したボタンにフォーカスを残さない。残すと、次の Space がそのボタンをもう一度押す
@@ -2175,6 +2231,11 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   if (message.kind === "buildings") {
     buildings = buildingMeshes(message.buildings, message.facilities, message.lots);
     firstSteps.facilities(message.facilities);
+    facilitySites = [];
+    for (let i = 0; i + FACILITY_STRIDE <= message.facilities.length; i += FACILITY_STRIDE) {
+      const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = message.facilities.slice(i, i + 4);
+      facilitySites.push({ min: { x: x0, y: y0 }, max: { x: x1, y: y1 } });
+    }
     detail.setBuildings(message.buildings, message.lots);
     const lots = parseLots(message.lots);
     parkedCars.setLots(lots);

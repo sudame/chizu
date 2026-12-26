@@ -115,7 +115,7 @@ export function toolHint(tool: Tool): string {
     case "bulldoze":
       return "壊すものを押すか、引きずって囲む";
     case "service":
-      return "置く場所を押す。道路に面した所に置ける";
+      return "道路の近くを押すと、道路沿いに置く";
     case "buy":
       return "買った土地の隣を押す";
     case "signal":

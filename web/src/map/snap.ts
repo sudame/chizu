@@ -3,7 +3,12 @@
 import { NODE_STRIDE, SEGMENT_STRIDE } from "../protocol/messages.ts";
 import { HIGHWAY_CODE } from "./lanes.ts";
 import type { Tile } from "./roads.ts";
-import { MAX_ROAD_TILES, snapToEightDirections } from "./tools.ts";
+import {
+  MAX_ROAD_TILES,
+  ROTATION_STEPS,
+  serviceFootprint,
+  snapToEightDirections,
+} from "./tools.ts";
 
 /** 寄って見ているときの吸い付く範囲（マス）。縦横斜めに数える。 */
 export const SNAP_RADIUS = 1;
@@ -335,4 +340,72 @@ export function roadEndpoints(
     ? snapToEightDirections(start, cursor)
     : snapRoadEnd(index, start, cursor, radius);
   return { from: start, to };
+}
+
+/** 施設を置く間口のマスと向き。rotation が null なら、向きは中核の答えから決める。 */
+export type FacilitySpot = { at: Tile; rotation: number | null };
+
+/**
+ * 施設を、カーソルから radius マスまでの道路沿いへ寄せる。間口の全体が高速道路でない道路に面し、
+ * 敷地が道路、水辺、買っていない土地、occupied（ほかの施設の敷地）に掛からない置き方のうち、
+ * 敷地がカーソルにいちばん近いものを選ぶ。同じ近さなら、敷地の真ん中がカーソルに近いものにする。
+ * rotation を渡すと、その向きだけを探す。なければ null。線路と重なるかは見ない。
+ */
+export function facilitySpot(
+  index: RoadIndex,
+  cursor: Tile,
+  size: { width: number; depth: number },
+  radius: number,
+  rotation: number | null,
+  land: LandAt = () => null,
+  occupied: readonly { min: Tile; max: Tile }[] = [],
+): FacilitySpot | null {
+  const rotations = rotation === null ? [0, 1, 2, 3] : [rotation];
+  const fits = (at: Tile, r: number, { min, max }: { min: Tile; max: Tile }): boolean => {
+    const [dx, dy] = ROTATION_STEPS[r] ?? [0, -1];
+    for (let i = 0; i < size.width; i++) {
+      if (connectable(index, { x: at.x - dy * i + dx, y: at.y + dx * i + dy }) === null) {
+        return false;
+      }
+    }
+    if (
+      occupied.some(
+        (o) => o.min.x <= max.x && min.x <= o.max.x && o.min.y <= max.y && min.y <= o.max.y,
+      )
+    ) {
+      return false;
+    }
+    for (let y = min.y; y <= max.y; y++) {
+      for (let x = min.x; x <= max.x; x++) {
+        const ground = land({ x, y });
+        if (index.tiles.has(key(x, y)) || ground?.owned === false || ground?.water === true) {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
+  // 間口のマスは敷地の角なので、敷地の大きさのぶんだけ広く探す
+  const reach = radius + Math.max(size.width, size.depth) - 1;
+  let best: { at: Tile; rotation: number; gap: number; center: number } | null = null;
+  for (let dy = -reach; dy <= reach; dy++) {
+    for (let dx = -reach; dx <= reach; dx++) {
+      const at = { x: cursor.x + dx, y: cursor.y + dy };
+      for (const r of rotations) {
+        const site = serviceFootprint(at, r, size.width, size.depth);
+        const { min, max } = site;
+        const gx = Math.max(min.x - cursor.x, 0, cursor.x - max.x);
+        const gy = Math.max(min.y - cursor.y, 0, cursor.y - max.y);
+        const gap = gx * gx + gy * gy;
+        const center =
+          ((min.x + max.x) / 2 - cursor.x) ** 2 + ((min.y + max.y) / 2 - cursor.y) ** 2;
+        const nearer =
+          best === null || gap < best.gap || (gap === best.gap && center < best.center);
+        if (Math.max(gx, gy) <= radius && nearer && fits(at, r, site)) {
+          best = { at, rotation: r, gap, center };
+        }
+      }
+    }
+  }
+  return best === null ? null : { at: best.at, rotation: best.rotation };
 }
