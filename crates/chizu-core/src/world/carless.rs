@@ -317,7 +317,7 @@ mod tests {
             w.apply(&Command::SetParkingFee { fee: max }),
             ApplyOutcome::Applied
         );
-        // 越してくる世帯の蓄えは SAVINGS_FOR_FULL_BONUS より少ないので、範囲の上限の料金は誰も払えない
+        // 範囲の上限の料金を払えるのは、蓄えが SAVINGS_FOR_FULL_BONUS に届いた世帯だけである。まだ誰も届いていない
         let richest = Money(crate::happiness::SAVINGS_FOR_FULL_BONUS.0 - 1);
         assert!(i64::from(max) > fee_cap(richest));
         assert_eq!(renters(&w), 12, "見直しを待たずに枠を返した");

@@ -6,6 +6,8 @@
 
 use super::World;
 use crate::citizens::WORKING_AGES;
+use crate::command::ZoneKind;
+use crate::happiness::REFERENCE_TAX_PERMILLE;
 use crate::id::HouseholdId;
 use crate::movement::map_many;
 use crate::rng::{RngPurpose, mix_words};
@@ -25,6 +27,10 @@ pub const SAVINGS_PER_RETIREE: i64 = 30_000;
 /// 全員が同時に街を出ていかない。
 pub const THRIFT_PERCENT: core::ops::RangeInclusive<u64> = 50..=150;
 
+/// 住宅の税率が基準（[`REFERENCE_TAX_PERMILLE`]）を 1‰ 上回るごとに、見合った額から減らす割合（‰）。
+/// 段階の高い職場で蓄えの増えた街でも、税を上げすぎれば人が出ていくようにする。
+pub const SAVINGS_LOST_PER_TAX_PERMILLE: i64 = 5;
+
 /// 1 日に、見合った額との差の何分の 1 だけ近づくか。
 pub const SAVINGS_SMOOTHING: i64 = 8;
 
@@ -43,7 +49,7 @@ fn step_toward(now: i64, target: i64) -> i64 {
 
 impl World {
     /// 世帯 `h` の、いまの暮らしに見合った蓄え。働く住民と、働く年齢を過ぎた住民の分を足し、
-    /// 世帯の蓄えやすさをかける。
+    /// 世帯の蓄えやすさをかける。住宅の税率が基準より高ければ、その分を減らす。
     pub fn savings_target(&self, h: HouseholdId) -> Money {
         let p = &self.population;
         let earned: i64 = p
@@ -63,7 +69,11 @@ impl World {
                     })
             })
             .sum();
-        Money(earned * thrift_percent(self.seed, h) / 100)
+        let over = i64::from(self.tax_permille[ZoneKind::Residential.index()])
+            .saturating_sub(REFERENCE_TAX_PERMILLE)
+            .max(0);
+        let kept = (1_000 - over * SAVINGS_LOST_PER_TAX_PERMILLE).max(0);
+        Money(earned * thrift_percent(self.seed, h) * kept / 100_000)
     }
 
     /// 家のある世帯の蓄えを、見合った額へ 1 日ぶん近づける。
@@ -86,7 +96,6 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::ZoneKind;
     use crate::world::people::tests::{city, run_days};
 
     #[test]
@@ -142,6 +151,11 @@ mod tests {
         }
         let after = w.savings_target(working);
         assert!(after > before, "{before:?} → {after:?}");
+
+        w.tax_permille[ZoneKind::Residential.index()] = 200;
+        assert_eq!(w.savings_target(working).0, after.0 / 2);
+        w.tax_permille[ZoneKind::Residential.index()] = 50;
+        assert_eq!(w.savings_target(working), after);
 
         w.population.set_household_money(working, Money::ZERO);
         w.update_savings();
