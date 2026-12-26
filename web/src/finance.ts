@@ -4,7 +4,7 @@
 
 import { FINANCE_LENGTH, type PolicyName, type ZoneName } from "./protocol/messages.ts";
 import { PUBLIC_ICONS, PUBLIC_SERVICES } from "./public-services.ts";
-import { POLICIES } from "./unlocks.ts";
+import { POLICIES, POLICY_ICONS } from "./unlocks.ts";
 
 /** 税率は区画の種類ごとに決め、密度では分けない。 */
 export type TaxZone = Exclude<ZoneName, "Clear" | "ResidentialLow">;
@@ -377,11 +377,6 @@ export const EXPENSE_ICONS = [
   "i-leaf",
   ...PUBLIC_SERVICES.map(({ id }) => PUBLIC_ICONS[id]),
 ];
-export const POLICY_ICONS: Readonly<Record<PolicyName, string>> = {
-  ParkCare: "i-leaf",
-  QuietRoads: "i-sound",
-  CleanIndustry: "i-factory",
-};
 
 /** 棒の長さ（0〜1）。いちばん大きい額をいっぱいにする。 */
 export function barShare(amount: number, most: number): number {

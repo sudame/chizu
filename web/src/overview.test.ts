@@ -110,10 +110,12 @@ describe("MilestoneTracker", () => {
     const t = new MilestoneTracker();
     expect(t.observe(at(240, 0, 6))).toBeNull();
     expect(t.observe(at(240, 0, 6))).toBeNull();
-    expect(t.observe(at(251, 1, 9))).toEqual({
+    expect(t.observe(at(251, 1, 9))).toMatchObject({
       headline: "人口が段階 1 に届いた",
       detail:
         "買える土地の枠が 3 増えて 9 になった。政策「公園の手入れ」を収支のパネルで入れられるようになった",
+      slots: 3,
+      gifts: [{ icons: ["i-leaf"], note: "" }],
     });
     // 同じ段階の間は知らせない
     expect(t.observe(at(260, 1, 9))).toBeNull();
@@ -125,6 +127,12 @@ describe("MilestoneTracker", () => {
     expect(t.observe(at(1_300, 3, 18))?.detail).toBe(
       "買える土地の枠が 12 増えて 18 になった。政策「公園の手入れ」を収支のパネルで入れられるようになった。発電所と浄水場を段 2 に改良できるようになった。政策「静かな舗装」を収支のパネルで入れられるようになった",
     );
+  });
+
+  test("絵に添える人口は、届く前に目標だった人口にする", () => {
+    const t = new MilestoneTracker();
+    t.observe(parseOverview([240, 50, 0, 0, 0, 0, 250, 6, 9]));
+    expect(t.observe(at(251, 1, 9))?.goal).toBe(250);
   });
 
   test("人口が減っても段階は戻らないので知らせない", () => {

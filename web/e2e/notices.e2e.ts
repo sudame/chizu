@@ -111,3 +111,45 @@ test("道路を失って孤立した浄水場を知らせ、押すとそこへ�
     })
     .toBeLessThan(8);
 });
+
+test("人口の節目に届くと、もらえるものが絵で出て、土地の枠を押すと土地の道具を持つ", async ({
+  page,
+  game,
+}) => {
+  // 街を育てるのを待たずに済むよう、画面に届く街の数字の、届いた段階と土地の枠だけを後から書き換える
+  await page.addInitScript(() => {
+    const w = window as unknown as { reached: boolean };
+    w.reached = false;
+    const listen = Worker.prototype.addEventListener;
+    Worker.prototype.addEventListener = function (
+      this: Worker,
+      type: string,
+      listener: EventListenerOrEventListenerObject,
+    ) {
+      listen.call(this, type, (event: Event) => {
+        const values = (event as MessageEvent).data?.overview;
+        if (w.reached && Array.isArray(values) && values[5] === 0) {
+          values[5] = 2;
+          values[7] += 7;
+        }
+        if (typeof listener === "function") {
+          listener.call(this, event);
+        } else {
+          listener.handleEvent(event);
+        }
+      });
+    };
+  });
+  await game.open([], 1);
+  await expect(page.locator("#hud")).toHaveAttribute("data-tick", /./);
+  const notice = page.locator("#milestone-notice");
+  await expect(notice).toBeHidden();
+  await page.evaluate(() => {
+    (window as unknown as { reached: boolean }).reached = true;
+  });
+  await expect(notice).toBeVisible();
+  await expect(notice.locator(".gift use")).toHaveCount(5);
+  await notice.locator(".gift-land").click();
+  await expect(page.locator('#toolbar [data-tool="buy"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(notice).toBeHidden();
+});

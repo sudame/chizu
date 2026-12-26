@@ -7,7 +7,7 @@ import {
   type HappinessPartName,
   signedPoints,
 } from "./happiness-causes.ts";
-import { unlocksBetween } from "./unlocks.ts";
+import { type Gift, unlockGifts, unlocksBetween } from "./unlocks.ts";
 
 /** chizu-wasm の overview を読んだもの。 */
 export type Overview = {
@@ -111,14 +111,24 @@ const FACES: Record<ScoreLevel, string> = {
   bad: "#i-face-bad",
 };
 
-/** 段階に届いたときの知らせの文。 */
-export type MilestoneNotice = { headline: string; detail: string };
+/**
+ * 段階に届いたときの知らせ。goal は届いた人口、slots は増えた土地の枠、gifts は使えるようになったもの。
+ * headline と detail は、読み上げと title に使う文である。
+ */
+export type MilestoneNotice = {
+  headline: string;
+  detail: string;
+  goal: number;
+  slots: number;
+  gifts: Gift[];
+};
 
 export function milestoneNoticeText(
   milestoneBefore: number,
   milestone: number,
   slotsBefore: number,
   slotsNow: number,
+  goal: number,
 ): MilestoneNotice {
   const gain = Math.max(0, slotsNow - slotsBefore);
   return {
@@ -127,6 +137,9 @@ export function milestoneNoticeText(
       `買える土地の枠が ${n(gain)} 増えて ${n(slotsNow)} になった`,
       ...unlocksBetween(milestoneBefore, milestone).map((u) => `${u}ようになった`),
     ].join("。"),
+    goal,
+    slots: gain,
+    gifts: unlockGifts(milestoneBefore, milestone),
   };
 }
 
@@ -136,15 +149,15 @@ export function milestoneNoticeText(
  * 「届いた」と言わないためである。一時停止中は街が進まないので段階も変わらず、知らせは出ない。
  */
 export class MilestoneTracker {
-  private seen: { milestone: number; slots: number } | null = null;
+  private seen: { milestone: number; slots: number; goal: number } | null = null;
 
   observe(o: Overview): MilestoneNotice | null {
     const prev = this.seen;
-    this.seen = { milestone: o.milestone, slots: o.slots };
+    this.seen = { milestone: o.milestone, slots: o.slots, goal: o.nextPopulation };
     if (prev === null || o.milestone <= prev.milestone) {
       return null;
     }
-    return milestoneNoticeText(prev.milestone, o.milestone, prev.slots, o.slots);
+    return milestoneNoticeText(prev.milestone, o.milestone, prev.slots, o.slots, prev.goal);
   }
 }
 
@@ -160,11 +173,36 @@ function showNotice(notice: MilestoneNotice): void {
     return;
   }
   el.replaceChildren();
-  const head = document.createElement("strong");
-  head.textContent = notice.headline;
-  const detail = document.createElement("div");
-  detail.textContent = notice.detail;
-  el.append(head, detail);
+  const words = document.createElement("span");
+  words.className = "icon-label";
+  words.textContent = `${notice.headline}。${notice.detail}`;
+  const goal = document.createElement("strong");
+  goal.className = "gift";
+  goal.ariaHidden = "true";
+  goal.append(smallIcon("flag"), n(notice.goal));
+  el.append(words, goal);
+  if (notice.slots > 0) {
+    // 増えた枠はすぐ使えるので、押すと土地を買う道具を持つ
+    const land = document.createElement("button");
+    land.type = "button";
+    land.className = "gift gift-land";
+    land.title = `買える土地の枠が ${n(notice.slots)} 増えた。押すと土地を買う道具を持つ`;
+    land.ariaLabel = land.title;
+    land.append(smallIcon("land"), `+${n(notice.slots)}`);
+    land.addEventListener("click", () => {
+      document.querySelector<HTMLButtonElement>('#toolbar [data-tool="buy"]')?.click();
+      el.hidden = true;
+    });
+    el.append(land);
+  }
+  for (const gift of notice.gifts) {
+    const item = document.createElement("span");
+    item.className = "gift";
+    item.title = gift.text;
+    item.ariaHidden = "true";
+    item.append(...gift.icons.map((id) => smallIcon(id.slice(2))), gift.note);
+    el.append(item);
+  }
   el.hidden = false;
   el.dataset.count = String(Number(el.dataset.count ?? 0) + 1);
   clearTimeout(noticeTimer);

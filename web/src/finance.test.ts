@@ -16,7 +16,6 @@ import {
   isDeficit,
   PendingFee,
   PendingRates,
-  POLICY_ICONS,
   parkingFeeCommand,
   parseFinance,
   policyCommand,
@@ -29,6 +28,7 @@ import {
   taxCommand,
 } from "./finance.ts";
 import { FINANCE_LENGTH, isWorkerToMain } from "./protocol/messages.ts";
+import { POLICY_ICONS } from "./unlocks.ts";
 
 // 税率の上限、税率 4 つ、税収 4 つ、道路、発電所、浄水場、駐車場の維持費、駐車場の料金、料金の上限、料金の収入、鉄道の維持費、
 // 運賃、運賃の上限、運賃の収入、公園の維持費。続けて政策ごとに、入れているか、使えるようになる人口、費用。最後に医療、ゴミ処理、教育の維持費

@@ -68,8 +68,8 @@ export type SaveLook = { view: SavedView; picture: string | null; population: nu
 /** うまくいった知らせを出しておく長さ。 */
 const NOTICE_MS = 8000;
 
-/** 消える知らせ（うまくいったこと）か、閉じるまで残る知らせ（続く状態、失敗、規則の変化）か。 */
-type NoticeKind = "transient" | "sticky";
+/** 読み上げるだけの知らせ（うまくいったこと。開いた街を見れば分かる）か、閉じるまで残る知らせ（続く状態、失敗、規則の変化）か。 */
+type NoticeKind = "spoken" | "sticky";
 
 export function setupSaves(
   worker: Worker,
@@ -137,18 +137,22 @@ export function setupSaves(
     saveDialog.showModal();
   });
   controls.append(saveButton);
-  // うまくいったことの知らせ（保存した、読み込んだ）は、地図を覆い続けないよう数秒で消す。要素は残すので、文面は消えるまで読める
-  const noticeEl = make("p", "", { id: "save-notice", "aria-live": "polite", role: "status" });
+  // うまくいったことの知らせ（読み込んだ）は、開いた街を見れば分かるので、地図には重ねず読み上げにだけ出す
+  const noticeEl = make("p", "", {
+    id: "save-notice",
+    class: "icon-label",
+    "aria-live": "polite",
+    role: "status",
+  });
   noticeEl.hidden = true;
   // 続いている状態や、気づかないと困る失敗の知らせは、閉じるまで残す
   const alertsEl = make("div", "", { id: "save-alerts" });
   const noticeHost = document.querySelector("#notices") ?? controls;
-  // 地図のラベルは、この 2 つの下に置かない
-  noticeEl.dataset.mapPanel = "";
+  // 地図のラベルは、この下に置かない
   alertsEl.dataset.mapPanel = "";
   noticeHost.append(noticeEl, alertsEl);
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-  const showNotice = (text: string, kind: NoticeKind = "transient") => {
+  const showNotice = (text: string, kind: NoticeKind = "spoken") => {
     if (kind === "sticky") {
       for (const item of alertsEl.children) {
         if (item.firstElementChild?.textContent === text) {

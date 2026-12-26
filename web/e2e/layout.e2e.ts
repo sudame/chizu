@@ -78,7 +78,7 @@ const STATES: { name: string; open: ((page: Page) => Promise<void>)[]; shown: st
 /** 保存の知らせと、通知が 3 つ並んだ一覧を出す。 */
 function fillNotices(page: Page): Promise<void> {
   return page.evaluate(() => {
-    const notice = document.querySelector<HTMLElement>("#save-notice");
+    const notice = document.querySelector<HTMLElement>("#milestone-notice");
     const list = document.querySelector<HTMLElement>("#notice-list");
     if (notice === null || list === null) {
       throw new Error("知らせの部品がない");
