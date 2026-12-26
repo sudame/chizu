@@ -89,6 +89,7 @@ function measure(page: Page) {
       .map((b) => b.id || b.dataset.tool || b.dataset.menu || b.textContent);
     const parts = [
       "#hudbar",
+      "#first-steps",
       "#hud-details",
       "#finance",
       "#inspector",
