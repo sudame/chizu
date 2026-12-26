@@ -173,11 +173,14 @@ try {
     p.x >= 10 && p.y >= 10 && p.x <= size.width - 10 && p.y <= size.height - 10;
   // 寄ると画面に入る範囲が狭いので、移動体が画面の外にいれば、中のボタンで地図を引きずって真ん中へ寄せる。
   // 引きずると Worker に頼む範囲が変わり、最初の移動体が入れ替わることがあるので、読み直してから確かめる
+  // 片方へ寄せると、離れた所にいるもう片方は Worker から届かなくなるので、止めた直後の位置を覚えておき、そこへ戻る
+  const stoppedAt = { firstWalker: d.firstWalker ?? "", firstCar: d.firstCar ?? "" };
   const bringIntoView = async (key: "firstWalker" | "firstCar") => {
     for (let i = 0; i < 10; i++) {
       d = await dataset();
-      const at = d[key] ?? "";
-      if (at === "" || onScreen(screenOf(at))) {
+      const seen = d[key] ?? "";
+      const at = seen === "" ? stoppedAt[key] : seen;
+      if (at === "" || (seen !== "" && onScreen(screenOf(at)))) {
         return at;
       }
       const p = screenOf(at);
