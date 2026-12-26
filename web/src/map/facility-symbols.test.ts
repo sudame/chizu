@@ -65,12 +65,16 @@ describe("施設の記号の見た目", () => {
     for (const kind of [10, 11]) {
       expect(FACILITY_STYLES[kind]).toMatchObject({ circle: "#795548", glyph: "bin" });
     }
+    for (const kind of [12, 13]) {
+      expect(FACILITY_STYLES[kind]).toMatchObject({ circle: "#8e24aa", glyph: "school" });
+    }
     expect(Object.keys(GLYPH_PATHS).sort()).toEqual([
       "bin",
       "bolt",
       "cross",
       "drop",
       "parking",
+      "school",
       "train",
       "tree",
     ]);
