@@ -4,7 +4,7 @@
 
 import { demandBar } from "../city-panel.ts";
 import type { LayerCode } from "../protocol/messages.ts";
-import { PUBLIC_SERVICES, type PublicServiceId } from "../public-services.ts";
+import { PUBLIC_ICONS, PUBLIC_SERVICES, type PublicServiceId } from "../public-services.ts";
 import { HIGHWAY_CODE } from "./lanes.ts";
 import {
   GREEN_LAYER,
@@ -22,7 +22,7 @@ import {
   WALKER_LAYER,
   WALKER_LEVELS,
 } from "./layers.ts";
-import { type Color, hex } from "./palette.ts";
+import { type Color, facilityStyle, hex } from "./palette.ts";
 import { buildingEdgeColor, roadStyle } from "./roads.ts";
 import { stageWeights } from "./stages.ts";
 import { STATION_WALK_RADIUS } from "./tools.ts";
@@ -47,7 +47,9 @@ export type Theme = {
   label: string;
   /** Worker に値を頼むデータレイヤーの番号。需要は街の数字の需要で塗るので頼まない。 */
   layer: LayerCode | null;
-  /** パネルで名前の横に出す見本の色。 */
+  /** パネルの札と、地図の右下のボタンに出す絵（index.html の symbol の id）。 */
+  icon: string;
+  /** 絵を載せる丸の色。白い絵が読める濃さにする。null なら色を付けない。 */
   swatch: Color | null;
 };
 
@@ -59,31 +61,84 @@ function levelColor(levels: readonly { color: Color }[], i: number): Color | nul
   return levels[i]?.color ?? null;
 }
 
+type Level = { label: string; color: Color };
+
+/** 物差しの両端に見える言葉。段の名前が長いときに決める。 */
+type Ends = readonly [first: string, last: string];
+
 /** 騒音、汚染、緑、歩く人の溜まり場の段階の凡例。 */
-const levelLegend = (levels: readonly { label: string; color: Color }[]): ThemeLegendItem[] =>
-  levels.map((l) => ({ label: l.label, kind: "fill", color: overWash(l.color) }));
+const levelLegend = (levels: readonly Level[], ends?: Ends): ThemeLegendItem[] =>
+  onScale(
+    levels.map((l) => ({ label: l.label, kind: "fill", color: overWash(l.color) })),
+    ends,
+  );
+
+/** 段の並びを、1 本の物差しにつなげて見せる。言葉は両端だけに添える。 */
+const onScale = (items: ThemeLegendItem[], ends?: Ends): ThemeLegendItem[] =>
+  items.map((item, i): ThemeLegendItem => {
+    const scale = i === 0 ? "first" : i === items.length - 1 ? "last" : "middle";
+    const short = scale === "first" ? ends?.[0] : scale === "last" ? ends?.[1] : undefined;
+    return { ...item, scale, ...(short === undefined ? {} : { short }) };
+  });
 
 /** パネルに並べる順。 */
 export const THEMES: readonly Theme[] = [
-  { id: "none", label: "なし", layer: null, swatch: null },
-  { id: "traffic", label: "交通", layer: TRAFFIC_LAYER, swatch: TRAFFIC_LEVELS[0]?.color ?? null },
-  { id: "walkers", label: "歩く人", layer: WALKER_LAYER, swatch: levelColor(WALKER_LEVELS, 1) },
-  { id: "power", label: "電気", layer: 1, swatch: THEME_COLORS.suppliedBuilding },
-  { id: "water", label: "水道", layer: 2, swatch: THEME_COLORS.enoughRoad },
+  { id: "none", label: "なし", layer: null, icon: "i-land", swatch: null },
+  {
+    id: "traffic",
+    label: "交通",
+    layer: TRAFFIC_LAYER,
+    icon: "i-car",
+    swatch: levelColor(TRAFFIC_LEVELS, 2),
+  },
+  {
+    id: "walkers",
+    label: "歩く人",
+    layer: WALKER_LAYER,
+    icon: "i-walk",
+    swatch: levelColor(WALKER_LEVELS, 1),
+  },
+  { id: "power", label: "電気", layer: 1, icon: "i-bolt", swatch: hex(facilityStyle(1).circle) },
+  { id: "water", label: "水道", layer: 2, icon: "i-drop", swatch: hex(facilityStyle(2).circle) },
   ...PUBLIC_SERVICES.map(
-    (s): Theme => ({ id: s.id, label: s.label, layer: s.layer, swatch: hex(s.swatch) }),
+    (s): Theme => ({
+      id: s.id,
+      label: s.label,
+      layer: s.layer,
+      icon: PUBLIC_ICONS[s.id],
+      swatch: hex(s.swatch),
+    }),
   ),
-  { id: "parking", label: "駐車場", layer: PARKING_LAYER, swatch: THEME_COLORS.lotNearlyFull },
-  { id: "transit", label: "公共交通", layer: null, swatch: hex(TRANSIT_SWATCH) },
-  { id: "noise", label: "騒音", layer: NOISE_LAYER, swatch: levelColor(NOISE_LEVELS, 2) },
+  {
+    id: "parking",
+    label: "駐車場",
+    layer: PARKING_LAYER,
+    icon: "i-parking",
+    swatch: hex(facilityStyle(3).circle),
+  },
+  { id: "transit", label: "公共交通", layer: null, icon: "i-rail", swatch: hex(TRANSIT_SWATCH) },
+  {
+    id: "noise",
+    label: "騒音",
+    layer: NOISE_LAYER,
+    icon: "i-sound",
+    swatch: levelColor(NOISE_LEVELS, 2),
+  },
   {
     id: "pollution",
     label: "汚染",
     layer: POLLUTION_LAYER,
+    icon: "i-smoke",
     swatch: levelColor(POLLUTION_LEVELS, 2),
   },
-  { id: "park", label: "公園", layer: GREEN_LAYER, swatch: levelColor(GREEN_LEVELS, 2) },
-  { id: "demand", label: "需要", layer: null, swatch: demandColor(1) },
+  {
+    id: "park",
+    label: "公園",
+    layer: GREEN_LAYER,
+    icon: "i-leaf",
+    swatch: levelColor(GREEN_LEVELS, 2),
+  },
+  { id: "demand", label: "需要", layer: null, icon: "i-zone", swatch: hex("#5b7f3a") },
 ];
 
 /** 需要の主題図で、建物のない区画を塗る色の濃さの下限。需要が 0 以下でも、区画の種類は見分けられるようにする。 */
@@ -149,6 +204,24 @@ function cssColor([r, g, b]: readonly number[]): string {
   return `rgb(${channel(r)} ${channel(g)} ${channel(b)})`;
 }
 
+/** 主題図の絵を載せた丸。 */
+export function themeDot(theme: Theme): HTMLElement {
+  const dot = document.createElement("span");
+  dot.className = "layer-dot";
+  dot.setAttribute("aria-hidden", "true");
+  if (theme.swatch !== null) {
+    dot.style.background = cssColor(theme.swatch);
+    dot.style.color = "#fff";
+  }
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "icon");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", `#${theme.icon}`);
+  svg.append(use);
+  dot.append(svg);
+  return dot;
+}
+
 /**
  * 主題図を選ぶパネルの中身を作る。押すと onChange を呼ぶ。選んだものは、パネルの `data-active`（test:wasm が読む）と
  * ボタンの `aria-pressed` に出す。返す関数で、外から選んだものを変えられる。
@@ -162,15 +235,9 @@ export function setupThemePanel(
   const buttons = THEMES.map((theme) => {
     const b = document.createElement("button");
     b.type = "button";
-    const dot = document.createElement("span");
-    dot.className = "layer-dot";
-    dot.setAttribute("aria-hidden", "true");
-    if (theme.swatch !== null) {
-      dot.style.background = cssColor(theme.swatch);
-    }
     const text = document.createElement("span");
     text.textContent = theme.label;
-    b.append(dot, text);
+    b.append(themeDot(theme), text);
     b.dataset.layer = theme.id;
     b.addEventListener("click", () => {
       select(theme.id);
@@ -200,6 +267,10 @@ export type ThemeLegendItem = {
   color: string;
   accent?: string;
   value?: number;
+  /** 段の物差しの中の位置。ほかの項目とは 1 行ずつ分ける。 */
+  scale?: "first" | "middle" | "last";
+  /** 物差しの端に見せる短い言葉。なければ label を見せる。 */
+  short?: string;
 };
 
 const ZONE_LABELS = ["住宅", "商業", "工業", "オフィス"];
@@ -224,7 +295,7 @@ export function themeLegend(
         (l): ThemeLegendItem => ({ label: l.label, kind: "line", color: cssColor(l.color) }),
       );
       return [
-        ...levels,
+        ...onScale(levels),
         {
           label: "数えない（高速道路）",
           kind: "dash",
@@ -278,12 +349,15 @@ export function themeLegend(
           color: cssColor(THEME_COLORS.carlessHome),
           accent: cssColor(THEME_COLORS.carlessHatch),
         },
-        ...PARKING_LOT_LEVELS.map(
-          (l): ThemeLegendItem => ({
-            label: `共同の駐車場：${l.label}`,
-            kind: "fill",
-            color: cssColor(l.color),
-          }),
+        ...onScale(
+          PARKING_LOT_LEVELS.map(
+            (l): ThemeLegendItem => ({
+              label: `共同の駐車場：${l.label}`,
+              kind: "fill",
+              color: cssColor(l.color),
+            }),
+          ),
+          ["駐車場 空き", "満車"],
         ),
       ];
     case "transit":
@@ -303,7 +377,7 @@ export function themeLegend(
       ];
     case "walkers":
       return [
-        ...levelLegend(WALKER_LEVELS),
+        ...levelLegend(WALKER_LEVELS, ["待つ人 5 人〜", "100 人〜"]),
         ...(coarse
           ? [{ label: "48 倍以上では数えない", kind: "note", color: "transparent" } as const]
           : []),
@@ -333,13 +407,27 @@ export function themeLegendKey(
   return JSON.stringify(themeLegend(id, zoom, demand));
 }
 
-/** 凡例の中身を container に作る。項目がなければ隠す。 */
-export function renderThemeLegend(container: HTMLElement, items: ThemeLegendItem[]): void {
+/**
+ * 凡例の中身を container に作る。項目がなければ隠す。地図に浮かべるほうは `compact` にして段を物差しにつなぎ、
+ * パネルの中では、段の名前をすべて並べる。
+ */
+export function renderThemeLegend(
+  container: HTMLElement,
+  items: ThemeLegendItem[],
+  compact: boolean,
+): void {
   container.hidden = items.length === 0;
+  container.toggleAttribute(
+    "data-scale",
+    compact && items.some((item) => item.scale !== undefined),
+  );
   container.replaceChildren(
     ...items.map((item) => {
       const li = document.createElement("li");
       li.dataset.kind = item.kind;
+      if (compact && item.scale !== undefined) {
+        li.dataset.scale = item.scale;
+      }
       const sample = document.createElement("span");
       sample.className = `theme-sample theme-${item.kind}`;
       sample.setAttribute("aria-hidden", "true");
@@ -354,7 +442,8 @@ export function renderThemeLegend(container: HTMLElement, items: ThemeLegendItem
         sample.dataset.sign = v < 0 ? "neg" : "pos";
       }
       const text = document.createElement("span");
-      text.textContent = item.label;
+      text.className = "theme-label";
+      text.textContent = compact ? (item.short ?? item.label) : item.label;
       li.append(sample, text);
       return li;
     }),

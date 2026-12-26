@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::World;
+use super::school_run::SCHOOL_AGES;
 use crate::citizens::{Activity, CitizenRow, ScheduleState};
 use crate::clock::TICKS_PER_DAY;
 use crate::command::ZoneKind;
@@ -96,9 +97,6 @@ pub const CALL_STAY_MIN: u64 = TICKS_PER_DAY / 72;
 
 /// 仕事中の用の行き先にいる時間の幅（tick）。30 分で、長くても 50 分でたつ。
 pub const CALL_STAY_SPREAD: u32 = (TICKS_PER_DAY / 48) as u32;
-
-/// 学校に通う年の子ども。学校のある時間には、ここの外出では出かけない。
-pub const SCHOOL_AGES: std::ops::RangeInclusive<u8> = 6..=17;
 
 /// 学校に通う年の子どもが出かける時刻の早いほうの端（1 日の中の tick）。16 時である。
 pub const AFTER_SCHOOL: u64 = TICKS_PER_DAY * 16 / 24;

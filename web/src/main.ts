@@ -85,6 +85,7 @@ import {
   HINT_EDGE_COLOR,
   HINT_FILL_COLOR,
   hex,
+  PRESS_FILL_COLOR,
   PREVIEW_BAD_COLOR,
   PREVIEW_BAD_EDGE_COLOR,
   PREVIEW_LINE_COLOR,
@@ -94,6 +95,7 @@ import {
 } from "./map/palette.ts";
 import { ParkedCache, parseIndoorParked, parseParked } from "./map/parked.ts";
 import { Fingers } from "./map/pinch.ts";
+import { pressableAt, type TileBox } from "./map/pressable.ts";
 import {
   type CrossingMeshes,
   closedCrossingMeshes,
@@ -141,6 +143,7 @@ import {
   type RoadIndex,
   roadEndpoints,
   snapRadius,
+  zoneDepthFrom,
 } from "./map/snap.ts";
 import { showsFine } from "./map/stages.ts";
 import {
@@ -149,6 +152,7 @@ import {
   saveTheme,
   setupThemePanel,
   type ThemeId,
+  themeDot,
   themeLegend,
   themeOf,
   themeStorage,
@@ -195,6 +199,7 @@ import {
   transitMeshes,
   transitTexts,
 } from "./map/transit.ts";
+import { snapZoneToRoad, type ZoneGround } from "./map/zone-snap.ts";
 import { setupNoticeCenter } from "./notice-center.ts";
 import {
   type Overview,
@@ -552,6 +557,14 @@ function applyTheme(): void {
   updateDemandTheme();
   rebuildTransit();
   updateThemeLegend();
+  // 凡例を隠していても、いま何を見ているかが分かるように、レイヤーのボタンに主題図の絵を重ねる
+  const button = element<HTMLElement>("#layers-open");
+  button.querySelector(".layer-dot")?.remove();
+  const shown = themeOf(theme);
+  button.title = shown.id === "none" ? "レイヤー" : `レイヤー（${shown.label}）`;
+  if (shown.id !== "none") {
+    button.append(themeDot(shown));
+  }
 }
 /** 公共交通の主題図を選んでいるあいだだけ、徒歩圏の円、路線、駅と、駅の下の世帯の数を作り直して渡す。 */
 function rebuildTransit(): void {
@@ -920,7 +933,7 @@ function updateThemeLegend(): void {
   }
   themeLegendShown = key;
   for (const container of themeLegendElements) {
-    renderThemeLegend(container, items);
+    renderThemeLegend(container, items, container.id === "theme-legend");
     // test:wasm が読む
     container.dataset.theme = theme;
   }
@@ -1051,6 +1064,27 @@ const landAt: LandAt = ({ x, y }) => {
   const tile = chunk.tiles[(y - cy * CHUNK_SIDE) * CHUNK_SIDE + (x - cx * CHUNK_SIDE)] ?? 0;
   return { owned: chunk.owned, water: (tile & TILE_WATER) !== 0 };
 };
+/** 手元のチャンクの、マスのバイト。届いていないマスは null。 */
+const tileByteAt = ({ x, y }: Tile): number | null => {
+  const cx = Math.floor(x / CHUNK_SIDE);
+  const cy = Math.floor(y / CHUNK_SIDE);
+  const tiles = store.get(cx, cy)?.tiles;
+  return tiles?.[(y - cy * CHUNK_SIDE) * CHUNK_SIDE + (x - cx * CHUNK_SIDE)] ?? null;
+};
+const zoneGround: ZoneGround = {
+  byteAt: tileByteAt,
+  depthFrom: (road, toward) => zoneDepthFrom(roadIndex, road, toward),
+};
+/** 引きずった 2 つの角から、区画を塗る長方形を作る。Alt を押していなければ、すぐそばの道路の際まで伸ばす。 */
+function zoneBox(zone: ZoneName, start: Tile, cursor: Tile): TileBox {
+  const end = clampArea(start, cursor, MAX_ZONE_SIDE);
+  const box = {
+    min: { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y) },
+    max: { x: Math.max(start.x, end.x), y: Math.max(start.y, end.y) },
+  };
+  const code = ZONE_CODE[zone];
+  return code === undefined || noSnap ? box : snapZoneToRoad(box, code, zoneGround, MAX_ZONE_SIDE);
+}
 /** 買ってあって、何も置かれていないマスか。最初の手順の手本を置く所に使う。 */
 function isFreeTile(x: number, y: number): boolean {
   const cx = Math.floor(x / CHUNK_SIDE);
@@ -1277,11 +1311,15 @@ function updatePreview(): void {
     geometry.square(from, ROAD_VISUAL_HALF, PREVIEW_OK_COLOR, MIN_PX);
   } else if ((tool.kind === "bulldoze" || tool.kind === "zone") && cursor !== null) {
     const start = pointer?.mode === "area" ? pointer.start : cursor;
-    const end = tool.kind === "zone" ? clampArea(start, cursor, MAX_ZONE_SIDE) : cursor;
     geometry = new Geometry(start);
     const area = tool.kind === "zone" ? zoneArea(tool.zone) : null;
-    const min = { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y) };
-    const max = { x: Math.max(start.x, end.x), y: Math.max(start.y, end.y) };
+    const { min, max } =
+      tool.kind === "zone"
+        ? zoneBox(tool.zone, start, cursor)
+        : {
+            min: { x: Math.min(start.x, cursor.x), y: Math.min(start.y, cursor.y) },
+            max: { x: Math.max(start.x, cursor.x), y: Math.max(start.y, cursor.y) },
+          };
     if (tool.kind === "bulldoze") {
       // 実際に消える区間、施設、建物を、範囲より先に（下に）塗る
       const key = requestBulldozePreview(min, max);
@@ -1526,6 +1564,24 @@ function updatePreview(): void {
       }
     }
   }
+  let pressable: TileBox | null = null;
+  if (tool.kind === "none" && cursor !== null && pointer?.mode !== "pan") {
+    pressable = pressableAt(cursor, {
+      buildings: cityBuildings,
+      facilities: cityFacilities,
+      stations: railStations,
+    });
+    if (pressable !== null) {
+      // 押せるものを薄く縁取り、押しているあいだは濃くする
+      const { min, max } = pressable;
+      const pressed = pointer?.mode === "click";
+      geometry = new Geometry(min);
+      geometry.rect(min, max, pressed ? PRESS_FILL_COLOR : HINT_FILL_COLOR);
+      geometry.outline(min.x, min.y, max.x + 1, max.y + 1, HINT_EDGE_COLOR, AREA_EDGE_PX);
+    }
+  }
+  mapCanvas.toggleAttribute("data-pressable", pressable !== null);
+  mapCanvas.toggleAttribute("data-panning", pointer?.mode === "pan");
   renderer?.roads.setPreview(geometry);
   toolInfo.textContent = infoText || info || toolHint(tool);
   cursorTag.show(tag);
@@ -2082,6 +2138,10 @@ mapCanvas.addEventListener("pointerdown", (event) => {
   const mode = event.button === 1 ? "pan" : area ? "area" : "click";
   pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, mode, start: tileAt(event) };
   cursorTag.move(fingerAt(event));
+  if (tool.kind === "none") {
+    // 指で触ると、動かさないかぎり pointermove が来ない
+    cursor = tileAt(event);
+  }
   cursorPoint = pointAt(event);
   mapCanvas.setPointerCapture(event.pointerId);
   updatePreview();
@@ -2111,6 +2171,7 @@ mapCanvas.addEventListener("pointermove", (event) => {
   const dy = event.clientY - pointer.y;
   if (pointer.mode === "click" && Math.hypot(dx, dy) > CLICK_SLOP_PX) {
     pointer.mode = "pan";
+    updatePreview();
   }
   if (pointer.mode === "pan") {
     camera.pan(dx, dy);
@@ -2131,11 +2192,12 @@ mapCanvas.addEventListener("pointerup", (event) => {
     clickTile(tileAt(event));
   } else if (done.mode === "area") {
     const end = tileAt(event);
-    sendCommand(
-      tool.kind === "zone"
-        ? paintZoneCommand(tool.zone, done.start, clampArea(done.start, end, MAX_ZONE_SIDE))
-        : bulldozeCommand(done.start, end),
-    );
+    if (tool.kind === "zone") {
+      const { min, max } = zoneBox(tool.zone, done.start, end);
+      sendCommand(paintZoneCommand(tool.zone, min, max));
+    } else {
+      sendCommand(bulldozeCommand(done.start, end));
+    }
   }
   updatePreview();
 });
@@ -2143,6 +2205,12 @@ mapCanvas.addEventListener("pointerleave", (event) => {
   // 指は離すと地図から出る。仮の表示と同じく、触った所に残す
   if (event.pointerType !== "touch") {
     cursorTag.move(null);
+  }
+  // 押せるものの縁取りは、指しているあいだだけ出す
+  if (tool.kind === "none") {
+    cursor = null;
+    hover = null;
+    updatePreview();
   }
 });
 mapCanvas.addEventListener("pointercancel", (event) => {
@@ -2416,6 +2484,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     rail = railMeshes(tracks, stations);
     renderer?.roads.setRail(rail);
     railStations = stations;
+    if (tool.kind === "none" && cursor !== null) {
+      updatePreview();
+    }
     const crossings = parseCrossings(message.crossings);
     crossingBase = crossingMeshes(crossings);
     detail.setCrossings(crossings.map((c) => c.at));
@@ -2490,6 +2561,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     buildings = buildingMeshes(message.buildings, message.facilities, message.lots);
     cityBuildings = message.buildings;
     cityFacilities = message.facilities;
+    if (tool.kind === "none" && cursor !== null) {
+      updatePreview();
+    }
     firstSteps.facilities(message.facilities);
     facilitySites = [];
     for (let i = 0; i + FACILITY_STRIDE <= message.facilities.length; i += FACILITY_STRIDE) {

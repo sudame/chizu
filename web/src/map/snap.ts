@@ -164,6 +164,31 @@ export function isRoadTile(index: RoadIndex, t: Tile): boolean {
   return index.tiles.has(key(t.x, t.y));
 }
 
+/** 区画を塗れる奥行き（マス）。縦横の道路は chizu-core の ZONE_DEPTH、斜めの道路は DIAGONAL_LOT_SIDE と同じ。 */
+const ZONE_DEPTH = 6;
+const DIAGONAL_ZONE_DEPTH = 2;
+
+/**
+ * 道路のマス road へ、縦か横の向き toward に面した間口から、奥へ何マスまで区画を塗れるか。
+ * 高速道路と、向きに沿って延びる道路（行き止まりの先など）には面せないので 0。
+ */
+export function zoneDepthFrom(index: RoadIndex, road: Tile, toward: Tile): number {
+  let depth = 0;
+  for (const id of index.through.get(key(road.x, road.y)) ?? []) {
+    const s = index.segments[id];
+    if (s === undefined || s.highway) {
+      continue;
+    }
+    const [dx, dy] = [s.bx - s.ax, s.by - s.ay];
+    if (dx !== 0 && dy !== 0) {
+      depth = Math.max(depth, DIAGONAL_ZONE_DEPTH);
+    } else if (dx * toward.x + dy * toward.y === 0) {
+      depth = ZONE_DEPTH;
+    }
+  }
+  return depth;
+}
+
 const aligned = (from: Tile, to: Tile) => {
   const dx = Math.abs(to.x - from.x);
   const dy = Math.abs(to.y - from.y);

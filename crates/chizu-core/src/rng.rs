@@ -43,6 +43,8 @@ pub enum RngPurpose {
     Freight = 13,
     /// 宅配の車の、回る家と時刻。
     Delivery = 14,
+    /// 通学の時刻と、送り迎えの車。
+    School = 15,
     /// 働く住民の休みの日。
     DayOff = 16,
 }

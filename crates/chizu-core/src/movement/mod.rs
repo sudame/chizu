@@ -255,7 +255,9 @@ impl Trip {
             | parking::Then::Ride(_)
             | parking::Then::Unload
             | parking::Then::Curb
-            | parking::Then::Base => None,
+            | parking::Then::Base
+            | parking::Then::SchoolCurb
+            | parking::Then::SchoolHome => None,
             parking::Then::Drive { lot, to, .. } | parking::Then::Walk { lot, to } => {
                 lot.map(|lot| (lot, to))
             }
@@ -330,6 +332,12 @@ impl Trip {
         self.departed
     }
 
+    /// いまの区切りの行き先。
+    #[cfg(test)]
+    pub(crate) fn destination(&self) -> SidewalkPos {
+        self.dest
+    }
+
     /// 移動の手段。
     pub fn via(&self) -> Via {
         self.via
@@ -343,6 +351,14 @@ impl Trip {
     /// 宅配の車か。
     pub fn is_van(&self) -> bool {
         matches!(self.then, parking::Then::Curb | parking::Then::Base)
+    }
+
+    /// 子どもの送り迎えの車か。
+    pub fn is_school_car(&self) -> bool {
+        matches!(
+            self.then,
+            parking::Then::SchoolCurb | parking::Then::SchoolHome
+        )
     }
 
     /// 描くときの車の形。
@@ -1511,6 +1527,17 @@ impl Trips {
         self.spawn_vehicles(net, router, drives, parking::Then::Curb, now)
     }
 
+    /// 送り迎えの車をまとめて作る。宅配の車と同じく、行き先に着くと路肩に停まる。
+    pub fn spawn_school_cars(
+        &mut self,
+        net: &Network,
+        router: &mut AstarRouter,
+        drives: &[(SidewalkPos, SidewalkPos)],
+        now: Tick,
+    ) -> Vec<Option<TripId>> {
+        self.spawn_vehicles(net, router, drives, parking::Then::SchoolCurb, now)
+    }
+
     fn spawn_vehicles(
         &mut self,
         net: &Network,
@@ -1630,7 +1657,9 @@ impl Trips {
                 // トラックは車のまま着く。車線に出られずにやめたトラックは着いていない。
                 let reached = match t.then {
                     parking::Then::Arrive => t.mode == LaneMode::Sidewalk,
-                    parking::Then::Unload | parking::Then::Base => !t.waiting,
+                    parking::Then::Unload | parking::Then::Base | parking::Then::SchoolHome => {
+                        !t.waiting
+                    }
                     _ => false,
                 };
                 self.finished.insert(
