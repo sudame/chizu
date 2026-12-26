@@ -144,6 +144,8 @@ pub struct Graph {
     component: Vec<u32>,
     /// 成分ごとの頂点の数。
     component_len: Vec<u32>,
+    /// 頂点ごとの、辺の向きを見ずにつながる成分の番号。離れた道路どうしは違う番号になる。
+    island: Vec<u32>,
     /// リンクの終わりのノードのマス。ヒューリスティックに使う。
     end_tile: Vec<TilePos>,
     /// リンクの通る直線の向きと位置を混ぜた値。同じ直線の上のリンクは、区間や進む向きが違っても同じ値になる。
@@ -277,9 +279,11 @@ impl Graph {
         }
         let (rev_start, rev_edges) = reverse(&edge_start, &edges);
         let (component, component_len) = components(&edge_start, &edges);
+        let island = islands(&edge_start, &edges);
         Ok(Graph {
             component,
             component_len,
+            island,
             mode,
             links,
             free: cost.clone(),
@@ -342,6 +346,20 @@ impl Graph {
         };
         let c = self.component[a as usize];
         c == self.component[b as usize] && (a != b || self.component_len[c as usize] > 1)
+    }
+
+    /// リンク `from` からリンク `to` へ、必ず経路がないと言えるか。`false` は「ある」ではなく
+    /// 「ここでは分からない」で、探して確かめる。
+    ///
+    /// 経路のない組を探すと、出発からたどれる頂点をすべて広げてから諦めるので、ある組を探すよりずっと重い。
+    /// 離れた道路どうしなら経路はない。強く連結な成分の番号は、たどった先の成分ほど小さく付くので
+    /// （[`components`]）、番号が大きい成分へもたどり着けない。
+    pub(crate) fn surely_disconnected(&self, from: LinkId, to: LinkId) -> bool {
+        let (Some(a), Some(b)) = (self.vertex(from), self.vertex(to)) else {
+            return false;
+        };
+        let (a, b) = (a as usize, b as usize);
+        self.island[a] != self.island[b] || self.component[b] > self.component[a]
     }
 
     /// リンクを端から端まで通る費用（ms）。
@@ -470,6 +488,28 @@ pub fn try_connectors(net: &Network) -> Result<Vec<Connector>, GraphError> {
     }
     out.sort();
     Ok(out)
+}
+
+/// 辺の向きを見ずにつながる成分の番号を、頂点ごとに求める。
+fn islands(edge_start: &[u32], edges: &[Edge]) -> Vec<u32> {
+    let mut parent: Vec<u32> = (0..edge_start.len() as u32 - 1).collect();
+    fn root(parent: &mut [u32], mut v: u32) -> u32 {
+        while parent[v as usize] != v {
+            parent[v as usize] = parent[parent[v as usize] as usize];
+            v = parent[v as usize];
+        }
+        v
+    }
+    for v in 0..parent.len() {
+        for e in &edges[edge_start[v] as usize..edge_start[v + 1] as usize] {
+            let (a, b) = (root(&mut parent, v as u32), root(&mut parent, e.to));
+            // 番号の大きいほうを小さいほうへつなぐ。
+            parent[a.max(b) as usize] = a.min(b);
+        }
+    }
+    (0..parent.len() as u32)
+        .map(|v| root(&mut parent, v))
+        .collect()
 }
 
 /// 強く連結な成分を、Tarjan の方法で求める。再帰を使わず、頂点の番号の順に始める。
