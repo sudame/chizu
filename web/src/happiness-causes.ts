@@ -121,9 +121,19 @@ const FIXES: Partial<Record<HappinessCauseName, CauseFix>> = {
   littlePolice: { kind: "tool", tool: "service-PoliceBox" },
 };
 
-/** 幸福度を下げている理由の手立て。上げている理由と、もう下げていない理由には出さない。 */
-export function causeFix(name: HappinessCauseName, effect: number): CauseFix | null {
-  return effect <= -SHOWN ? (FIXES[name] ?? null) : null;
+/**
+ * 幸福度を下げている理由の手立て。上げている理由と、もう下げていない理由には出さない。
+ * feeTooHigh は、車を持てない世帯の多くが料金のせいで借りられないとき。駐車場を足しても同じ料金なので、収支へ移す。
+ */
+export function causeFix(
+  name: HappinessCauseName,
+  effect: number,
+  feeTooHigh = false,
+): CauseFix | null {
+  if (effect > -SHOWN) {
+    return null;
+  }
+  return name === "carless" && feeTooHigh ? { kind: "finance" } : (FIXES[name] ?? null);
 }
 
 /** ある時点の理由の控え。 */

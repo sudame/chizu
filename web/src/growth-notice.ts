@@ -218,6 +218,11 @@ export function parseCarless(flat: number[]): Carless {
   return { total: at(0), reasons: [1, 2, 3, 4, 5].map(at), areas };
 }
 
+/** 車を持てない世帯の半分より多くが、料金が高いせいで借りられないか。 */
+export function carlessByFee(carless: Carless): boolean {
+  return (carless.reasons[2] ?? 0) * 2 > carless.total;
+}
+
 /** 車を持てない世帯がある。世帯の数と、いちばん多い理由を見出しに出す。なければ null。 */
 export function carlessNotice(carless: Carless): GrowthNotice | null {
   if (carless.total === 0) {

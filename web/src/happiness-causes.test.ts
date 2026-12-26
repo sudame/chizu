@@ -134,5 +134,7 @@ test("手立ては、幸福度を下げている理由にだけ出す", () => {
   expect(causeFix("littleHealthcare", -3)).toEqual({ kind: "tool", tool: "service-Clinic" });
   expect(causeFix("tax", -3)).toEqual({ kind: "finance" });
   expect(causeFix("tax", 3)).toBeNull();
+  expect(causeFix("carless", -3)).toEqual({ kind: "tool", tool: "service-ParkingLot" });
+  expect(causeFix("carless", -3, true)).toEqual({ kind: "finance" });
   expect(causeFix("notWorkingAge", -3)).toBeNull();
 });

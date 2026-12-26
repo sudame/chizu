@@ -284,9 +284,15 @@ function causeRow(c: CauseRow, widest: number): HTMLLIElement {
 /** 理由の手立てを押したときにすること。 */
 let applyFix: (fix: CauseFix) => void = () => {};
 
+let feeTooHigh = false;
+/** 車を持てない理由が料金かどうかを受け取る。手立ての絵が変わる。 */
+export function setCarlessByFee(byFee: boolean): void {
+  feeTooHigh = byFee;
+}
+
 /** 行の終わりに置く手立ての絵。道具と収支は押せるボタンにし、手立てがなければ空けておく。 */
 function fixButton(c: CauseRow): HTMLElement {
-  const fix = causeFix(c.name, c.effect);
+  const fix = causeFix(c.name, c.effect, feeTooHigh);
   if (fix === null || fix.kind === "jobs") {
     const mark = document.createElement("span");
     mark.className = "cause-fix";
@@ -310,18 +316,24 @@ function fixButton(c: CauseRow): HTMLElement {
 }
 
 let causesShown = "";
+/** 一覧の中を押しているあいだは作り直さない。押した要素が消えると、離しても押したことにならない。 */
+let pressingCauses = false;
 
 function renderCauses(): void {
   const list = document.querySelector<HTMLElement>("#overview-causes");
-  if (list === null) {
+  if (list === null || pressingCauses) {
     return;
   }
   for (const button of document.querySelectorAll<HTMLElement>("#overview-parts button")) {
     button.setAttribute("aria-pressed", String(button.dataset.part === openPart));
   }
   const rows = causeTracker.rows(openPart, WORST_COUNT);
-  // 同じ中身なら作り直さない。作り直すと、フォーカスと押している途中の操作が外れる
-  const key = JSON.stringify([rows, openPart]);
+  // 見た目が同じなら作り直さない
+  const key = JSON.stringify([
+    openPart,
+    feeTooHigh,
+    rows.map((r) => [r.label, signedPoints(r.effect), r.citizens, r.change?.toFixed(1)]),
+  ]);
   if (key === causesShown) {
     return;
   }
@@ -343,6 +355,20 @@ function renderCauses(): void {
 /** 点の絵を押すと、その点の理由だけを出す。もう一度押すと、街全体に戻る。fix は、手立ての絵を押したときに呼ぶ。 */
 export function setupHappinessParts(fix: (fix: CauseFix) => void): void {
   applyFix = fix;
+  document.querySelector("#overview-causes")?.addEventListener("pointerdown", () => {
+    pressingCauses = true;
+  });
+  const release = () => {
+    if (pressingCauses) {
+      // click は pointerup のあとに届くので、それを待ってから作り直す
+      setTimeout(() => {
+        pressingCauses = false;
+        renderCauses();
+      });
+    }
+  };
+  window.addEventListener("pointerup", release);
+  window.addEventListener("pointercancel", release);
   for (const button of document.querySelectorAll<HTMLElement>("#overview-parts button")) {
     button.addEventListener("click", () => {
       const part = button.dataset.part as HappinessPartName;

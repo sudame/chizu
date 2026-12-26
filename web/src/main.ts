@@ -24,6 +24,7 @@ import {
 } from "./finance.ts";
 import { highwayEnd, setupFirstSteps, startView } from "./first-steps.ts";
 import {
+  carlessByFee,
   growthNotices,
   type LotShortageSince,
   parseCarless,
@@ -218,6 +219,7 @@ import {
   parseOverview,
   renderHappinessCauses,
   renderOverview,
+  setCarlessByFee,
   setupHappinessParts,
   watchOverview,
 } from "./overview.ts";
@@ -551,12 +553,17 @@ const pickToolByName = (name: string) => {
   document.querySelector<HTMLElement>(`#toolstack button[data-tool="${name}"]`)?.click();
 };
 setupHappinessParts((fix) => {
+  const byKeyboard = document.activeElement?.matches(":focus-visible") === true;
   if (narrowScreen.matches) {
     // 詳細の欄は狭い画面で地図を覆うので、道具や収支に移ったら閉じる
     element<HTMLElement>("#hud-toggle").click();
   }
   if (fix.kind === "tool") {
     pickToolByName(fix.tool);
+    if (narrowScreen.matches && byKeyboard) {
+      // 閉じた欄の中にあったフォーカスを、道具の帯へ移す
+      element<HTMLElement>('button[data-menu="service"]').focus();
+    }
   } else if (fix.kind === "finance" && element<HTMLElement>("#finance").hidden) {
     element<HTMLElement>("#finance-toggle").click();
   }
@@ -2865,6 +2872,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     lotShortageSince = trackLotShortage(lotShortageSince, message.lotShortage, message.tick);
     latestTick = message.tick;
     refreshProbe(message.tick);
+    const carless = parseCarless(message.carless);
+    setCarlessByFee(carlessByFee(carless));
     noticeCenter.set(
       "growth",
       growthNotices(
@@ -2873,7 +2882,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
         parseIsolated(message.isolated),
         persistedLotShortage(lotShortageSince, message.tick),
         parseParkingShortage(message.parkingShortage),
-        parseCarless(message.carless),
+        carless,
       ),
     );
     return;
