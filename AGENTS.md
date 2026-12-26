@@ -91,6 +91,15 @@ mise は `mise.toml` の `idiomatic_version_file_enable_tools` でこのファ�
 ツールを足すときは、`mise.toml` の `[tools]` に版を固定して書く。`npx` などで実行時に取ってこない。
 タスクを足したり変えたりしたら、`.github/workflows/ci.yml` のジョブもそろえる。
 
+## クラウド環境
+
+Claude のクラウド環境では、環境のセットアップスクリプトから `scripts/cloud-setup.sh` を回し、ツールと依存を入れておく。
+クラウド環境からは、ほかのリポジトリの GitHub Release を取れないので、`mise install` だけではツールがそろわない。このスクリプトは同じ版を conda-forge、crates.io、npm、PyPI から入れる。
+
+- `mise` がないとき、ツールがないと言われたとき、main を取り込んで `mise.toml` の版が変わったときは、`scripts/cloud-setup.sh` を回し直す。何度回してもよい。
+- `mise.toml` にツールを足したら、このスクリプトにも入れ方を足す。
+- 画面を目で確かめるときは、`mise run dev` を裏で立て、入っている Playwright の Chromium で `http://localhost:5173` を開く。
+
 ## フィードバック
 
 `mise run dev` のページで右上の「フィードバック」を押すと、ゲームが止まり、気づいたことを書く欄が出る。
