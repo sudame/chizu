@@ -567,10 +567,10 @@ fn drives_north(c: &mut Cars) -> (usize, usize) {
     (via_north, routes.len())
 }
 
-/// 北の道の交差点 `node` へ、北の横道から入るリンク。
-fn side_link(n: &Network, node: NodeId) -> LinkId {
+/// 交差点 `node` へ、北へ `len` マス伸びる横道から入るリンク。
+fn side_link(n: &Network, node: NodeId, len: i64) -> LinkId {
     let tile = n.node(node).unwrap().tile();
-    let top = n.node_at(TilePos::new(tile.x, tile.y - 4)).unwrap();
+    let top = n.node_at(TilePos::new(tile.x, tile.y - len)).unwrap();
     let (segment, s) = n
         .segments()
         .find(|(_, s)| (s.a, s.b) == (top, node) || (s.a, s.b) == (node, top))
@@ -603,7 +603,7 @@ fn cars_avoid_the_parallel_road_lined_with_busy_signals() {
     assert_eq!(c.router.version(), version);
     assert_eq!(drives_north(&mut c).0, all);
     // 横道が忙しく、交わる軸が青を使い切ると、網を作り直さずに、どの車も南の道を選ぶ。
-    let mut side: Vec<LinkId> = north.iter().map(|x| side_link(&c.net, *x)).collect();
+    let mut side: Vec<LinkId> = north.iter().map(|x| side_link(&c.net, *x, 4)).collect();
     side.sort_unstable();
     let busy = Delays::default().with_busy(side.iter().map(|l| (*l, 1_000)));
     c.router.set_delays(&busy);
@@ -654,4 +654,46 @@ fn the_expected_wait_follows_how_busy_the_other_axes_are() {
         signal::expected_wait_ms(three, x, [0, 1_000, 1_000, 0]),
         75 * 75 * 1_000 / 210
     );
+}
+
+#[test]
+fn only_cars_that_reach_the_end_of_a_link_expect_the_signal_wait() {
+    let mut n = Network::new();
+    road(&mut n, (0, 0), (20, 0), RoadKind::Small);
+    road(&mut n, (20, 0), (40, 0), RoadKind::Small);
+    road(&mut n, (20, -10), (20, 0), RoadKind::Small);
+    let node = n.node_at(TilePos::new(20, 0)).unwrap();
+    let spot = |n: &Network, x: i64| {
+        at(x, 0, (1, 0), 0)
+            .resolve_on(n, LaneMode::Car)
+            .expect("車のリンクがない")
+    };
+    let (from, near, past) = (spot(&n, 2), spot(&n, 18), spot(&n, 30));
+    let route = |links: Vec<LinkId>| Route { links, cost: 0 };
+    let ms = |c: &Cars, r: &Route, a, b| {
+        driven_ms(&c.net, c.router.graph(LaneMode::Car), r, (a, b)).unwrap()
+    };
+    let short = route(vec![from.0]);
+    let through = route(vec![from.0, past.0]);
+    let mut c = Cars::new(n, 0);
+    let before = [
+        ms(&c, &short, from, near),
+        ms(&c, &through, from, past),
+        ms(&c, &through, near, past),
+    ];
+    c.net.set_signal(node, true).unwrap();
+    c.router.set_signals(&c.net);
+    let side = side_link(&c.net, node, 10);
+    c.router
+        .set_delays(&Delays::default().with_busy([(side, 1_000)]));
+    let wait = c
+        .router
+        .graph(LaneMode::Car)
+        .signal_wait(from.0)
+        .expect("リンクがない");
+    assert!(wait > 10_000);
+    // 信号の手前で着く車は待たない。信号を抜ける車は、どこから出ても見込みの全部を待つ。
+    assert_eq!(ms(&c, &short, from, near), before[0]);
+    assert_eq!(ms(&c, &through, from, past), before[1] + wait);
+    assert_eq!(ms(&c, &through, near, past), before[2] + wait);
 }

@@ -144,8 +144,8 @@ pub struct Graph {
     cost: Vec<u64>,
     /// 自由に走れたときの、リンクを端から端まで通る所要時間（ms）。
     free: Vec<u64>,
-    /// リンクの終わりの交差点の信号で待つ時間の見込み（ms）。信号がなければ 0 である。歩道では 0 にする。
-    /// 遅れと一緒に求め直す（[`Graph::set_delays`]）。
+    /// 費用のうち、リンクの終わりの交差点の信号で待つ時間の見込み（ms）。信号がなければ 0 である。歩道では 0 にする。
+    /// 測った遅れのあるリンクでは、見込みが遅れを超えた分だけにする。遅れと一緒に求め直す（[`Graph::set_delays`]）。
     signal_wait: Vec<u64>,
     /// 頂点ごとの、終わりの交差点（`junctions` の番号）と、その交差点に入る腕の軸。車のリンクで、終わりのノードが
     /// 交差点のときだけ持つ。
@@ -348,7 +348,7 @@ impl Graph {
     }
 
     /// リンクの費用を、自由に走れたときの所要時間に、`delays` の遅れと信号の待ちの見込みを足したものにする（設計 5.3）。
-    /// 遅れは自由に走れたときの所要時間の [`DELAY_CAP_TIMES`] 倍までに収める（設計 3.4）。信号の待ちの見込みは、
+    /// 自由に走れたときの所要時間と遅れの和は、自由に走れたときの [`DELAY_CAP_TIMES`] 倍までに収める（設計 3.4）。信号の待ちの見込みは、
     /// ほかの軸の腕の忙しさ（[`Delays::busy`]）から求め（[`signal::expected_wait_ms`]）、この上限の外で足す。
     /// ただし、抜けた台数から測った遅れ（[`Delay::measured`](super::Delay::measured)）は信号で待った時間を含むので、
     /// 見込みと長いほうだけにする。グラフにないリンクの遅れは捨てる。費用は下がらないので、ヒューリスティックは
@@ -365,13 +365,12 @@ impl Graph {
                 let v = v as usize;
                 let cap = self.free[v].saturating_mul(DELAY_CAP_TIMES - 1);
                 let queue = d.ms.min(cap);
-                let wait = self.signal_wait[v];
-                let extra = if d.measured {
-                    queue.max(wait)
-                } else {
-                    queue.saturating_add(wait)
-                };
-                self.cost[v] = self.free[v].saturating_add(extra);
+                if d.measured {
+                    self.signal_wait[v] = self.signal_wait[v].saturating_sub(queue);
+                }
+                self.cost[v] = self.free[v]
+                    .saturating_add(queue)
+                    .saturating_add(self.signal_wait[v]);
             }
         }
         self.cost != before
@@ -417,7 +416,7 @@ impl Graph {
         changed
     }
 
-    /// リンク `link` の終わりの交差点の信号で待つ時間の見込み（ms）。
+    /// リンク `link` の費用（[`Graph::link_cost`]）のうち、終わりの交差点の信号で待つ時間の見込み（ms）。
     pub fn signal_wait(&self, link: LinkId) -> Option<u64> {
         self.vertex(link).map(|v| self.signal_wait[v as usize])
     }
