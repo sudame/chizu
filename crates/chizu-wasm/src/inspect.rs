@@ -9,7 +9,8 @@ use chizu_core::public_service::{PublicLevels, PublicService};
 use chizu_core::service::FacilityLevel;
 use chizu_core::world::economy::milestone_population;
 use chizu_core::{
-    BuildingId, CarPlace, Reading, StationId, TilePos, TileRect, World, Zone, ZoneKind,
+    BuildingId, CarPlace, Congestion, Reading, SegmentId, SegmentKind, StationId, TilePos,
+    TileRect, World, Zone, ZoneKind,
 };
 
 /// 住宅の住民の様子。住民が 1 人もいなければ `None` にする項目が多い。
@@ -158,11 +159,20 @@ pub struct StationInfo {
     pub walk: Option<(u64, i64)>,
 }
 
+/// 押された道路の区間の様子。時間帯ごとの交通量と行き先は [`crate::inspect_road`] が出す。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoadInfo {
+    pub kind: SegmentKind,
+    /// いまの混み具合。
+    pub congestion: Congestion,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Inspected {
     Building(BuildingInfo),
     Facility(FacilityInfo),
     Station(StationInfo),
+    Road(RoadInfo),
 }
 
 fn contains(r: TileRect, t: TilePos) -> bool {
@@ -178,6 +188,8 @@ pub enum Target {
     Facility(TilePos),
     /// 駅。世代つきの ID で、置き直された駅とは区別できる。
     Station(StationId),
+    /// 道路の区間。世代つきの ID で、交差点を足して分けると別の区間になる。
+    Road(SegmentId),
 }
 
 /// 見つけたものと、その識別子。
@@ -282,7 +294,22 @@ fn found_building(world: &World, id: BuildingId) -> Option<Found> {
     })
 }
 
-/// マス `at` にある建物か施設を調べる。何もなければ `None`。
+fn road_info(world: &World, id: SegmentId) -> Option<Found> {
+    let kind = world.network().segment(id)?.kind;
+    Some(Found {
+        target: Target::Road(id),
+        info: Inspected::Road(RoadInfo {
+            kind,
+            congestion: world
+                .road_congestion()
+                .get(&id)
+                .copied()
+                .unwrap_or_default(),
+        }),
+    })
+}
+
+/// マス `at` にある建物、施設、駅、道路を、この順に調べる。何もなければ `None`。
 pub fn inspect(world: &World, at: TilePos) -> Option<Found> {
     if let Some((id, _)) = world.buildings().iter().find(|(_, b)| contains(b.area, at)) {
         return found_building(world, id);
@@ -294,6 +321,7 @@ pub fn inspect(world: &World, at: TilePos) -> Option<Found> {
         .rail()
         .station_at(at)
         .and_then(|id| station_info(world, id))
+        .or_else(|| road_info(world, crate::inspect_road::road_at(world, at)?))
 }
 
 /// 識別子で調べる。消えていれば `None`。
@@ -306,10 +334,11 @@ pub fn inspect_target(world: &World, target: Target) -> Option<Found> {
             .find(|f| f.area.min == min)
             .map(|f| facility_info(world, f)),
         Target::Station(id) => station_info(world, id),
+        Target::Road(id) => road_info(world, id),
     }
 }
 
-/// 画面から届いた識別子 `[種類, a, b]` を読む。種類 1 は建物（a が添え字、b が世代）、2 は施設（a, b が min のマス）、3 は駅（a が添え字、b が世代）。
+/// 画面から届いた識別子 `[種類, a, b]` を読む。種類 1 は建物（a が添え字、b が世代）、2 は施設（a, b が min のマス）、3 は駅、4 は道路の区間（どちらも a が添え字、b が世代）。
 pub fn decode_target(kind: f64, a: f64, b: f64) -> Option<Target> {
     let int = |v: f64| (v.fract() == 0.0 && v.abs() <= 9_007_199_254_740_991.0).then_some(v as i64);
     match kind as i64 {
@@ -319,6 +348,10 @@ pub fn decode_target(kind: f64, a: f64, b: f64) -> Option<Target> {
         })),
         2 => Some(Target::Facility(TilePos::new(int(a)?, int(b)?))),
         3 => Some(Target::Station(StationId {
+            index: u32::try_from(int(a)?).ok()?,
+            generation: u16::try_from(int(b)?).ok()?,
+        })),
+        4 => Some(Target::Road(SegmentId {
             index: u32::try_from(int(a)?).ok()?,
             generation: u16::try_from(int(b)?).ok()?,
         })),
@@ -434,7 +467,8 @@ const STATION_WALK_AT: usize = 8 + STATION_LINES;
 /// 乗りきれず人が残ったか（0 か 1）, 止まる路線の数 n（最大 [`STATION_LINES`]）, 路線の添え字 × n, -1, ...,
 /// 歩いて着いた人（18 番目）, 駅まで歩いた時間の平均（時計の秒。着いた人がいなければ -1）, 見積もりとのずれ（時計の秒。
 /// 実際 − 見積もりで、負にもなる。着いた人がいなければ 0）]`。
-/// どれも最後の 2 つは識別子の a と b で、建物なら ID の添え字と世代、施設なら min のマスの x と y、駅なら ID の添え字と世代である。
+/// 道路は `[4, 片側の車線の数（高速道路は 0）, いまの混み具合（0〜3）]`。
+/// どれも最後の 2 つは識別子の a と b で、建物なら ID の添え字と世代、施設なら min のマスの x と y、駅と道路なら ID の添え字と世代である。
 /// 先頭の値が識別子の種類を兼ねる。
 pub fn encode(found: Option<Found>) -> Vec<f64> {
     let mut out = vec![-1.0; INSPECT_LENGTH];
@@ -445,10 +479,20 @@ pub fn encode(found: Option<Found>) -> Vec<f64> {
         Target::Building(id) => (f64::from(id.index), f64::from(id.generation)),
         Target::Facility(min) => (min.x as f64, min.y as f64),
         Target::Station(id) => (f64::from(id.index), f64::from(id.generation)),
+        Target::Road(id) => (f64::from(id.index), f64::from(id.generation)),
     };
     out[INSPECT_LENGTH - 2] = a;
     out[INSPECT_LENGTH - 1] = b;
     match found.info {
+        Inspected::Road(r) => {
+            out[0] = 4.0;
+            // 小、中、大の道路は片側の車線の数、高速道路は 0
+            out[1] = match r.kind {
+                SegmentKind::Road(k) => f64::from(k as u8),
+                SegmentKind::Highway => 0.0,
+            };
+            out[2] = f64::from(r.congestion as u8);
+        }
         Inspected::Station(st) => {
             out[0] = 3.0;
             out[1] = st.waiting as f64;

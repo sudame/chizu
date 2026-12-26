@@ -35,6 +35,7 @@ import {
 import { setupHudPanel, trackHeight } from "./hud-panel.ts";
 import { inspectCard, setupInspectCard } from "./inspect-card.ts";
 import { type InspectDetail, parseInspectDetail } from "./inspect-detail.ts";
+import { parseRoadDetail, type RoadDetail, roadCard } from "./inspect-road.ts";
 import { applyInspectReply, type InspectView, setupInspector } from "./inspector.ts";
 import { keyAction, PanKeys } from "./keys.ts";
 import { renderLegend } from "./legend.ts";
@@ -1570,6 +1571,7 @@ function updatePreview(): void {
       buildings: cityBuildings,
       facilities: cityFacilities,
       stations: railStations,
+      roads: roadIndex,
     });
     if (pressable !== null) {
       // 押せるものを薄く縁取り、押しているあいだは濃くする
@@ -1759,7 +1761,7 @@ function serviceChoice(service: ServiceName, { at, rotation }: FacilitySpot) {
 const INSPECT_INTERVAL_MS = 400;
 // 最初はマスで引き、答えが届いたら押したものの識別子で引く。消えたら閉じる
 let inspected: InspectQuery | null = null;
-let inspectedDetail: InspectDetail | null = null;
+let inspectedDetail: InspectDetail | RoadDetail | null = null;
 const inspectorPanel = element<HTMLElement>("#inspector");
 const inspectLinks = new InspectLinks(element<SVGSVGElement>("#inspect-links"));
 const showCard = setupInspectCard(element<HTMLElement>("#inspector [data-inspector-card]"), () => {
@@ -1778,19 +1780,27 @@ function fitInset() {
     bottom: 112,
   };
 }
-/** 押したものの絵と、地図の線を出す。null なら消す。 */
-function showInspected(view: InspectView | null, detail: InspectDetail | null): void {
-  inspectedDetail = view === null ? null : detail;
+/** 押したものの絵と、地図の線を出す。null なら消す。`data` は inspect_detail の数の並び。 */
+function showInspected(view: InspectView | null, data: number[] = []): void {
+  if (view?.kind === "road") {
+    const road = parseRoadDetail(data);
+    inspectedDetail = road;
+    showCard(road === null ? "" : roadCard(view, road));
+    inspectLinks.showRoad(road);
+    return;
+  }
+  const detail = view === null ? null : parseInspectDetail(data);
+  inspectedDetail = detail;
   showCard(view === null ? "" : inspectCard(view, detail));
   const home =
     view?.kind === "building" && (view.zone === "Residential" || view.zone === "ResidentialLow");
-  inspectLinks.show(inspectedDetail, home);
+  inspectLinks.show(detail, home);
 }
 const inspector = setupInspector(
   inspectorPanel,
   () => {
     inspected = null;
-    showInspected(null, null);
+    showInspected(null);
   },
   (command) => {
     sendCommand(command);
@@ -1799,7 +1809,7 @@ const inspector = setupInspector(
 );
 function closeInspector(): void {
   inspected = null;
-  showInspected(null, null);
+  showInspected(null);
   inspector.close();
 }
 closeWithEscape({ isOpen: () => inspected !== null, close: closeInspector });
@@ -2725,7 +2735,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     if (!result.stale) {
       inspected = result.query;
       inspector.show(result.view);
-      showInspected(result.view, parseInspectDetail(message.detail));
+      showInspected(result.view, message.detail);
     }
     return;
   }
