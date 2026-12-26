@@ -6,8 +6,8 @@
 use std::collections::BTreeMap;
 
 use chizu_core::{
-    ApplyOutcome, Command, LaneMode, LinkId, RoadKind, SimSpeed, TICKS_PER_DAY, TilePos, TileRect,
-    World,
+    ApplyOutcome, Command, LaneMode, LinkId, RoadKind, ServiceKind, SimSpeed, TICKS_PER_DAY,
+    TilePos, TileRect, World,
 };
 use chizu_scenario::small_grid_city;
 
@@ -57,7 +57,14 @@ fn third_day(mut w: World, speed: SimSpeed) -> Day {
 /// 街が育つ 3 日間を、細かい計算だけと一括の計算だけで回し、3 日目の数字を比べる。
 #[test]
 fn the_coarse_calculation_stays_close_to_the_fine_one() {
-    let city = small_grid_city(4);
+    let mut city = small_grid_city(4);
+    // 医療がないと育ちが鈍り、街が小さくなって揺れが大きく出る。街のまんなかの街区に病院を置く。
+    let placed = city.apply(&Command::PlaceBuilding {
+        kind: ServiceKind::Hospital,
+        at: TilePos::new(-7, -7),
+        rotation: 0,
+    });
+    assert_eq!(placed, ApplyOutcome::Applied);
     let (fine, coarse) = std::thread::scope(|s| {
         let fine = s.spawn(|| third_day(city.clone(), SimSpeed::NORMAL));
         let coarse = third_day(city.clone(), SimSpeed::MAX);

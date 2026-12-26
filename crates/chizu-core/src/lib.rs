@@ -13,6 +13,7 @@ pub mod jobs;
 pub mod movement;
 pub mod network;
 pub mod policy;
+pub mod public_service;
 pub mod rail;
 pub mod record;
 pub mod rng;
@@ -49,6 +50,7 @@ pub use network::{
     Dir, KindChange, Lane, LaneId, LaneMode, Line, LinkId, Network, Node, NodeControl, Segment,
     SegmentId, SegmentKind, TILE_MM, road_change_cost,
 };
+pub use public_service::{PublicFacility, PublicLevels, PublicService};
 pub use rail::{
     Block, CapLimit, LineCapacity, LineId, RAIL_BLOCK_MAX_TILES, Rail, RailLine, RailNode,
     RailNodeId, RailTally, ShortSpan, Station, StationId, Step, StepKind, TRAIN_BLOCK_LEN_MM,

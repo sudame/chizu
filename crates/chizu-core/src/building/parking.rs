@@ -323,6 +323,7 @@ mod tests {
             level,
             leveled_at: Tick(0),
             supply: Supply::default(),
+            public: Default::default(),
             form: crate::building::LotForm::Street,
         }
     }

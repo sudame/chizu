@@ -17,6 +17,7 @@ use crate::command::{ServiceKind, ZoneKind};
 use crate::id::BuildingId;
 use crate::network::{SegmentKind, TILE_MM, road_cost_per_tile};
 use crate::policy::Policy;
+use crate::public_service::PublicService;
 use crate::rail::train::TRAIN_UPKEEP_PER_DAY;
 use crate::round;
 use crate::service::MAX_FACILITY_LEVEL;
@@ -140,6 +141,8 @@ pub struct Finances {
     pub parking_upkeep: Money,
     /// 公園の維持費。
     pub park_upkeep: Money,
+    /// 公共サービスの施設の維持費。添え字は [`PublicService::index`]。
+    pub public_upkeep: [Money; PublicService::ALL.len()],
     /// 鉄道の維持費。駅の外の線路（建設費の [`ROAD_UPKEEP_PERMILLE_PER_DAY`]）と、駅と、走っている列車の分である。
     pub rail_upkeep: Money,
     /// 入れている街の政策の費用。添え字は [`Policy::index`]。
@@ -154,10 +157,14 @@ impl Finances {
     }
 
     pub fn expenses(&self) -> Money {
-        self.facility_upkeep.iter().chain(&self.policies).fold(
-            self.road_upkeep + self.parking_upkeep + self.park_upkeep + self.rail_upkeep,
-            |a, b| a + *b,
-        )
+        self.facility_upkeep
+            .iter()
+            .chain(&self.public_upkeep)
+            .chain(&self.policies)
+            .fold(
+                self.road_upkeep + self.parking_upkeep + self.park_upkeep + self.rail_upkeep,
+                |a, b| a + *b,
+            )
     }
 
     /// 収入から支出を引いた額。負なら赤字である。
@@ -252,6 +259,10 @@ impl World {
             let upkeep = facility.stats().upkeep;
             match facility.kind.utility_slot() {
                 Some(i) => f.facility_upkeep[i] = f.facility_upkeep[i] + upkeep,
+                None if let Some(p) = facility.kind.public() => {
+                    let i = p.service.index();
+                    f.public_upkeep[i] = f.public_upkeep[i] + upkeep;
+                }
                 None if facility.kind.park().is_some() => {
                     f.park_upkeep = f.park_upkeep + upkeep;
                 }

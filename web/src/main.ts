@@ -163,6 +163,7 @@ import {
   parseServiceTable,
   pickCrosswalk,
   placeServiceCommand,
+  publicReachNote,
   type RoadCostTable,
   roadCost,
   type ServiceInfo,
@@ -1233,6 +1234,9 @@ function updatePreview(): void {
     }
     if (isPark(tool.service)) {
       cost = `${parkRangeNote(tool.service)}・${cost}`;
+    }
+    if (info.people > 0) {
+      cost = `${publicReachNote(info)}・${cost}`;
     }
     if (parking) {
       const fresh = probe?.service === tool.service && probe.x === at.x && probe.y === at.y;

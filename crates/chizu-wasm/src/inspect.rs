@@ -5,6 +5,7 @@
 use chizu_core::building::Building;
 use chizu_core::clock::GAME_SECONDS_PER_TICK;
 use chizu_core::happiness::{commute_time, total};
+use chizu_core::public_service::PublicService;
 use chizu_core::service::FacilityLevel;
 use chizu_core::world::economy::milestone_population;
 use chizu_core::{
@@ -47,6 +48,8 @@ pub struct BuildingInfo {
     pub car_places: Option<CarPlaceInfo>,
     /// 正面のマスの、騒音、汚染、公園の緑。住民の幸福度に使う値と同じである。
     pub environment: Reading,
+    /// 住宅だけ。医療の届き方の質（0〜100）。
+    pub health: Option<u8>,
     pub lot: LotInfo,
 }
 
@@ -96,6 +99,18 @@ pub struct FacilityInfo {
     pub parking: Option<ParkingInfo>,
     /// 改良できる種類の施設（発電所と浄水場）だけ。
     pub upgrade: Option<UpgradeInfo>,
+    /// 公共サービスの施設だけ。
+    pub public: Option<PublicInfo>,
+}
+
+/// 公共サービスの施設の受け持ち。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PublicInfo {
+    /// 受け持っている住民の数と、受け持てる住民の数。
+    pub served: u64,
+    pub capacity: u64,
+    /// 届く範囲（道のりのマス）。
+    pub reach: u64,
 }
 
 /// 施設の段と、次の段。
@@ -184,6 +199,15 @@ fn facility_info(world: &World, f: &chizu_core::service::Facility) -> Found {
             own_fee: world.lot_fees().own(f.area.min).is_some(),
         }
     });
+    let public = f.kind.public().map(|p| {
+        let loads = world.public_loads(p.service);
+        let own = |i: usize| world.facilities()[i].area.min == f.area.min;
+        PublicInfo {
+            served: loads.iter().find(|(i, _)| own(*i)).map_or(0, |(_, n)| *n),
+            capacity: p.capacity,
+            reach: p.reach,
+        }
+    });
     Found {
         target: Target::Facility(f.area.min),
         info: Inspected::Facility(FacilityInfo {
@@ -191,6 +215,7 @@ fn facility_info(world: &World, f: &chizu_core::service::Facility) -> Found {
             capacity: f.stats().capacity,
             upkeep_per_day: f.stats().upkeep.0,
             parking,
+            public,
             upgrade: f.kind.level(2).map(|_| UpgradeInfo {
                 level: f.level,
                 next: f.next_level().map(|(_, next)| {
@@ -320,6 +345,8 @@ fn building_info(world: &World, id: BuildingId) -> Option<BuildingInfo> {
         residents: None,
         car_places: None,
         environment: world.environment().at(b.front),
+        health: (b.zone.kind() == ZoneKind::Residential)
+            .then(|| b.public[PublicService::Health.index()]),
         lot: LotInfo::of(world, id, b),
     };
     if b.zone.kind() != ZoneKind::Residential {
@@ -387,7 +414,7 @@ fn building_info(world: &World, id: BuildingId) -> Option<BuildingInfo> {
 }
 
 /// 画面に渡す数の個数。
-pub const INSPECT_LENGTH: usize = 28;
+pub const INSPECT_LENGTH: usize = 29;
 
 /// 駅の欄に並べる、止まる路線の数の上限。
 pub const STATION_LINES: usize = 10;
@@ -400,12 +427,14 @@ const STATION_WALK_AT: usize = 8 + STATION_LINES;
 /// 建物：`[1, 区画の種類, 段階, 電気, 水道, 上限, 埋まっている数, 住民の数, 幸福度, 通勤の点数,
 /// 生活サービスの点数, 暮らし向きの点数, 通勤の所要時間（時計の秒）, 自宅の枠の数, 自宅の枠を持つ世帯,
 /// 共同の駐車場の枠を借りている世帯, 車を持つ世帯のうち枠を持たない世帯, 駐車場の点数, 駐車場の平面の台数,
-/// 建物の中の台数, 平面に停めてある台数, 建物の中に停めてある台数, 環境の点数, 騒音, 汚染, 公園の緑]`。自宅の枠の数から枠を持たない世帯までの 4 つは
+/// 建物の中の台数, 平面に停めてある台数, 建物の中に停めてある台数, 環境の点数, 騒音, 汚染, 公園の緑, 医療の届き方の質]`。自宅の枠の数から枠を持たない世帯までの 4 つは
 /// 住宅だけで、ほかは -1 である。駐車場の点数は、住民のいる住宅だけで、ほかは -1 である。
 /// 環境の点数からあとの 4 つ（22〜25 番目）は、その建物の場所のいまの値（どれも 0〜100）で、住民がいなくても、住宅でなくても入る。
+/// 医療の届き方の質（26 番目）は住宅だけで、ほかは -1 である。
 /// 施設：`[2, 施設の種類, 供給量, 1 日の維持費, 台数, 貸した枠, 停まっている台数, 外来の車,
 /// 段, 次の段に上げる費用, その供給量, その維持費, その騒音と汚染の割合（%）, 上げられるようになる人口（もう上げられるなら 0）,
-/// 料金（借りた枠 1 つの 1 日の額）, 自分の料金を決めているか（0 か 1）, 料金の上限, -1, ...]`。
+/// 料金（借りた枠 1 つの 1 日の額）, 自分の料金を決めているか（0 か 1）, 料金の上限,
+/// 受け持っている住民の数, 受け持てる住民の数, 届く範囲, -1, ...]`。受け持ちの 3 つ（17〜19 番目）は公共サービスの施設だけである。
 /// 台数からの 4 つと料金からの 3 つは共同の駐車場だけ、段からの 6 つは改良できる施設だけで、ほかの施設は -1 である。上げきった施設は段だけを持つ。
 /// 駅：`[3, 待っている人, 乗った人（積み上げ）, 降りた人（積み上げ）, 徒歩圏の世帯（出入口がなければ -1）, そのうち車を持てない世帯,
 /// 乗りきれず人が残ったか（0 か 1）, 止まる路線の数 n（最大 [`STATION_LINES`]）, 路線の添え字 × n, -1, ...,
@@ -465,6 +494,9 @@ pub fn encode(found: Option<Found>) -> Vec<f64> {
                     f64::from(chizu_core::command::MAX_PARKING_FEE),
                 ]);
             }
+            if let Some(p) = f.public {
+                out[17..20].copy_from_slice(&[p.served, p.capacity, p.reach].map(|v| v as f64));
+            }
             if let Some(u) = f.upgrade {
                 out[8] = f64::from(u.level);
                 if let Some((next, population)) = u.next {
@@ -479,6 +511,9 @@ pub fn encode(found: Option<Found>) -> Vec<f64> {
             }
         }
         Inspected::Building(b) => {
+            if let Some(q) = b.health {
+                out[26] = f64::from(q);
+            }
             out[..7].copy_from_slice(&[
                 1.0,
                 f64::from(b.zone as u8),
@@ -976,6 +1011,27 @@ pub(crate) mod tests {
         assert_eq!(plant[2], ServiceKind::PowerPlant.capacity() as f64);
         assert_eq!(plant[4..8], [-1.0; 4]);
     }
+
+    /// 診療所は受け持っている住民の数を、住宅は医療の届き方を出す。
+    #[test]
+    fn a_clinic_shows_the_people_it_serves() {
+        let (mut sim, _guard) = crate::test_town::carless_town(1);
+        let house = area_min(sim.world(), homes(sim.world())[0]);
+        assert_eq!(sim.inspect(house)[26], 0.0);
+        crate::test_town::place_lot(&mut sim, ServiceKind::Clinic, 28);
+        let found = sim.inspect(TilePos::new(28, 9));
+        let clinic = ServiceKind::Clinic.public().unwrap();
+        let people = sim.world().housed_citizens();
+        assert!(people > 0);
+        assert_eq!(
+            found[17..20],
+            [people, clinic.capacity, clinic.reach].map(|v| v as f64)
+        );
+        assert_eq!(sim.inspect(house)[26], 100.0);
+        // ほかの施設の受け持ちの欄は空
+        assert_eq!(sim.inspect(TilePos::new(16, 8))[17..20], [-1.0; 3]);
+    }
+
     /// 駅は、待っている人、乗り降りの数、徒歩圏の世帯、止まる路線を出す。識別子で引き直せる。
     #[test]
     fn a_station_shows_its_waiting_riders_catchment_and_lines() {
@@ -1012,7 +1068,11 @@ pub(crate) mod tests {
         // 歩いて着いた人はまだいないので、歩いた時間は -1、ずれは 0
         assert_eq!(found[18..22], [0.0, -1.0, 0.0, 0.0]);
         // 識別子（最後の 2 つ）で引き直すと同じ答えになる
-        let again = sim.inspect_target(found[0], found[26], found[27]);
+        let again = sim.inspect_target(
+            found[0],
+            found[INSPECT_LENGTH - 2],
+            found[INSPECT_LENGTH - 1],
+        );
         assert_eq!(again, found);
         // 駅のない所は空
         assert!(sim.inspect(TilePos::new(40, 30)).is_empty());

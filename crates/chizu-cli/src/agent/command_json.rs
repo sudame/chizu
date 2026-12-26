@@ -98,7 +98,9 @@ mirror_enum!(
         ParkingGarage,
         Station,
         SmallPark,
-        LargePark
+        LargePark,
+        Clinic,
+        Hospital
     }
 );
 

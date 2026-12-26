@@ -25,6 +25,7 @@
     "tax": 9,
     "littleGreen": 10,
     "noise": 11,
-    "pollution": 12
+    "pollution": 12,
+    "littleHealthcare": 13
   }
 }

@@ -23,11 +23,12 @@ impl World {
         routing::check(&self.network).map_err(SnapshotError::Network)?;
         let synced = self.router.router.version() == self.network.version();
         // 後の確かめは前の確かめを前提にするので、順に見て、最初に食い違ったところで止める。
-        let checks: [(&'static str, &dyn Fn() -> bool); 11] = [
+        let checks: [(&'static str, &dyn Fn() -> bool); 12] = [
             ("道路網", &|| self.network.is_consistent()),
             ("鉄道", &|| self.rail.is_consistent()),
             ("土地", &|| self.land_is_consistent()),
             ("建物と施設", &|| self.buildings_are_consistent()),
+            ("公共サービス", &|| self.public_is_consistent()),
             ("住民", &|| self.population.is_consistent()),
             ("車の枠", &|| {
                 self.car_places

@@ -21,11 +21,11 @@ use crate::snapshot::{Header, Mover, TripleBuffer};
 use crate::undo::{History, Moved, Step};
 
 /// [`Sim::overview`] が返す数のうち、固定の並びの個数。そのあとに止まっている道路網の並びが続く。画面の側の `OVERVIEW_LENGTH` と合わせる。
-pub const OVERVIEW_LENGTH: usize = 25;
+pub const OVERVIEW_LENGTH: usize = 26;
 
-/// [`Sim::overview`] のうち、駐車場の点数の平均の位置。次が環境の点数で、そのあとに土地の値段と買ったチャンクの数が続く。
+/// [`Sim::overview`] のうち、駐車場の点数の平均の位置。次が環境の点数で、そのあとに土地の値段、買ったチャンクの数、公共サービスの点数が続く。
 #[cfg(test)]
-const PARKING_AT: usize = OVERVIEW_LENGTH - 4;
+const PARKING_AT: usize = OVERVIEW_LENGTH - 5;
 
 /// [`Sim::carless`] が返す数のうち、固定の並びの個数。そのあとに世帯の多い区切りの並びが続く。画面の側の `CARLESS_FIXED` と合わせる。
 pub const CARLESS_FIXED: usize = 6;
@@ -1284,6 +1284,7 @@ impl Sim {
     /// 道路の維持費、発電所と浄水場の維持費、共同の駐車場の維持費、共同の駐車場の料金、料金の上限、料金の収入、鉄道の維持費、
     /// 鉄道の運賃、運賃の上限、前の日の運賃の収入、公園の維持費。そのあとに、街の政策（[`Policy::ALL`] の順）ごとに、
     /// 入れていれば 1、入れられるようになる人口（もう入れられるなら 0）、入れたときの 1 日の費用の 3 つを並べる。
+    /// 最後に、医療の施設の維持費を置く（ほかの要素の位置を変えないよう末尾にした）。
     /// 区画の種類の順は住宅、商業、工業、オフィス。金額はどれも 1 日あたりである。
     pub fn finance(&self) -> Vec<f64> {
         let f = self.world.finances();
@@ -1312,6 +1313,7 @@ impl Sim {
             out.push(needs as f64);
             out.push(costs[p.index()].0 as f64);
         }
+        out.extend(f.public_upkeep.map(|m| m.0 as f64));
         out
     }
 
@@ -1356,7 +1358,7 @@ impl Sim {
     /// 次の段階に届く人口、いまの段階までで買える枠の数、次の段階で買える枠の数。
     /// そのあとに、住宅・商業・工業・オフィスの順で、区画ごとに
     /// 電気か水道の余裕がなくて新築が止まっている間口の数、そのうち電気、水道の余裕がない間口の数を並べる。
-    /// 最後に、駐車場の点数の平均、環境の点数の平均、次に買うチャンクの値段、買ったチャンクの数を置く
+    /// 最後に、駐車場の点数の平均、環境の点数の平均、次に買うチャンクの値段、買ったチャンクの数、公共サービスの点数の平均を置く
     /// （あとから足した要素なので、ほかの要素の位置を変えないよう末尾にした）。
     /// 建物の表が変わらなくても動く値なので、街の数字（[`Sim::city_stats`]）とは別に返す。
     pub fn overview(&self) -> Vec<f64> {
@@ -1380,6 +1382,7 @@ impl Sim {
         out.extend([parts.parking, parts.environment].map(f64::from));
         out.push(self.world.next_chunk_price().0 as f64);
         out.push(f64::from(self.world.chunks_bought()));
+        out.push(f64::from(parts.public));
         // 最初の [`OVERVIEW_LENGTH`] 個のあとに、新築が止まっている道路網ごとの `[x, y, 足りない資源]` を並べる。
         // `x, y` は網の中で止まっている間口のうち座標が最小のマス、足りない資源は電気が 1、水道が 2 の和である。
         // 網は中核が決めた順に並ぶ。
@@ -2014,8 +2017,11 @@ mod tests {
         assert_eq!(o[7], 6.0);
         assert_eq!(o[8], 9.0);
         assert!(o[9..PARKING_AT].iter().all(|v| *v == 0.0));
-        // 駐車場と環境の点数は、ほかの要素と同じく中立の値から始まる
-        assert_eq!(o[PARKING_AT..OVERVIEW_LENGTH], [50.0, 50.0, 50_000.0, 0.0]);
+        // 駐車場と環境の点数は、ほかの要素と同じく中立の値から始まる。公共サービスは求められていないので満点である
+        assert_eq!(
+            o[PARKING_AT..OVERVIEW_LENGTH],
+            [50.0, 50.0, 50_000.0, 0.0, 100.0]
+        );
         assert!(o[OVERVIEW_LENGTH..].is_empty());
     }
 
@@ -2298,7 +2304,7 @@ mod tests {
         );
         // 線路の維持費が収支の運賃の手前に出る
         let finance = sim.finance();
-        assert_eq!(finance.len(), 30);
+        assert_eq!(finance.len(), 31);
         assert_eq!(finance[16], sim.world().finances().rail_upkeep.0 as f64);
         assert!(finance[16] > 0.0);
     }
@@ -2535,7 +2541,7 @@ mod tests {
     fn finance_follows_tax_rate_commands_and_the_log() {
         let mut sim = Sim::new(0);
         let before = sim.finance();
-        assert_eq!(before.len(), 30);
+        assert_eq!(before.len(), 31);
         assert_eq!(before[0], f64::from(MAX_TAX_PERMILLE));
         // 住宅、商業、工業、オフィスの順の税率
         assert_eq!(&before[1..5], &[100.0; 4]);
@@ -2921,10 +2927,19 @@ mod tests {
     }
 
     #[test]
+    fn finance_ends_with_the_upkeep_of_the_clinics() {
+        let (mut sim, _guard) = crate::test_town::carless_town(0);
+        assert_eq!(sim.finance().last(), Some(&0.0));
+        crate::test_town::place_lot(&mut sim, ServiceKind::Clinic, 28);
+        let upkeep = ServiceKind::Clinic.upkeep_per_day().0 as f64;
+        assert_eq!(sim.finance().last(), Some(&upkeep));
+    }
+
+    #[test]
     fn finance_includes_the_parking_fee_and_its_income() {
         let (mut sim, _guard) = crate::test_town::carless_town(1);
         let f = sim.finance();
-        assert_eq!(f.len(), 30);
+        assert_eq!(f.len(), 31);
         assert_eq!(f[13], f64::from(chizu_core::world::INITIAL_PARKING_FEE));
         assert_eq!(f[14], f64::from(chizu_core::command::MAX_PARKING_FEE));
         assert_eq!(f[15], 0.0);

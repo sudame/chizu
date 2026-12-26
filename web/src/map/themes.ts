@@ -8,12 +8,14 @@ import { HIGHWAY_CODE } from "./lanes.ts";
 import {
   GREEN_LAYER,
   GREEN_LEVELS,
+  HEALTH_LAYER,
   NOISE_LAYER,
   NOISE_LEVELS,
   PARKING_LAYER,
   PARKING_LOT_LEVELS,
   POLLUTION_LAYER,
   POLLUTION_LEVELS,
+  PUBLIC_LEVELS,
   THEME_COLORS,
   TRAFFIC_LAYER,
   TRAFFIC_LEVELS,
@@ -32,6 +34,7 @@ export type ThemeId =
   | "walkers"
   | "power"
   | "water"
+  | "health"
   | "parking"
   | "transit"
   | "noise"
@@ -51,6 +54,12 @@ export type Theme = {
 /** 公共交通の主題図のボタンの見本の色。駅の丸と同じ交通の系統の灰青である。 */
 const TRANSIT_SWATCH = "#5f6b7a";
 
+/** 医療の主題図のボタンの見本の色。病院の丸と同じ赤である。 */
+const HEALTH_SWATCH = "#d93025";
+
+/** 医療が求められ始める人口。chizu-core の PublicService::wanted_from と同じ。 */
+export const HEALTH_WANTED_FROM = 1_500;
+
 /** 段階の並びの i 番めの色。 */
 function levelColor(levels: readonly { color: Color }[], i: number): Color | null {
   return levels[i]?.color ?? null;
@@ -67,6 +76,7 @@ export const THEMES: readonly Theme[] = [
   { id: "walkers", label: "歩く人", layer: WALKER_LAYER, swatch: levelColor(WALKER_LEVELS, 1) },
   { id: "power", label: "電気", layer: 1, swatch: THEME_COLORS.suppliedBuilding },
   { id: "water", label: "水道", layer: 2, swatch: THEME_COLORS.enoughRoad },
+  { id: "health", label: "医療", layer: HEALTH_LAYER, swatch: hex(HEALTH_SWATCH) },
   { id: "parking", label: "駐車場", layer: PARKING_LAYER, swatch: THEME_COLORS.lotNearlyFull },
   { id: "transit", label: "公共交通", layer: null, swatch: hex(TRANSIT_SWATCH) },
   { id: "noise", label: "騒音", layer: NOISE_LAYER, swatch: levelColor(NOISE_LEVELS, 2) },
@@ -243,6 +253,21 @@ export function themeLegend(
           label: "施設につながっていない",
           kind: "dash",
           color: cssColor(THEME_COLORS.unconnectedRoad),
+        },
+      ];
+    case "health":
+      return [
+        ...levelLegend(PUBLIC_LEVELS),
+        {
+          label: "届いていない",
+          kind: "hatch",
+          color: cssColor(THEME_COLORS.unsuppliedBuilding),
+          accent: cssColor(THEME_COLORS.unsuppliedHatch),
+        },
+        {
+          label: `${HEALTH_WANTED_FROM.toLocaleString("ja-JP")} 人までの街には要らない`,
+          kind: "note",
+          color: "transparent",
         },
       ];
     case "parking":

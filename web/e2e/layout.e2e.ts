@@ -56,6 +56,11 @@ const STATES: { name: string; open: ((page: Page) => Promise<void>)[]; shown: st
   { name: "収支", open: [finance], shown: ["#finance"] },
   { name: "道路の 2 段目", open: [press('button[data-menu="road"]')], shown: ["#menu-road"] },
   { name: "区画の 2 段目", open: [press('button[data-menu="zone"]')], shown: ["#menu-zone"] },
+  {
+    name: "施設の 2 段目",
+    open: [press('button[data-menu="service"]')],
+    shown: ["#menu-service"],
+  },
   // 横断歩道を外す、戻す道具も入るので、2 段目のうちでいちばん幅が広い
   { name: "信号の 2 段目", open: [press('button[data-menu="signal"]')], shown: ["#menu-signal"] },
   { name: "長い見積もりと凡例", open: [longStatus], shown: ["#tool-status", "#theme-legend"] },

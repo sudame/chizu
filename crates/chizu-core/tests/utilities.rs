@@ -71,7 +71,9 @@ fn add_facility(w: &mut World, kind: ServiceKind) {
         | ServiceKind::ParkingGarage
         | ServiceKind::Station
         | ServiceKind::SmallPark
-        | ServiceKind::LargePark => {
+        | ServiceKind::LargePark
+        | ServiceKind::Clinic
+        | ServiceKind::Hospital => {
             unreachable!("電気と水道の施設だけを置く")
         }
     };

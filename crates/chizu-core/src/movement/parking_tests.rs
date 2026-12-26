@@ -56,6 +56,7 @@ impl Street {
                     entrance_at,
                     leveled_at: Tick::ZERO,
                     supply: Default::default(),
+                    public: Default::default(),
                     form: Default::default(),
                 })
             })
@@ -713,6 +714,7 @@ fn wide(net: &Network, zone: ZoneKind, front_x: i64, (w, h): (i64, i64), level: 
         level,
         leveled_at: Tick::ZERO,
         supply: Default::default(),
+        public: Default::default(),
         form: Default::default(),
     }
 }

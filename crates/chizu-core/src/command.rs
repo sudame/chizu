@@ -177,6 +177,10 @@ pub enum ServiceKind {
     SmallPark = 6,
     /// 大きな公園。
     LargePark = 7,
+    /// 診療所。
+    Clinic = 8,
+    /// 病院。
+    Hospital = 9,
 }
 
 impl ServiceKind {
@@ -189,6 +193,8 @@ impl ServiceKind {
             5 => Some(ServiceKind::Station),
             6 => Some(ServiceKind::SmallPark),
             7 => Some(ServiceKind::LargePark),
+            8 => Some(ServiceKind::Clinic),
+            9 => Some(ServiceKind::Hospital),
             _ => None,
         }
     }

@@ -25,15 +25,16 @@ import {
 import { FINANCE_LENGTH, isWorkerToMain } from "./protocol/messages.ts";
 
 // 税率の上限、税率 4 つ、税収 4 つ、道路、発電所、浄水場、駐車場の維持費、駐車場の料金、料金の上限、料金の収入、鉄道の維持費、
-// 運賃、運賃の上限、運賃の収入、公園の維持費。続けて政策ごとに、入れているか、使えるようになる人口、費用
+// 運賃、運賃の上限、運賃の収入、公園の維持費。続けて政策ごとに、入れているか、使えるようになる人口、費用。最後に医療の維持費
 const SAMPLE = [
   300, 100, 120, 100, 0, 1_000, 400, 300, 0, 180, 1_200, 0, 96, 10, 50, 120, 24, 5, 20, 60, 150, 0,
-  0, 40, 0, 0, 60, 0, 10_000, 60,
+  0, 40, 0, 0, 60, 0, 10_000, 60, 70,
 ];
-const NO_POLICIES = Array.from({ length: 9 }, () => 0);
+/** 切っている政策と、医療の維持費。 */
+const NO_POLICIES = Array.from({ length: 10 }, () => 0);
 const DEFICIT = [
   300, 100, 100, 100, 100, 0, 0, 0, 0, 180, 1_200, 0, 96, 10, 50, 0, 0, 5, 20, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, 0,
+  0, 0, 0, 0, 0,
 ];
 
 describe("parseFinance", () => {
@@ -54,6 +55,7 @@ describe("parseFinance", () => {
       parkingUpkeep: 96,
       railUpkeep: 24,
       parkUpkeep: 150,
+      healthUpkeep: 70,
       parkingFee: 10,
       maxParkingFee: 50,
       parkingFees: 120,
@@ -67,16 +69,16 @@ describe("parseFinance", () => {
       ],
       income: 1_880,
       // 切っている政策の費用は入れない
-      expenses: 1_650,
-      net: 230,
+      expenses: 1_720,
+      net: 160,
     });
   });
 
   it("入れた政策の費用だけを支出に足す", () => {
     const on = [...SAMPLE];
     on[21] = 1;
-    expect(parseFinance(on)?.expenses).toBe(1_690);
-    expect(parseFinance(on)?.net).toBe(190);
+    expect(parseFinance(on)?.expenses).toBe(1_760);
+    expect(parseFinance(on)?.net).toBe(120);
   });
 
   it("支出が収入を上回れば赤字", () => {
@@ -130,14 +132,14 @@ describe("文言と数字の整形", () => {
   it("見出しと所持金の横の文は、赤字のときだけそれを示す", () => {
     expect(summaryText(null)).toBe("収支");
     const surplus = parseFinance(SAMPLE);
-    expect(summaryText(surplus)).toBe("収支 +230 / 日");
+    expect(summaryText(surplus)).toBe("収支 +160 / 日");
     expect(deficitNote(surplus)).toBe("");
     expect(deficitNote(null)).toBe("");
     const deficit = parseFinance(DEFICIT);
     expect(summaryText(deficit)).toBe("収支 -1,476 / 日（赤字）");
     expect(deficitNote(deficit)).toBe("赤字 -1,476 / 日");
     // 上の帯には、黒字でも 1 日あたりの収支を出す
-    expect(balanceNote(surplus)).toBe("+230 / 日");
+    expect(balanceNote(surplus)).toBe("+160 / 日");
     expect(balanceNote(deficit)).toBe("赤字 -1,476 / 日");
     expect(balanceNote(null)).toBe("");
   });
@@ -162,10 +164,11 @@ describe("文言と数字の整形", () => {
       { label: "駐車場の維持費", value: "-96" },
       { label: "鉄道の維持費", value: "-24" },
       { label: "公園の維持費", value: "-150" },
+      { label: "医療の維持費", value: "-70" },
     ]);
     expect(rows.parkingFees).toEqual({ label: "駐車場の料金", value: "+120" });
     expect(rows.fares).toEqual({ label: "鉄道の運賃", value: "+60" });
-    expect(rows.net).toEqual({ label: "差し引き", value: "+230" });
+    expect(rows.net).toEqual({ label: "差し引き", value: "+160" });
   });
 });
 

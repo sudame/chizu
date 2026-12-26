@@ -908,7 +908,7 @@
         align-items: center;
       }
       .tool-menu .row > span {
-        min-width: 4.5em;
+        min-width: 5em;
         font-size: 12px;
         color: var(--ink-sub);
       }
@@ -1668,13 +1668,25 @@
       </div>
       <div id="menu-service" class="tool-menu panel" hidden>
         <div class="row">
+          <span>電気と水道</span>
           <button type="button" class="chip" data-tool="service-PowerPlant" aria-pressed="false">発電所</button>
           <button type="button" class="chip" data-tool="service-WaterPump" aria-pressed="false">浄水場</button>
+        </div>
+        <div class="row">
+          <span>交通</span>
           <button type="button" class="chip" data-tool="service-ParkingLot" aria-pressed="false">平面の駐車場</button>
           <button type="button" class="chip" data-tool="service-ParkingGarage" aria-pressed="false">駐車場ビル</button>
           <button type="button" class="chip" data-tool="service-Station" aria-pressed="false">駅</button>
+        </div>
+        <div class="row">
+          <span>公園</span>
           <button type="button" class="chip" data-tool="service-SmallPark" aria-pressed="false">小さな公園</button>
           <button type="button" class="chip" data-tool="service-LargePark" aria-pressed="false">大きな公園</button>
+        </div>
+        <div class="row">
+          <span>医療</span>
+          <button type="button" class="chip" data-tool="service-Clinic" aria-pressed="false">診療所</button>
+          <button type="button" class="chip" data-tool="service-Hospital" aria-pressed="false">病院</button>
         </div>
       </div>
       <div id="menu-rail" class="tool-menu panel" hidden>
