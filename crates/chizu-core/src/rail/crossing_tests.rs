@@ -613,7 +613,9 @@ fn junction_crossing_town(trains: u8) -> World {
 
 /// [`junction_crossing_town`]。`jammed_beyond` なら、踏切の北に 1 マス挟んだ (13, 6) にも交差点を置く。
 /// 夕方に南から北へ帰る車は、交差点を出てすぐ踏切を渡り、その先の交差点の手前で詰まる。
+/// 車が朝夕に集中するよう、工場の夕方と夜の組と、夜の外出はなくす。
 fn junction_crossing_town_with(trains: u8, jammed_beyond: bool) -> World {
+    crate::world::people::testing::set_daytime_only(true);
     let seed = 6;
     assert_eq!(crate::world::highway_line(seed).start, at(20, -64));
     let (mut w, a, b) = crossing_world_with(

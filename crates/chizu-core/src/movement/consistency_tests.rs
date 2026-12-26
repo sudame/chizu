@@ -83,3 +83,32 @@ fn broken_references_in_the_trips_are_found() {
         assert!(!t.is_consistent(net, true), "{what}");
     }
 }
+
+#[test]
+fn broken_schedules_in_the_coarse_trips_are_found() {
+    let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+    let speed = crate::command::SimSpeed::MAX;
+    w.apply(&crate::Command::SetSimSpeed { speed });
+    let at = (0..2 * crate::TICKS_PER_DAY)
+        .find_map(|_| {
+            w.step();
+            w.trips().rows.iter().position(Option::is_some)
+        })
+        .expect("移動の主体がいない");
+    let (net, good) = (w.network(), w.trips());
+    assert!(good.is_consistent(net, true));
+    let cases: [Case; 3] = [
+        ("予定のない主体", &|t| {
+            t.rows[at].as_mut().unwrap().schedule = None;
+        }),
+        ("細かい計算に残った予定", &|t| t.coarse = false),
+        ("行の足りない所要時間の表", &|t| {
+            t.stats.forget_rows()
+        }),
+    ];
+    for (what, edit) in cases {
+        let mut t = good.clone();
+        edit(&mut t);
+        assert!(!t.is_consistent(net, true), "{what}");
+    }
+}

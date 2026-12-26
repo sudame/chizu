@@ -1,0 +1,97 @@
+import { chooseLayer } from "../scripts/ui.ts";
+import { expect, test } from "./fixtures.ts";
+
+test("帯は見え、たためる欄と収支の欄は閉じて始まり、画面の 6% も覆わない", async ({
+  page,
+  game,
+}) => {
+  await game.start();
+  for (const id of ["#hud", "#pause", "#hud-population"]) {
+    await expect(page.locator(id)).toBeVisible();
+  }
+  await expect(page.locator("#hud-details")).toBeHidden();
+  await expect(page.locator("#finance")).toBeHidden();
+  const box = await page.locator("#overlay").boundingBox();
+  const covered = ((box?.width ?? 0) * (box?.height ?? 0)) / (1280 * 720);
+  expect(covered).toBeGreaterThan(0);
+  expect(covered).toBeLessThan(0.06);
+});
+
+test("帯の速度は 1、6、48 倍で、いまの速度が押した状態で出る", async ({ page, game }) => {
+  await game.start();
+  await expect(page.locator("#speeds button[data-speed]")).toHaveText(["1 倍", "6 倍", "48 倍"]);
+  await expect(page.locator('#speeds button[data-speed="1"]')).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});
+
+for (const theme of ["water", "demand", "none", "traffic"]) {
+  test(`主題図に ${theme} を選ぶと、読み直しても ${theme} のまま`, async ({ page, game }) => {
+    await game.start();
+    if (theme === "traffic") {
+      // 初めから選ばれているので、覚えたことが分かるよう、ほかを覚えさせておく
+      await chooseLayer(page, "water");
+    }
+    await chooseLayer(page, theme);
+    await page.keyboard.press("Escape");
+    await game.start();
+    await expect(page.locator("#layers")).toHaveAttribute("data-active", theme);
+    await expect(page.locator(`#layers button[data-layer="${theme}"]`)).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(page.locator("#theme-legend")).toBeVisible({ visible: theme !== "none" });
+  });
+}
+
+test("「⋯」を押すと、街の数字、需要、ほかの速度と保存が出る", async ({ page, game }) => {
+  await game.start();
+  await page.locator("#hud-toggle").click();
+  for (const part of [
+    "#hud-details",
+    "#city-numbers",
+    "#demand",
+    "#overview",
+    '#controls button[data-speed="288"]',
+    "#save-open",
+  ]) {
+    await expect(page.locator(part)).toBeVisible();
+  }
+});
+
+test("詳細の欄の開閉は、読み直しても覚えている", async ({ page, game }) => {
+  await game.start();
+  const details = page.locator("#hud-details");
+  await page.locator("#hud-toggle").click();
+  await game.start();
+  await expect(details).toBeVisible();
+  await page.locator("#hud-toggle").click();
+  await game.start();
+  await expect(details).toBeHidden();
+});
+
+test("お金を押すと収支の欄が開き、鉄道がなくても鉄道の維持費の行がある", async ({ page, game }) => {
+  await game.start();
+  await page.locator("#finance-toggle").click();
+  await expect(page.locator("#finance")).toBeVisible();
+  await expect(page.locator("#finance-toggle")).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator("#finance .finance-net")).toBeVisible();
+  await expect(page.getByText("鉄道の維持費")).toBeVisible();
+});
+
+test("収支の欄は、お金をもう一度押すか、地図を押すか、Esc で閉じる", async ({ page, game }) => {
+  await game.start();
+  const finance = page.locator("#finance");
+  const toggle = page.locator("#finance-toggle");
+  for (const close of [
+    () => toggle.click(),
+    () => page.mouse.click(640, 360),
+    () => page.keyboard.press("Escape"),
+  ]) {
+    await toggle.click();
+    await expect(finance).toBeVisible();
+    await close();
+    await expect(finance).toBeHidden();
+  }
+});
