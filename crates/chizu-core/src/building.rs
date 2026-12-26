@@ -441,7 +441,7 @@ pub fn happiness_pull(happiness: u8) -> i64 {
 
 /// 雇える職場の割合の下がり方を決める値（‰）。基準を超えた分がこれと等しいとき、割合は半分になる。
 /// 高い税率では企業が人を雇えなくなり、職のない住民が増えて、幸福度と税収が下がる。
-const JOBS_HALF_TAX_PERMILLE: u64 = 115;
+const JOBS_HALF_TAX_PERMILLE: u64 = 140;
 
 /// 住宅の需要に、税率の基準との差を効かせる強さ。基準より 2‰ 高いごとに 1 引き、2‰ 低いごとに 1 足す。
 /// これより強いと、[`BASE_RESIDENTIAL_DEMAND`] を十数 % で打ち消し、高めの税率で始めた街に人が来なくなる。
@@ -759,7 +759,7 @@ impl DemandBreakdown {
 
 /// 税で職が減った住民の割合を、住宅の需要に効かせる強さ。割合の 2 乗にこの値を掛けて引く。
 /// 2 乗にするのは、基準を少し超えただけではほとんど効かず、上げるほど急に効くようにするためである。
-/// 職場の税率だけが高いとき、20% でいつもある需要（[`BASE_RESIDENTIAL_DEMAND`]）をほぼ打ち消す。
+/// 職場の税率だけが高いとき、20% でいつもある需要（[`BASE_RESIDENTIAL_DEMAND`]）の 3 分の 2 を打ち消す。
 const TAX_JOBLESS_WEIGHT: u64 = 120;
 
 /// 職のない住民が、住宅の需要から引く値。`unwanted` は、税で企業が置きたがらない職場の数である。
@@ -924,8 +924,8 @@ mod tests {
     fn a_high_tax_cuts_jobs_and_demand() {
         assert_eq!(jobs_kept_permille(0), 1_000);
         assert_eq!(jobs_kept_permille(100), 1_000);
-        assert_eq!(jobs_kept_permille(150), 841);
-        assert_eq!(jobs_kept_permille(190), 620);
+        assert_eq!(jobs_kept_permille(150), 886);
+        assert_eq!(jobs_kept_permille(190), 707);
         // 税率が上がるほど減るが、どこにも崖はない。
         let kept: Vec<u64> = (100..=300).map(jobs_kept_permille).collect();
         assert!(kept.windows(2).all(|p| p[0] >= p[1] && p[0] - p[1] <= 12));

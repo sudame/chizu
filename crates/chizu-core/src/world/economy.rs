@@ -28,13 +28,13 @@ pub const HOURS_PER_DAY: u64 = 24;
 pub const TICKS_PER_HOUR: u64 = TICKS_PER_DAY / HOURS_PER_DAY;
 
 /// 働く住民 1 人の 1 日の賃金の、職場の段階によらない部分。
-pub const BASE_WAGE_PER_DAY: i64 = 80;
+pub const BASE_WAGE_PER_DAY: i64 = 60;
 
 /// 職場の段階が 1 上がるごとに、1 日の賃金に足す額。
-pub const WAGE_PER_LEVEL: i64 = 20;
+pub const WAGE_PER_LEVEL: i64 = 17;
 
 /// 職場の区画の種類ごとの、働く住民 1 人あたりの 1 日の利益。添え字は [`ZoneKind::index`]。住宅の欄は使わない。
-pub const PROFIT_PER_WORKER_PER_DAY: [i64; 4] = [0, 60, 70, 90];
+pub const PROFIT_PER_WORKER_PER_DAY: [i64; 4] = [0, 90, 105, 135];
 
 /// 道路の 1 日の維持費の、建設費に対する割合（‰）。
 pub const ROAD_UPKEEP_PERMILLE_PER_DAY: i64 = 10;
