@@ -67,24 +67,42 @@ test("電気の主題図では、届いている建物が緑で、発電所の�
   await expect(page.locator("#theme-legend li")).toHaveCount(5);
 });
 
-test("医療の主題図を出したまま診療所を置くと、住民のいる家が赤から緑に変わる", async ({
+test("診療所を選ぶと医療の届かない家が赤く浮かび、置くと緑に変わり、道具を離すと元の主題図に戻る", async ({
   page,
   game,
 }) => {
   await game.open(CONNECTED, 1, TICKS_PER_DAY);
-  await showTheme(page, "health");
+  const layers = page.locator("#layers");
+  await expect(layers).toHaveAttribute("data-active", "traffic");
+  await pickTool(page, "service-Clinic");
+  await expect(layers).toHaveAttribute("data-active", "health");
   const homes = await game.screenOf(-44, 28);
   const red = async () => (await game.countPixels(homes, 24, [0xf2, 0x8b, 0x82])).count;
   const green = async () => (await game.countPixels(homes, 24, [0x34, 0xa8, 0x53])).count;
   await expect.poll(red).toBeGreaterThan(0);
   expect(await green()).toBe(0);
-  await pickTool(page, "service-Clinic");
   await game.hoverTile(-34, 24);
   await expect(game.map).toHaveAttribute("data-service-placeable", "true");
   await expect(page.locator("#tool-info")).toContainText("1,500 人を受け持つ");
   expect((await game.outcomeOf(() => game.clickTile(-34, 24))).outcome).toBe("Applied");
   await expect.poll(green).toBeGreaterThan(0);
   expect(await red()).toBe(0);
+  await pickTool(page, "none");
+  await expect(layers).toHaveAttribute("data-active", "traffic");
+});
+
+test("施設を持ったまま選んだ主題図は、その施設の主題図より優先し、道具を離しても残る", async ({
+  page,
+  game,
+}) => {
+  await game.open(CONNECTED, 1);
+  const layers = page.locator("#layers");
+  await pickTool(page, "service-Clinic");
+  await expect(layers).toHaveAttribute("data-active", "health");
+  await showTheme(page, "noise");
+  await expect(layers).toHaveAttribute("data-active", "noise");
+  await pickTool(page, "none");
+  await expect(layers).toHaveAttribute("data-active", "noise");
 });
 
 test("水道を選ぶと電気は外れ、発電所も薄まる", async ({ page, game }) => {

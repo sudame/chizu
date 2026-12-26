@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
+import type { ServiceName } from "../protocol/messages.ts";
 import { DATA_LAYERS, PALETTE_SIZE, PARKING_LAYER, TRAFFIC_LAYER } from "./layers.ts";
 import {
   DEFAULT_THEME,
@@ -11,6 +12,7 @@ import {
   THEMES,
   themeLegend,
   themeOf,
+  toolTheme,
 } from "./themes.ts";
 
 /** localStorage の代わり。読み書きのたびに投げるようにもできる。 */
@@ -56,6 +58,15 @@ describe("主題図の絵と物差し", () => {
 });
 
 describe("主題図の選択", () => {
+  test("公共サービスの施設を持つと、そのサービスの主題図を出し、ほかの道具では選んだものを変えない", () => {
+    const of = (service: ServiceName) => toolTheme({ kind: "service", service });
+    expect(of("PoliceBox")).toBe("police");
+    expect(of("Landfill")).toBe("garbage");
+    expect(of("Station")).toBe("transit");
+    expect(toolTheme({ kind: "road", road: "Small" })).toBeNull();
+    expect(toolTheme({ kind: "none" })).toBeNull();
+  });
+
   test("なし、交通、歩く人、電気、水道、医療、ゴミ処理、教育、消防、警察、駐車場、公共交通、騒音、汚染、公園、需要の順に並び、交通だけが交通のレイヤーを Worker に頼む", () => {
     expect(THEMES.map((t) => t.label)).toEqual([
       "なし",
