@@ -126,7 +126,7 @@ dir = "web"
 run = "node scripts/test-wasm.ts trains"
 
 [tasks."test:wasm:save"]
-description = "test:wasm のうち、保存と読み込み、通勤と買い物の描画、何日も回した街がネイティブと一致するかを確かめる"
+description = "test:wasm のうち、保存と読み込み、通勤と買い物の描画、何日も回した街がネイティブと一致するか、交通の線の間引きを確かめる"
 depends = ["build:web-test", "build:cli-test"]
 dir = "web"
 run = [
@@ -134,6 +134,7 @@ run = [
   "node scripts/test-commute.ts",
   "node scripts/test-commute.ts errand",
   "node scripts/test-long-run.ts",
+  "node scripts/test-traffic.ts",
 ]
 
 [tasks."test:play"]
