@@ -204,7 +204,8 @@ pub fn total(h: HappinessParts) -> u8 {
 
 /// 職を得て、電気と水道の届く家に住む、蓄えが上限の半分の働く年齢の人が越してきたときの幸福度。
 /// 移住する人は、この見込みで街を選ぶ。通勤の点は、街の職のある住民の平均 `commute`
-/// （[`crate::world::World::newcomer_commute`]）を見込む。渋滞で通勤の長い街ほど、越してくる人が減る。駐車場の点は、街の住宅の世帯の駐車場の点の平均 `parking`
+/// （[`crate::world::World::newcomer_commute`]）を見込む。渋滞で通勤の長い街ほど、越してくる人が減る。
+/// 駐車場の点は、街の住宅の世帯の駐車場の点の平均 `parking`
 /// （[`crate::world::World::newcomer_parking`]）を見込む。車を持てない世帯の多い街ほど、越してくる人が減る。
 /// 環境の点も、同じく街の世帯の平均 `environment`（[`crate::world::World::newcomer_environment`]）を見込む。
 pub fn newcomer_happiness(tax_permille: u16, commute: u8, parking: u8, environment: u8) -> u8 {
@@ -362,6 +363,27 @@ mod tests {
         assert_eq!(total(h(100, 50, 100, 100)), 70);
         assert_eq!(total(h(0, 50, 0, 0)), 12);
         assert_eq!(total(HappinessParts::NEUTRAL), 50);
+    }
+
+    /// 職があり、税が標準で、蓄えのない住民は、通勤が 0 点だけで出ていく境目を割る。蓄えがあれば割らない。
+    /// 車を持てなければ、通勤が 25 点を下回ると割る。
+    #[test]
+    fn a_very_long_commute_alone_can_drive_a_poor_worker_away() {
+        use crate::world::people::LEAVE_BELOW;
+        let at = |commute, parking, savings| {
+            total(HappinessParts {
+                commute,
+                services: 100,
+                parking,
+                wealth: wealth_score(30, true, savings, 100),
+                environment: CLEAN_SCORE,
+            })
+        };
+        let half = Money(SAVINGS_FOR_FULL_BONUS.0 / 2);
+        assert!(at(0, 100, Money::ZERO) < LEAVE_BELOW);
+        assert!(at(0, 100, half) >= LEAVE_BELOW);
+        assert!(at(24, PARKING_CARLESS, Money::ZERO) < LEAVE_BELOW);
+        assert!(at(25, PARKING_CARLESS, Money::ZERO) >= LEAVE_BELOW);
     }
 
     #[test]

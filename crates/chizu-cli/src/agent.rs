@@ -250,7 +250,7 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  newcomerHappiness 越してくる人の見込みの幸福度。職があり、電気と水道が届く人として、
                  住宅の税率、newcomerCommute、newcomerParking、newcomerEnvironment から決まり、出ていく境目（52）に近いほど wantingHouseholds が減る。
                  newcomerCommute 見込みの通勤の点。家と職のある住民の通勤の点（population.happinessParts.commute と同じ式）の平均で、
-                 渋滞で通勤が長いほど下がる。
+                 渋滞で通勤が長いほど下がる。職のない住民の満点を含めないので、happinessParts.commute より低く出る。
                  newcomerParking 見込みの駐車場の点。家のある世帯の駐車場の点（population.happinessParts.parking と同じ式）を
                  世帯ごとに平均した値で、車を持てない世帯が多いほど下がる。共同の駐車場を置くと上がる。
                  newcomerEnvironment 見込みの環境の点。家のある世帯の環境の点（population.happinessParts.environment）を世帯ごとに平均した値である。
