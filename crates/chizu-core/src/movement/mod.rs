@@ -1084,7 +1084,7 @@ fn plan(
 }
 
 /// `items` のそれぞれに `f` を当て、並びの順に返す。多ければスレッドに分ける。
-fn map_many<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Send + Sync) -> Vec<R> {
+pub(crate) fn map_many<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Send + Sync) -> Vec<R> {
     #[cfg(feature = "parallel")]
     if items.len() >= PAR_MIN_PLANS {
         return items.par_iter().map(f).collect();
