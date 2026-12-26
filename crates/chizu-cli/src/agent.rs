@@ -695,7 +695,7 @@ observe の removedCrosswalks:
       段ごとの値と、いま上げられるかは observe の facilityLevels の next にある。人口のマイルストーンに届いていなければ Denied（NotUnlocked）、
       改良できる施設がないか段が 1 つ上でなければ Denied（NoFacilityToUpgrade）。
   {"type":"SetPolicy","policy":"ParkCare"|"QuietRoads"|"CleanIndustry","on":true|false}
-      街の政策を入れるか切る。入れているあいだ、家のある住民 1 人あたり 1 日に、順に 2、3、3 の費用がかかる。
+      街の政策を入れるか切る。入れているあいだ、家のある住民 1 人あたり 1 日に、順に 1、2、1 の費用がかかる。
       ParkCare（公園の手入れ）は公園から届く緑を 1.5 倍に、QuietRoads（静かな舗装）は道路の騒音を 4 割に、
       CleanIndustry（工場の公害対策）は工業の建物と発電所の騒音と汚染を半分にする。環境はすぐに変わる。
       人口のマイルストーンに届いていなければ、入れるのは Denied（NotUnlocked）。切るのはいつでもできる。
