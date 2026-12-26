@@ -13,12 +13,74 @@ use crate::id::{CitizenId, HouseholdId, TripId};
 use crate::movement::{CommuteRequest, Commuter, LotId};
 use crate::rng::{RngPurpose, mix_words};
 use crate::tile::TilePos;
-use crate::units::Money;
+use crate::units::{Money, Tick};
 
 /// 車を持つ世帯の割合（百分率）。
 pub const CAR_OWNERSHIP_PERCENT: u64 = 70;
 
+/// 最高速で、これからの移動の経路を先にまとめて探す間隔（tick）。
+const LOOK_AHEAD: u64 = 20;
+
 impl World {
+    /// 最高速で、次の [`LOOK_AHEAD`] tick のあいだに始まる移動と区切りの経路を、まとめて探して覚えておく。
+    /// 1 tick に始まる移動は数件なので、その場で探すとスレッドに分けられない。覚えるだけなので、見込みが外れても
+    /// 結果は変わらない。
+    pub(super) fn look_ahead(&mut self) {
+        if !self.tick.0.is_multiple_of(LOOK_AHEAD) {
+            return;
+        }
+        let until = Tick(self.tick.0.saturating_add(LOOK_AHEAD));
+        let requests: Vec<CommuteRequest> = self
+            .population
+            .departures()
+            .before(until)
+            .filter_map(|id| self.commute_request(id))
+            .collect();
+        let sites = (&self.buildings, self.facilities.as_slice());
+        self.trips.look_ahead(
+            &self.network,
+            &mut self.router.router,
+            sites,
+            &requests,
+            until,
+        );
+    }
+
+    /// 住民 `id` の、予定にある次の移動の依頼。行き先がなければ `None`。
+    fn commute_request(&self, id: CitizenId) -> Option<CommuteRequest> {
+        let row = self.population.citizen(id)?;
+        let home = self.population.home(row.household).flatten();
+        let (from, to) = match row.schedule.next {
+            Activity::Work => home.zip(row.workplace),
+            Activity::Home => self.errands.at_shop(id).or(row.workplace).zip(home),
+            Activity::Shop => {
+                let from = if self.errands.leaves_home(id) {
+                    home
+                } else {
+                    row.workplace.or(home)
+                };
+                from.zip(self.errands.shop(id))
+            }
+        }?;
+        Some(CommuteRequest {
+            who: Commuter {
+                citizen: id,
+                household: row.household,
+                to: row.schedule.next,
+            },
+            from,
+            to,
+            home,
+            place: self.car_places.get(row.household),
+            owns_car: self.owns_car(row.household),
+            savings: self
+                .population
+                .household_money(row.household)
+                .unwrap_or(Money::ZERO),
+            parking_fee: self.parking_fee,
+        })
+    }
+
     /// 住民 `due` の移動を始める。移動を作れなかった住民を ID の順に返す。
     pub(super) fn start_commutes(&mut self, due: Vec<CitizenId>) -> Vec<CitizenId> {
         let mut stuck = Vec::new();
@@ -32,40 +94,11 @@ impl World {
                 self.cancel_trip(old);
                 self.population.set_trip(id, None);
             }
-            let home = self.population.home(row.household).flatten();
-            let ends = match row.schedule.next {
-                Activity::Work => {
-                    self.errands.forget(id);
-                    home.zip(row.workplace)
-                }
-                Activity::Home => self.errands.at_shop(id).or(row.workplace).zip(home),
-                Activity::Shop => {
-                    let from = if self.errands.leaves_home(id) {
-                        home
-                    } else {
-                        row.workplace.or(home)
-                    };
-                    from.zip(self.errands.shop(id))
-                }
-            };
-            match ends {
-                Some((from, to)) => requests.push(CommuteRequest {
-                    who: Commuter {
-                        citizen: id,
-                        household: row.household,
-                        to: row.schedule.next,
-                    },
-                    from,
-                    to,
-                    home,
-                    place: self.car_places.get(row.household),
-                    owns_car: self.owns_car(row.household),
-                    savings: self
-                        .population
-                        .household_money(row.household)
-                        .unwrap_or(Money::ZERO),
-                    parking_fee: self.parking_fee,
-                }),
+            if row.schedule.next == Activity::Work {
+                self.errands.forget(id);
+            }
+            match self.commute_request(id) {
+                Some(r) => requests.push(r),
                 None => stuck.push(id),
             }
         }

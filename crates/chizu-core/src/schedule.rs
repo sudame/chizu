@@ -68,6 +68,14 @@ impl DepartureQueue {
         self.entries.iter().copied()
     }
 
+    /// tick `until` より前に出発する住民を、出発の tick の順に返す。
+    pub(crate) fn before(&self, until: Tick) -> impl Iterator<Item = CitizenId> + '_ {
+        self.entries
+            .iter()
+            .take_while(move |(at, _)| *at < until)
+            .map(|(_, id)| *id)
+    }
+
     pub(crate) fn insert(&mut self, at: Tick, id: CitizenId) {
         self.entries.insert((at, id));
     }

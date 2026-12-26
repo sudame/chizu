@@ -108,8 +108,15 @@ fn saturated_queue(net: &Network, link: LinkId, lanes: u64) -> u64 {
 
 impl Trips {
     /// 前に [`Trips::queue_delays`] を呼んでからリンクの終わりを抜けた車の、リンクと台数。
-    pub(crate) fn passed_cars(&self) -> impl Iterator<Item = (LinkId, u32)> {
-        self.exits.iter().map(|(l, n)| (*l, *n))
+    ///
+    /// 一括の計算では、時間帯（[`BAND_TICKS`]）ごとに 1 回呼ぶと、リンクごとの所要時間の表が数えた直前の 1 時間の
+    /// 台数を、1 時間に入る時間帯の数に分けて返す。
+    pub(crate) fn passed_cars(&self) -> Vec<(LinkId, u32)> {
+        if self.is_coarse() {
+            self.stats.last_volumes(self.clock)
+        } else {
+            self.exits.iter().map(|(l, n)| (*l, *n)).collect()
+        }
     }
 
     /// 車のリンクごとの、並んでいる車から見積もった遅れ。時間帯（[`BAND_TICKS`]）ごとに tick `now` で 1 回呼ぶ。
@@ -195,6 +202,14 @@ impl Trips {
         let mut counts = BTreeMap::<(SegmentId, Dir), Count>::new();
         for (_, t) in self.iter() {
             if t.mode != LaneMode::Car || t.waiting {
+                continue;
+            }
+            // 一括の計算の車は車線の上にいない。いるはずのリンクに数え、所要時間が長いリンクの車を止まっているとみなす。
+            if self.is_coarse() {
+                let link = self.placed(net, t).link();
+                let c = counts.entry((link.segment, link.dir)).or_default();
+                c.cars += 1;
+                c.stopped += u64::from(self.stats.is_slow(link.segment, link.dir, self.clock));
                 continue;
             }
             let Some(lane) = net.lane(t.lane) else {

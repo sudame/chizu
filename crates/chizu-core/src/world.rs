@@ -808,6 +808,7 @@ impl World {
     pub(crate) fn restore_derived(&mut self) {
         self.buildings.set_seed(self.seed);
         self.rail.restore_plans();
+        self.trips.restore_due();
     }
 
     /// 次に進める tick。これまでに進めた tick 数でもある。
@@ -1032,6 +1033,12 @@ impl World {
     }
 
     fn apply_valid(&mut self, command: &Command) -> ApplyOutcome {
+        if matches!(
+            command,
+            Command::BuildRoad { .. } | Command::UpgradeRoad { .. } | Command::Bulldoze { .. }
+        ) {
+            self.trips.catch_up(&self.network);
+        }
         match *command {
             Command::SetSimSpeed { speed } => {
                 self.speed = speed;
@@ -1098,6 +1105,12 @@ impl World {
         F: Fn(&CitizenContext, CitizenId, CitizenRow) -> Option<CitizenChange> + Sync,
     {
         self.sync_router();
+        // 計算を切り替えるのは tick の頭だけである。
+        let coarse = self.speed.is_coarse();
+        if let Some(delays) = self.trips.begin_tick(&self.network, self.tick, coarse) {
+            self.delays = delays;
+            self.router.router.set_delays(&self.delays);
+        }
         let (seed, tick, tax_permille) = (self.seed, self.tick, self.tax_permille);
         let buildings = &self.buildings;
         let (car_places, facilities, parking_fee) =
@@ -1121,13 +1134,20 @@ impl World {
         if tick.0 % BAND_TICKS == DELAY_PHASE {
             // 遅れを見積もると、抜けた車の数え上げが 0 に戻るので、その前に読む。
             self.count_road_traffic();
-            self.estimate_delays();
+            if !coarse {
+                self.estimate_delays();
+            }
         }
         if tick.0 % REFRESH_TICKS == DELAY_PHASE {
             self.refresh_environment();
         }
-        let router = &mut self.router.router;
-        self.trips.divert(&self.network, router, &self.delays, tick);
+        if coarse {
+            // 一括の計算の車は、出発のときに着く tick まで決めるので、途中で経路を見直さない。
+            self.look_ahead();
+        } else {
+            let router = &mut self.router.router;
+            self.trips.divert(&self.network, router, &self.delays, tick);
+        }
         self.update_people();
         let crossings = self.crossings_at_tick_start();
         let (net, router) = (&self.network, &mut self.router.router);
@@ -1148,7 +1168,7 @@ impl World {
     fn count_road_traffic(&mut self) {
         let chunks = &self.chunks;
         self.environment
-            .count_traffic(&self.network, self.trips.passed_cars(), |c| {
+            .count_traffic(&self.network, self.trips.passed_cars().into_iter(), |c| {
                 chunks.contains_key(&c)
             });
     }
