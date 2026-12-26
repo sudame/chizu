@@ -19,6 +19,7 @@ mod consistency_tests;
 pub mod crossing;
 #[cfg(test)]
 mod crossing_tests;
+pub mod curb;
 mod divert;
 mod junction;
 #[cfg(test)]
@@ -238,7 +239,11 @@ impl Trip {
         home: Option<crate::id::BuildingId>,
     ) -> bool {
         let Some((lot, to)) = (match self.then {
-            parking::Then::Arrive | parking::Then::Ride(_) | parking::Then::Unload => None,
+            parking::Then::Arrive
+            | parking::Then::Ride(_)
+            | parking::Then::Unload
+            | parking::Then::Curb
+            | parking::Then::Base => None,
             parking::Then::Drive { lot, to, .. } | parking::Then::Walk { lot, to } => {
                 lot.map(|lot| (lot, to))
             }
@@ -321,6 +326,22 @@ impl Trip {
     /// 物流のトラックか。
     pub fn is_truck(&self) -> bool {
         self.then == parking::Then::Unload
+    }
+
+    /// 宅配の車か。
+    pub fn is_van(&self) -> bool {
+        matches!(self.then, parking::Then::Curb | parking::Then::Base)
+    }
+
+    /// 描くときの車の形。
+    fn vehicle(&self) -> VehicleKind {
+        if self.is_truck() {
+            VehicleKind::Truck
+        } else if self.is_van() {
+            VehicleKind::Van
+        } else {
+            VehicleKind::Car
+        }
     }
 
     /// 駅へ歩いている移動の、鉄道の計画。
@@ -760,6 +781,8 @@ pub struct Trips {
     /// 網から区間を消す前に控えた、その区間を通る主体の車線の番号と描いていたずれ（[`Trips::note_before_change`]）。
     /// 次に探し直すときに使って空にする。止めているあいだに書き出しても続きが同じになるよう、状態に入れる。
     noted: BTreeMap<TripId, Noted>,
+    /// 路肩に停まっている移動。行は休ませてある。
+    curb: BTreeMap<TripId, curb::CurbStop>,
 }
 
 /// 網を変える前に控えた、主体のリンクの中の車線の番号と描いていたずれ。
@@ -779,6 +802,17 @@ pub struct Finished {
     pub via: Via,
 }
 
+/// 描くときの車の形。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VehicleKind {
+    #[default]
+    Car,
+    /// 物流のトラック。
+    Truck,
+    /// 宅配の車。
+    Van,
+}
+
 /// 画面に描く移動体。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Mover {
@@ -788,8 +822,10 @@ pub struct Mover {
     pub heading: (i8, i8),
     /// 歩いているなら `Sidewalk`、車なら `Car`。
     pub mode: LaneMode,
-    /// 物流のトラックか。
-    pub truck: bool,
+    /// 車の形。歩く人では使わない。
+    pub vehicle: VehicleKind,
+    /// 路肩に停まっている車か。道筋（`path`）はなく、`pos` と `shift` の所に描く。
+    pub stopped: bool,
     /// 描くときに `pos` へ足す、車線や歩道に寄せるずれ（mm）。進む向きの左へずれる。
     /// 描画のためだけの値で、状態にも状態ハッシュにも入らない。
     pub shift: (Mm, Mm),
@@ -1232,12 +1268,14 @@ impl Trips {
 
     /// 休ませている移動の数。
     pub(crate) fn suspended_count(&self) -> usize {
-        self.slots.live_count() - self.rows.iter().flatten().count()
+        self.slots.live_count() - self.rows.iter().flatten().count() - self.curb.len()
     }
 
     /// 移動 `id` が、駅で休ませている移動か。
     pub fn is_suspended(&self, id: TripId) -> bool {
-        self.slots.contains(id.index, id.generation) && self.rows[id.slot()].is_none()
+        self.slots.contains(id.index, id.generation)
+            && self.rows[id.slot()].is_none()
+            && !self.curb.contains_key(&id)
     }
 
     /// 休ませている移動を、`from` から `to` へ歩く移動として作り直す。出発の tick は `started` にする。
@@ -1370,10 +1408,32 @@ impl Trips {
         drives: &[(SidewalkPos, SidewalkPos)],
         now: Tick,
     ) -> Vec<Option<TripId>> {
+        self.spawn_vehicles(net, router, drives, parking::Then::Unload, now)
+    }
+
+    /// 宅配の車をまとめて作り、依頼の順に ID を返す。行き先に着くと、路肩に停まる（[`Trips::curb_stops`]）。
+    pub fn spawn_vans(
+        &mut self,
+        net: &Network,
+        router: &mut AstarRouter,
+        drives: &[(SidewalkPos, SidewalkPos)],
+        now: Tick,
+    ) -> Vec<Option<TripId>> {
+        self.spawn_vehicles(net, router, drives, parking::Then::Curb, now)
+    }
+
+    fn spawn_vehicles(
+        &mut self,
+        net: &Network,
+        router: &mut AstarRouter,
+        drives: &[(SidewalkPos, SidewalkPos)],
+        then: parking::Then,
+        now: Tick,
+    ) -> Vec<Option<TripId>> {
         let ids = self.spawn_drives(net, router, drives, now);
         for id in ids.iter().flatten() {
             let t = self.rows[id.slot()].as_mut().expect("作った主体がない");
-            t.then = parking::Then::Unload;
+            t.then = then;
             t.via = Via::Car;
         }
         ids
@@ -1463,7 +1523,7 @@ impl Trips {
                 // トラックは車のまま着く。車線に出られずにやめたトラックは着いていない。
                 let reached = match t.then {
                     parking::Then::Arrive => t.mode == LaneMode::Sidewalk,
-                    parking::Then::Unload => !t.waiting,
+                    parking::Then::Unload | parking::Then::Base => !t.waiting,
                     _ => false,
                 };
                 self.finished.insert(
@@ -1557,6 +1617,11 @@ impl Trips {
             && self
                 .parking
                 .covers(self.rows.iter().flatten().filter_map(|t| t.then.lot()))
+            && self.curb.iter().all(|(id, s)| {
+                self.slots.contains(id.index, id.generation)
+                    && self.rows[id.slot()].is_none()
+                    && (!synced || s.at.resolve_on(net, LaneMode::Car).is_some())
+            })
     }
 
     /// 網から区間 `segments` を消す前に呼ぶ。その区間を残りの経路に持つ主体の、リンクの中の車線の番号と
@@ -1692,6 +1757,7 @@ impl Trips {
                 debug_assert_eq!(*ix, car::LaneIndex::of(&self.rows, net));
             }
         }
+        let curbs = self.drop_curbs_off_road(net);
         lost.sort();
         for id in &lost {
             if let Some(t) = self.get(*id) {
@@ -1707,6 +1773,8 @@ impl Trips {
             }
             self.remove(*id);
         }
+        lost.extend(curbs);
+        lost.sort();
         lost
     }
 
@@ -1719,7 +1787,8 @@ impl Trips {
         }
     }
 
-    /// ワールド座標の範囲 `[min, max)` にいる移動体を ID の順に返す。
+    /// ワールド座標の範囲 `[min, max)` にいる移動体を ID の順に返す。路肩に停まっている車は含まない
+    /// （[`Trips::curb_movers`]）。
     pub fn movers_in(&self, net: &Network, min: WorldPos, max: WorldPos) -> Vec<Mover> {
         self.iter()
             .filter(|(_, t)| !t.waiting)
@@ -1731,7 +1800,8 @@ impl Trips {
                     pos,
                     heading: t.step,
                     mode: t.mode,
-                    truck: t.is_truck(),
+                    vehicle: t.vehicle(),
+                    stopped: false,
                     shift: self.shift_of(net, id, t),
                     path: t.car_path(net),
                 })
@@ -1857,6 +1927,11 @@ impl StateHash for Trips {
                 h.write(&n.shift.0);
                 h.write(&n.shift.1);
             }
+        }
+        // 宅配の車を入れる前と同じハッシュになるよう、停まっている車がなければ書かない。控えとは印で分ける。
+        if !self.curb.is_empty() {
+            h.write(&3_u8);
+            h.write(&self.curb);
         }
     }
 }

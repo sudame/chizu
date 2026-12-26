@@ -4,7 +4,7 @@
 use chizu_core::network::{DIAGONAL_TILE_MM, TILE_MM};
 use chizu_core::{
     CHUNK_SIDE, ChunkCoord, Dir, LaneMode, LaneOffset, LinkId, Mover as CoreMover, SidewalkPos,
-    TilePos, TileRect, World,
+    TilePos, TileRect, VehicleKind, World,
 };
 use std::collections::BTreeMap;
 
@@ -16,13 +16,17 @@ use crate::walk_path::{self, Walk};
 pub const KIND_WALK: u16 = 1;
 pub const KIND_CAR: u16 = 2;
 pub const KIND_TRUCK: u16 = 4;
+pub const KIND_VAN: u16 = 5;
 
 /// 移動体の手段を種類の番号に直す。
 fn kind_of(m: &CoreMover) -> u16 {
     match m.mode {
         LaneMode::Sidewalk => KIND_WALK,
-        LaneMode::Car if m.truck => KIND_TRUCK,
-        LaneMode::Car => KIND_CAR,
+        LaneMode::Car => match m.vehicle {
+            VehicleKind::Car => KIND_CAR,
+            VehicleKind::Truck => KIND_TRUCK,
+            VehicleKind::Van => KIND_VAN,
+        },
     }
 }
 
@@ -242,7 +246,7 @@ fn draw_movers(
         };
         // 車も、網が変わって道筋を求められなければ、前の回に描いた位置に描き続ける。探し直したあとに
         // 同じ曲線の続きを描けるよう、覚え書きは残す。
-        let car_lost = m.mode == LaneMode::Car && m.path.is_none();
+        let car_lost = m.mode == LaneMode::Car && m.path.is_none() && !m.stopped;
         if car_lost {
             let key = (m.id.index, m.id.generation);
             if let Some((t, _)) = entries.get_mut(&key) {
@@ -541,7 +545,8 @@ mod tests {
             pos: WorldPos::new(Mm(84_000 + dx), Mm(84_000)),
             heading: (1, 0),
             mode: LaneMode::Sidewalk,
-            truck: false,
+            vehicle: VehicleKind::Car,
+            stopped: false,
             shift: (Mm(0), Mm(0)),
             path: None,
         };
@@ -577,17 +582,23 @@ mod tests {
             pos: WorldPos::new(Mm(0), Mm(0)),
             heading: (0, 1),
             mode,
-            truck: false,
+            vehicle: VehicleKind::Car,
+            stopped: false,
             shift: (Mm(0), Mm(0)),
             path: None,
         };
         assert_eq!(kind_of(&m(LaneMode::Sidewalk)), KIND_WALK);
         assert_eq!(kind_of(&m(LaneMode::Car)), KIND_CAR);
-        let truck = CoreMover {
-            truck: true,
-            ..m(LaneMode::Car)
-        };
-        assert_eq!(kind_of(&truck), KIND_TRUCK);
+        for (vehicle, kind) in [
+            (VehicleKind::Truck, KIND_TRUCK),
+            (VehicleKind::Van, KIND_VAN),
+        ] {
+            let m = CoreMover {
+                vehicle,
+                ..m(LaneMode::Car)
+            };
+            assert_eq!(kind_of(&m), kind);
+        }
     }
 
     #[test]

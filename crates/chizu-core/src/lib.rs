@@ -41,8 +41,8 @@ pub use environment::{Environment, Park, Reading};
 pub use id::{BuildingId, CitizenId, HouseholdId, TripId};
 pub use movement::{
     CarPath, Congestion, CurbWait, DailyLotMisses, HouseholdCar, LotId, LotMisses, Mover,
-    ParkingTally, Rescues, SHORTAGE_LOTS_FULL, SharedLot, SidewalkPos, Trip, Trips, WalkAhead,
-    WalkPath,
+    ParkingTally, Rescues, SHORTAGE_LOTS_FULL, SharedLot, SidewalkPos, Trip, Trips, VehicleKind,
+    WalkAhead, WalkPath,
 };
 pub use network::{
     Dir, KindChange, Lane, LaneId, LaneMode, Line, LinkId, Network, Node, NodeControl, Segment,
@@ -63,6 +63,7 @@ pub use tile::{CHUNK_AREA, CHUNK_SIDE, ChunkCoord, TilePos, TileRect};
 pub use units::{LaneOffset, Mm, MmPerTick, Money, Tick, WorldPos};
 pub use world::CrossingDenial;
 pub use world::carless::{CARLESS_AREA_SIDE, Carless, CarlessArea, CarlessReason, carless_areas};
+pub use world::delivery::{Round, VanCounts};
 pub use world::freight::{Depot, Haul, TruckCounts};
 pub use world::people::{MigrationOutlook, MigrationTotals};
 pub use world::{

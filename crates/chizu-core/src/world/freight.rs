@@ -263,7 +263,7 @@ impl World {
     }
 
     /// トラックが出入りする位置。建物が消えたか、外の世界への道路がなければ `None`。
-    fn depot_spot(&self, d: Depot) -> Option<SidewalkPos> {
+    pub(super) fn depot_spot(&self, d: Depot) -> Option<SidewalkPos> {
         match d {
             Depot::Outside => outside_spot(&self.network),
             Depot::Building(id) => lot_spot(

@@ -61,13 +61,17 @@ pub(super) enum Then {
     Ride(RidePlan),
     /// 物流のトラック。着いたら車のまま敷地に入り、移動を終える。
     Unload,
+    /// 宅配の車。着いたら車線を外れて路肩に停まる（[`super::curb`]）。
+    Curb,
+    /// 拠点へ帰る宅配の車。着いたら車のまま敷地に入り、移動を終える。
+    Base,
 }
 
 impl Then {
     /// 押さえている駐車場。
     pub(super) fn lot(&self) -> Option<LotId> {
         match self {
-            Then::Arrive | Then::Ride(_) | Then::Unload => None,
+            Then::Arrive | Then::Ride(_) | Then::Unload | Then::Curb | Then::Base => None,
             Then::Drive { lot, .. } | Then::Walk { lot, .. } => *lot,
         }
     }
@@ -81,7 +85,7 @@ impl Then {
             }
         };
         match self {
-            Then::Arrive | Then::Ride(_) | Then::Unload => {}
+            Then::Arrive | Then::Ride(_) | Then::Unload | Then::Curb | Then::Base => {}
             Then::Drive { lot, .. } | Then::Walk { lot, .. } => gone(lot),
         }
     }
@@ -125,6 +129,8 @@ impl StateHash for Then {
                 h.write(plan);
             }
             Then::Unload => h.write(&6_u8),
+            Then::Curb => h.write(&7_u8),
+            Then::Base => h.write(&8_u8),
         }
     }
 }
@@ -1372,7 +1378,8 @@ impl Trips {
         for i in done {
             let t = self.rows[i].as_mut().expect("着いた主体がない");
             match t.then {
-                Then::Arrive | Then::Unload => ended.push(i),
+                Then::Arrive | Then::Unload | Then::Base => ended.push(i),
+                Then::Curb => self.stop_at_curb(net, i, now),
                 Then::Ride(plan) => {
                     // 駅の出入口に着いた。移動を休ませ、駅の待ち行列に入れてもらう。ID はそのまま持ち続ける。
                     let (index, generation) = self.slots.current(i).expect("着いた主体がない");
