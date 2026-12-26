@@ -335,6 +335,12 @@ export class LayerOverlay {
     );
   }
 
+  /** 出しているレイヤーの、このチャンクの値が届いているか。面で塗るレイヤーを出していなければ true。 */
+  ready(cx: number, cy: number): boolean {
+    const layer = DATA_LAYERS.find((l) => this.active.includes(l.code));
+    return layer === undefined || this.#textures.get(layer.code)?.has(chunkKey(cx, cy)) === true;
+  }
+
   /** 画面が捨てたチャンクのテクスチャを、どのレイヤーからも消す。 */
   remove(cx: number, cy: number): void {
     const key = chunkKey(cx, cy);

@@ -525,10 +525,14 @@ export class MapRenderer {
     this.layers.remove(cx, cy);
   }
 
-  /** 範囲の中の、テクスチャのあるチャンクを描き、描いた数を返す。 */
-  draw(camera: Camera, viewport: Viewport, range: ChunkRange): number {
+  /**
+   * 範囲の中の、テクスチャのあるチャンクを描き、描いた数を返す。
+   * `imageDpr` を渡すと、画面ではなく画像のために、その細かさで道具の仮の表示を除いて描く。
+   */
+  draw(camera: Camera, viewport: Viewport, range: ChunkRange, imageDpr?: number): number {
     const gl = this.#gl;
-    const dpr = window.devicePixelRatio || 1;
+    const forImage = imageDpr !== undefined;
+    const dpr = imageDpr ?? (window.devicePixelRatio || 1);
     const width = Math.round(viewport.width * dpr);
     const height = Math.round(viewport.height * dpr);
     if (this.canvas.width !== width || this.canvas.height !== height) {
@@ -558,7 +562,7 @@ export class MapRenderer {
     // 岸を作ると、つないだ頂点の並びが替わる
     gl.bindVertexArray(this.#vao);
     this.#useGround(this.#ground, camera, viewport);
-    gl.uniform1i(this.#zonable, this.showZonable ? 1 : 0);
+    gl.uniform1i(this.#zonable, this.showZonable && !forImage ? 1 : 0);
     const weights = stageWeights(camera.zoom);
     gl.uniform1f(this.#block, weights.blocks);
     gl.uniform1f(this.#pattern, weights.detail);
@@ -593,7 +597,9 @@ export class MapRenderer {
       this.roads.draw(camera, viewport, "theme");
     }
     // 道具の仮の表示は、主題図に隠れないよう最後に描く
-    this.roads.draw(camera, viewport, "preview");
+    if (!forImage) {
+      this.roads.draw(camera, viewport, "preview");
+    }
     return drawn;
   }
 

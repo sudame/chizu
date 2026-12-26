@@ -109,7 +109,7 @@ function measure(page: Page) {
     };
     const covered = [
       ...document.querySelectorAll<HTMLElement>(
-        "#hudbar button, #toolbar button, #map-controls button, #notice-bell, #feedback-open, .tool-menu button, #layer-panel button",
+        "#hudbar button, #toolbar button, #map-controls button, #notice-bell, #share-open, #feedback-open, .tool-menu button, #layer-panel button",
       ),
     ]
       .filter((b) => {
@@ -133,6 +133,7 @@ function measure(page: Page) {
       "#notices",
       "#notice-panel",
       "#notice-bell",
+      "#share-open",
       "#feedback-open",
       "#tool-status",
       ".tool-menu:not([hidden])",

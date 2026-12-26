@@ -1,0 +1,141 @@
+// 街の画像をシェアする画面と、リンクを貼ったときのカード。
+
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import type { Page } from "@playwright/test";
+import { SHARE_URL } from "../src/share.ts";
+import { WITHOUT_UTILITIES } from "./cities.ts";
+import { afterFrames, expect, test } from "./fixtures.ts";
+
+const openShare = async (page: Page) => {
+  await page.locator("#share-open").click();
+  await expect(page.locator("#share")).toHaveAttribute("data-state", "ready");
+};
+
+/** 札に出した画像の大きさと、道路の線の色（白でも地面でもない、濃い画素）の割合。 */
+const shotOf = (page: Page, scope: "city" | "view") =>
+  page.locator(`[data-shot="${scope}"] canvas`).evaluate((el) => {
+    const canvas = el as HTMLCanvasElement;
+    const { width, height } = canvas;
+    const data = canvas.getContext("2d")?.getImageData(0, 0, width, height).data ?? [];
+    const colors = new Set<number>();
+    for (let i = 0; i < data.length; i += 4) {
+      colors.add(((data[i] ?? 0) << 16) | ((data[i + 1] ?? 0) << 8) | (data[i + 2] ?? 0));
+    }
+    return { width, height, colors: colors.size };
+  });
+
+/** 開くページの前に、画像を受け取る先（端末の共有の画面、クリップボード、新しいタブ）を控えに差し替える。 */
+const spyTargets = (page: Page, options: { files: boolean }) =>
+  page.addInitScript(({ files }) => {
+    const calls: Record<string, unknown>[] = [];
+    Object.assign(window, { shareCalls: calls });
+    Object.defineProperty(navigator, "canShare", { value: () => files });
+    Object.defineProperty(navigator, "share", {
+      value: async (data: ShareData) => {
+        const file = data.files?.[0];
+        calls.push({ to: "native", text: data.text, type: file?.type, size: file?.size });
+      },
+    });
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        write: async (items: ClipboardItem[]) => {
+          calls.push({ to: "clipboard", types: items[0]?.types });
+        },
+      },
+    });
+    window.open = (url) => {
+      calls.push({ to: "tab", url: String(url) });
+      return window;
+    };
+  }, options);
+const calls = (page: Page) =>
+  page.evaluate(() => (window as unknown as { shareCalls: Record<string, unknown>[] }).shareCalls);
+
+test("街から離れた所を見ていても、街全体と見えている画面の 2 枚を描く", async ({ page, game }) => {
+  await game.open(WITHOUT_UTILITIES, 8);
+  await game.panTo(400, 300);
+  const before = await game.camera();
+  await openShare(page);
+  const city = await shotOf(page, "city");
+  const view = await shotOf(page, "view");
+  expect([city.width, city.height]).toEqual([1600, 840]);
+  expect(view.width / view.height).toBeCloseTo(1280 / 720, 2);
+  // 街のない所の画面より、街全体の画像のほうが、建物と区画の分だけ色が多い
+  expect(city.colors).toBeGreaterThan(view.colors);
+  // 撮ったあとも、画面の地図は動いていない
+  await page.keyboard.press("Escape");
+  expect(await game.camera()).toEqual(before);
+  await afterFrames(page);
+  await game.waitAllDrawn();
+});
+
+test("開いているあいだは街が止まり、閉じると動き出す", async ({ page, game }) => {
+  await game.start();
+  await openShare(page);
+  await expect(page.locator("#hud")).toHaveAttribute("data-paused", "true");
+  await page.locator("#share-close").click();
+  await expect(page.locator("#share")).toBeHidden();
+  await expect(page.locator("#hud")).toHaveAttribute("data-paused", "false");
+});
+
+test("札を選ぶと、その画像を保存する", async ({ page, game }) => {
+  await game.start();
+  await openShare(page);
+  await page.locator(".share-card", { has: page.locator('[value="view"]') }).click();
+  await expect(page.locator('input[name="share-scope"][value="view"]')).toBeChecked();
+  const shown = await shotOf(page, "view");
+  const download = page.waitForEvent("download");
+  await page.locator('[data-share="save"]').click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("chizu.png");
+  // PNG の幅は、先頭から 16 バイト目にある
+  expect(readFileSync(await file.path()).readUInt32BE(16)).toBe(shown.width);
+});
+
+test("X を押すと、画像をコピーしてから、文とリンクの入った投稿の画面を開く", async ({
+  page,
+  game,
+}) => {
+  await spyTargets(page, { files: false });
+  await game.start();
+  await openShare(page);
+  await expect(page.locator('[data-share="native"]')).toBeHidden();
+  await page.locator('[data-share="x"]').click();
+  await expect(page.locator('[data-share="x"]')).toHaveAttribute("data-done", "true");
+  const [copied, tab] = await calls(page);
+  expect(copied).toEqual({ to: "clipboard", types: ["image/png"] });
+  expect(new URL(String(tab?.url)).searchParams.get("url")).toBe(SHARE_URL);
+});
+
+test.describe("指で触る端末", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test("端末の共有の画面に、画像とリンクを渡す", async ({ page, game }) => {
+    await spyTargets(page, { files: true });
+    await game.start();
+    await openShare(page);
+    await expect(page.locator("#share-web")).toBeHidden();
+    await page.locator('[data-share="native"]').click();
+    await expect.poll(() => calls(page)).toHaveLength(1);
+    const [call] = await calls(page);
+    expect(call).toMatchObject({ to: "native", type: "image/png" });
+    expect(String(call?.text)).toContain(SHARE_URL);
+    expect(Number(call?.size)).toBeGreaterThan(0);
+  });
+});
+
+test("リンクを貼ったときのカードの画像が、書いてある大きさで配られている", async ({
+  page,
+  game,
+}) => {
+  await game.start();
+  const meta = (name: string) =>
+    page.locator(`meta[property="og:${name}"]`).getAttribute("content");
+  expect(await meta("url")).toBe(SHARE_URL);
+  const image = new URL((await meta("image")) ?? "");
+  expect(image.origin).toBe(new URL(SHARE_URL).origin);
+  const png = readFileSync(fileURLToPath(new URL(`../dist${image.pathname}`, import.meta.url)));
+  expect(String(png.readUInt32BE(16))).toBe(await meta("image:width"));
+  expect(String(png.readUInt32BE(20))).toBe(await meta("image:height"));
+});
