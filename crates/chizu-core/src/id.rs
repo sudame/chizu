@@ -84,6 +84,17 @@ impl Slots {
         self.is_live(slot) && self.generation[slot] == generation
     }
 
+    /// 列の長さ、使っている行の数、空き番号が食い違っていないか。読み戻した状態を確かめるのに使う。
+    pub(crate) fn is_consistent(&self) -> bool {
+        let mut free = vec![false; self.live.len()];
+        self.generation.len() == self.live.len()
+            && self.live_count == self.live.iter().filter(|l| **l).count()
+            && self.free.iter().all(|i| {
+                let slot = *i as usize;
+                self.live.get(slot) == Some(&false) && !std::mem::replace(&mut free[slot], true)
+            })
+    }
+
     /// 使われている行の添え字と世代。
     pub fn current(&self, slot: usize) -> Option<(u32, u16)> {
         self.is_live(slot)

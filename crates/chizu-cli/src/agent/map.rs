@@ -9,7 +9,8 @@ use chizu_core::network::{NodeControl, SegmentKind};
 use chizu_core::rail::choice::{STATION_WALK_RADIUS, in_walk_range};
 use chizu_core::tile::local_index;
 use chizu_core::{
-    CHUNK_SIDE, Congestion, ServiceKind, TilePos, TileRect, World, Zone, ZoneKind, is_water,
+    CHUNK_SIDE, Congestion, Reading, ServiceKind, TilePos, TileRect, World, Zone, ZoneKind,
+    is_water,
 };
 
 /// 1 回の出力に載せる文字（セル）の数の上限。始めに買ってある 192×192 マスが、縮尺 2 でちょうど収まる。
@@ -25,6 +26,7 @@ const HIGHWAY: u8 = 4;
 pub const LEGEND: &str = "\
 凡例（重なったときは上のものを出す）
   P W L G  公共施設（P 発電所、W 浄水場、L 平面の共同の駐車場、G 駐車場ビル）
+  g V      公園（g 小さな公園、V 大きな公園）
   E        駅（駅の中の線路のマスも E にする）
   F        踏切（道路と線路が交わるマス。交差点と道路より先に出す）
   S s      信号のある交差点（s は横断歩道を外した腕がある。--layer traffic では混み具合の文字を先に出す）
@@ -70,6 +72,13 @@ const RAIL_LEGEND_LINES: &str = "  A B J K M N Q U  路線の通る線路のマ�
   !        乗りきれず人が残った駅か、待っている人が 100 人以上の駅（E の代わりに出す）
   :        駅の出入口から駅まで歩く範囲（64 マス）の中の、ほかに何も載らない空きマス";
 
+/// 騒音、汚染、公園の層で、凡例の終わりに足す行。
+fn environment_legend(name: &str) -> String {
+    format!(
+        "  - + # X  {name}の強さ（0〜100 のうち - 10 以上、+ 30 以上、# 50 以上、X 70 以上。建物、区画、水辺、空きマスの文字の代わりに出す。10 未満のマスは元の文字のまま）"
+    )
+}
+
 /// 地図に重ねる層。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MapLayer {
@@ -82,6 +91,12 @@ pub enum MapLayer {
     Parking,
     /// 線路を路線の色の番号で出し、駅まで歩く範囲と、乗りきれず人が残った駅を出す。
     Rail,
+    /// 建物や空きマスを、騒音の強さの段階で出す。
+    Noise,
+    /// 建物や空きマスを、汚染の強さの段階で出す。
+    Pollution,
+    /// 建物や空きマスを、公園の緑の強さの段階で出す。
+    Park,
 }
 
 impl MapLayer {
@@ -90,8 +105,11 @@ impl MapLayer {
             "traffic" => Ok(MapLayer::Traffic),
             "parking" => Ok(MapLayer::Parking),
             "rail" => Ok(MapLayer::Rail),
+            "noise" => Ok(MapLayer::Noise),
+            "pollution" => Ok(MapLayer::Pollution),
+            "park" => Ok(MapLayer::Park),
             _ => Err(format!(
-                "--layer {name:?} は知らない層。traffic、parking、rail のどれかを使う"
+                "--layer {name:?} は知らない層。traffic、parking、rail、noise、pollution、park のどれかを使う"
             )),
         }
     }
@@ -106,7 +124,18 @@ fn congestion_glyph(level: Congestion) -> char {
     }
 }
 
-/// 共同の駐車場の埋まり具合の段階（0〜3）の文字。
+/// 騒音、汚染、緑の強さ（0〜100）の段階。10 に満たなければ `None`。画面のレイヤーと同じ境目である。
+fn environment_level(value: u8) -> Option<u8> {
+    match value {
+        0..10 => None,
+        10..30 => Some(0),
+        30..50 => Some(1),
+        50..70 => Some(2),
+        _ => Some(3),
+    }
+}
+
+/// 共同の駐車場の埋まり具合、騒音、汚染、緑の段階（0〜3）の文字。
 fn fill_glyph(level: u8) -> char {
     match level {
         0 => '-',
@@ -139,6 +168,8 @@ struct Cell {
     lot_fill: Option<u8>,
     /// 車を持てない世帯のいる住宅のマスの数。駐車場の層でだけ入れる。
     carless: u32,
+    /// 騒音、汚染、緑の強さの最大。それぞれの層でだけ入れる。
+    environment: u8,
     /// 信号のある交差点があるか。
     signal: bool,
     /// 横断歩道のある交差点（3 本以上の区間が集まるノード）があるか。
@@ -197,6 +228,8 @@ fn facility_letter(k: ServiceKind) -> char {
         ServiceKind::ParkingLot => 'L',
         ServiceKind::ParkingGarage => 'G',
         ServiceKind::Station => 'E',
+        ServiceKind::SmallPark => 'g',
+        ServiceKind::LargePark => 'V',
     }
 }
 
@@ -243,6 +276,9 @@ impl Cell {
                 Some((false, i)) => LINE_GLYPHS[(i % 8) as usize],
                 None => 'T',
             };
+        }
+        if let Some(level) = environment_level(self.environment) {
+            return fill_glyph(level);
         }
         // 私道と駐車場に切り欠いたマスは、建物より先に出す。セルの中で建物のマスより少なければ、建物を出す。
         if self.lane > 0 && self.lane + self.lot >= self.building.iter().sum::<u32>() {
@@ -490,6 +526,29 @@ pub fn render(
     if layer == MapLayer::Rail {
         mark_rail_layer(world, &mut grid);
     }
+    let pick: Option<fn(&Reading) -> u8> = match layer {
+        MapLayer::Noise => Some(|r| r.noise),
+        MapLayer::Pollution => Some(|r| r.pollution),
+        MapLayer::Park => Some(|r| r.green),
+        MapLayer::Terrain | MapLayer::Traffic | MapLayer::Parking | MapLayer::Rail => None,
+    };
+    if let Some(pick) = pick {
+        for chunk in world.chunks().filter(|c| c.owned()) {
+            let Some(readings) = world.environment().chunk_readings(chunk.coord()) else {
+                continue;
+            };
+            let origin = chunk.coord().origin();
+            let last = CHUNK_SIDE as i64 - 1;
+            let area = TileRect {
+                min: origin,
+                max: TilePos::new(origin.x + last, origin.y + last),
+            };
+            grid.each_tile_in(area, |cell, t| {
+                let (lx, ly) = t.local();
+                cell.environment = cell.environment.max(pick(&readings[local_index(lx, ly)]));
+            });
+        }
+    }
     if layer == MapLayer::Parking {
         // 画面の「駐車場」のレイヤー（chizu-wasm の layers）と同じ割合の段階にする
         for f in world.facilities().iter().filter(|f| f.kind.is_parking()) {
@@ -663,6 +722,15 @@ fn text(grid: &Grid, layer: MapLayer) -> String {
     );
     match layer {
         MapLayer::Terrain => out.push_str(LEGEND),
+        MapLayer::Noise | MapLayer::Pollution | MapLayer::Park => {
+            out.push_str(LEGEND);
+            out.push('\n');
+            out.push_str(&environment_legend(match layer {
+                MapLayer::Noise => "騒音",
+                MapLayer::Pollution => "汚染",
+                _ => "公園の緑",
+            }));
+        }
         MapLayer::Parking => {
             let lines: Vec<&str> = LEGEND
                 .lines()

@@ -47,10 +47,11 @@ mise run lint:wasm     # wasm32 のターゲットで chizu-wasm に cargo clipp
 mise run lint:web      # Biome と tsc --noEmit
 mise run test:web      # Vitest
 mise run test:wasm     # ビルドしたページをヘッドレスの Chrome で開き、スレッドつきの WASM が動くかを確かめる
+mise run test:wasm:city  # test:wasm の一部だけを回す。ほかに :screen、:trains、:save がある
 mise run build         # build:wasm と build:web をまとめて回す
 mise run build:wasm    # chizu-wasm をスレッドつきでビルドし、wasm-bindgen で web/wasm につなぎのコードを作る
 mise run build:web     # Vite で web/dist にビルドする
-mise run build:wasm-test  # test:wasm と lint:web が使う WASM。手元では LTO のない wasm-dev、CI では wasm-release でビルドする
+mise run build:wasm-test  # 手元の test:wasm と lint:web が使う WASM。LTO のない wasm-dev でビルドする。CI は build の結果（wasm-release）を使う
 mise run build:web-test   # test:wasm が使う。build:wasm-test の WASM で、build:web と同じく Vite で web/dist にビルドする
 mise run dev           # WASM をビルドしてから Vite の開発サーバーを立てる
 mise run play          # 遊ぶ用の開発サーバーを立てっぱなしにし、origin の main が進んだら立て直す
@@ -67,6 +68,8 @@ mise run bench:draw    # 段ごとに 1 フレームの描画の時間を測る�
 1 つの置き場所で動かせるのは 1 つだけで、2 つ動かすときは `CHIZU_PLAY_DIR` とポートを変える。
 
 `test` と `lint` は、`test:*` と `lint:*` のタスクを束ねたものである。CI はそれぞれを別のジョブで呼ぶ。
+`test:wasm` は、さらに `test:wasm:*` の 4 つを束ねたもので、手元では 1 つずつ順に回る。CI では 1 つずつ別のジョブで回すので、`test:wasm:*` を足したら `ci.yml` の `test-wasm` にも足す。
+CI の WASM は `build` のジョブが 1 回だけビルドし、`lint-web` と `test-wasm` に渡す。
 
 test:rust は nextest で回すので、doctest は回らない。`cargo test --workspace --doc` は cdylib と bin のクレートを外してビルドするので、依存まで別の成果物になり、ビルドし直しになる。
 そのため、いまは doctest を置かず、lint:rust の `scripts/check-no-doctest.sh` で doctest になるコードのブロックを断る。doctest を足すときは、test:rust に `cargo test --workspace --doc` を足し、この検査を外す。
@@ -137,7 +140,7 @@ cargo run -p chizu-cli -- agent act <dir> <commands.json> [--verbose]  # いま�
 cargo run -p chizu-cli -- agent advance <dir> <ticks>     # 時間を進める
 cargo run -p chizu-cli -- agent observe <dir>             # 街の様子を JSON で出す
 cargo run -p chizu-cli -- agent export <dir>              # 再現の手順を、Issue に貼れる markdown で出す
-cargo run -p chizu-cli -- agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail]  # 範囲の地図を文字のマス目で出す（traffic は道路を混み具合で、rail は線路を路線の色の番号で出す）
+cargo run -p chizu-cli -- agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail|noise|pollution|park]  # 範囲の地図を文字のマス目で出す（traffic は道路を混み具合で、rail は線路を路線の色の番号で、noise と pollution と park は騒音と汚染と公園の緑の強さで出す）
 ```
 
 map は observe と同じく何も書かず、フィードバックのディレクトリにも打てる。1 マスを 1 文字にして、先頭に凡例、上に x、行頭に y の目盛りを付ける。
@@ -188,6 +191,7 @@ Issue にそのまま貼れる markdown で出す。何も書かないので、�
 - 保存データを作るのと再生するのは `crates/chizu-wasm/src/save.rs`、画面の側は `web/src/save/` にある。IndexedDB に書くのはメインスレッドで、再生は Worker の中で少しずつ回す。
 - 記録の形式の版が違う保存データは読めないものとして断る。版の運用は `crates/chizu-core/src/record.rs` の先頭にある。
 - 街の状態は `World::to_snapshot` で書き出す。形式と版の運用は `crates/chizu-core/src/snapshot.rs` の先頭にある。`World` に欄を足したり、欄の型や順番を変えたりしたら版を上げる。書き出したバイト列のハッシュは `tests/golden/snapshot.hash` に固定してあり、形が変わるとゴールデンのテストが落ちる。
+- 読み戻すときは、検査の値と形に加えて、表のあいだの参照（住民の家と職場、移動の経路と車線、列車の路線など）が食い違っていないかを `crates/chizu-core/src/world/consistency.rs` で確かめ、食い違えば断る。表のあいだの参照を足したら、ここにも足す。所持金や時刻のような数の大きさは見ない。
 - 保存データには状態ハッシュを添えてあり、読み込んで作り直した街のハッシュと食い違えば画面に示す。
 
 ## ゴールデンの書き直しと main との衝突

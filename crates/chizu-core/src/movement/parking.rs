@@ -385,6 +385,24 @@ pub(super) struct Parking {
 }
 
 impl Parking {
+    /// 建物の駐車場の押さえた台数が、そこへ向かう移動 `heading` の数より少なくないか。少ないと、
+    /// 着いた移動が押さえていない空きを返そうとする。
+    pub(super) fn covers(&self, heading: impl Iterator<Item = LotId>) -> bool {
+        let mut counts = BTreeMap::<BuildingId, u32>::new();
+        for b in heading.filter_map(LotId::building) {
+            *counts.entry(b).or_default() += 1;
+        }
+        counts
+            .iter()
+            .all(|(b, n)| self.lots.get(b).is_none_or(|l| l.reserved >= *n))
+    }
+
+    /// 建物 `b` の押さえた台数を 0 にする。食い違いを作るテストで使う。
+    #[cfg(test)]
+    pub(super) fn clear_reserved(&mut self, b: BuildingId) {
+        self.lots.entry(b).or_default().reserved = 0;
+    }
+
     fn get(&self, b: BuildingId) -> Lot {
         self.lots.get(&b).copied().unwrap_or_default()
     }
@@ -1169,18 +1187,11 @@ impl Trips {
         now: Tick,
     ) -> Option<TripId> {
         router.sync(net);
-        // 近い順に試し、車でも歩いても行ける最初の駐車場にする。
-        let candidates =
-            self.parking
-                .candidates((buildings, facilities), (to, buildings.get(to)?), own, home);
-        if candidates.is_empty() {
-            self.parking_tally.lots_full = self.parking_tally.lots_full.saturating_add(1);
-            self.lot_misses.add(to, now.0 / TICKS_PER_DAY, |m| {
-                m.lots_full = m.lots_full.saturating_add(1);
-            });
-            return None;
-        }
-        let (lot, park_at) = candidates.into_iter().find_map(|lot| {
+        // 近い順に試し、車でも歩いても行ける最初の駐車場にする。ふつうは初めに試す駐車場に停められるので、
+        // 近くの駐車場は、そこに停められないときだけ並べる。
+        let sites = (buildings, facilities);
+        let at = (to, buildings.get(to)?);
+        let mut usable = |lot: LotId| {
             let at = match lot {
                 LotId::Building(b) => {
                     reachable_lot_spot(net, router, buildings.get(b)?, buildings.seed())?
@@ -1192,7 +1203,23 @@ impl Trips {
             (reachable(net, router, LaneMode::Car, origin, at)
                 && reachable(net, router, LaneMode::Sidewalk, at, dest))
             .then_some((lot, at))
-        })?;
+        };
+        let first = self.parking.first_choice(sites, at, own, home);
+        let (lot, park_at) = match first.and_then(&mut usable) {
+            Some(found) => found,
+            None => {
+                let candidates = self.parking.candidates(sites, at, own, home);
+                if candidates.is_empty() {
+                    self.parking_tally.lots_full = self.parking_tally.lots_full.saturating_add(1);
+                    self.lot_misses.add(to, now.0 / TICKS_PER_DAY, |m| {
+                        m.lots_full = m.lots_full.saturating_add(1);
+                    });
+                    return None;
+                }
+                let others = candidates.into_iter().filter(|lot| Some(*lot) != first);
+                others.into_iter().find_map(usable)?
+            }
+        };
         let id = self.spawn_many(net, router, &[(door, origin)], now)[0]?;
         let t = self.rows[id.slot()].as_mut().expect("作った主体がない");
         t.then = Then::Drive {

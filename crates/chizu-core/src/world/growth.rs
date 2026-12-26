@@ -52,6 +52,16 @@ pub(super) struct LotFronts {
 }
 
 impl LotFronts {
+    /// 読み戻した 2 つの表の間口が合い、間口のマスがどれも `on_land` で、向きの番号が表の中にあるか。
+    pub(super) fn is_consistent(&self, on_land: impl Fn(TilePos) -> bool) -> bool {
+        self.by_zone.iter().map(BTreeSet::len).sum::<usize>() == self.fronts.len()
+            && self.fronts.iter().all(|(t, (zone, d))| {
+                on_land(*t)
+                    && usize::from(*d) < FRONT_DIRS.len()
+                    && self.by_zone[zone.kind().index()].contains(t)
+            })
+    }
+
     /// 区画の種類 `zone` に、建てる候補の間口があるか。
     pub(super) fn has_zone(&self, zone: ZoneKind) -> bool {
         !self.by_zone[zone.index()].is_empty()
@@ -511,7 +521,7 @@ impl World {
             return;
         }
         // 電気と水道が届き、住む世帯か働く住民で埋まり（職場は税で雇えない分も埋まる必要があるので、高い税では育たない）、その区画に需要があり、網に余りのある建物だけが、段階を上げる。
-        let occupants = self.occupants();
+        let occupants = self.occupants().into_slots();
         let mut stats = self.city_stats();
         let ids: Vec<BuildingId> = self.buildings.iter().map(|(id, _)| id).collect();
         // 段階を上げると需要が増えるので、その網の電気と水道に増分の余りがあるときだけ上げる。
@@ -522,7 +532,7 @@ impl World {
         for id in ids {
             let b = *self.buildings.get(id).expect("建物がない");
             let supplied = b.supply.power && b.supply.water;
-            let full = occupants.get(&id).copied().unwrap_or(0) >= b.households() + b.workplaces();
+            let full = occupants[id.slot()] >= b.households() + b.workplaces();
             let wanted = demand(&stats)[b.zone.kind().index()] > 0;
             if supplied
                 && full
@@ -772,6 +782,10 @@ impl World {
         self.write_zones(zones);
         self.refresh_buildings();
         self.write_occupancy(tiles.into_iter().map(|t| (t, used)));
+        // 置いた公園や発電所の効き目を、次の見直しを待たずに見せる。
+        if used == TileUse::Facility {
+            self.refresh_environment();
+        }
         ApplyOutcome::Applied
     }
 
@@ -1437,7 +1451,7 @@ mod tests {
         assert!(!leveled.is_empty(), "段階の上がった建物がない");
         // 段階が上がるのは、住む世帯で埋まった住宅か、働く住民で埋まった職場だけである。
         for (id, b) in &leveled {
-            assert!(occupants.get(id).copied().unwrap_or(0) > 0, "{b:?}");
+            assert!(occupants.get(*id) > 0, "{b:?}");
         }
     }
 

@@ -6,6 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::building::Buildings;
 use crate::car_place::CarPlaces;
+use crate::environment::{Environment, REFRESH_TICKS};
 use crate::service::Facility;
 
 use crate::chunk::{Chunk, Layer, TileUse};
@@ -220,6 +221,8 @@ pub struct World {
     rail: Rail,
     /// 建物の需要か施設が変わり、電気と水道の届き方を判定し直す必要がある。
     supply_dirty: bool,
+    /// 騒音、汚染、公園の緑。
+    environment: Environment,
     lots: growth::LotFronts,
     /// 適用済みの記録の次の番号。記録から続きを回すときは、この番号から適用する。
     next_seq: u64,
@@ -241,6 +244,7 @@ mod bulldoze;
 pub mod carless;
 mod catchment;
 mod commute;
+mod consistency;
 mod crossing;
 pub mod economy;
 mod errand;
@@ -364,6 +368,7 @@ impl World {
             facilities: Vec::new(),
             rail: Rail::new(),
             supply_dirty: false,
+            environment: Environment::default(),
             lots: Default::default(),
             next_seq: 0,
             trips: Trips::default(),
@@ -779,6 +784,9 @@ impl World {
             self.prune_zones(around(line.start, line.end()));
         }
         self.refresh_buildings();
+        if cleared > 0 {
+            self.refresh_environment();
+        }
         ApplyOutcome::Applied
     }
 
@@ -884,6 +892,11 @@ impl World {
         &self.buildings
     }
 
+    /// 騒音、汚染、公園の緑。
+    pub fn environment(&self) -> &Environment {
+        &self.environment
+    }
+
     pub fn population(&self) -> &Population {
         &self.population
     }
@@ -944,6 +957,7 @@ impl World {
         if fresh {
             self.sync_chunk_roads(coord);
         }
+        self.refresh_environment();
         ApplyOutcome::Applied
     }
 
@@ -1076,6 +1090,7 @@ impl World {
         let buildings = &self.buildings;
         let (car_places, facilities, parking_fee) =
             (&self.car_places, &self.facilities[..], self.parking_fee);
+        let environment = &self.environment;
         self.population
             .update_bucket(bucket_at(tick), |population, id, row| {
                 let ctx = CitizenContext {
@@ -1087,12 +1102,20 @@ impl World {
                     car_places,
                     facilities,
                     parking_fee,
+                    environment,
                 };
                 update(&ctx, id, row)
             });
         if tick.0 % BAND_TICKS == DELAY_PHASE {
+            // 遅れを見積もると、抜けた車の数え上げが 0 に戻るので、その前に読む。
+            self.count_road_traffic();
             self.estimate_delays();
         }
+        if tick.0 % REFRESH_TICKS == DELAY_PHASE {
+            self.refresh_environment();
+        }
+        let router = &mut self.router.router;
+        self.trips.divert(&self.network, router, &self.delays, tick);
         self.update_people();
         let crossings = self.crossings_at_tick_start();
         let (net, router) = (&self.network, &mut self.router.router);
@@ -1107,6 +1130,24 @@ impl World {
         self.grow_buildings();
         self.update_economy();
         self.tick = tick.next();
+    }
+
+    /// 抜けた車の数を、環境の交通量に混ぜる。
+    fn count_road_traffic(&mut self) {
+        let chunks = &self.chunks;
+        self.environment
+            .count_traffic(&self.network, self.trips.passed_cars(), |c| {
+                chunks.contains_key(&c)
+            });
+    }
+
+    /// 騒音、汚染、公園の緑を求め直す。
+    pub(crate) fn refresh_environment(&mut self) {
+        self.environment.refresh(
+            &self.buildings,
+            &self.facilities,
+            self.chunks.keys().copied(),
+        );
     }
 
     /// 車線に並んでいる車から、車のリンクごとの遅れを見積もり直し、経路探索の費用に入れる。
@@ -1148,6 +1189,7 @@ impl World {
             facilities: self.facilities.clone(),
             rail: self.rail.clone(),
             supply_dirty: false,
+            environment: Environment::default(),
             lots: Default::default(),
             next_seq: self.next_seq,
             trips: Trips::default(),
@@ -1212,6 +1254,7 @@ impl World {
         h.write(&self.buildings);
         h.write(&self.facilities);
         h.write(&self.supply_dirty);
+        h.write(&self.environment);
         h.write(&self.next_seq);
     }
 }

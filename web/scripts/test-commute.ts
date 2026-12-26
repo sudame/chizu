@@ -6,7 +6,6 @@
 // 昼にも歩く人か車のどちらかが描かれることを見る。
 // Chrome は mise の tools で入れた chrome-headless-shell を PATH から探す。
 
-import { execFileSync } from "node:child_process";
 import { accessSync, constants, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +13,7 @@ import { chromium } from "playwright-core";
 import { preview } from "vite";
 // 移動体の画素は、車か歩く人の色のどれかに近い。道路の色は、どの移動体の色からも離してある
 import { moverColorAt } from "../src/map/mover-colors.ts";
+import { chizuCli } from "./cli.ts";
 import { zoomInTo } from "./ui.ts";
 
 const TIMEOUT_MS = 30_000;
@@ -62,15 +62,7 @@ const rec = readFileSync(recPath);
 // 記録の先頭は b"CHIZUREC"、版 u32、件数 u64 である（crates/chizu-core/src/record.rs）
 const formatVersion = rec.readUInt32LE(8);
 const commandCount = Number(rec.readBigUInt64LE(12));
-const stateHash = execFileSync(
-  "cargo",
-  ["run", "--quiet", "-p", "chizu-cli", "--", recPath, SEED, String(TICK)],
-  {
-    cwd: repo,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "inherit"],
-  },
-).trim();
+const stateHash = chizuCli([recPath, SEED, String(TICK)]).trim();
 
 const server = await preview({
   root: fileURLToPath(new URL("..", import.meta.url)),
@@ -173,11 +165,14 @@ try {
     p.x >= 10 && p.y >= 10 && p.x <= size.width - 10 && p.y <= size.height - 10;
   // 寄ると画面に入る範囲が狭いので、移動体が画面の外にいれば、中のボタンで地図を引きずって真ん中へ寄せる。
   // 引きずると Worker に頼む範囲が変わり、最初の移動体が入れ替わることがあるので、読み直してから確かめる
+  // 片方へ寄せると、離れた所にいるもう片方は Worker から届かなくなるので、止めた直後の位置を覚えておき、そこへ戻る
+  const stoppedAt = { firstWalker: d.firstWalker ?? "", firstCar: d.firstCar ?? "" };
   const bringIntoView = async (key: "firstWalker" | "firstCar") => {
     for (let i = 0; i < 10; i++) {
       d = await dataset();
-      const at = d[key] ?? "";
-      if (at === "" || onScreen(screenOf(at))) {
+      const seen = d[key] ?? "";
+      const at = seen === "" ? stoppedAt[key] : seen;
+      if (at === "" || (seen !== "" && onScreen(screenOf(at)))) {
         return at;
       }
       const p = screenOf(at);

@@ -145,8 +145,10 @@ import {
   clampArea,
   crosswalkCommand,
   MAX_ZONE_SIDE,
+  PARK_RADIUS,
   paintZoneCommand,
   parkingRangeNote,
+  parkRangeNote,
   parseRoadCostTable,
   parseServiceTable,
   pickCrosswalk,
@@ -183,6 +185,7 @@ import {
   type CommandMessage,
   FACILITY_STRIDE,
   type InspectQuery,
+  isPark,
   isParking,
   isWorkerToMain,
   type MainToWorker,
@@ -375,6 +378,7 @@ let activeLayers: number[] = layersOf(theme);
 // 交通の主題図の線。区間ごとの値か道路網が変わったときだけ作り直す
 const trafficLines = new TrafficLines();
 let trafficBuilds = 0;
+let trafficValues = 0;
 // 需要の主題図と凡例に使う、住宅・商業・工業・オフィスの需要（街の数字の値）
 let demand: number[] | null = null;
 // 電気か水道が届いていない建物の数。街の数字だけを送り直されたときの表示に使う
@@ -1037,6 +1041,17 @@ function updatePreview(): void {
         AREA_EDGE_PX,
       );
     }
+    if (isPark(tool.service)) {
+      // 緑の届く範囲を、敷地の真ん中から描く
+      geometry.circle(
+        (min.x + max.x + 1) / 2,
+        (min.y + max.y + 1) / 2,
+        PARK_RADIUS[tool.service],
+        [base[0], base[1], base[2], PARKING_RANGE_FILL_ALPHA],
+        [base[0], base[1], base[2], 1],
+        AREA_EDGE_PX,
+      );
+    }
     // 駅は、中核が乗る駅を探す物差し（家の正面から駅の出入口まで）と同じ出入口から円を描く。出入口は中核の答えから受ける
     let stationDoor: number[] | null = null;
     if (tool.service === "Station") {
@@ -1085,6 +1100,9 @@ function updatePreview(): void {
       cost = `徒歩圏 ${STATION_WALK_RADIUS} マス${near}・${cost}`;
       // test:wasm が読む
       mapCanvas.dataset.stationCatchment = stationDoor === null ? "" : stationDoor.join(",");
+    }
+    if (isPark(tool.service)) {
+      cost = `${parkRangeNote(tool.service)}・${cost}`;
     }
     if (parking) {
       const fresh = probe?.service === tool.service && probe.x === cursor.x && probe.y === cursor.y;
@@ -1732,6 +1750,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "traffic") {
+    // test:wasm が読む
+    mapCanvas.dataset.trafficValues = String(++trafficValues);
     if (theme === "traffic") {
       trafficLines.setValues(message.revision, new Uint8Array(message.values));
     }

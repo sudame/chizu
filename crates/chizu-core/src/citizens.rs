@@ -55,7 +55,7 @@ pub struct ScheduleState {
     pub depart_at: Option<Tick>,
 }
 
-/// 幸福度の 4 つの要素。重みを付けて足すのは世帯の属性が要るので、ここでは要素の点数だけを持つ。
+/// 幸福度の 5 つの要素。重みを付けて足すのは世帯の属性が要るので、ここでは要素の点数だけを持つ。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HappinessParts {
     pub commute: u8,
@@ -63,6 +63,8 @@ pub struct HappinessParts {
     /// 車を置く枠を持てたか、借りた共同の駐車場が遠くないか、料金が高くないか。
     pub parking: u8,
     pub wealth: u8,
+    /// 家のまわりの騒音、汚染、公園の緑。
+    pub environment: u8,
 }
 
 impl HappinessParts {
@@ -71,6 +73,7 @@ impl HappinessParts {
         services: HAPPINESS_MAX / 2,
         parking: HAPPINESS_MAX / 2,
         wealth: HAPPINESS_MAX / 2,
+        environment: HAPPINESS_MAX / 2,
     };
 }
 
@@ -195,6 +198,54 @@ impl Population {
 
     pub fn household_count(&self) -> usize {
         self.households.slots.live_count()
+    }
+
+    /// 読み戻した表の列の長さと、住民、世帯、出発の待ち行列のあいだの参照が食い違っていないか。
+    pub(crate) fn is_consistent(&self) -> bool {
+        let (c, h) = (&self.citizens, &self.households);
+        let (n, m) = (c.slots.len(), h.slots.len());
+        let columns = [
+            c.household.len(),
+            c.age.len(),
+            c.workplace.len(),
+            c.schedule.len(),
+            c.happiness.len(),
+            c.trip.len(),
+            c.commute.len(),
+        ]
+        .iter()
+        .all(|l| *l == n)
+            && [
+                h.home.len(),
+                h.homeless_since.len(),
+                h.money.len(),
+                h.members.len(),
+            ]
+            .iter()
+            .all(|l| *l == m);
+        if !(columns && c.slots.is_consistent() && h.slots.is_consistent()) {
+            return false;
+        }
+        let mut members = 0;
+        let households = self.household_ids().all(|id| {
+            let list = &h.members[id.slot()];
+            members += list.len();
+            list.iter().enumerate().all(|(i, m)| {
+                self.contains_citizen(*m) && c.household[m.slot()] == id && !list[..i].contains(m)
+            })
+        });
+        let waiting = |id: CitizenId| c.schedule[id.slot()].depart_at;
+        households
+            && members == self.citizen_count()
+            && self
+                .departures
+                .iter()
+                .all(|(at, id)| self.contains_citizen(id) && waiting(id) == Some(at))
+            && self.departures.len()
+                == self
+                    .citizen_ids()
+                    .filter(|id| waiting(*id).is_some())
+                    .count()
     }
 
     pub fn contains_citizen(&self, id: CitizenId) -> bool {
@@ -427,7 +478,13 @@ impl StateHash for ScheduleState {
 
 impl StateHash for HappinessParts {
     fn write_state(&self, h: &mut StateHasher) {
-        h.write(&[self.commute, self.services, self.parking, self.wealth]);
+        h.write(&[
+            self.commute,
+            self.services,
+            self.parking,
+            self.wealth,
+            self.environment,
+        ]);
     }
 }
 

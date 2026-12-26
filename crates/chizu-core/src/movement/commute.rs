@@ -126,6 +126,16 @@ impl StateHash for Drive {
 }
 
 impl Commuters {
+    /// 表の移動がどれもあるか（`exists`）。
+    pub(super) fn is_consistent(&self, exists: impl Fn(TripId) -> bool) -> bool {
+        self.by_trip.keys().all(|t| exists(*t))
+            && self.drives.keys().all(|t| self.by_trip.contains_key(t))
+            && self.cars.iter().all(|(h, c)| match c {
+                HouseholdCar::Parked { .. } => true,
+                HouseholdCar::InUse(t) => self.by_trip.get(t).is_some_and(|c| c.household == *h),
+            })
+    }
+
     /// 移動 `trip` が `now` に車の区切りを始めた。測る移動でなければ何もしない。
     pub(super) fn car_started(&mut self, trip: TripId, now: Tick) {
         if let Some(d) = self.drives.get_mut(&trip) {
@@ -567,6 +577,11 @@ impl Trips {
     #[cfg(test)]
     pub(super) fn measured_drives(&self) -> usize {
         self.commuters.drives.len()
+    }
+
+    /// 移動している住民の数。
+    pub(crate) fn commuter_count(&self) -> usize {
+        self.commuters.by_trip.len()
     }
 
     /// 移動している住民。

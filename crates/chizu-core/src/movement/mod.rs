@@ -14,9 +14,12 @@ mod car_pace;
 mod car_tests;
 mod commute;
 mod congestion;
+#[cfg(test)]
+mod consistency_tests;
 pub mod crossing;
 #[cfg(test)]
 mod crossing_tests;
+mod divert;
 mod junction;
 #[cfg(test)]
 mod junction_tests;
@@ -264,6 +267,41 @@ impl Trip {
 
     pub fn link(&self) -> LinkId {
         self.route.links[self.leg as usize]
+    }
+
+    /// 読み戻した主体の経路、位置、車線が、網 `net` と合うか。
+    fn is_consistent(&self, net: &Network, synced: bool) -> bool {
+        let Some(rest) = self.route.links.get(self.leg as usize..) else {
+            return false;
+        };
+        let Some(link) = rest.first() else {
+            return false;
+        };
+        let ends = |l: LinkId| {
+            let s = net.segment(l.segment)?;
+            Some(match l.dir {
+                Dir::Forward => (s.a, s.b),
+                Dir::Backward => (s.b, s.a),
+            })
+        };
+        // 区間が消えたリンクは、探し直すまでのあいだだけあってよい。
+        let here = match pos::link_geometry(net, *link) {
+            Some((start, step, len)) => {
+                (self.start, self.step, self.link_len) == (start, step, len)
+                    && net.link_lanes(*link).any(|l| l == self.lane)
+            }
+            None => !synced,
+        };
+        // 横断歩道を渡っている人は、リンクの終わりを越えた位置で表す。
+        here && (self.offset <= self.link_len || self.across.is_some())
+            && self.route.links.iter().all(|l| l.mode == self.mode)
+            && rest
+                .iter()
+                .all(|l| !synced || net.segment(l.segment).is_some())
+            && rest.windows(2).all(|w| match (ends(w[0]), ends(w[1])) {
+                (Some((_, a)), Some((b, _))) => a == b,
+                _ => !synced,
+            })
     }
 
     /// いまのリンクの始まりからの距離。
@@ -871,8 +909,8 @@ pub fn walk_spots_on_link(
 }
 
 /// 経路 `route` で `from` から `to` まで歩く距離。
-fn walked_mm(net: &Network, route: &Route, (from, to): Ends) -> Option<u64> {
-    let len = |l: &LinkId| pos::link_geometry(net, *l).map(|g| u64::from(g.2.0));
+fn walked_mm(g: &Graph, route: &Route, (from, to): Ends) -> Option<u64> {
+    let len = |l: &LinkId| g.link_length(*l);
     let total = route
         .links
         .iter()
@@ -884,14 +922,14 @@ fn walked_mm(net: &Network, route: &Route, (from, to): Ends) -> Option<u64> {
 /// 経路 `route` で `from` から `to` まで車で走る費用（ms）。リンクの費用を、走る長さの割合で按分する。
 /// 信号の待ちの見込みはリンクの終わりでだけかかるので按分せず、終わりまで走るリンクでは全部を足し、
 /// 途中で着く最後のリンクでは足さない。
-fn driven_ms(net: &Network, g: &Graph, route: &Route, (from, to): Ends) -> Option<u64> {
+fn driven_ms(g: &Graph, route: &Route, (from, to): Ends) -> Option<u64> {
     let last = route.links.len().checked_sub(1)?;
     route
         .links
         .iter()
         .enumerate()
         .try_fold(0_u64, |acc, (i, l)| {
-            let len = u64::from(pos::link_geometry(net, *l)?.2.0);
+            let len = g.link_length(*l)?;
             let start = if i == 0 { u64::from(from.1.0) } else { 0 };
             let end = if i == last { u64::from(to.1.0) } else { len };
             let wait = g.signal_wait(*l)?;
@@ -904,6 +942,10 @@ fn driven_ms(net: &Network, g: &Graph, route: &Route, (from, to): Ends) -> Optio
                 .checked_add(if i == last { 0 } else { wait })
         })
 }
+
+/// 組を選ぶ計算をスレッドに分け始める依頼の数。1 件は数マイクロ秒である。
+#[cfg(feature = "parallel")]
+const PAR_MIN_PLANS: usize = 64;
 
 /// 手段 `mode` で 2 点を結ぶ経路を、まとめて探し、経路と、使った出発と行き先の位置を返す。
 ///
@@ -919,59 +961,148 @@ fn driven_ms(net: &Network, g: &Graph, route: &Route, (from, to): Ends) -> Optio
 /// 出発と行き先のそれぞれで 2 つの向きを試し、走る費用のいちばん小さい組を選ぶ。こうしないと、
 /// 道路の向こう側へ向かう車が、行き止まりや区画をぐるりと回って余計な車線を埋める。
 /// `fixed_start` なら出発の向きは変えない。走っている車の経路を探し直すときに使う。
+///
+/// 目印の表があれば、組ごとの値の下限（[`key_bound`]）を先に求め、見つけた値を超える組は探さない。
+/// 超える組は選ばれないので、選ぶ組も経路も、全部を探したときと変わらない。
 fn plan(
     router: &mut AstarRouter,
     net: &Network,
     mode: LaneMode,
     ends: &[Ends],
     fixed_start: bool,
-) -> Vec<Option<(Arc<Route>, Ends, crossing::Walk)>> {
-    let candidates: Vec<Vec<Ends>> = ends
+) -> Vec<Option<Chosen>> {
+    // 組ごとの、選ぶときに比べる値の下限。目印の表がなければ、どれも 0 にして全部の組を探す。
+    let bounded = {
+        let router = &*router;
+        move |e: &Ends| -> (Vec<Ends>, Vec<u64>) {
+            candidates(net, *e, fixed_start)
+                .into_iter()
+                .map(|e| (e, key_bound(router, mode, e).unwrap_or(0)))
+                .unzip()
+        }
+    };
+    let (candidates, bounds): (Vec<Vec<Ends>>, Vec<Vec<u64>>) =
+        map_many(ends, bounded).into_iter().unzip();
+    let guided = |b: &Vec<u64>| b.iter().any(|x| *x > 0);
+    // 先に、下限のいちばん小さい組だけを探す。ほかの組は、下限が見つけた値を超えなければ探す。
+    let first: Vec<Option<usize>> = bounds
         .iter()
-        .map(|e| candidates(net, *e, fixed_start))
+        .map(|b| (0..b.len()).min_by_key(|i| b[*i]).filter(|_| guided(b)))
         .collect();
-    let flat: Vec<(Ends, u8)> = candidates
-        .iter()
-        .zip(ends)
-        .flat_map(|(c, e)| {
-            let v = variant(*e);
-            c.iter().map(move |c| (*c, v))
+    let mut best: Vec<Option<Found>> = vec![None; ends.len()];
+    let mut turn = |wanted: Vec<(usize, usize)>, best: &mut Vec<Option<Found>>| {
+        let flat: Vec<(Ends, u8)> = wanted
+            .iter()
+            .map(|(i, k)| (candidates[*i][*k], variant(ends[*i])))
+            .collect();
+        let found = plan_exact(router, mode, &flat);
+        let g = router.graph(mode);
+        let found: Vec<_> = wanted.into_iter().zip(found).collect();
+        let rated = map_many(&found, |((i, k), r)| {
+            rate(g, mode, ends[*i], candidates[*i][*k], r.clone()?)
+        });
+        for (((i, k), _), new) in found.into_iter().zip(rated) {
+            let Some((key, chosen)) = new else {
+                continue;
+            };
+            if best[i].as_ref().is_none_or(|o| (key, k) < (o.0, o.1)) {
+                best[i] = Some((key, k, chosen));
+            }
+        }
+    };
+    let wanted = (0..ends.len()).flat_map(|i| {
+        let all = first[i].map_or(0..bounds[i].len(), |k| k..k + 1);
+        all.map(move |k| (i, k))
+    });
+    turn(wanted.collect(), &mut best);
+    let rest: Vec<(usize, usize)> = (0..ends.len())
+        .filter_map(|i| Some((i, first[i]?)))
+        .flat_map(|(i, done)| {
+            let limit = best[i].as_ref().map_or(u64::MAX, |b| b.0);
+            let bounds = &bounds[i];
+            (0..bounds.len())
+                .filter(move |k| *k != done && bounds[*k] <= limit)
+                .map(move |k| (i, k))
         })
         .collect();
-    let mut found = plan_exact(router, mode, &flat).into_iter();
+    turn(rest, &mut best);
+    best.into_iter().map(|b| b.map(|(_, _, c)| c)).collect()
+}
+
+/// `items` のそれぞれに `f` を当て、並びの順に返す。多ければスレッドに分ける。
+fn map_many<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Send + Sync) -> Vec<R> {
+    #[cfg(feature = "parallel")]
+    if items.len() >= PAR_MIN_PLANS {
+        return items.par_iter().map(f).collect();
+    }
+    items.iter().map(f).collect()
+}
+
+/// [`plan`] が選んだ経路と、使った出発と行き先の位置、歩き方。
+type Chosen = (Arc<Route>, Ends, crossing::Walk);
+
+/// [`plan`] が 1 つの組で見つけた経路。比べる値、組の番号、経路の順に持つ。
+type Found = (u64, usize, Chosen);
+
+/// 組 `e` で見つけた経路 `r` の、選ぶときに比べる値を求める。歩くときは歩く距離、車では走る費用である。
+/// `(a, b)` は向きを変える前の位置である。
+fn rate(g: &Graph, mode: LaneMode, (a, b): Ends, e: Ends, r: Arc<Route>) -> Option<(u64, Chosen)> {
+    // 出発と行き先の建物が、選んだリンクの進む向きの左にあるか。同じリンクの上で
+    // 側が違えば、出発の位置で道路を横切る。
+    let (far, far_end) = (e.0.0 != a.0, e.1.0 != b.0);
+    let jay = mode == LaneMode::Sidewalk && r.links.len() == 1 && far != far_end;
+    // 車では、出発の建物と反対の向きの車線から出るかを `far` に持つ。車から歩きに
+    // 切り替えるときに、建物の側から歩き出すのに使う。
+    let walk = crossing::Walk {
+        far,
+        jay: jay.then_some(0),
+        far_end,
+        hold: false,
+    };
+    let key = match mode {
+        LaneMode::Car => driven_ms(g, &r, e)?,
+        LaneMode::Sidewalk => {
+            walked_mm(g, &r, e)?.checked_add(u64::from(jay) * crossing::JAYWALK_DETOUR_MM)?
+        }
+    };
+    Some((key, (r, e, walk)))
+}
+
+/// 組 `((a, ao), (b, bo))` で探したときに [`rate`] が求める値の下限。探さずに求める。分からなければ `None`。
+fn key_bound(router: &AstarRouter, mode: LaneMode, ((a, ao), (b, bo)): Ends) -> Option<u64> {
+    if a == b {
+        return None;
+    }
     let g = router.graph(mode);
-    candidates
-        .iter()
-        .zip(ends)
-        .map(|(c, (a, b))| {
-            c.iter()
-                .filter_map(|e| {
-                    // 候補ごとに探した経路を 1 つずつ受け取るので、どの候補でも先に取り出す。
-                    let r = found.next().expect("探した経路の数が合わない")?;
-                    // 出発と行き先の建物が、選んだリンクの進む向きの左にあるか。同じリンクの上で
-                    // 側が違えば、出発の位置で道路を横切る。
-                    let (far, far_end) = (e.0.0 != a.0, e.1.0 != b.0);
-                    let jay = mode == LaneMode::Sidewalk && r.links.len() == 1 && far != far_end;
-                    // 車では、出発の建物と反対の向きの車線から出るかを `far` に持つ。車から歩きに
-                    // 切り替えるときに、建物の側から歩き出すのに使う。
-                    let walk = crossing::Walk {
-                        far,
-                        jay: jay.then_some(0),
-                        far_end,
-                        hold: false,
-                    };
-                    let key = match mode {
-                        LaneMode::Car => driven_ms(net, g, &r, *e)?,
-                        LaneMode::Sidewalk => walked_mm(net, &r, *e)?
-                            .checked_add(u64::from(jay) * crossing::JAYWALK_DETOUR_MM)?,
-                    };
-                    let jay = walk;
-                    Some((key, r, *e, jay))
-                })
-                .min_by_key(|(key, _, _, _)| *key)
-                .map(|(_, r, e, jay)| (r, e, jay))
-        })
-        .collect()
+    let between = router.cost_bound(mode, a, b)?;
+    let len = |l: LinkId| g.link_length(l);
+    let left = len(a)?.checked_sub(u64::from(ao.0))?;
+    let bo = u64::from(bo.0);
+    match mode {
+        LaneMode::Car => {
+            let part = |l: LinkId, mm: u64| {
+                let moving = g.link_cost(l)?.checked_sub(g.signal_wait(l)?)?;
+                moving.checked_mul(mm)?.checked_div(len(l)?)
+            };
+            part(a, left)?
+                .checked_add(g.signal_wait(a)?)?
+                .checked_add(between)?
+                .checked_add(part(b, bo)?)
+        }
+        LaneMode::Sidewalk if g.has_turn_costs() => None,
+        LaneMode::Sidewalk => walked_at_least(between)?.checked_add(left)?.checked_add(bo),
+    }
+}
+
+/// 費用が `ms` 以上の、端から端まで歩くリンクの並びの長さ（mm）の下限。リンクの費用はリンクごとに切り上げるので、
+/// 長さ `l` のリンクの費用は `l * 1000 / 速さ + 1` より小さい。リンクは 1 マスより短くならないので、
+/// 切り上げの分は長さの `1 / TILE_MM` 倍で抑えられる。
+fn walked_at_least(ms: u64) -> Option<u64> {
+    let speed = u64::try_from(crate::routing::WALK_SPEED.0).ok()?;
+    let tile = u64::try_from(crate::network::TILE_MM).ok()?;
+    ms.checked_mul(speed)?
+        .checked_mul(tile)?
+        .checked_div(1_000 * tile + speed)
 }
 
 /// 2 点を結ぶ経路で、費用の同じ経路のどの候補を選ぶか。出発と行き先の位置だけから決めるので、同じ 2 点のあいだは
@@ -1073,6 +1204,11 @@ impl Trips {
     /// 駅の出入口に着いて休ませた移動を取り出す。休ませた順に並ぶ。
     pub fn take_boarding(&mut self) -> Vec<Boarding> {
         std::mem::take(&mut self.boarding)
+    }
+
+    /// 休ませている移動の数。
+    pub(crate) fn suspended_count(&self) -> usize {
+        self.slots.live_count() - self.rows.iter().flatten().count()
     }
 
     /// 移動 `id` が、駅で休ませている移動か。
@@ -1355,6 +1491,25 @@ impl Trips {
         };
         arrived.sort_unstable();
         arrived
+    }
+
+    /// 読み戻した移動の表、経路、車線、通勤の表のあいだの参照が食い違っていないか。`synced` は、網を変えた
+    /// あとの探し直しが済んでいるかで、済んでいなければ、残りの経路に消えた区間があってもよい。
+    pub(crate) fn is_consistent(&self, net: &Network, synced: bool) -> bool {
+        if !(self.slots.is_consistent() && self.rows.len() == self.slots.len()) {
+            return false;
+        }
+        // 行のない使用中の番号は、駅で待つか列車に乗って休ませている移動である。
+        let rows = self.rows.iter().enumerate().all(|(slot, row)| {
+            row.as_ref()
+                .is_none_or(|t| self.slots.is_live(slot) && t.is_consistent(net, synced))
+        });
+        rows && self
+            .commuters
+            .is_consistent(|id| self.slots.contains(id.index, id.generation))
+            && self
+                .parking
+                .covers(self.rows.iter().flatten().filter_map(|t| t.then.lot()))
     }
 
     /// 網が変わったあとに呼ぶ。残りの経路に消えたリンクがある主体を、いまの位置から探し直す。

@@ -81,7 +81,7 @@ impl fmt::Display for GraphError {
 ///
 /// [`Network::links`] や [`Network::segment_line`] は網の整合を前提にしているので、
 /// 先に区間の端のノード、区間の車線、ノードの区間を見ておく。
-fn check(net: &Network) -> Result<(), GraphError> {
+pub(crate) fn check(net: &Network) -> Result<(), GraphError> {
     for (id, seg) in net.segments() {
         segment_line(net, id)?;
         for l in &seg.lanes {
@@ -139,6 +139,10 @@ pub(crate) struct Edge {
 pub struct Graph {
     mode: LaneMode,
     links: Vec<LinkId>,
+    /// 区間の添え字と向き（[`link_slot`]）で引く頂点の番号。リンクのない所は `u32::MAX` である。
+    by_segment: Vec<u32>,
+    /// リンクの長さ（mm）。
+    length: Vec<u64>,
     /// リンクを端から端まで通る費用（ms）。自由に走れたときの所要時間に、混み具合の遅れと信号の待ちの見込みを
     /// 足したもの（[`Graph::set_delays`]）。
     cost: Vec<u64>,
@@ -167,6 +171,8 @@ pub struct Graph {
     /// 頂点 `v` から出る辺は `edges[edge_start[v]..edge_start[v + 1]]` で、行き先の番号の順に並ぶ。
     edge_start: Vec<u32>,
     edges: Vec<Edge>,
+    /// 曲がるのに費用のかかる辺があるか。
+    turn_costs: bool,
     /// 頂点 `v` に入る辺。`to` は元の頂点で、元の頂点の番号の順に並ぶ。
     rev_start: Vec<u32>,
     rev_edges: Vec<Edge>,
@@ -180,6 +186,11 @@ struct Junction {
     node: NodeId,
     axes: [bool; 4],
     signal: bool,
+}
+
+/// [`Graph::by_segment`] の中の、リンクの場所。
+fn link_slot(link: LinkId) -> usize {
+    link.segment.index as usize * 2 + link.dir as usize
 }
 
 /// リンクの始まりと終わりのノード。
@@ -256,6 +267,7 @@ impl Graph {
         check(net)?;
         let links: Vec<LinkId> = net.links().filter(|l| l.mode == mode).collect();
         let mut cost = Vec::with_capacity(links.len());
+        let mut lengths = Vec::with_capacity(links.len());
         let mut end_tile = Vec::with_capacity(links.len());
         let mut street = Vec::with_capacity(links.len());
         let mut max_speed = MmPerTick(1);
@@ -274,6 +286,7 @@ impl Graph {
                 .checked_length()
                 .and_then(|m| u64::try_from(m.0).ok())
                 .ok_or(GraphError::Overflow)?;
+            lengths.push(length);
             cost.push(travel_ms(length, speed).ok_or(GraphError::Overflow)?);
             let end = link_ends(net, *l)?.1;
             end_tile.push(net.node(end).ok_or(GraphError::MissingNode(end))?.tile());
@@ -303,7 +316,17 @@ impl Graph {
         let island = islands(&edge_start, &edges);
         let (arm, junctions) = junction_arms(net, mode, &links)?;
         let signal_wait = vec![0; links.len()];
+        let mut by_segment = Vec::new();
+        for (v, l) in links.iter().enumerate() {
+            let slot = link_slot(*l);
+            if by_segment.len() <= slot {
+                by_segment.resize(slot + 1, u32::MAX);
+            }
+            by_segment[slot] = to_u32(v)?;
+        }
         let mut g = Graph {
+            by_segment,
+            length: lengths,
             component,
             component_len,
             island,
@@ -317,6 +340,7 @@ impl Graph {
             end_tile,
             street,
             edge_start,
+            turn_costs: edges.iter().any(|e| e.cost > 0),
             edges,
             rev_start,
             rev_edges,
@@ -335,8 +359,8 @@ impl Graph {
     }
 
     pub(crate) fn vertex(&self, link: LinkId) -> Option<u32> {
-        let v = self.links.binary_search(&link).ok()?;
-        Some(u32::try_from(v).expect("頂点が u32 に収まらない"))
+        let v = *self.by_segment.get(link_slot(link))?;
+        (*self.links.get(v as usize)? == link).then_some(v)
     }
 
     pub(crate) fn link(&self, v: u32) -> LinkId {
@@ -450,9 +474,19 @@ impl Graph {
         self.island[a] != self.island[b] || self.component[b] > self.component[a]
     }
 
+    /// リンクの長さ（mm）。
+    pub(crate) fn link_length(&self, link: LinkId) -> Option<u64> {
+        self.vertex(link).map(|v| self.length[v as usize])
+    }
+
     /// リンクを端から端まで通る費用（ms）。
     pub fn link_cost(&self, link: LinkId) -> Option<u64> {
         self.vertex(link).map(|v| self.cost[v as usize])
+    }
+
+    /// 曲がるのに費用のかかる辺があるか。なければ、経路の費用はリンクの費用の和である。
+    pub(crate) fn has_turn_costs(&self) -> bool {
+        self.turn_costs
     }
 
     pub(crate) fn cost(&self, v: u32) -> u64 {
@@ -468,6 +502,17 @@ impl Graph {
     pub(crate) fn rev_edges(&self, v: u32) -> &[Edge] {
         let v = v as usize;
         &self.rev_edges[self.rev_start[v] as usize..self.rev_start[v + 1] as usize]
+    }
+
+    /// いちばん大きい、強く連結な成分の頂点を、番号の順に返す。
+    pub(crate) fn main_component(&self) -> Vec<u32> {
+        let sizes = (0_u32..).zip(&self.component_len);
+        let main = sizes.max_by_key(|(_, n)| **n).map(|(c, _)| c);
+        (0..)
+            .zip(&self.component)
+            .filter(|(_, c)| Some(**c) == main)
+            .map(|(v, _)| v)
+            .collect()
     }
 
     /// 頂点 `v` を出てから頂点 `target` を通り終えるまでの費用の下限。

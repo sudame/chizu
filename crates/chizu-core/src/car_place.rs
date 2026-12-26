@@ -12,6 +12,7 @@
 //! 借りる駐車場を探すのは `World` で、ここは結果を持つだけである。
 
 use serde::{Deserialize, Serialize};
+use smallvec::SmallVec;
 use std::collections::BTreeMap;
 
 use crate::id::{BuildingId, HouseholdId};
@@ -104,6 +105,46 @@ pub struct CarPlaces {
     by_household: BTreeMap<HouseholdId, CarPlace>,
 }
 
+/// 枠を配り直して、枠の変わった世帯。どちらも ID の順に並ぶ。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Moved {
+    /// 枠をなくした世帯と、共同の駐車場の枠から自宅の枠に移った世帯。
+    pub lost: Vec<HouseholdId>,
+    /// 新しい枠を得た世帯。共同の駐車場の枠から自宅の枠に移った世帯も入る。
+    pub gained: Vec<HouseholdId>,
+}
+
+/// 枠を配り直すあいだの、1 つの世帯。
+struct Row {
+    h: HouseholdId,
+    home: Option<BuildingId>,
+    held: Option<CarPlace>,
+    next: Option<CarPlace>,
+}
+
+/// 建物ごとの、まだ配っていない自宅の枠の数。建物の添え字で引く。添え字の同じ建物は、いる建物と
+/// 消えた建物の組のほかにはないので、並びはふつう 1 つである。
+#[derive(Default)]
+struct Rooms(Vec<SmallVec<[(BuildingId, u64); 1]>>);
+
+impl Rooms {
+    /// 建物 `b` に枠が残っていれば、1 つ減らして真を返す。初めて引く建物の枠の数は `spaces` で求める。
+    fn take(&mut self, b: BuildingId, spaces: &impl Fn(BuildingId) -> u64) -> bool {
+        if self.0.len() <= b.slot() {
+            self.0.resize_with(b.slot() + 1, SmallVec::new);
+        }
+        let slot = &mut self.0[b.slot()];
+        let i = slot.iter().position(|(id, _)| *id == b).unwrap_or_else(|| {
+            slot.push((b, spaces(b)));
+            slot.len() - 1
+        });
+        let room = &mut slot[i].1;
+        let found = *room > 0;
+        *room = room.saturating_sub(1);
+        found
+    }
+}
+
 impl CarPlaces {
     /// 世帯 `h` の枠。
     pub fn get(&self, h: HouseholdId) -> Option<CarPlace> {
@@ -137,7 +178,7 @@ impl CarPlaces {
         out
     }
 
-    /// 自宅の枠を配り直し、枠をなくした世帯と、共同の駐車場の枠から自宅の枠に移った世帯を ID の順に返す。
+    /// 自宅の枠を配り直し、枠の変わった世帯を返す。
     ///
     /// `homes` は、いる世帯と住んでいる建物の組で、`spaces` は建物の自宅の枠の数である。
     /// 自宅の枠を持つ世帯は、同じ建物に住み続けるかぎり枠を持ち続ける。ただし、建物の枠の数より多くの世帯が
@@ -149,41 +190,64 @@ impl CarPlaces {
         &mut self,
         homes: impl IntoIterator<Item = (HouseholdId, Option<BuildingId>)>,
         spaces: impl Fn(BuildingId) -> u64,
-    ) -> Vec<HouseholdId> {
-        let mut by_building: BTreeMap<BuildingId, Vec<HouseholdId>> = BTreeMap::new();
+    ) -> Moved {
+        // 世帯は何万もあるので、世帯ごとに木を引かず、ID の順に並べた 2 つの並びを合わせて読む。
+        let mut homes: Vec<(HouseholdId, Option<BuildingId>)> = homes.into_iter().collect();
+        homes.sort_unstable();
+        let mut lost = Vec::new();
+        let mut old = self.by_household.iter().peekable();
+        let mut rows: Vec<Row> = Vec::with_capacity(homes.len());
         for (h, home) in homes {
-            if let Some(b) = home {
-                by_building.entry(b).or_default().push(h);
+            while let Some((gone, _)) = old.next_if(|(o, _)| **o < h) {
+                lost.push(*gone);
+            }
+            let held = old.next_if(|(o, _)| **o == h).map(|(_, p)| *p);
+            rows.push(Row {
+                h,
+                home,
+                held,
+                next: None,
+            });
+        }
+        lost.extend(old.map(|(h, _)| *h));
+        // 自宅の枠を持つ世帯、枠を持たない世帯、共同の駐車場の枠を借りている世帯の順に、それぞれ ID の順に配る。
+        let mut rooms = Rooms::default();
+        for turn in 0..3 {
+            for r in &mut rows {
+                let rank = match r.held {
+                    Some(CarPlace::Home) => 0,
+                    None => 1,
+                    Some(CarPlace::Shared(_)) => 2,
+                };
+                let Some(b) = r.home.filter(|_| rank == turn) else {
+                    continue;
+                };
+                r.next = if rooms.take(b, &spaces) {
+                    Some(CarPlace::Home)
+                } else {
+                    r.held.filter(|p| *p != CarPlace::Home)
+                };
             }
         }
-        let mut next: BTreeMap<HouseholdId, CarPlace> = BTreeMap::new();
-        for (b, mut households) in by_building {
-            households.sort_unstable();
-            let mut room = spaces(b);
-            // 自宅の枠を持つ世帯、枠を持たない世帯、共同の駐車場の枠を借りている世帯の順に、それぞれ ID の順に並べる。
-            let rank = |h: &HouseholdId| match self.by_household.get(h) {
-                Some(CarPlace::Home) => 0,
-                None => 1,
-                Some(CarPlace::Shared(_)) => 2,
-            };
-            households.sort_by_key(|h| (rank(h), *h));
-            for h in households {
-                if room > 0 {
-                    room -= 1;
-                    next.insert(h, CarPlace::Home);
-                } else if let Some(shared @ CarPlace::Shared(_)) = self.by_household.get(&h) {
-                    next.insert(h, *shared);
-                }
+        let mut gained = Vec::new();
+        for r in rows.iter().filter(|r| r.next != r.held) {
+            if r.held.is_some() {
+                lost.push(r.h);
+            }
+            if r.next.is_some() {
+                gained.push(r.h);
             }
         }
-        let lost = self
-            .by_household
-            .iter()
-            .filter(|(h, place)| next.get(h) != Some(place))
-            .map(|(h, _)| *h)
-            .collect();
-        self.by_household = next;
-        lost
+        lost.sort_unstable();
+        for h in &lost {
+            self.by_household.remove(h);
+        }
+        for r in rows.iter().filter(|r| r.next != r.held) {
+            if let Some(p) = r.next {
+                self.by_household.insert(r.h, p);
+            }
+        }
+        Moved { lost, gained }
     }
 }
 
@@ -218,10 +282,12 @@ mod tests {
     #[test]
     fn home_places_go_to_households_in_id_order_up_to_the_spaces() {
         let mut p = CarPlaces::default();
-        let lost = p.assign_homes(
-            [(h(3), Some(b(1))), (h(1), Some(b(1))), (h(2), Some(b(1)))],
-            |_| 2,
-        );
+        let lost = p
+            .assign_homes(
+                [(h(3), Some(b(1))), (h(1), Some(b(1))), (h(2), Some(b(1)))],
+                |_| 2,
+            )
+            .lost;
         assert!(lost.is_empty());
         assert_eq!(homes(&p), vec![1, 2]);
     }
@@ -230,7 +296,9 @@ mod tests {
     fn holders_keep_their_place_when_a_smaller_id_moves_in() {
         let mut p = CarPlaces::default();
         p.assign_homes([(h(5), Some(b(1)))], |_| 1);
-        let lost = p.assign_homes([(h(2), Some(b(1))), (h(5), Some(b(1)))], |_| 1);
+        let lost = p
+            .assign_homes([(h(2), Some(b(1))), (h(5), Some(b(1)))], |_| 1)
+            .lost;
         assert!(lost.is_empty());
         assert_eq!(homes(&p), vec![5]);
     }
@@ -252,7 +320,9 @@ mod tests {
             [(h(1), Some(b(1))), (h(2), Some(b(1))), (h(3), Some(b(2)))],
             |_| 4,
         );
-        let lost = p.assign_homes([(h(1), None), (h(3), Some(b(2)))], |_| 4);
+        let lost = p
+            .assign_homes([(h(1), None), (h(3), Some(b(2)))], |_| 4)
+            .lost;
         assert_eq!(lost, vec![h(1), h(2)]);
         assert_eq!(homes(&p), vec![3]);
     }
@@ -262,7 +332,7 @@ mod tests {
         let mut p = CarPlaces::default();
         let all = [(h(1), Some(b(1))), (h(2), Some(b(1))), (h(3), Some(b(1)))];
         p.assign_homes(all, |_| 3);
-        let lost = p.assign_homes(all, |_| 1);
+        let lost = p.assign_homes(all, |_| 1).lost;
         assert_eq!(lost, vec![h(2), h(3)]);
         assert_eq!(homes(&p), vec![1]);
     }
@@ -275,23 +345,23 @@ mod tests {
         let corner = TilePos::new(4, 5);
         let all = [(h(1), Some(b(1))), (h(2), Some(b(1))), (h(3), Some(b(1)))];
         p.rent(h(1), corner);
-        assert!(p.assign_homes(all, |_| 0).is_empty());
+        assert!(p.assign_homes(all, |_| 0).lost.is_empty());
         assert_eq!(p.get(h(1)), Some(CarPlace::Shared(corner)));
         assert_eq!(p.rented_counts(), BTreeMap::from([(corner, 1)]));
-        let lost = p.assign_homes(all, |_| 2);
+        let lost = p.assign_homes(all, |_| 2).lost;
         assert!(lost.is_empty());
         assert_eq!(p.get(h(1)), Some(CarPlace::Shared(corner)));
         assert_eq!(
             (p.get(h(2)), p.get(h(3))),
             (Some(CarPlace::Home), Some(CarPlace::Home))
         );
-        let lost = p.assign_homes(all, |_| 3);
+        let lost = p.assign_homes(all, |_| 3).lost;
         assert_eq!(lost, vec![h(1)]);
         assert_eq!(p.get(h(1)), Some(CarPlace::Home));
         assert!(p.rented_counts().is_empty());
         // 家をなくした世帯は、借りた枠もなくす。
         p.rent(h(4), corner);
-        let lost = p.assign_homes([(h(4), None)], |_| 3);
+        let lost = p.assign_homes([(h(4), None)], |_| 3).lost;
         assert_eq!(lost, vec![h(1), h(2), h(3), h(4)]);
         assert!(p.iter().next().is_none());
     }
@@ -311,5 +381,36 @@ mod tests {
         );
         // 始めたときの料金なら、蓄えのない世帯も払える。
         assert!(i64::from(crate::world::INITIAL_PARKING_FEE) <= fee_cap(Money(0)));
+    }
+
+    /// 並びの違う配り方でも、枠を失った世帯と得た世帯は、配り直す前と後の表を見比べたものと同じになる。
+    #[test]
+    fn moved_households_match_the_difference_of_the_tables() {
+        let mut p = CarPlaces::default();
+        for step in 0..60_u32 {
+            let homes: Vec<_> = (0..40_u32)
+                .filter(|i| !(i * 7 + step).is_multiple_of(11))
+                .map(|i| {
+                    let home = (i * 5 + step / 7) % 9;
+                    (h(i), (home != 8).then(|| b(home)))
+                })
+                .collect();
+            if step % 5 == 2 {
+                p.rent(h(step % 40), TilePos::new(1, 1));
+            }
+            let before = p.clone();
+            let moved = p.assign_homes(homes, |b| u64::from((b.index + step / 3) % 5));
+            let lost: Vec<_> = before
+                .iter()
+                .filter(|(h, place)| p.get(*h) != Some(*place))
+                .map(|(h, _)| h)
+                .collect();
+            let gained: Vec<_> = p
+                .iter()
+                .filter(|(h, place)| before.get(*h) != Some(*place))
+                .map(|(h, _)| h)
+                .collect();
+            assert_eq!(moved, Moved { lost, gained });
+        }
     }
 }
