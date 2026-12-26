@@ -14,7 +14,7 @@
 //! - 公共サービス：街の大きさに応じて求められるサービスが、家に届いているか（[`crate::public_service::score`]）。
 
 use crate::building::{Building, Buildings};
-use crate::car_place::{CarPlace, CarPlaces, fee_cap, owns_car};
+use crate::car_place::{CarPlace, CarPlaces, LotFees, fee_cap, owns_car};
 use crate::citizens::{
     CitizenChange, CitizenRow, HAPPINESS_MAX, HappinessParts, Population, WORKING_AGES,
 };
@@ -92,7 +92,7 @@ pub struct CitizenContext<'a> {
     /// 置いてある施設。借りた共同の駐車場の正面のマスを引く。
     pub facilities: &'a [Facility],
     /// 共同の駐車場の料金（1 日）。
-    pub parking_fee: u16,
+    pub lot_fees: &'a LotFees,
     /// 街の環境。
     pub environment: &'a Environment,
     /// 公共サービスの、求められている割合。
@@ -255,7 +255,11 @@ pub fn household_parking(ctx: &CitizenContext, household: HouseholdId, home: &Bu
         .population
         .household_money(household)
         .unwrap_or(Money::ZERO);
-    parking_score(place, home.front, lot, ctx.parking_fee, savings)
+    let fee = match place {
+        Some(CarPlace::Shared(corner)) => ctx.lot_fees.of(corner),
+        _ => 0,
+    };
+    parking_score(place, home.front, lot, fee, savings)
 }
 
 /// 住民 1 人の 6 つの点数。

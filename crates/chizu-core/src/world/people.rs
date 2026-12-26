@@ -15,9 +15,7 @@
 use std::collections::BTreeSet;
 
 use super::World;
-use crate::building::{
-    BASE_RESIDENTIAL_DEMAND, BuildingCounts, CityStats, happiness_pull, residential_tax_pull,
-};
+use crate::building::{BuildingCounts, CityStats, DemandFactorKind, demand_factors};
 use crate::citizens::{Activity, MAX_HOUSEHOLD_SIZE, ScheduleState, WORKING_AGES, draw_household};
 use crate::citizens::{HAPPINESS_MAX, HappinessParts};
 use crate::clock::TICKS_PER_DAY;
@@ -376,7 +374,7 @@ impl World {
             tax_permille: self.tax_permille,
             car_places: &self.car_places,
             facilities: &self.facilities,
-            parking_fee: self.parking_fee,
+            lot_fees: &self.lot_fees,
             environment: &self.environment,
             public_need: self.public.need,
         };
@@ -476,7 +474,7 @@ impl World {
             tax_permille: self.tax_permille,
             car_places: &self.car_places,
             facilities: &self.facilities,
-            parking_fee: self.parking_fee,
+            lot_fees: &self.lot_fees,
             environment: &self.environment,
             public_need: self.public.need,
         };
@@ -711,14 +709,12 @@ impl World {
         }
         // 住宅の需要の式から空き家の項を除いた、住みたい人がいるかどうか。
         let s = self.city_stats();
-        let jobs: u64 = s.job_slots.iter().sum();
-        let filled: u64 = s.filled.iter().sum();
-        let jobless = s.working_age.saturating_sub(s.employed);
-        let want = BASE_RESIDENTIAL_DEMAND
-            + happiness_pull(s.happiness)
-            + residential_tax_pull(s.tax_permille[ZoneKind::Residential.index()])
-            + i64::try_from(jobs.saturating_sub(filled)).expect("職場の数があふれた")
-            - i64::try_from(jobless / 4).expect("住民の数があふれた");
+        let want: i64 = demand_factors(&s)
+            .residential
+            .iter()
+            .filter(|f| f.kind != DemandFactorKind::VacantHomes)
+            .map(|f| f.value)
+            .sum();
         if want <= 0 {
             return 0;
         }
@@ -1551,10 +1547,10 @@ pub(crate) mod tests {
         (s.citizens, w.finances().net().0, s.job_slots.iter().sum())
     }
 
-    /// 税率を数 % 上げると、収入が増える代わりに人口と職場が減る。上げすぎると雇える職場が減り、人が出ていって、
+    /// 税率を数 % 上げると、収入が増える代わりに職場が減る。上げすぎると雇える職場が減り、人が出ていって、
     /// 日がたつほど収入も標準の税率を下回る。
     #[test]
-    fn a_high_tax_pays_at_first_but_stunts_the_city() {
+    fn a_high_tax_pays_at_first_but_costs_jobs_then_people() {
         let grown = grown_city();
         let standard = run_with_taxes(&grown, crate::world::INITIAL_TAX_PERMILLE, 8);
         let (pop, net, _) = standard;
@@ -1567,10 +1563,14 @@ pub(crate) mod tests {
             run_with_taxes(&grown, 150, 0),
         );
         assert!(soon.1 > base.1, "上げた直後 {soon:?}、標準 {base:?}");
-        // 日がたつと、人口も職場も標準より減る。上げるほど人口は大きく減る。
-        // 15% では数 % 減って収入は標準より多く、20% からは人が大きく減って収入も標準を下回る。
-        for (permille, percent, pays) in [(150, 99, true), (200, 60, false), (300, 30, false)] {
+        // 日がたつと、雇える職場は標準より減る。15% では人口がほぼ保たれて収入は標準より多く、
+        // 20% からは人が大きく減って収入も標準を下回る。
+        for (permille, percent, pays) in [(150, 105, true), (200, 60, false), (300, 30, false)] {
             let high = run_with_taxes(&grown, permille, 8);
+            assert!(
+                permille > 150 || high.0 * 100 > pop * 95,
+                "{high:?}、標準 {standard:?}"
+            );
             assert!(
                 high.0 * 100 < pop * percent,
                 "{permille}‰：{high:?}、標準 {standard:?}"

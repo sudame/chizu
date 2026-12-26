@@ -24,6 +24,25 @@ test("発電所を押すと様子の欄が出て、閉じるボタンで閉じ�
   await expect(inspector).toBeHidden();
 });
 
+test("駐車場を押すと、その駐車場だけの料金を変え、街の料金に戻せる", async ({ page, game }) => {
+  await game.open(
+    [...WITH_UTILITIES, { type: "PlaceBuilding", kind: "ParkingLot", at: [55, 31], rotation: 2 }],
+    1,
+  );
+  await game.clickTile(55, 31);
+  const fee = page.locator("[data-lot-fee-value]");
+  await expect(fee).toHaveText("10 / 台（街の料金）");
+  // 答えを待たずに続けて押しても、押した回数だけ動く
+  const raise = page.locator('[data-lot-fee="1"]');
+  await raise.click();
+  await raise.click();
+  const reset = page.locator("[data-lot-fee-reset]");
+  await expect(reset).toBeEnabled();
+  await expect(fee).toHaveText("12 / 台");
+  await reset.click();
+  await expect(fee).toHaveText("10 / 台（街の料金）");
+});
+
 test("検査の欄の右の透明な所では、地図を押せる", async ({ page, game }) => {
   // 帯と欄を積む入れ物は、いちばん広い欄の幅まで広がる。欄のない透明な所では、下の地図に届く
   await game.open(WITH_UTILITIES, 1);

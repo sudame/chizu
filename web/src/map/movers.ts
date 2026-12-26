@@ -16,6 +16,8 @@ export const KIND_WALK = 1;
 export const KIND_CAR = 2;
 /** 物流のトラック。3 は列車の種類の番号なので空ける。 */
 export const KIND_TRUCK = 4;
+/** 宅配の車。 */
+export const KIND_VAN = 5;
 
 // トラックの、運転席と荷台のあいだのすきま。車の四角の中の座標で書く
 export const TRUCK_GAP = [0.38, 0.5] as const;
@@ -68,18 +70,20 @@ void main() {
   // 長さは幅の 3 倍ほどにして、車線の線と見分けられる形にする。人は、中核が置く歩道の中心から
   // 歩道の幅（0.08 マス）に収まる丸にし、車道やマスの外にはみ出さないようにする。
   // 縮小しても形が分かるよう、画面のピクセルの下限を置く
-  // トラックは車の 1.6 倍の長さにする
-  bool car = kind == ${KIND_CAR}u || kind == ${KIND_TRUCK}u;
+  // トラックは車の 1.6 倍、宅配の車は 1.15 倍の長さにする
+  bool car = kind == ${KIND_CAR}u || kind == ${KIND_TRUCK}u || kind == ${KIND_VAN}u;
   vec2 half_px = car
     ? (kind == ${KIND_TRUCK}u
       ? max(vec2(0.32, 0.068) * u_zoom, vec2(3.0, 1.0))
+      : kind == ${KIND_VAN}u
+      ? max(vec2(0.23, 0.068) * u_zoom, vec2(2.0, 1.0))
       : max(vec2(0.2, 0.065) * u_zoom, vec2(2.0, 1.0)))
     : vec2(max(${SIDEWALK_WIDTH / 2} * u_zoom, 1.5));
   // 細部の段では、車の影を同じ四角の中で描くので、四角を影のずれの分だけ広げる
   vec2 quad = car && u_fine > 0.0 ? half_px + ${SHADOW_SHIFT_PX}.0 : half_px;
   vec2 local = a_corner * quad;
   // 停止線は車の長さで決まるので、トラックの前の端も車の前の端に合わせ、長い分は後ろへ延ばす
-  float back = kind == ${KIND_TRUCK}u ? half_px.x - max(0.2 * u_zoom, 2.0) : 0.0;
+  float back = kind == ${KIND_TRUCK}u || kind == ${KIND_VAN}u ? half_px.x - max(0.2 * u_zoom, 2.0) : 0.0;
   vec2 p = a_pos * u_zoom + u_offset + along * (local.x - back) + across * local.y;
   p /= u_viewport * 0.5;
   gl_Position = vec4(p.x, -p.y, 0.0, 1.0);
@@ -122,7 +126,7 @@ float roundedBox(vec2 p, vec2 half_px) {
 }
 void main() {
   vec2 v_corner = v_local / v_half_px;
-  if (v_kind == ${KIND_CAR}u || v_kind == ${KIND_TRUCK}u) {
+  if (v_kind == ${KIND_CAR}u || v_kind == ${KIND_TRUCK}u || v_kind == ${KIND_VAN}u) {
     // 角丸の長方形の縁までの距離（画面のピクセル）。内側で負になる
     float sd = roundedBox(v_local, v_half_px);
     // 角の丸みだけを、縁の 1 ピクセルでなめらかに抜く。まっすぐな辺は四角の端で切れる
@@ -142,7 +146,7 @@ void main() {
       coarse = c * 0.7;
       fine = coarse;
     } else {
-      bool truck = v_kind == ${KIND_TRUCK}u;
+      bool truck = v_kind != ${KIND_CAR}u;
       if (truck) {
         // 荷台を明るくし、運転席とのあいだを暗い線で分ける
         float x = v_corner.x;

@@ -12,7 +12,7 @@ import {
 // 区画ごとの数（4 種類 × 3）。駐車場と環境の点数はそのあとにある
 const blocks = Array<number>(12).fill(0);
 
-// 人口、幸福度、通勤、生活サービス、暮らし向き、段階、次の人口、いまの枠、次の枠、区画ごとの数、駐車場、環境、公共サービス
+// 人口、幸福度、通勤、生活サービス、暮らし向き、段階、次の人口、いまの枠、次の枠、区画ごとの数、駐車場、環境、土地の値段、買った数、公共サービス
 const at = (population: number, milestone: number, slots: number) =>
   parseOverview([
     population,
@@ -27,12 +27,16 @@ const at = (population: number, milestone: number, slots: number) =>
     ...blocks,
     70,
     55,
+    75_000,
+    1,
     95,
   ]);
 
 describe("overview", () => {
   test("overview の並びを読む", () => {
-    expect(parseOverview([300, 64, 80, 90, 41, 1, 600, 9, 13, ...blocks, 70, 55, 95])).toEqual({
+    expect(
+      parseOverview([300, 64, 80, 90, 41, 1, 600, 9, 13, ...blocks, 70, 55, 75_000, 1, 95]),
+    ).toEqual({
       population: 300,
       happiness: 64,
       commute: 80,
@@ -45,6 +49,8 @@ describe("overview", () => {
       nextPopulation: 600,
       slots: 9,
       nextSlots: 13,
+      chunkPrice: 75_000,
+      bought: 1,
     });
   });
 

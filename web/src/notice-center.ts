@@ -48,7 +48,10 @@ export type Reconciled = {
   fresh: Notice[];
 };
 
-/** 解けた知らせの覚えを、RESOLVED_MEMORY_TICKS のあいだ引き継ぐ。tick が戻ったら（読み込みや新しい街）捨てる。 */
+/**
+ * 解けた知らせの覚えを、RESOLVED_MEMORY_TICKS のあいだ引き継ぐ。
+ * 取り消しで tick が戻ったら、先の時点の覚えは、いま見たものとして数え直す。
+ */
 function carry(
   from: Map<string, Seen>,
   into: Map<string, Seen>,
@@ -56,9 +59,9 @@ function carry(
   now: number,
 ) {
   for (const [id, entry] of from) {
-    const age = now - entry.seen;
-    if (!present.has(id) && age >= 0 && age < RESOLVED_MEMORY_TICKS) {
-      into.set(id, entry);
+    const seen = Math.min(entry.seen, now);
+    if (!present.has(id) && now - seen < RESOLVED_MEMORY_TICKS) {
+      into.set(id, { key: entry.key, seen });
     }
   }
 }
@@ -67,12 +70,7 @@ function carry(
  * 今ある知らせと覚えておいたものを突き合わせる。now はゲームの tick。
  * 解けた知らせの覚えは、RESOLVED_MEMORY_TICKS が過ぎると外れ、そのあとまた起きれば新しい知らせとして出る。
  */
-export function reconcile(previous: Memory, notices: Notice[], now: number): Reconciled {
-  // tick が戻ったら、別の街の覚えなので捨てる
-  const future = [...previous.announced.values(), ...previous.dismissed.values()].some(
-    (e) => e.seen > now,
-  );
-  const memory = future ? emptyMemory() : previous;
+export function reconcile(memory: Memory, notices: Notice[], now: number): Reconciled {
   const dismissed = new Map<string, Seen>();
   const announced = new Map<string, Seen>();
   const visible: Notice[] = [];

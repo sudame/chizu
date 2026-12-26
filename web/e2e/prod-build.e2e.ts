@@ -77,6 +77,8 @@ test("本番のビルドを開くと、街が動き、開発中の断りが見�
   await openProd(page, async () => {
     await expect(page.locator("#dev-notice")).toBeVisible();
     await expect(page.locator("#dev-notice")).toHaveText(NOTICE);
+    // 動いているあいだは、スレッドの本数のような作る人向けの文を出さない
+    await expect(page.locator("#status")).toBeHidden();
     await expect(
       page.locator('#feedback-open, #feedback, [data-tool="dev-walks"], #dev-tools'),
     ).toHaveCount(0);
