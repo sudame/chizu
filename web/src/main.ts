@@ -509,6 +509,11 @@ const noticeCenter = setupNoticeCenter(
   () => noticePopover.open(),
   () => noticePopover.isOpen(),
   () => latestTick,
+  (name) => {
+    // 一覧は狭い画面で置く所を覆うので、道具を持ったら閉じる
+    noticePopover.close();
+    document.querySelector<HTMLElement>(`#toolstack button[data-tool="${name}"]`)?.click();
+  },
 );
 const toolGroups = [...document.querySelectorAll<HTMLButtonElement>("button[data-menu]")].map(
   (toggle) => ({ toggle, menu: element<HTMLElement>(`#menu-${toggle.dataset.menu}`) }),
