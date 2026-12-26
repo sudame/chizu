@@ -670,9 +670,8 @@ fn only_cars_that_reach_the_end_of_a_link_expect_the_signal_wait() {
     };
     let (from, near, past) = (spot(&n, 2), spot(&n, 18), spot(&n, 30));
     let route = |links: Vec<LinkId>| Route { links, cost: 0 };
-    let ms = |c: &Cars, r: &Route, a, b| {
-        driven_ms(&c.net, c.router.graph(LaneMode::Car), r, (a, b)).unwrap()
-    };
+    let ms =
+        |c: &Cars, r: &Route, a, b| driven_ms(c.router.graph(LaneMode::Car), r, (a, b)).unwrap();
     let short = route(vec![from.0]);
     let through = route(vec![from.0, past.0]);
     let mut c = Cars::new(n, 0);

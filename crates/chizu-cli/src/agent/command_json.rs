@@ -86,7 +86,9 @@ mirror_enum!(
         WaterPump,
         ParkingLot,
         ParkingGarage,
-        Station
+        Station,
+        SmallPark,
+        LargePark
     }
 );
 

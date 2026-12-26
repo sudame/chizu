@@ -2039,6 +2039,21 @@ async function checkCity(page: Page, pageUrl: string): Promise<void> {
   check(await inspector.isHidden(), "閉じるボタンでパネルが閉じる");
   await page.mouse.click(building.x, building.y);
   await inspector.waitFor({ state: "visible", timeout: TIMEOUT_MS });
+  // 帯と欄を積む入れ物は、いちばん広い欄の幅まで広がる。欄のない透明な所では、下の地図に届く
+  const beside = await page.evaluate(() => {
+    const panel = document.querySelector("#inspector")?.getBoundingClientRect();
+    const stack = document.querySelector("#overlay")?.getBoundingClientRect();
+    if (panel === undefined || stack === undefined) return null;
+    const x = panel.right + 4;
+    return {
+      inside: x < stack.right,
+      hit: document.elementFromPoint(x, panel.bottom - 20)?.id ?? "",
+    };
+  });
+  check(
+    beside?.inside === true && beside.hit === "map",
+    `検査の欄の右の透明な所では、地図を押せる（${JSON.stringify(beside)}）`,
+  );
   const empty = tilePoint(60, 50);
   await page.mouse.click(empty.x, empty.y);
   await inspector.waitFor({ state: "hidden", timeout: TIMEOUT_MS });
@@ -2302,9 +2317,9 @@ async function checkCity(page: Page, pageUrl: string): Promise<void> {
   await page.locator("#layers-open").click();
   check(
     (await page.locator("#layer-panel").isVisible()) &&
-      (await page.locator("#layers button").count()) === 7 &&
+      (await page.locator("#layers button").count()) === 10 &&
       (await page.locator("#layer-panel #legend").count()) === 1,
-    "レイヤーのボタンで、なし、交通、電気、水道、駐車場、公共交通、需要を選ぶパネルが開き、凡例も中にある",
+    "レイヤーのボタンで、なし、交通、電気、水道、駐車場、公共交通、騒音、汚染、公園、需要を選ぶパネルが開き、凡例も中にある",
   );
   await page.mouse.click(cx, cy);
   check(!(await page.locator("#layer-panel").isVisible()), "パネルの外（地図）を押すと閉じる");

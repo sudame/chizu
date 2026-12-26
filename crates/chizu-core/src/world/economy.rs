@@ -109,6 +109,8 @@ pub struct Finances {
     pub facility_upkeep: [Money; 2],
     /// 共同の駐車場の維持費。
     pub parking_upkeep: Money,
+    /// 公園の維持費。
+    pub park_upkeep: Money,
     /// 鉄道の維持費。駅の外の線路（建設費の [`ROAD_UPKEEP_PERMILLE_PER_DAY`]）と、駅と、走っている列車の分である。
     pub rail_upkeep: Money,
 }
@@ -122,7 +124,7 @@ impl Finances {
 
     pub fn expenses(&self) -> Money {
         self.facility_upkeep.iter().fold(
-            self.road_upkeep + self.parking_upkeep + self.rail_upkeep,
+            self.road_upkeep + self.parking_upkeep + self.park_upkeep + self.rail_upkeep,
             |a, b| a + *b,
         )
     }
@@ -206,6 +208,9 @@ impl World {
             let upkeep = facility.kind.upkeep_per_day();
             match facility.kind.utility_slot() {
                 Some(i) => f.facility_upkeep[i] = f.facility_upkeep[i] + upkeep,
+                None if facility.kind.park().is_some() => {
+                    f.park_upkeep = f.park_upkeep + upkeep;
+                }
                 None => f.parking_upkeep = f.parking_upkeep + upkeep,
             }
         }

@@ -80,6 +80,9 @@ export function hasWater(tiles: Uint8Array): boolean {
   return false;
 }
 
+const sameNumbers = (a: ArrayLike<number>, b: ArrayLike<number>) =>
+  a.length === b.length && Array.from(a).every((v, i) => v === b[i]);
+
 export class LabelLayer {
   readonly canvas: HTMLCanvasElement;
   readonly #ctx: CanvasRenderingContext2D;
@@ -103,6 +106,7 @@ export class LabelLayer {
   #transit: TransitText[] = [];
   #roadsDirty = false;
   #placesDirty = false;
+  #facilitiesDirty = false;
   #stage = STAGE_STANDARD;
   #viewKey = "";
   #lastFrame: number | null = null;
@@ -161,6 +165,7 @@ export class LabelLayer {
     this.#seed = seed;
     this.#roadsDirty = true;
     this.#placesDirty = true;
+    this.#facilitiesDirty = true;
   }
 
   setRoads(segments: ArrayLike<number>): void {
@@ -175,7 +180,11 @@ export class LabelLayer {
   ): void {
     this.#buildings = buildings;
     this.#lots = lots;
-    this.#facilities = facilities;
+    // 建物の知らせは施設が変わらなくても届く。施設が同じなら、名前と記号のずらし方を求め直さない
+    if (!sameNumbers(this.#facilities, facilities)) {
+      this.#facilities = facilities;
+      this.#facilitiesDirty = true;
+    }
     this.#placesDirty = true;
     this.#parkingDirty = true;
   }
@@ -196,6 +205,7 @@ export class LabelLayer {
     if (this.#water.get(key) !== water) {
       this.#water.set(key, water);
       this.#placesDirty = true;
+      this.#facilitiesDirty = true;
     }
   }
 
@@ -239,10 +249,14 @@ export class LabelLayer {
       this.#districts = districtLabels(this.#seed, this.#buildings, this.#isWaterside).filter((d) =>
         this.#water.has(`${d.cx},${d.cy}`),
       );
+      this.#placesDirty = false;
+      changed = true;
+    }
+    if (this.#seed !== null && this.#facilitiesDirty) {
       this.#facilityLabels = facilityLabels(this.#seed, this.#facilities, this.#isWaterside).filter(
         (f) => this.#known(f.x, f.y),
       );
-      this.#placesDirty = false;
+      this.#facilitiesDirty = false;
       changed = true;
     }
     if (this.#parkingDirty) {
@@ -278,6 +292,7 @@ export class LabelLayer {
     };
     // 記号の位置は 1 回だけ求め、名前の候補と置けない範囲と描画で使う
     this.#symbols = layoutSymbols(this.#facilityLabels, camera, viewport);
+    const shown = this.#fader.shown();
     const candidates: Candidate[] = [
       ...roadCandidates(this.#runs, camera, viewport, this.#stage, measure),
       ...districtCandidates(this.#districts, camera, viewport, this.#stage, measure),
@@ -288,6 +303,7 @@ export class LabelLayer {
         this.#stage,
         measure,
         this.#symbols,
+        shown,
       ),
       ...parkingCandidates(this.#parking, camera, viewport, this.#stage, measure),
     ];
@@ -298,10 +314,7 @@ export class LabelLayer {
     const symbolObstacles: Obstacle[] = this.#symbols
       .filter((s) => s.alpha > OBSTACLE_ALPHA)
       .map((s) => ({ ...symbolBox(s, look.radius), owner: s.key }));
-    const placed = placeLabels(candidates, this.#fader.shown(), [
-      ...this.#readObstacles(),
-      ...symbolObstacles,
-    ]);
+    const placed = placeLabels(candidates, shown, [...this.#readObstacles(), ...symbolObstacles]);
     this.#fader.update(placed);
     // test:wasm が読む
     const texts = placed.map((c) => c.text).join("|");

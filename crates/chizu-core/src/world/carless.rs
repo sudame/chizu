@@ -505,6 +505,7 @@ mod tests {
             car_places: &w.car_places,
             facilities: &w.facilities,
             parking_fee: w.parking_fee,
+            environment: &w.environment,
         };
         let p = w.population();
         p.citizen_ids()
@@ -645,7 +646,11 @@ mod tests {
         assert!(w.newcomer_parking() > PARKING_CARLESS);
         // 見込みの幸福度は 7 点で 1 点しか動かないので、少し借りただけでは同じこともある
         let tax = w.tax_permille[ZoneKind::Residential.index()];
-        let expect = crate::happiness::newcomer_happiness(tax, w.newcomer_parking());
+        let expect = crate::happiness::newcomer_happiness(
+            tax,
+            w.newcomer_parking(),
+            w.newcomer_environment(),
+        );
         assert_eq!(w.newcomer_happiness(), expect);
         assert!(w.newcomer_happiness() >= carless);
         set_home_spaces_limit(None);
