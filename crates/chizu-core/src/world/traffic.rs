@@ -181,7 +181,7 @@ pub struct CitizenPlaces {
     pub at_home: u64,
     /// 職場または学校にいる。
     pub at_work: u64,
-    /// 帰りに寄った店にいる。
+    /// 店にいる。
     pub at_shop: u64,
     /// 歩いて移動している。車を降りて歩く区切りも含む。
     pub walking: u64,
@@ -342,9 +342,11 @@ impl World {
             }
             let at_shop = self.errands.at_shop(id).is_some();
             let at_work = row.workplace.is_some();
+            let going_out = self.errands.leaves_home(id);
             match row.schedule.next {
                 Activity::Work => out.at_home += 1,
                 Activity::Home if at_shop => out.at_shop += 1,
+                Activity::Shop if going_out => out.at_home += 1,
                 Activity::Home | Activity::Shop if at_work => out.at_work += 1,
                 Activity::Home | Activity::Shop => out.at_home += 1,
             }

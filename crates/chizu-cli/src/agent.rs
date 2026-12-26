@@ -129,7 +129,7 @@ observe の growth（新築が電気か水道の余裕で止まっている間�
   画面の知らせを押したときに映る場所と同じ。止まっている網がなければ空の配列。at を map で見れば、どの網かが分かる。
 
 observe の人と車の欄（原因が交通にあるかを見分けるためのもの）:
-  citizenPlaces  住民のいまの居場所ごとの人数。atHome 家、atWork 職場か学校、atShop 帰りに寄った店、
+  citizenPlaces  住民のいまの居場所ごとの人数。atHome 家、atWork 職場か学校、atShop 仕事の帰りか家から出かけた店、
                  walking 歩いて移動中（車を降りて歩く区切りと、駅まで歩く区切り、駅から歩く区切りを含む）、driving 車で移動中、
                  riding 駅で待っているか列車に乗っている、homeless 家のない世帯の住民。
   traffic.cars   車の台数。total は moving、stopped、waitingAtCurb の和で、この 3 つは重ならない。queued だけは別の物差しで、
