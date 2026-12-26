@@ -191,6 +191,7 @@ Issue にそのまま貼れる markdown で出す。何も書かないので、�
 - 保存データを作るのと再生するのは `crates/chizu-wasm/src/save.rs`、画面の側は `web/src/save/` にある。IndexedDB に書くのはメインスレッドで、再生は Worker の中で少しずつ回す。
 - 記録の形式の版が違う保存データは読めないものとして断る。版の運用は `crates/chizu-core/src/record.rs` の先頭にある。
 - 街の状態は `World::to_snapshot` で書き出す。形式と版の運用は `crates/chizu-core/src/snapshot.rs` の先頭にある。`World` に欄を足したり、欄の型や順番を変えたりしたら版を上げる。書き出したバイト列のハッシュは `tests/golden/snapshot.hash` に固定してあり、形が変わるとゴールデンのテストが落ちる。
+- 読み戻すときは、検査の値と形に加えて、表のあいだの参照（住民の家と職場、移動の経路と車線、列車の路線など）が食い違っていないかを `crates/chizu-core/src/world/consistency.rs` で確かめ、食い違えば断る。表のあいだの参照を足したら、ここにも足す。所持金や時刻のような数の大きさは見ない。
 - 保存データには状態ハッシュを添えてあり、読み込んで作り直した街のハッシュと食い違えば画面に示す。
 
 ## ゴールデンの書き直しと main との衝突

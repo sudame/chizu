@@ -200,6 +200,54 @@ impl Population {
         self.households.slots.live_count()
     }
 
+    /// 読み戻した表の列の長さと、住民、世帯、出発の待ち行列のあいだの参照が食い違っていないか。
+    pub(crate) fn is_consistent(&self) -> bool {
+        let (c, h) = (&self.citizens, &self.households);
+        let (n, m) = (c.slots.len(), h.slots.len());
+        let columns = [
+            c.household.len(),
+            c.age.len(),
+            c.workplace.len(),
+            c.schedule.len(),
+            c.happiness.len(),
+            c.trip.len(),
+            c.commute.len(),
+        ]
+        .iter()
+        .all(|l| *l == n)
+            && [
+                h.home.len(),
+                h.homeless_since.len(),
+                h.money.len(),
+                h.members.len(),
+            ]
+            .iter()
+            .all(|l| *l == m);
+        if !(columns && c.slots.is_consistent() && h.slots.is_consistent()) {
+            return false;
+        }
+        let mut members = 0;
+        let households = self.household_ids().all(|id| {
+            let list = &h.members[id.slot()];
+            members += list.len();
+            list.iter().enumerate().all(|(i, m)| {
+                self.contains_citizen(*m) && c.household[m.slot()] == id && !list[..i].contains(m)
+            })
+        });
+        let waiting = |id: CitizenId| c.schedule[id.slot()].depart_at;
+        households
+            && members == self.citizen_count()
+            && self
+                .departures
+                .iter()
+                .all(|(at, id)| self.contains_citizen(id) && waiting(id) == Some(at))
+            && self.departures.len()
+                == self
+                    .citizen_ids()
+                    .filter(|id| waiting(*id).is_some())
+                    .count()
+    }
+
     pub fn contains_citizen(&self, id: CitizenId) -> bool {
         self.citizens.slots.contains(id.index, id.generation)
     }

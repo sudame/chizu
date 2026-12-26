@@ -18,7 +18,9 @@ fn start(name: &str) -> World {
         .unwrap();
     match name {
         "rail_lines" | "rail_crossing" => World::new(0),
-        "rail_riders" => World::new_with_money(rail_riders_seed, Money(10_000_000)),
+        "rail_riders" | "rail_transfers" => {
+            World::new_with_money(rail_riders_seed, Money(10_000_000))
+        }
         "land_slots" => World::new_with_money(SEED, Money(10_000_000)),
         _ => World::new(SEED),
     }
@@ -154,6 +156,35 @@ fn other_snapshot_versions_are_refused() {
     let mut longer = good.clone();
     longer.push(0);
     assert_eq!(World::from_snapshot(&longer), Err(SnapshotError::Checksum));
+}
+
+/// 移動の多い時間を含む 1 日のどの時点でも、読み戻すときの整合の確かめが正しい街を断らない。
+#[test]
+fn a_running_city_is_never_refused() {
+    for name in ["signals", "rail_transfers"] {
+        let (_, log) = golden_logs()
+            .into_iter()
+            .find(|(n, _)| n == name)
+            .expect("記録がない");
+        let mut world = start(name);
+        let last = log.entries().last().map_or(0, |e| e.tick.0);
+        replay(&mut world, &log, last);
+        let mut trips = 0;
+        for _ in 0..300 {
+            for _ in 0..41 {
+                world.step();
+            }
+            trips = trips.max(world.trips().iter().count());
+            let back = World::from_snapshot(&world.to_snapshot());
+            assert!(
+                back.is_ok(),
+                "{name} の tick {}：{:?}",
+                world.tick().0,
+                back.err()
+            );
+        }
+        assert!(trips > 50, "{name}：移動が少ない {trips}");
+    }
 }
 
 /// 中身の整合が崩れたバイト列から街を作り直すと、経路探索のグラフを作るところで panic しうる。

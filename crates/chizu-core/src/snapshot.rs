@@ -54,6 +54,8 @@ pub enum SnapshotError {
     TrailingBytes(usize),
     /// 読めた中身を、呼び出し側が受け入れなかった。
     Rejected,
+    /// 読めた中身の、住民、建物、移動などのあいだの参照が食い違っている。
+    Inconsistent(&'static str),
     /// 読めた網の中身が食い違っていて、経路探索のグラフを作れない。
     Network(GraphError),
 }
@@ -70,6 +72,9 @@ impl fmt::Display for SnapshotError {
             SnapshotError::Decode(e) => write!(f, "街の状態を読めない：{e}"),
             SnapshotError::Rejected => write!(f, "街の状態が保存データのほかの欄と食い違う"),
             SnapshotError::TrailingBytes(n) => write!(f, "街の状態のあとに {n} バイトの余りがある"),
+            SnapshotError::Inconsistent(what) => {
+                write!(f, "街の状態の中身が食い違っている：{what}")
+            }
             SnapshotError::Network(e) => write!(f, "街の状態の道路網が食い違っている：{e}"),
         }
     }
@@ -120,6 +125,7 @@ impl World {
         if !left.is_empty() {
             return Err(SnapshotError::TrailingBytes(left.len()));
         }
+        world.check_refs()?;
         world.restore_derived();
         if !accept(&world) {
             return Err(SnapshotError::Rejected);
