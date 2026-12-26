@@ -935,7 +935,7 @@ function updateThemeLegend(): void {
   }
   themeLegendShown = key;
   for (const container of themeLegendElements) {
-    renderThemeLegend(container, items);
+    renderThemeLegend(container, items, container.id === "theme-legend");
     // test:wasm が読む
     container.dataset.theme = theme;
   }

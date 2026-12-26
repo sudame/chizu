@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { DATA_LAYERS, PALETTE_SIZE, PARKING_LAYER, TRAFFIC_LAYER } from "./layers.ts";
 import {
@@ -31,6 +32,28 @@ function memoryStorage(throws = false) {
     },
   };
 }
+
+describe("主題図の絵と物差し", () => {
+  test("どの主題図の絵も、index.html に描いてある", () => {
+    const html = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
+    for (const theme of THEMES) {
+      expect(html).toContain(`<symbol id="${theme.icon}"`);
+    }
+  });
+
+  test("段は、最初と最後だけに言葉を添える 1 本の物差しになり、ほかの項目は入らない", () => {
+    const items = themeLegend("parking", 8, null);
+    expect(items.map((i) => i.scale)).toEqual([undefined, "first", "middle", "middle", "last"]);
+    expect(items.map((i) => i.short)).toEqual([
+      undefined,
+      "駐車場 空き",
+      undefined,
+      undefined,
+      "満車",
+    ]);
+    expect(themeLegend("power", 8, null).every((i) => i.scale === undefined)).toBe(true);
+  });
+});
 
 describe("主題図の選択", () => {
   test("なし、交通、歩く人、電気、水道、医療、ゴミ処理、教育、駐車場、公共交通、騒音、汚染、公園、需要の順に並び、交通だけが交通のレイヤーを Worker に頼む", () => {

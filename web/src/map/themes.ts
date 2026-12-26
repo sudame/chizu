@@ -363,7 +363,7 @@ export function themeLegend(
               color: cssColor(l.color),
             }),
           ),
-          ["空き", "満車"],
+          ["駐車場 空き", "満車"],
         ),
       ];
     case "transit":
@@ -383,7 +383,7 @@ export function themeLegend(
       ];
     case "walkers":
       return [
-        ...levelLegend(WALKER_LEVELS, ["5 人", "100 人"]),
+        ...levelLegend(WALKER_LEVELS, ["待つ人 5 人〜", "100 人〜"]),
         ...(coarse
           ? [{ label: "48 倍以上では数えない", kind: "note", color: "transparent" } as const]
           : []),
@@ -413,20 +413,26 @@ export function themeLegendKey(
   return JSON.stringify(themeLegend(id, zoom, demand));
 }
 
-/** 凡例の中身を container に作る。項目がなければ隠す。 */
-export function renderThemeLegend(container: HTMLElement, items: ThemeLegendItem[]): void {
+/**
+ * 凡例の中身を container に作る。項目がなければ隠す。地図に浮かべるほうは `compact` にして段を物差しにつなぎ、
+ * パネルの中では、段の名前をすべて並べる。
+ */
+export function renderThemeLegend(
+  container: HTMLElement,
+  items: ThemeLegendItem[],
+  compact: boolean,
+): void {
   container.hidden = items.length === 0;
   container.toggleAttribute(
     "data-scale",
-    items.some((item) => item.scale !== undefined),
+    compact && items.some((item) => item.scale !== undefined),
   );
   container.replaceChildren(
     ...items.map((item) => {
       const li = document.createElement("li");
       li.dataset.kind = item.kind;
-      if (item.scale !== undefined) {
+      if (compact && item.scale !== undefined) {
         li.dataset.scale = item.scale;
-        li.title = item.label;
       }
       const sample = document.createElement("span");
       sample.className = `theme-sample theme-${item.kind}`;
@@ -443,7 +449,7 @@ export function renderThemeLegend(container: HTMLElement, items: ThemeLegendItem
       }
       const text = document.createElement("span");
       text.className = "theme-label";
-      text.textContent = item.short ?? item.label;
+      text.textContent = compact ? (item.short ?? item.label) : item.label;
       li.append(sample, text);
       return li;
     }),
