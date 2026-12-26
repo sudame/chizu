@@ -285,6 +285,11 @@ impl AstarRouter {
         self.graph(mode).surely_connected(from, to)
     }
 
+    /// 手段 `mode` で、リンク `from` からリンク `to` へ必ず経路がないと言えるか。`false` なら探して確かめる。
+    pub fn surely_disconnected(&self, mode: LaneMode, from: LinkId, to: LinkId) -> bool {
+        self.graph(mode).surely_disconnected(from, to)
+    }
+
     /// 覚えている、`key` の 2 点のあいだに経路があるか。
     pub fn known_reach(&self, key: &ReachKey) -> Option<bool> {
         self.reach.get(key).copied()
@@ -454,11 +459,13 @@ impl Router for AstarRouter {
     }
 
     fn route_batch(&mut self, requests: &[RouteRequest]) -> Vec<Option<Arc<Route>>> {
-        // 覚えていない依頼を、重複を除いて依頼の鍵の順に並べてから解く。
+        // 覚えていない依頼を、重複を除いて依頼の鍵の順に並べてから解く。網の形から経路がないと言える依頼は、
+        // 探さずに `None` を返し、覚えもしない。
         let misses: Vec<Key> = requests
             .iter()
             .map(RouteRequest::key)
             .filter(|k| !self.cache.contains_key(k))
+            .filter(|k| !self.graph(k.mode).surely_disconnected(k.from, k.to))
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
@@ -479,7 +486,7 @@ impl Router for AstarRouter {
             .iter()
             .map(|r| {
                 let k = r.key();
-                let v = self.cache.get(&k).unwrap_or_else(|| &fresh[&k]).as_ref()?;
+                let v = self.cache.get(&k).or_else(|| fresh.get(&k))?.as_ref()?;
                 Some(v[usize::from(r.variant) % v.len()].clone())
             })
             .collect();
