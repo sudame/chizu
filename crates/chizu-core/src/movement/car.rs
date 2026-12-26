@@ -990,14 +990,18 @@ fn keeps_pace(rest: i64, v: i64, run: i64) -> bool {
 /// 前の車は、安全速度（[`safe_speed`]）と同じく、減速の上限より速くは止まらないとみなす。
 /// 通り抜けの区間に入った車は、次のリンクの決めた車線の前の車（ほかのリンクからその車線へ向かう車を含む）と、
 /// 次のリンクの停止線か着く位置を見る。先頭の車で、リンクの終わりが交差点でなければ、次のリンクのどの車線の
-/// 最後尾も前の車とみなす。
+/// 最後尾も前の車とみなす。前の車に続く車も、先に並ぶ所がなければ停止線へ向けて速さを落とすので
+/// （[`follower_fits`]）、停止線を見る。
+#[allow(clippy::too_many_arguments)]
 fn clear_run(
     rows: &[Option<Trip>],
     net: &Network,
+    conn: &[Connector],
     st: &LaneState,
     order: &[(LaneId, core::cmp::Reverse<LaneOffset>, usize)],
     k: usize,
     zones: &BTreeMap<LinkId, Vec<u32>>,
+    rail: &RailCrossings,
 ) -> i64 {
     let (lane, _, i) = order[k];
     let t = rows[i].as_ref().expect("車の主体がない");
@@ -1035,6 +1039,9 @@ fn clear_run(
     {
         let stops = braking_distance(i64::from(a.speed.0.max(0)));
         run = run.min(i64::from(a.offset.0) + stops - spacing - p);
+        if !follower_fits(rows, net, conn, st, order, k, rail) {
+            run = run.min(i64::from(line_of(net, t)) - p);
+        }
     } else if !t.last_leg() {
         if junction::is_junction(net, end_node(net, t.link())) {
             run = run.min(i64::from(line_of(net, t)) - p);
@@ -1076,7 +1083,11 @@ fn look(
     // 四角を抜けるまでの見込みに使う速さ。止まりうる所が近く、速さを落としうる車は、止まっているとみなして、
     // 候補に待たせる。出口が詰まって中の車が速さを落とすと、候補が入るまでに抜けるという見込みが外れるためである。
     let pace = |rest: i64, v: i64| {
-        if keeps_pace(rest, v, clear_run(rows, net, st, order, k, zones)) {
+        if keeps_pace(
+            rest,
+            v,
+            clear_run(rows, net, conn, st, order, k, zones, rail),
+        ) {
             v
         } else {
             0
@@ -1231,6 +1242,7 @@ fn exit_lane(
 /// 停止線で止めるかを決めるのは車線の先頭の車だけなので、前の車が停止線を越えて先頭になったときには、もう止まりきれない
 /// ことがある。先頭になる前に並ぶ所がないと分かる車は、前の車に続かず停止線で止まれるように速さを落とす。
 /// 先の車線を選べるときは、前の車がどちらに入るか決まっていないので、並べるとみなす。
+/// 前の車も、その車線にしか入れない車だけを数える。
 fn follower_fits(
     rows: &[Option<Trip>],
     net: &Network,
@@ -1258,7 +1270,19 @@ fn follower_fits(
         .take_while(|o| o.0 == lane)
         .filter_map(|o| rows[o.2].as_ref())
         .take_while(|a| a.bound.is_none())
-        .filter(|a| a.route.links.get(a.leg as usize + 1) == Some(&next))
+        .filter(|a| {
+            let leg = a.leg as usize;
+            a.route.links.get(leg + 1) == Some(&next)
+                && lane_choices(
+                    net,
+                    conn,
+                    lane,
+                    node,
+                    next,
+                    a.route.links.get(leg + 2).copied(),
+                )[..]
+                    == [to_lane]
+        })
         .map(|a| {
             let at = i64::from(a.offset.0) - i64::from(a.link_len.0);
             (at, i64::from(a.speed.0))
