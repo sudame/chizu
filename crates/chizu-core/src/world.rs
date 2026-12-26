@@ -192,6 +192,9 @@ impl DenyReason {
 /// 300 の倍数の tick を避け、時間帯の真ん中にする。
 const DELAY_PHASE: u64 = BAND_TICKS / 2;
 
+/// 一括の計算で、住民の組を 1 つ見直すたびに空ける tick 数。1 人あたりゲーム内の約 1 時間 40 分に 1 回になる。
+const COARSE_BUCKET_TICKS: u64 = 8;
+
 /// 街全体の状態の入れ物。
 ///
 /// 状態を変えるのは [`World::apply`] と [`World::step`] だけである。
@@ -239,6 +242,8 @@ pub struct World {
     /// 車の経路の費用に足す、混み具合から見積もった遅れ。時間帯ごとに 1 回見積もり直す。
     delays: Delays,
     errands: errand::Errands,
+    /// 物流のトラック。
+    freight: freight::Freight,
     /// 通勤の移動の結果の集計。読み取り用で、状態ハッシュには入れない。
     traffic: traffic::TrafficTally,
     /// 始まりからの転入と転出の世帯と住民の数。読み取り用で、状態ハッシュには入れない。
@@ -257,7 +262,9 @@ mod consistency;
 mod crossing;
 pub mod economy;
 mod errand;
+pub mod freight;
 pub mod growth;
+pub mod happiness_causes;
 pub mod people;
 mod ride;
 mod site;
@@ -384,6 +391,7 @@ impl World {
             trips: Trips::default(),
             delays: Delays::default(),
             errands: Default::default(),
+            freight: Default::default(),
             traffic: Default::default(),
             migration_totals: Default::default(),
             router,
@@ -1128,21 +1136,30 @@ impl World {
         let (car_places, facilities, parking_fee) =
             (&self.car_places, &self.facilities[..], self.parking_fee);
         let environment = &self.environment;
-        self.population
-            .update_bucket(bucket_at(tick), |population, id, row| {
-                let ctx = CitizenContext {
-                    seed,
-                    tick,
-                    population,
-                    buildings,
-                    tax_permille,
-                    car_places,
-                    facilities,
-                    parking_fee,
-                    environment,
-                };
-                update(&ctx, id, row)
-            });
+        // 点数は 1 日に少しずつしか動かないので、一括の計算では住民 1 人を見直す間を空ける。
+        let bucket = if !coarse {
+            Some(bucket_at(tick))
+        } else {
+            let turn = tick.0.is_multiple_of(COARSE_BUCKET_TICKS);
+            turn.then(|| bucket_at(Tick(tick.0 / COARSE_BUCKET_TICKS)))
+        };
+        if let Some(bucket) = bucket {
+            self.population
+                .update_bucket(bucket, |population, id, row| {
+                    let ctx = CitizenContext {
+                        seed,
+                        tick,
+                        population,
+                        buildings,
+                        tax_permille,
+                        car_places,
+                        facilities,
+                        parking_fee,
+                        environment,
+                    };
+                    update(&ctx, id, row)
+                });
+        }
         if tick.0 % BAND_TICKS == DELAY_PHASE {
             // 遅れを見積もると、抜けた車の数え上げが 0 に戻るので、その前に読む。
             self.count_road_traffic();
@@ -1161,6 +1178,7 @@ impl World {
             self.trips.divert(&self.network, router, &self.delays, tick);
         }
         self.update_people();
+        self.update_freight();
         let crossings = self.crossings_at_tick_start();
         let (net, router) = (&self.network, &mut self.router.router);
         let ended = match &crossings {
@@ -1241,6 +1259,7 @@ impl World {
             trips: Trips::default(),
             delays: Delays::default(),
             errands: Default::default(),
+            freight: Default::default(),
             traffic: Default::default(),
             migration_totals: Default::default(),
             router: RouterSlot {
@@ -1311,6 +1330,11 @@ impl World {
         h.write(&self.trips);
         h.write(&self.delays);
         h.write(&self.errands);
+        // 人のいない街は、物流を入れる前と同じハッシュになるよう、トラックがなければ書かない。
+        if !self.freight.is_empty() {
+            h.write(&2_u8);
+            h.write(&self.freight);
+        }
         h.write(&self.buildings);
         h.write(&self.facilities);
         h.write(&self.supply_dirty);

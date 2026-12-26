@@ -354,6 +354,9 @@ impl World {
     pub(super) fn end_commutes(&mut self, ended: Vec<TripId>) {
         let mut arrived = Vec::new();
         for trip in ended {
+            if self.end_haul(trip) {
+                continue;
+            }
             let Some(c) = self.trips.end_commute(trip, self.tick) else {
                 continue;
             };

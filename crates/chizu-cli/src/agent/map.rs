@@ -9,8 +9,8 @@ use chizu_core::network::{NodeControl, SegmentKind};
 use chizu_core::rail::choice::{STATION_WALK_RADIUS, in_walk_range};
 use chizu_core::tile::local_index;
 use chizu_core::{
-    CHUNK_SIDE, Congestion, Reading, ServiceKind, TilePos, TileRect, World, Zone, ZoneKind,
-    is_water,
+    CHUNK_SIDE, CROWD_LEVELS, Congestion, Reading, ServiceKind, TilePos, TileRect, World, Zone,
+    ZoneKind, crowd_level, is_water,
 };
 
 /// 1 回の出力に載せる文字（セル）の数の上限。始めに買ってある 192×192 マスが、縮尺 2 でちょうど収まる。
@@ -79,6 +79,14 @@ fn environment_legend(name: &str) -> String {
     )
 }
 
+/// 歩く人の層で、凡例の終わりに足す行。
+fn walkers_legend() -> String {
+    let [a, b, c, d] = CROWD_LEVELS;
+    format!(
+        "  - + # X  道路を渡るのか、閉じた踏切が開くのを待っている歩く人の溜まり場（1 つの交差点か 1 マスに - {a} 人以上、+ {b} 人以上、# {c} 人以上、X {d} 人以上。ほかの文字より先に出す）"
+    )
+}
+
 /// 地図に重ねる層。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MapLayer {
@@ -97,6 +105,8 @@ pub enum MapLayer {
     Pollution,
     /// 建物や空きマスを、公園の緑の強さの段階で出す。
     Park,
+    /// 渡るのを待っている歩く人の溜まり場を、人数の段階で出す。
+    Walkers,
 }
 
 impl MapLayer {
@@ -108,8 +118,9 @@ impl MapLayer {
             "noise" => Ok(MapLayer::Noise),
             "pollution" => Ok(MapLayer::Pollution),
             "park" => Ok(MapLayer::Park),
+            "walkers" => Ok(MapLayer::Walkers),
             _ => Err(format!(
-                "--layer {name:?} は知らない層。traffic、parking、rail、noise、pollution、park のどれかを使う"
+                "--layer {name:?} は知らない層。traffic、parking、rail、noise、pollution、park、walkers のどれかを使う"
             )),
         }
     }
@@ -135,7 +146,7 @@ fn environment_level(value: u8) -> Option<u8> {
     }
 }
 
-/// 共同の駐車場の埋まり具合、騒音、汚染、緑の段階（0〜3）の文字。
+/// 共同の駐車場の埋まり具合、騒音、汚染、緑、歩く人の溜まり場の段階（0〜3）の文字。
 fn fill_glyph(level: u8) -> char {
     match level {
         0 => '-',
@@ -170,6 +181,8 @@ struct Cell {
     carless: u32,
     /// 騒音、汚染、緑の強さの最大。それぞれの層でだけ入れる。
     environment: u8,
+    /// 渡るのを待っている歩く人の、交差点か 1 マスごとの人数の最大。歩く人の層でだけ入れる。
+    crowd: u32,
     /// 信号のある交差点があるか。
     signal: bool,
     /// 横断歩道のある交差点（3 本以上の区間が集まるノード）があるか。
@@ -236,7 +249,11 @@ fn facility_letter(k: ServiceKind) -> char {
 impl Cell {
     /// 載せる文字。公共施設、駅、踏切、信号、横断歩道のある交差点（この 2 つは交通の層では道路のあと）、道路、線路、私道、駐車場、建物、区画、水辺、買っていない土地、空きマスの順に選び、
     /// 同じ種類の中では数の多いものを選ぶ（道路は種類の大きいもの）。
+    /// 歩く人の溜まり場は、歩く人の層でだけ、どれよりも先に出す。
     fn glyph(&self) -> char {
+        if let Some(level) = crowd_level(self.crowd).checked_sub(1) {
+            return fill_glyph(level);
+        }
         if let Some(i) = argmax(&self.facility) {
             let kind = ServiceKind::ALL[i];
             return match self.lot_fill {
@@ -530,7 +547,11 @@ pub fn render(
         MapLayer::Noise => Some(|r| r.noise),
         MapLayer::Pollution => Some(|r| r.pollution),
         MapLayer::Park => Some(|r| r.green),
-        MapLayer::Terrain | MapLayer::Traffic | MapLayer::Parking | MapLayer::Rail => None,
+        MapLayer::Terrain
+        | MapLayer::Traffic
+        | MapLayer::Parking
+        | MapLayer::Rail
+        | MapLayer::Walkers => None,
     };
     if let Some(pick) = pick {
         for chunk in world.chunks().filter(|c| c.owned()) {
@@ -547,6 +568,13 @@ pub fn render(
                 let (lx, ly) = t.local();
                 cell.environment = cell.environment.max(pick(&readings[local_index(lx, ly)]));
             });
+        }
+    }
+    if layer == MapLayer::Walkers {
+        for (t, waiting) in world.walker_crowds() {
+            if let Some(cell) = grid.cell_mut(t) {
+                cell.crowd = cell.crowd.max(waiting);
+            }
         }
     }
     if layer == MapLayer::Parking {
@@ -722,6 +750,11 @@ fn text(grid: &Grid, layer: MapLayer) -> String {
     );
     match layer {
         MapLayer::Terrain => out.push_str(LEGEND),
+        MapLayer::Walkers => {
+            out.push_str(LEGEND);
+            out.push('\n');
+            out.push_str(&walkers_legend());
+        }
         MapLayer::Noise | MapLayer::Pollution | MapLayer::Park => {
             out.push_str(LEGEND);
             out.push('\n');
@@ -928,6 +961,7 @@ mod tests {
         .unwrap();
         assert!(text.contains("X 詰まっている"), "{text}");
         assert!(!text.contains("H 1 2 3"), "{text}");
+        assert_walkers_layer_follows_the_core_crowds(world);
     }
 
     /// 駐車場に切り欠いたマスは p、残りの建物のマスは区画の文字になる。凡例にも p がある。
@@ -1141,11 +1175,52 @@ mod tests {
         assert!(text.lines().last().unwrap().contains(':'), "{text}");
     }
 
+    /// 歩く人の層は、待っている人が 5 人以上のマスを段階の文字にし、信号や道路や施設の文字より先に出す。
+    #[test]
+    fn crowds_are_drawn_before_everything_else() {
+        let cell = |crowd| Cell {
+            crowd,
+            signal: true,
+            road: 1,
+            facility: [1; ServiceKind::ALL.len()],
+            ..Cell::default()
+        };
+        let plain = cell(0).glyph();
+        assert!(!"-+#X".contains(plain), "{plain}");
+        let glyphs: String = [4, 5, 20, 50, 100]
+            .iter()
+            .map(|n| cell(*n).glyph())
+            .collect();
+        assert_eq!(glyphs, format!("{plain}-+#X"));
+    }
+
+    /// 歩く人の層だけが、中核の数えた溜まり場を文字にする。街を作るのが重いので、詰まった街のテストから呼ぶ。
+    fn assert_walkers_layer_follows_the_core_crowds(mut world: World) {
+        let found = (0..2 * TICKS_PER_DAY).find_map(|_| {
+            world.step();
+            world.walker_crowds().into_iter().find(|(_, n)| *n >= 5)
+        });
+        let (at, people) = found.expect("溜まり場ができない");
+        let one = TileRect::from_corners(at, at);
+        let level = crowd_level(people) - 1;
+        assert_eq!(
+            glyphs_of(&world, one, MapLayer::Walkers),
+            [fill_glyph(level)]
+        );
+        assert_ne!(
+            glyphs_of(&world, one, MapLayer::Terrain),
+            [fill_glyph(level)]
+        );
+        let text = render(&world, one, 1, MapLayer::Walkers).unwrap();
+        assert!(text.contains("溜まり場"), "{text}");
+    }
+
     #[test]
     fn unknown_layer_is_refused() {
         assert!(MapLayer::parse("rail").is_ok());
         assert!(MapLayer::parse("traffic").is_ok());
         assert!(MapLayer::parse("parking").is_ok());
+        assert!(MapLayer::parse("walkers").is_ok());
         assert!(MapLayer::parse("power").is_err());
     }
 

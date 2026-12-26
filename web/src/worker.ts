@@ -8,6 +8,7 @@ import init, {
   thread_count,
   ticks_per_second,
 } from "../wasm/chizu_wasm.js";
+import { DEV_TOOLS } from "./dev-tools.ts";
 import { ChunkSync } from "./map/chunk-sync.ts";
 import { LayerSender, TrafficSender } from "./map/layer-sync.ts";
 import { hasMoverPaths } from "./map/mover-interpolation.ts";
@@ -301,6 +302,28 @@ function sendOverview(sim: Simulation, now: number, paused: boolean, force = fal
   });
 }
 
+// 幸福度が下がる理由は、住民全員を見て求める。画面が 1 日前と比べられるよう、ゲーム内の 6 時間ごとに送り、
+// 内訳の欄が開いているあいだは、およそ 1 秒に 1 回送る
+const CAUSES_INTERVAL_MS = 1000;
+const CAUSES_INTERVAL_TICKS = TICKS_PER_DAY / 4;
+let causesActive = false;
+let causesSentAt = Number.NEGATIVE_INFINITY;
+let causesSentTick = -1;
+function sendHappinessCauses(sim: Simulation, now: number, force = false): void {
+  const tick = sim.current_tick();
+  const due =
+    Math.floor(tick / CAUSES_INTERVAL_TICKS) !== Math.floor(causesSentTick / CAUSES_INTERVAL_TICKS);
+  const watched =
+    causesActive &&
+    (force || (tick !== causesSentTick && now - causesSentAt >= CAUSES_INTERVAL_MS));
+  if (!due && !watched) {
+    return;
+  }
+  causesSentAt = now;
+  causesSentTick = tick;
+  reply({ kind: "happiness-causes", causes: [...sim.happiness_causes()], tick });
+}
+
 // 実時間に合わせて tick を進める。何 tick 進めるかはここで決め、中核には整数の tick 数だけを渡す
 function run(sim: Simulation): {
   setPaused: (paused: boolean) => void;
@@ -330,6 +353,7 @@ function run(sim: Simulation): {
     sendFinance(sim, now);
     sendRailStats(sim, now);
     sendOverview(sim, now, paused);
+    sendHappinessCauses(sim, now);
     sendChunks(sim);
     layerSender.send(sim, reply, CHUNKS_PER_FRAME, now);
     trafficSender.send(sim, reply, now);
@@ -394,12 +418,17 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
         sendCityStats(sim, performance.now(), true);
         sendFinance(sim, performance.now(), true);
         sendOverview(sim, performance.now(), false, true);
+        sendHappinessCauses(sim, performance.now(), true);
         layerSender.send(sim, reply, CHUNKS_PER_FRAME);
         trafficSender.send(sim, reply);
         break;
       case "layers":
         layerSender.setActive(message.active);
         trafficSender.setActive(message.active);
+        break;
+      case "watch-happiness":
+        causesActive = message.active;
+        sendHappinessCauses(sim, performance.now(), true);
         break;
       case "pause":
         setPaused(message.paused);
@@ -454,11 +483,13 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
         setMoverView(sim, message.movers);
         break;
       case "dev-spawn-walks": {
-        const { from, to, count } = message;
-        reply({
-          kind: "dev-spawned",
-          count: sim.spawn_dev_walks(from.x, from.y, to.x, to.y, count),
-        });
+        if (DEV_TOOLS) {
+          const { from, to, count } = message;
+          reply({
+            kind: "dev-spawned",
+            count: sim.spawn_dev_walks(from.x, from.y, to.x, to.y, count),
+          });
+        }
         break;
       }
     }

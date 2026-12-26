@@ -17,10 +17,10 @@ overflow-checks = true
 
 # WASM のビルドだけに使う。WASM が速く小さくなる。決めた理由は docs/design.md の 7.3 にある。
 # ネイティブのベンチと CI のビルドが遅くならないように、release には入れない
+# codegen-units を 1 にしても速くならず、ビルドだけが倍近くかかるので、既定の 16 のままにする
 [profile.wasm-release]
 inherits = "release"
 lto = "fat"
-codegen-units = 1
 
 # 手元の test:wasm と lint:web だけに使う。配る WASM と同じ最適化の段階で、LTO を外して incremental にし、触ったあとのビルドを短くする。
 # CI はこれを使わず、wasm-release で確かめる

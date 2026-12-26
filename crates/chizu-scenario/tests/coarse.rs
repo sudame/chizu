@@ -6,7 +6,8 @@
 use std::collections::BTreeMap;
 
 use chizu_core::{
-    ApplyOutcome, Command, LinkId, RoadKind, SimSpeed, TICKS_PER_DAY, TilePos, TileRect, World,
+    ApplyOutcome, Command, LaneMode, LinkId, RoadKind, SimSpeed, TICKS_PER_DAY, TilePos, TileRect,
+    World,
 };
 use chizu_scenario::small_grid_city;
 
@@ -165,22 +166,27 @@ fn trips_survive_going_back_to_the_fine_calculation() {
     set_speed(&mut w, SimSpeed::MAX);
     run(&mut w, TICKS_PER_DAY + 8 * HOUR);
     let before = w.trips().len();
-    let cars: Vec<_> = w.trips().iter().map(|(id, _)| id).collect();
+    let moving: Vec<_> = w.trips().iter().map(|(id, _)| id).collect();
     assert!(before > 50, "移動の途中の人が少ない: {before}");
     set_speed(&mut w, SimSpeed::NORMAL);
     w.step();
-    let kept = cars
-        .iter()
-        .filter(|id| w.trips().get(**id).is_some())
-        .count();
+    let left = |w: &World, mode: Option<LaneMode>| {
+        let trips = moving.iter().filter_map(|id| w.trips().get(*id));
+        trips.filter(|t| mode.is_none_or(|m| t.mode() == m)).count()
+    };
+    let kept = left(&w, None);
     assert!(
         kept * 10 >= before * 9,
         "{before} 件のうち {kept} 件しか残らない"
     );
     run(&mut w, 6 * HOUR);
-    let left = cars
-        .iter()
-        .filter(|id| w.trips().get(**id).is_some())
-        .count();
-    assert!(left * 50 <= before, "{before} 件のうち {left} 件が着かない");
+    let cars = left(&w, Some(LaneMode::Car));
+    assert_eq!(cars, 0, "着かない車がいる");
+    // 街の端から端まで何時間も歩く人がいるので、歩く人が着くまでは長く待つ。
+    run(&mut w, 4 * HOUR);
+    let still = left(&w, None);
+    assert!(
+        still * 200 <= before,
+        "{before} 件のうち {still} 件が着かない"
+    );
 }

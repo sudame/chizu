@@ -9,6 +9,7 @@
 //! 費用は変えないので、ヒューリスティックは下限のままで、覚える結果の数も探す回数も変わらない。
 
 mod astar;
+mod cache;
 mod delay;
 mod graph;
 mod landmarks;
@@ -16,7 +17,7 @@ mod landmarks;
 mod tests;
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use smallvec::SmallVec;
@@ -26,6 +27,7 @@ use rayon::prelude::*;
 
 use astar::{Marks, astar_near, extract, search_many};
 pub use astar::{Route, Scratch, Toward, astar, astar_variants, one_to_many, reach_within};
+use cache::Cache;
 pub use delay::{Delay, Delays};
 pub(crate) use graph::check;
 pub use graph::{
@@ -33,6 +35,7 @@ pub use graph::{
 };
 use landmarks::Landmarks;
 
+use crate::movement::Ahead;
 use crate::network::{LaneMode, LinkId, Network};
 use crate::units::LaneOffset;
 
@@ -109,18 +112,6 @@ struct Key {
 /// 1 つの鍵の、候補の順に並べた経路。同じ経路は 1 つを共有する。
 type Variants = Arc<[Arc<Route>]>;
 
-/// 覚えた 1 つの結果の大きさ。鍵ごとの 1 に、持っている経路のリンクの数を足す。共有した経路は 1 回だけ数える。
-fn size_of_entry(v: &Option<Variants>) -> usize {
-    let routes = v.as_deref().unwrap_or_default();
-    let links: usize = routes
-        .iter()
-        .enumerate()
-        .filter(|(i, r)| !routes[..*i].iter().any(|o| Arc::ptr_eq(o, r)))
-        .map(|(_, r)| r.links.len())
-        .sum();
-    1 + links
-}
-
 /// 候補の順に並べた経路から [`Variants`] を作る。
 fn share(routes: Vec<Route>) -> Variants {
     let mut out: Vec<Arc<Route>> = Vec::with_capacity(routes.len());
@@ -129,6 +120,12 @@ fn share(routes: Vec<Route>) -> Variants {
         out.push(same.unwrap_or_else(|| Arc::new(r)));
     }
     out.into()
+}
+
+/// 依頼 `r` の鍵の結果 `found` から、依頼の候補の経路を選ぶ。
+fn pick(found: Option<&Option<Variants>>, r: &RouteRequest) -> Option<Arc<Route>> {
+    let v = found?.as_ref()?;
+    Some(v[usize::from(r.variant) % v.len()].clone())
 }
 
 /// 探索の方式。A* と結果の再利用のほか、出発地の束ねや CCH に差し替えられるようにする。
@@ -210,16 +207,15 @@ pub struct AstarRouter {
     connectors: Vec<Connector>,
     band: u8,
     bundle_min: usize,
-    cache_limit: usize,
-    cache: BTreeMap<Key, Option<Variants>>,
-    /// `cache` の大きさ（[`DEFAULT_CACHE_LIMIT`] と同じ数え方）。
-    cache_size: usize,
+    cache: Cache,
     /// 車のグラフの費用に足している遅れ。グラフを作り直しても引き継ぐ。
     delays: Delays,
     /// 2 点のあいだに経路があるか。費用によらないので、遅れが変わっても捨てず、網を作り直すまで覚える。
     reach: BTreeMap<ReachKey, bool>,
     /// A* の下限に使う目印の表。いまのグラフの費用から求めたものだけを持つ。
     landmarks: Guides,
+    /// 移動の側が先に探しておいた結果。覚えた車の結果と一緒に捨てる。
+    pub(crate) ahead: Ahead,
 }
 
 /// 経路があるかを覚える鍵。手段と、出発と行き先のリンクの上の位置。
@@ -258,12 +254,11 @@ impl AstarRouter {
             connectors: try_connectors(net)?,
             band: 0,
             bundle_min: DEFAULT_BUNDLE_MIN,
-            cache_limit: DEFAULT_CACHE_LIMIT,
-            cache: BTreeMap::new(),
-            cache_size: 0,
+            cache: Cache::new(DEFAULT_CACHE_LIMIT),
             delays: Delays::default(),
             reach: BTreeMap::new(),
             landmarks: Guides::default(),
+            ahead: Ahead::default(),
         })
     }
 
@@ -295,7 +290,7 @@ impl AstarRouter {
 
     /// 覚えておく結果の大きさの上限を変える。数え方は [`DEFAULT_CACHE_LIMIT`] と同じである。
     pub fn with_cache_limit(mut self, n: usize) -> AstarRouter {
-        self.cache_limit = n;
+        self.cache = Cache::new(n);
         self
     }
 
@@ -322,6 +317,8 @@ impl AstarRouter {
             return;
         }
         self.delays.clone_from(delays);
+        // 端のリンクの道のりは信号の待ちを除いて按分する。待ちの内訳は、費用が同じままでも変わる。
+        self.ahead = Ahead::default();
         if self.car.set_delays(delays) {
             self.forget_cars();
         }
@@ -331,19 +328,19 @@ impl AstarRouter {
     /// グラフは作り直さない。待ちの見込みが変わったら、遅れが変わったときと同じく覚えた車の結果を捨てる。
     /// 走っている車の経路はここでは探し直さず、次の見直しの番（`Trips::divert`）から新しい費用が効く。グラフが網より古ければ何もしない。次に作り直すときに網の信号を読む。
     pub fn set_signals(&mut self, net: &Network) {
-        if self.version != net.version()
-            || !self.car.set_signals(net)
-            || !self.car.set_delays(&self.delays)
-        {
+        if self.version != net.version() || !self.car.set_signals(net) {
             return;
         }
-        self.forget_cars();
+        self.ahead = Ahead::default();
+        if self.car.set_delays(&self.delays) {
+            self.forget_cars();
+        }
     }
 
     /// 車の費用が変わったので、古い費用で求めた車の結果と目印の表を捨てる。
     fn forget_cars(&mut self) {
-        self.cache.retain(|r, _| r.mode != LaneMode::Car);
-        self.cache_size = self.cache.values().map(size_of_entry).sum();
+        self.cache.forget_cars();
+        self.ahead = Ahead::default();
         self.landmarks.car = Guide::default();
     }
 
@@ -417,7 +414,7 @@ impl AstarRouter {
 
     /// 覚えている結果の大きさ。数え方は [`DEFAULT_CACHE_LIMIT`] と同じである。
     pub fn cached_size(&self) -> usize {
-        self.cache_size
+        self.cache.size()
     }
 
     /// 依頼を解く単位に分ける。手段ごとに、着くリンクと出発のリンクのどちらで束ねるかを決め、
@@ -563,7 +560,7 @@ impl Router for AstarRouter {
         *self = AstarRouter {
             band: self.band,
             bundle_min: self.bundle_min,
-            cache_limit: self.cache_limit,
+            cache: Cache::new(self.cache.limit()),
             ..AstarRouter::new(net)
         };
         self.set_delays(&delays);
@@ -574,21 +571,24 @@ impl Router for AstarRouter {
         if band != self.band {
             self.band = band;
             self.cache.clear();
-            self.cache_size = 0;
         }
     }
 
     fn route_batch(&mut self, requests: &[RouteRequest]) -> Vec<Option<Arc<Route>>> {
         // 覚えていない依頼を、重複を除いて依頼の鍵の順に並べてから解く。網の形から経路がないと言える依頼は、
         // 探さずに `None` を返し、覚えもしない。
-        let misses: Vec<Key> = requests
+        let mut misses: Vec<Key> = requests
             .iter()
             .map(RouteRequest::key)
-            .filter(|k| !self.cache.contains_key(k))
+            .filter(|k| self.cache.get(k).is_none())
             .filter(|k| !self.graph(k.mode).surely_disconnected(k.from, k.to))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
             .collect();
+        misses.sort_unstable();
+        misses.dedup();
+        if misses.is_empty() {
+            let known = |r: &RouteRequest| pick(self.cache.get(&r.key()), r);
+            return requests.iter().map(known).collect();
+        }
         self.guide(&misses);
         let jobs = self.plan(&misses);
         let this = &*self;
@@ -601,29 +601,16 @@ impl Router for AstarRouter {
         };
         #[cfg(not(feature = "parallel"))]
         let solved: Vec<Solved> = jobs.iter().map(one).collect();
-        let fresh: BTreeMap<_, _> = solved.into_iter().flatten().collect();
-        let out = requests
-            .iter()
-            .map(|r| {
-                let k = r.key();
-                let v = self.cache.get(&k).or_else(|| fresh.get(&k))?.as_ref()?;
-                Some(v[usize::from(r.variant) % v.len()].clone())
+        let mut fresh: Solved = solved.into_iter().flatten().collect();
+        fresh.sort_unstable_by_key(|(k, _)| *k);
+        let find = |k: &Key| {
+            self.cache.get(k).or_else(|| {
+                let i = fresh.binary_search_by_key(k, |(f, _)| *f).ok()?;
+                Some(&fresh[i].1)
             })
-            .collect();
-        let fresh_size: usize = fresh.values().map(size_of_entry).sum();
-        if self.cache_size + fresh_size > self.cache_limit {
-            self.cache.clear();
-            self.cache_size = 0;
-        }
-        // 1 回の一括だけで上限を超えるときは、鍵の順で上限に収まるところまでを覚え、残りは捨てる。
-        for (k, v) in fresh {
-            let n = size_of_entry(&v);
-            if self.cache_size + n > self.cache_limit {
-                break;
-            }
-            self.cache_size += n;
-            self.cache.insert(k, v);
-        }
+        };
+        let out = requests.iter().map(|r| pick(find(&r.key()), r)).collect();
+        self.cache.extend(fresh);
         out
     }
 }

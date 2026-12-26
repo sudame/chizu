@@ -270,6 +270,7 @@ fn movers_report_world_positions_in_the_area() {
             pos: WorldPos::new(Mm(p), Mm(p)),
             heading: (1, 1),
             mode: LaneMode::Sidewalk,
+            truck: false,
             // 小さい道路の歩道は、中心線から車線 1 本と歩道の半分（2,080mm）、進む向きの右にある。
             // 斜めなので、√2 で割って 1,470mm ずつ、右（左下）へずれる。
             shift: (Mm(-1_470), Mm(1_470)),
@@ -674,6 +675,17 @@ fn skipping_hopeless_ends_keeps_the_chosen_routes() {
             }
         }
         assert!(some.cached() > 0);
+        // 先に探した結果があっても同じになる。費用が変わったら、先に探した結果は使わない。
+        let mut ahead = all.clone();
+        let found = plan_now(&mut ahead, &n, mode, &ends[..200], false);
+        let known = ends.iter().map(|e| (mode, *e)).zip(found);
+        ahead.ahead.replace(known.collect());
+        let keys = |r: &mut AstarRouter| -> Vec<_> {
+            plan(r, &n, mode, &ends, false).iter().map(key).collect()
+        };
+        assert_eq!(keys(&mut ahead), keys(&mut all.clone()));
+        ahead.set_delays(&crate::routing::Delays::default());
+        assert_eq!(keys(&mut ahead), keys(&mut AstarRouter::new(&n)));
         let mut every = all.clone().with_bundle_min(usize::MAX);
         for e in &ends {
             plan(&mut every.clone(), &n, mode, &[*e], false);
@@ -688,4 +700,63 @@ fn skipping_hopeless_ends_keeps_the_chosen_routes() {
             every.cached()
         );
     }
+}
+
+/// 測った遅れが信号の待ちより短いと、費用は同じままで、待ちの内訳だけが変わる。
+#[test]
+fn chosen_ends_are_forgotten_when_only_the_signal_wait_changes() {
+    use crate::routing::{Delay, Delays};
+    let mut n = Network::new();
+    for i in 0..5 {
+        road(&mut n, (0, i * 9), (52, i * 9));
+        road(&mut n, (i * 13, 0), (i * 13, 36));
+    }
+    let nodes: Vec<_> = n
+        .nodes()
+        .filter(|(_, x)| x.segments.len() >= 3)
+        .map(|(i, _)| i)
+        .collect();
+    for i in nodes {
+        n.set_signal(i, true).unwrap();
+    }
+    let mode = LaneMode::Car;
+    let links: Vec<LinkId> = n.links().filter(|l| l.mode == mode).collect();
+    let busy = |d: Delays| d.with_busy(links.iter().map(|l| (*l, 1_000)));
+    let d1 = busy(Delays::default());
+    let mut probe = AstarRouter::new(&n);
+    probe.set_delays(&d1);
+    let g = probe.graph(mode);
+    let d2 = busy(Delays::from_rows(
+        links
+            .iter()
+            .enumerate()
+            .filter(|(i, l)| i % 3 == 0 && g.signal_wait(**l).unwrap() >= 9_000)
+            .map(|(_, l)| {
+                (
+                    *l,
+                    Delay {
+                        ms: 9_000,
+                        measured: true,
+                    },
+                )
+            }),
+    ));
+    let place = |k: usize| {
+        let link = links[k % links.len()];
+        let len = pos::link_geometry(&n, link).unwrap().2.0;
+        (link, LaneOffset(u32::try_from(k * 7_919).unwrap() % len))
+    };
+    let ends: Vec<Ends> = (0..2000).map(|k| (place(k), place(k * 31 + 7))).collect();
+    let mut r = AstarRouter::new(&n);
+    r.set_delays(&d1);
+    let found = plan_now(&mut r, &n, mode, &ends, false);
+    r.ahead
+        .replace(ends.iter().map(|e| (mode, *e)).zip(found).collect());
+    r.set_delays(&d2);
+    let mut fresh = AstarRouter::new(&n);
+    fresh.set_delays(&d2);
+    let key = |x: &Option<Chosen>| x.as_ref().map(|(r, e, _)| (r.links.clone(), *e));
+    let kept = plan(&mut r, &n, mode, &ends, false);
+    let new = plan(&mut fresh, &n, mode, &ends, false);
+    assert!(kept.iter().map(key).eq(new.iter().map(key)));
 }

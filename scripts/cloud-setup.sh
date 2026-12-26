@@ -40,11 +40,23 @@ from_conda_or_cargo() { # mise.toml の名前、パッケージの名前、実�
   link_tool "$1" "$v" "$root/bin/$3"
 }
 
+# crates.io からビルドすると 5 分ほどかかる。手元のキャッシュに使うだけで、版が違ってもビルドの結果は変わらないので、
+# conda-forge にまだ版がなければ、conda-forge にある最新の版で代える
+sccache_from_conda() {
+  local v tool
+  v=$(version_of sccache)
+  for tool in "conda:sccache@$v" conda:sccache@latest; do
+    (cd / && mise install "$tool") && link_tool sccache "$v" "$(cd / && mise where "$tool")/bin/sccache" && return
+  done
+  return 1
+}
+
 from_npm() { # mise.toml の名前、パッケージの名前
-  local v root
+  local v name root
   v=$(version_of "$1")
-  root="$tools/$1-$v"
-  npm install -g --silent --prefix "$root" "$2@$v" && link_tool "$1" "$v" "$root/bin/$1"
+  name="${1#npm:}"
+  root="$tools/$name-$v"
+  npm install -g --silent --prefix "$root" "$2@$v" && link_tool "$1" "$v" "$root/bin/$name"
 }
 
 from_pypi() { # mise.toml の名前（パッケージと実行ファイルも同じ名前）
@@ -82,11 +94,12 @@ step mise settings auto_install false
 
 step from_npm pnpm pnpm
 step from_npm biome @biomejs/biome
+step from_npm npm:wrangler wrangler
 step from_pypi rumdl
 step from_pypi arbitre
 step from_conda_or_cargo aqua:nextest-rs/nextest/cargo-nextest cargo-nextest cargo-nextest
 step from_conda_or_cargo ripgrep ripgrep rg
-step from_conda_or_cargo sccache sccache sccache
+step sccache_from_conda
 step shellcheck_from_pypi
 step from_conda_or_cargo github:wasm-bindgen/wasm-bindgen wasm-bindgen-cli wasm-bindgen
 # node、rust、chrome-headless-shell は配布元から直接取れる

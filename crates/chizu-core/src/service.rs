@@ -647,6 +647,26 @@ pub fn evaluate_supply(
     buildings: &Buildings,
 ) -> Vec<(BuildingId, Supply)> {
     let t = tally(network, facilities, buildings);
+    // 供給量が需要の合計に足りる成分では、近い順によらずすべての建物に届く。足りない成分が 1 つでもあれば、道のりで並べて配る。
+    let short = |c: usize, slot: usize| t.balance[c][slot].demand > t.balance[c][slot].capacity;
+    let any_short = (0..t.balance.len()).any(|c| short(c, 0) || short(c, 1));
+    if !any_short {
+        let all = |c: &Option<usize>| Supply {
+            power: c.is_some(),
+            water: c.is_some(),
+        };
+        return t.placed.iter().map(|(id, c)| (*id, all(c))).collect();
+    }
+    supply_by_distance(network, facilities, buildings, &t)
+}
+
+/// 成分ごとに、施設に近い建物から供給量の尽きるまで配る。
+fn supply_by_distance(
+    network: &Network,
+    facilities: &[Facility],
+    buildings: &Buildings,
+    t: &Tally,
+) -> Vec<(BuildingId, Supply)> {
     let roads = Roads::of(network, t.balance.len());
     let mut out: Vec<(BuildingId, Supply)> = t
         .placed
@@ -899,10 +919,12 @@ pub fn supply_balance(
 mod tests {
     use super::MAX_FACILITY_LEVEL;
     use super::{
-        HeadroomTrend, demand_trend, facility_people, headroom_people, interpolate_demand,
+        Facility, HeadroomTrend, demand_trend, evaluate_supply, facility_people, headroom_people,
+        interpolate_demand, supply_by_distance, tally,
     };
     use crate::clock::TICKS_PER_DAY;
-    use crate::command::ServiceKind;
+    use crate::command::{ServiceKind, ZoneKind};
+    use crate::world::people::tests::{city, run_days};
 
     #[test]
     fn one_facility_is_its_capacity_divided_by_demand_per_citizen() {
@@ -963,6 +985,23 @@ mod tests {
             demand_trend(1000, -300),
             HeadroomTrend::NotShrinking { per_day: 300 }
         );
+    }
+
+    /// 供給量の足りる街では、道のりで並べずに決めても、近い順に配ったときと同じになる。足りない街では届かない建物が出る。
+    #[test]
+    fn enough_supply_reaches_everyone_without_sorting_by_distance() {
+        let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        run_days(&mut w, 1);
+        let (net, buildings) = (w.network(), w.buildings());
+        assert!(buildings.len() > 10);
+        let sorted =
+            |f: &[Facility]| supply_by_distance(net, f, buildings, &tally(net, f, buildings));
+        let all = evaluate_supply(net, w.facilities(), buildings);
+        assert!(all.iter().all(|(_, s)| s.power && s.water));
+        assert_eq!(all, sorted(w.facilities()));
+        let none = evaluate_supply(net, &[], buildings);
+        assert!(none.iter().all(|(_, s)| !s.power && !s.water));
+        assert_eq!(none, sorted(&[]));
     }
 
     #[test]

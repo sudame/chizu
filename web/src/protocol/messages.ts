@@ -1,6 +1,6 @@
 // メインスレッドと Worker のあいだでやりとりするメッセージ。
 
-import { validCityStats } from "./city-stats.ts";
+import { HAPPINESS_CAUSES_LENGTH, validCityStats } from "./city-stats.ts";
 
 export type RoadKindName = "Small" | "Medium" | "Large";
 /** 施設の種類。ServiceKind の値の順で、service_table の並びと同じである。 */
@@ -262,7 +262,9 @@ export type MainToWorker =
   /** 開発用に、記録に入れずに歩く人を出す。from と to はマスの座標。 */
   | { kind: "dev-spawn-walks"; from: TileMessage; to: TileMessage; count: number }
   /** 画面に出すデータレイヤー。送るたびに、見えているチャンクの値を送り直してもらう。 */
-  | { kind: "layers"; active: LayerCode[] };
+  | { kind: "layers"; active: LayerCode[] }
+  /** 幸福度の内訳の欄が開いているか。開いているあいだは happiness-causes を細かく送ってもらう。 */
+  | { kind: "watch-happiness"; active: boolean };
 
 export type WorkerToMain =
   | {
@@ -407,6 +409,11 @@ export type WorkerToMain =
       tick: number;
     }
   /**
+   * 幸福度が満点から下がっている理由。causes は chizu-wasm の happiness_causes で、並びは happiness-causes.ts で読む。
+   * tick は求めた時点の Worker の tick である。
+   */
+  | { kind: "happiness-causes"; causes: number[]; tick: number }
+  /**
    * id は画面が振ったコマンドの番号、seq は記録の通し番号。
    * 記録する前に受け付けなかったコマンドには seq がない。
    * reason は、断った理由か、塗り残しの理由か、施設を置いて消えた建物の数の文。
@@ -509,6 +516,13 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
         Array.isArray(v.stats) &&
         v.stats.every((x) => typeof x === "number") &&
         validCityStats(v.stats)
+      );
+    case "happiness-causes":
+      return (
+        typeof v.tick === "number" &&
+        Array.isArray(v.causes) &&
+        v.causes.length === HAPPINESS_CAUSES_LENGTH &&
+        v.causes.every((x) => typeof x === "number")
       );
     case "overview":
       return (

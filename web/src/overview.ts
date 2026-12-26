@@ -1,5 +1,6 @@
 // 人口、幸福度、人口のマイルストーンの表示。左上のパネルに出し、届いたときは数秒で消える知らせを出す。
 
+import { HappinessCauseTracker, type HappinessPartName } from "./happiness-causes.ts";
 import { unlocksBetween } from "./unlocks.ts";
 
 /** chizu-wasm の overview を読んだもの。 */
@@ -70,14 +71,17 @@ export function formatNextMilestone(o: Overview): string {
 }
 
 /** 幸福度の内訳の行。 */
-export function happinessParts(o: Overview): { label: string; value: number; text: string }[] {
-  return [
-    { label: "通勤", value: o.commute },
-    { label: "生活サービス", value: o.services },
-    { label: "駐車場", value: o.parking },
-    { label: "暮らし向き", value: o.wealth },
-    { label: "環境", value: o.environment },
-  ].map((p) => ({ ...p, text: `${p.label} ${n(p.value)} / ${HAPPINESS_FULL}` }));
+export function happinessParts(
+  o: Overview,
+): { name: HappinessPartName; label: string; value: number; text: string }[] {
+  const rows: { name: HappinessPartName; label: string; value: number }[] = [
+    { name: "commute", label: "通勤", value: o.commute },
+    { name: "services", label: "生活サービス", value: o.services },
+    { name: "parking", label: "駐車場", value: o.parking },
+    { name: "wealth", label: "暮らし向き", value: o.wealth },
+    { name: "environment", label: "環境", value: o.environment },
+  ];
+  return rows.map((p) => ({ ...p, text: `${p.label} ${n(p.value)} / ${HAPPINESS_FULL}` }));
 }
 
 /** 段階に届いたときの知らせの文。 */
@@ -142,6 +146,67 @@ function showNotice(notice: MilestoneNotice): void {
   }, NOTICE_MS);
 }
 
+const causeTracker = new HappinessCauseTracker();
+let shownOverview: Overview | null = null;
+
+/** 幸福度の点ごとに、点、幸福度への効き、その理由を並べる。理由がまだ届いていなければ、点だけを出す。 */
+function renderParts(): void {
+  const parts = document.querySelector<HTMLElement>("#overview-parts");
+  if (parts === null || shownOverview === null) {
+    return;
+  }
+  parts.replaceChildren(
+    ...happinessParts(shownOverview).map((p) => {
+      const block = document.createElement("div");
+      block.dataset.part = p.name;
+      const head = document.createElement("div");
+      const why = causeTracker.explain(p.name);
+      head.textContent = why === null ? p.text : `${p.text}・${why.summary}`;
+      block.append(head);
+      if (why !== null && why.lines.length > 0) {
+        const list = document.createElement("ul");
+        list.append(
+          ...why.lines.map((text) => {
+            const line = document.createElement("li");
+            line.textContent = text;
+            return line;
+          }),
+        );
+        block.append(list);
+      }
+      return block;
+    }),
+  );
+}
+
+/** Worker から届いた、幸福度が下がっている理由を出す。 */
+export function renderHappinessCauses(values: readonly number[], tick: number): void {
+  causeTracker.observe(values, tick);
+  renderParts();
+}
+
+/** 内訳の欄が見えているあいだだけ watch(true) になるよう、欄の開け閉めを伝える。 */
+export function watchOverview(
+  panel: HTMLElement,
+  details: HTMLDetailsElement,
+  watch: (active: boolean) => void,
+): void {
+  let last = false;
+  const update = () => {
+    const active = !panel.hidden && details.open;
+    if (active !== last) {
+      last = active;
+      watch(active);
+    }
+  };
+  details.addEventListener("toggle", update);
+  new MutationObserver(update).observe(panel, {
+    attributes: true,
+    attributeFilter: ["hidden"],
+  });
+  update();
+}
+
 export function renderOverview(o: Overview): void {
   const set = (selector: string, text: string) => {
     const el = document.querySelector<HTMLElement>(selector);
@@ -154,16 +219,8 @@ export function renderOverview(o: Overview): void {
   set("#overview-happiness", formatHappiness(o));
   set("#overview-remaining", formatRemaining(o));
   set("#overview-next", formatNextMilestone(o));
-  const parts = document.querySelector<HTMLElement>("#overview-parts");
-  if (parts !== null) {
-    parts.replaceChildren(
-      ...happinessParts(o).map((p) => {
-        const line = document.createElement("div");
-        line.textContent = p.text;
-        return line;
-      }),
-    );
-  }
+  shownOverview = o;
+  renderParts();
   const root = document.querySelector<HTMLElement>("#overview");
   if (root !== null) {
     // test:wasm が読む

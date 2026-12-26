@@ -27,6 +27,7 @@ use chizu_core::service::{
 };
 use chizu_core::world::economy::{Finances, Unlock, milestone_population, unlocks};
 use chizu_core::world::growth::{GrowthBlock, StalledNetwork};
+use chizu_core::world::happiness_causes::{CauseEffect, HappinessCause, HappinessCauses};
 use chizu_core::world::highway_line;
 use chizu_core::{
     ApplyOutcome, BuildingId, CHUNK_SIDE, CarPlace, CarSample, Carless, CarlessReason, ChunkCoord,
@@ -45,7 +46,7 @@ pub const USAGE: &str = r#"使い方:
                                              いまの tick でコマンドを順に適用し、記録に足す
   chizu-cli agent advance <dir> <tick 数>    時間を進める（1 tick はゲーム内の 12 秒、1 日は 7200 tick）
   chizu-cli agent observe <dir>              街の様子を JSON で出す（前の observe からの増減つき）
-  chizu-cli agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail|noise|pollution|park]
+  chizu-cli agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail|noise|pollution|park|walkers]
                                              範囲の地図を、1 マス 1 文字のマス目のテキストで出す
   chizu-cli agent export <dir>               セッションの再現手順を、Issue にそのまま貼れる markdown で出す
 
@@ -63,7 +64,7 @@ observe の sinceLastObserve（前の observe からの増減）:
   agent new で作ったセッションでは、observe を打つたびに主な数をセッションの last-observe.json に残し、
   次の observe で fromTick（前に見た tick）と toTick のあいだに変わった数を changes に出す。
   changes は {"money": {"from": a, "to": b, "delta": b-a}, ...} の形で、変わっていない数は出さない。
-  見る数は、お金、収支、人口、就業、幸福度、車、転入、需要、建物の数、電気と水道の余裕、施設の数、買ったチャンクの数、
+  見る数は、お金、収支、人口、就業、幸福度とその点と理由、車、転入、需要、建物の数、電気と水道の余裕、施設の数、買ったチャンクの数、
   線路のマスの数、駅の数、鉄道の維持費である。
   new の直後の observe は、new が見た街との増減になる。前の observe がないとき（フィードバックのディレクトリなど）は null で、何も書かない。
 
@@ -139,7 +140,7 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  moving や stopped と重なるので足さない（moving + queued が total を超えることがある）。
                  total 全部、stopped 道路の上で、直前の 100 tick（ゲーム内の約 20 分）のあいだ同じ位置にいる車
                  （道路の種類を下げて車線を外れ、車線に戻るのを待つ車も含む）、
-                 waitingAtCurb 建物の駐車場の中で、車線に出る順番を待っている車、moving それ以外。
+                 waitingAtCurb 建物の駐車場の中（外の世界から来るトラックは高速道路の端）で、車線に出る順番を待っている車、moving それ以外。
                  着く車は駐車場の出入りの位置で車線から外れ、車線の上では止まらない。
                  queued 道路の上で、いまこの tick に速さ 0 の車。地図の混み具合の `X` が「止まっている」とみなす物差しと同じで、
                  信号や交差点で止まっては進む列も入る（moving などとは重なる。合計には足さない）。
@@ -150,8 +151,11 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  同じなら点の位置（x、y の順）。at 車が待っている点のマスの座標。点は道路の中心線の上にあるので、道路をはさんで
                  向かい合う建物は同じ点になり、どちらの建物の前で待つ車か見分けられない。そこで buildings に、その点を出入口か
                  出入りの位置にする建物を全部並べる（at 建物が占めるマスの最小の座標、zone 区画の種類、level 段階）。
-                 waiting いま待っている台数、long そのうち 100 tick 以上待っている台数。300 tick を越えると歩きに切り替わる。
+                 waiting いま待っている台数、long そのうち 100 tick 以上待っている台数。300 tick を越えると歩きに切り替わり、
+                 トラックは便をやめる。
                  全部の点の合計は waitingAtCurb 以下で、上位 10 件の waiting の和はさらに小さくなりうる。
+  traffic.trucks 工場と店への搬入と、工場からの出荷のトラック。夜に多い。driving 走っている台数（traffic.cars にも入る）、
+                 unloading 工場か店の敷地で荷を扱っている台数。外の世界への道路がなければ、街の中の工場と店のあいだだけを走る。
   traffic.walkers 車道を渡るところの歩く人。atCrosswalks 交差点の横断歩道を渡っているか渡るのを待っている人、
                  midblock 区間の途中で道路を横切っているか横切るのを待っている人。横断歩道は 3 本以上の道路が集まる
                  交差点の、高速道路でないどの腕にも自動で置かれ、人が渡っているあいだ、その腕から入る車と出る車は止まる。
@@ -159,6 +163,11 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  短ければ横切らない。信号のある交差点では、歩く人も信号に従う。
                  横断歩道は SetCrosswalk で腕ごとに外せる。外した腕は渡らずに交差点のまわりを回り、
                  どちらに回っても越えるときだけ、横断歩道があるときと同じく車を止めて渡る。
+                 waiting 渡り始めるのを待っている人と、閉じた踏切の手前で待っている人の合計。渡っている途中の人は入らない。
+                 crowds waiting の人を、待っている所ごとに数えた上位 10 件。人数の多い順で、同じなら位置（x、y の順）。
+                 at 待っているマス。交差点の横断歩道で待つ人は、どの腕を渡るかによらず交差点のマスに数える。
+                 people 待っている人数。地図では map の --layer walkers で見る。
+                 最高速（288 倍）では、待つ所を 1 人ずつ決めないので、waiting はいつも 0 になる。
   traffic.trips  通勤や買い物の移動。inProgress 移動中の数（歩くのも含む）。today と yesterday は
                  ゲーム内の日ごとの結果で、arrived 着いた数、abandoned 道路が変わるなどして途中で着けなくなった数、
                  noRoute 出発のときに経路がなく始められなかった数、avgTravelTicks と avgTravelMinutes 着いた移動の平均の移動時間
@@ -274,6 +283,15 @@ observe の population.happinessParts（幸福度の内訳）:
   一様に増える。上げるには、車を持てない世帯の多い所（parking.carlessAreas）の近くに共同の駐車場を置くか、料金を下げる。
   environment は世帯の全員が同じ点で、下の「環境」の score である。
 
+observe の population.happinessCauses（幸福度が満点から下がっている理由）:
+  理由ごとに、happiness 街の幸福度の平均を動かしている点（負なら下げ、正なら上げている）と、citizens 当てはまる家のある住民の数。家のある住民がいなければ null。
+  すべての happiness の和は、端数を除いて「幸福度の平均 − 100」になる。いまの状態から求めるので、上の happiness と少しずれることがある。
+  前の observe からの動きは sinceLastObserve に出るので、幸福度が下がったら、いちばん大きく減った理由を見る。
+  commute の点: longCommute 通勤が 60 分より長い。services の点: noPower 電気がない、noWater 水道がない（上限で抑えられた分を含む）。
+  parking の点: carless 車を持てない、farParking 借りた共同の駐車場が遠い、parkingFee 料金が高い。
+  wealth の点: jobless 働く年齢で職がない、notWorkingAge 子どもか高齢者、lowSavings 世帯の蓄えが 100000 より少ない、
+  tax 住宅の税率が 100‰ より高い（低ければ正）。environment の点: littleGreen 公園の緑が足りない、noise 騒音、pollution 汚染。
+
 observe の environment（環境。騒音、汚染、公園）:
   score は 60 ＋ 緑 × 0.4 − 騒音 × 0.35 − 汚染 × 0.5 を 0〜100 に収めた点で、騒音、汚染、緑はどれも 0〜100 である。
   騒音は、工業の建物と発電所と、車の多く通る道路から出て、12 マス先でなくなる。道路の分は 1 日に通る車の数で決まる。
@@ -285,11 +303,11 @@ observe の environment（環境。騒音、汚染、公園）:
 
 observe の demandFactors（demand の内訳）:
   区画の種類ごとに、demand を足し引きしている要因を [{factor, value}] で並べる。value を足し合わせると demand になる。値が 0 の要因も省かない。
-  Residential  base いつもある需要、vacantJobs 空いている職場（多いほど正）、happiness 幸福度、tax 税率（基準より高いと負）、
+  Residential  base いつもある需要、vacantJobs 空いている職場（多いほど正）、happiness 幸福度、tax 税率（基準より高いと負、低いと正）、
                vacantHomes 空き家（多いほど負）、jobless 職のない住民（多いほど負）。
-  Commercial   shoppers 住民の買い物に要る職場、tax 税で必要な職場が減る分（0 以下）、existing いまの商業の職場の数（負）。
-  Industrial   base いつもある需要、workers 商業で働かない働き手のうち工業に回る分に要る職場、tax 税で減る分（0 以下）、existing いまの工業の職場の数（負）。
-  Office       workers 同じくオフィスに回る分に要る職場、tax 税で減る分（0 以下）、existing いまのオフィスの職場の数（負）。
+  Commercial   shoppers 住民の買い物に要る職場、tax 税率で必要な職場が変わる分（基準より高いと負、低いと正）、existing いまの商業の職場の数（負）。
+  Industrial   base いつもある需要、workers 商業で働かない働き手のうち工業に回る分に要る職場、tax 税率で変わる分（高いと負、低いと正）、existing いまの工業の職場の数（負）。
+  Office       workers 同じくオフィスに回る分に要る職場、tax 税率で変わる分（高いと負、低いと正）、existing いまのオフィスの職場の数（負）。
   職場の区画の demand は「要る職場 − いまの職場」なので、existing が要る職場（shoppers か workers）を上回ると負になる。失業者の数では決まらない。
   負のときの案内（種類ごと）:
   Residential  vacantHomes が大きく負なら、空き家が埋まるのを待つ（住宅を塗り足さない）。jobless が負なら職場を増やす。
@@ -302,12 +320,15 @@ observe の demandFactors（demand の内訳）:
                空き間口があれば、正になったときに建つ。
                工業とオフィスの税が負なら、その区画の税を下げる。
 
-observe の税の影響（税率を上げたときの代償）:
-  税率は基準の 10% までは影響がなく、それを超えると次の 3 つが効く。
-  jobs.keptPermille  区画の種類ごとの、職場のうち雇える割合（‰）。基準を超えた分が 8.5%（税率 18.5%）のとき半分になり、なだらかに 0 へ近づく（15% で約 63%、20% で約 46%）。住宅は職場を持たないので出さない。
+observe の税の影響:
+  基準の 10% より上げると収入が増え、需要、転入、幸福度が下がる。基準より下げると収入が減り、需要と幸福度が上がる。
+  15% ほどまでは収入の増えるほうが大きく、20% からは人と職が大きく減って、10% のときより収入が減る。
+  jobs.keptPermille  区画の種類ごとの、職場のうち雇える割合（‰）。10% までは 1000 で、上げるほど急に減る（13% で約 936、15% で約 841、20% で約 570、21.5% で半分）。住宅は職場を持たないので出さない。
                      jobs.slots が雇える職場の数で、workplaces（建物の上限）より少なければ、税で人を雇えなくなっている。
-                     雇えない分だけ職のない住民が増え、税収と幸福度が下がる。商業・工業・オフィスの demand もこの割合だけ小さくなる。
-  taxEffect.residentialDemandShift  住宅の demand に足される税率の分。基準より高ければ負で、2‰ ごとに 1 減る。
+                     雇えない分だけ職のない住民が増え、税収と幸福度が下がる。商業・工業・オフィスの demand は、
+                     この割合とは別に、要る職場が基準との差 1‰ ごとに 1‰ 動く（高いと減り、低いと増える）。
+                     observe の収支の見込みは、税率を変えた直後から、雇えなくなる人の分を引いて出す。
+  taxEffect.residentialDemandShift  住宅の demand に足される税率の分。基準より 2‰ 高いごとに 1 減り、2‰ 低いごとに 1 増える。
   幸福度が低い世帯は街を出ていき、越してくる世帯も減る（migration.wantingHouseholds が減る）。
 
 observe の signals:
@@ -414,6 +435,7 @@ observe の removedCrosswalks:
   --scale N を付けると、N×N マスを 1 文字にまとめる（既定は 1）。まとめた文字は、
   公共施設、駅（E）、踏切（F）、信号のある交差点（S s）、信号のない交差点（Z Y）、道路、線路（T）、駐車場（p）、建物、区画、水辺、買っていない土地、空きマスの順で、
   最初に当てはまるものにする。ただし --layer traffic では、道路の混み具合を交差点の文字より先に出す。
+  --layer walkers では、歩く人の溜まり場の文字を、ほかのどれよりも先に出す。
   建物は、電気か水が届いていないものが 1 つでもあれば * ^ % にする（まとめた文字では、セルの中の建物のうち 1 つでも届いていなければ印が付く）。
   どの網の電気や水が足りないかは observe の utilities の shortAt を見て、その at を map で眺める。
   同じ種類が混ざるときは数の多いほう（道路は大きいほう）にする。水辺と買った土地は、セルの中の見本のマスの多数決である。
@@ -428,6 +450,8 @@ observe の removedCrosswalks:
   ほかに何も載らない空きマスは : にする（画面の「公共交通」の主題図と同じ物差し）。凡例の下に、路線ごとの本数、走っている本数、
   いちばん混んだ列車の乗車率、待っている人、止まっているか走れないかを 1 行ずつ付ける。
   --layer noise、pollution、park を付けると、騒音、汚染、公園の緑の強さを、- + # X の 4 段階で、建物や空きマスの文字の代わりに出す。
+  --layer walkers を付けると、渡るのを待っている歩く人の溜まり場を、待っている人数の段階（- + # X。人数は凡例に出る）にする
+  （画面の「歩く人」のレイヤーと同じ数え方。画面は人数の多い所ほど大きい丸で塗るが、map は待っているマスだけを文字にする）。
   --layer traffic の文字は、「-」空いている、「+」やや混んでいる、「#」混んでいる、「X」詰まっている（車が多く、半分以上が止まっている）。
   区間の上の車の台数を、その区間に並べる台数（車線ごとに長さを 7m で割った台数の合計。最低 1 台）で割った占有率で決め、向きの違う 2 方向のうち混んでいるほうを取る。
   車が 1 台以下の区間は空いている（1 台しか並べない短い区間で、その 1 台が止まっているときを除く）。高速道路は H のままである。
@@ -1620,6 +1644,19 @@ fn day_traffic(d: Option<DayTraffic>) -> Value {
     })
 }
 
+/// observe の `traffic.walkers.crowds` に出す所の数の上限。
+const CROWD_LIMIT: usize = 10;
+
+/// 待っている人の多い順に、同じなら位置（x、y の順）で並べ、上位だけを JSON にする。
+fn rank_crowds(crowds: &BTreeMap<TilePos, u32>) -> Vec<Value> {
+    let mut rows: Vec<_> = crowds.iter().map(|(t, n)| (*n, t.x, t.y)).collect();
+    rows.sort_by_key(|(n, x, y)| (std::cmp::Reverse(*n), *x, *y));
+    rows.into_iter()
+        .take(CROWD_LIMIT)
+        .map(|(n, x, y)| json!({"at": [x, y], "people": n}))
+        .collect()
+}
+
 fn traffic(world: &World, before: &CarSample) -> Value {
     let Traffic { today, yesterday } = world.traffic();
     let (mut crosswalks, mut midblock) = (0, 0);
@@ -1630,11 +1667,13 @@ fn traffic(world: &World, before: &CarSample) -> Value {
             None => {}
         }
     }
+    let crowds = world.walker_crowds();
     let Rescues {
         passed_stuck,
         teleported,
         walked_instead,
     } = world.trips().rescues();
+    let trucks = world.trucks();
     json!({
         "cars": cars(world, before),
         "rescues": {
@@ -1642,9 +1681,16 @@ fn traffic(world: &World, before: &CarSample) -> Value {
             "walkedInstead": walked_instead,
             "passedStuck": passed_stuck,
         },
-        "walkers": {"atCrosswalks": crosswalks, "midblock": midblock},
+        "trucks": {"driving": trucks.driving, "unloading": trucks.unloading},
+        "walkers": {
+            "atCrosswalks": crosswalks,
+            "midblock": midblock,
+            "waiting": crowds.values().map(|n| u64::from(*n)).sum::<u64>(),
+            "crowds": rank_crowds(&crowds),
+        },
         "trips": {
-            "inProgress": world.trips().len(),
+            // トラックは住民の移動ではないので除く。
+            "inProgress": (world.trips().len() as u64).saturating_sub(trucks.driving),
             "today": day_traffic(Some(today)),
             "yesterday": day_traffic(yesterday),
         },
@@ -1720,6 +1766,23 @@ fn happiness_parts(h: HappinessParts) -> Value {
         "wealth": wealth,
         "environment": environment,
     })
+}
+
+/// 幸福度が満点から下がっている理由。当てはまる住民のいない理由も、0 のまま出す（増減を比べられるようにするため）。
+/// 家のある住民がいなければ `null` で、住民のいない街の 0 とは比べない。
+fn happiness_causes(causes: &HappinessCauses) -> Value {
+    if causes.housed == 0 {
+        return Value::Null;
+    }
+    HappinessCause::ALL
+        .into_iter()
+        .map(|c| {
+            let CauseEffect { centi, citizens } = causes.of(c);
+            let value = json!({"happiness": -centi as f64 / 100.0, "citizens": citizens});
+            (c.name().to_owned(), value)
+        })
+        .collect::<Map<_, _>>()
+        .into()
 }
 
 /// observe の `environment.worstHomes` に並べる住宅の数の上限。
@@ -2366,6 +2429,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
             "employed": employed,
             "happiness": happiness,
             "happinessParts": happiness_parts(world.happiness_summary().1),
+            "happinessCauses": happiness_causes(&world.happiness_causes()),
         },
         "environment": environment(world),
         "citizenPlaces": citizen_places(world.citizen_places()),
@@ -3068,8 +3132,23 @@ const WATCHED: &[&str] = &[
     "/population/employed",
     "/population/happiness",
     "/population/happinessParts/commute",
+    "/population/happinessParts/services",
     "/population/happinessParts/parking",
+    "/population/happinessParts/wealth",
     "/population/happinessParts/environment",
+    "/population/happinessCauses/longCommute/happiness",
+    "/population/happinessCauses/noPower/happiness",
+    "/population/happinessCauses/noWater/happiness",
+    "/population/happinessCauses/carless/happiness",
+    "/population/happinessCauses/farParking/happiness",
+    "/population/happinessCauses/parkingFee/happiness",
+    "/population/happinessCauses/jobless/happiness",
+    "/population/happinessCauses/notWorkingAge/happiness",
+    "/population/happinessCauses/lowSavings/happiness",
+    "/population/happinessCauses/tax/happiness",
+    "/population/happinessCauses/littleGreen/happiness",
+    "/population/happinessCauses/noise/happiness",
+    "/population/happinessCauses/pollution/happiness",
     "/environment/average/noise",
     "/environment/average/pollution",
     "/environment/average/green",
@@ -3080,6 +3159,7 @@ const WATCHED: &[&str] = &[
     "/traffic/cars/stopped",
     "/traffic/cars/queued",
     "/traffic/cars/waitingAtCurb",
+    "/traffic/walkers/waiting",
     "/parking/redirectedCars",
     "/parking/households/home",
     "/parking/households/shared",
@@ -4166,6 +4246,26 @@ mod tests {
             waiting,
             long,
         }
+    }
+
+    /// 待っている人の多い順で、同じなら位置の順。上位 10 件だけを出す。
+    #[test]
+    fn crowds_are_ranked_by_people_then_position() {
+        let mut crowds = BTreeMap::from([
+            (TilePos::new(9, 1), 3),
+            (TilePos::new(3, 8), 5),
+            (TilePos::new(3, 2), 3),
+        ]);
+        assert_eq!(
+            rank_crowds(&crowds),
+            [
+                json!({"at": [3, 8], "people": 5}),
+                json!({"at": [3, 2], "people": 3}),
+                json!({"at": [9, 1], "people": 3}),
+            ]
+        );
+        crowds.extend((0..20).map(|x| (TilePos::new(x, 50), 1)));
+        assert_eq!(rank_crowds(&crowds).len(), CROWD_LIMIT);
     }
 
     /// 待っている台数の多い順で、同じなら点の位置の順。上位だけを出し、台数の和は元の和を超えない。
