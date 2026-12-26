@@ -332,6 +332,9 @@ observe の publicServices（公共サービス。health 医療、garbage ゴミ
   need × (100 − quality) の分だけ幸福度が下がり、街全体に届かなければ医療は 6 点、ゴミ処理と教育は 5 点ずつ、消防と警察は 4 点ずつ下がる。上げるには、map の --layer health、garbage、education、fire、police で
   届いていない家（! と -）を見つけ、医療なら Clinic か Hospital、ゴミ処理なら Landfill か Incinerator、教育なら SmallSchool か LargeSchool、消防なら FireHouse か FireStation、警察なら PoliceBox か PoliceStation を、道のりの届く所に置く。300 tick ごとと、施設を置くか壊したときに求め直す。
 
+observe の publicFunding: 公共サービスの施設が動く割合（%）。所持金が負でなければ 100 で、借金が住民 1 人あたり 10 になると 20 まで一様に下がる。
+  届き方の質 quality にこの割合がかかる。上げるには、税を上げるか、維持費のかかる施設を減らして、所持金を 0 以上に戻す。
+
 observe の environment（環境。騒音、汚染、公園）:
   score は 60 ＋ 緑 × 0.4 − 騒音 × 0.35 − 汚染 × 0.5 を 0〜100 に収めた点で、騒音、汚染、緑はどれも 0〜100 である。
   騒音は、工業の建物と発電所と、車の多く通る道路から出て、12 マス先でなくなる。道路の分は 1 日に通る車の数で決まる。
@@ -2632,6 +2635,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
         },
         "environment": environment(world),
         "publicServices": public_services(world),
+        "publicFunding": world.public_funding(),
         "citizenPlaces": citizen_places(world.citizen_places()),
         "traffic": traffic(world, before),
         "parking": parking(world),

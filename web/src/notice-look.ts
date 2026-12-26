@@ -67,6 +67,8 @@ export function noticeLook({ id, key, details }: Pick<Notice, "id" | "key" | "de
       const noRoad = details.join("").includes("駐車場の前に道路を引く");
       return look("low", ["i-car"], [...(noRoad ? ["road-Small"] : []), "service-ParkingLot"]);
     }
+    case "debt":
+      return look("bad", ["i-coin"], []);
     case "cut":
       return look("bad", ["i-road"], ["road-Small"]);
     default:

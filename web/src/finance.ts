@@ -2,6 +2,7 @@
 // 1 日あたりの差し引きを出し、税率と駐車場の料金と運賃を上げ下げし、街の政策を入れるか切ることができる。
 // DOM に触るのは setupFinance だけで、数の読み方と文言は Vitest で確かめられる。
 
+import type { Notice } from "./notice-center.ts";
 import { FINANCE_LENGTH, type PolicyName, type ZoneName } from "./protocol/messages.ts";
 import { PUBLIC_ICONS, PUBLIC_SERVICES } from "./public-services.ts";
 import { POLICIES, POLICY_ICONS } from "./unlocks.ts";
@@ -163,6 +164,28 @@ export function summaryText(finance: Finance | null): string {
   }
   const text = `収支 ${formatSigned(finance.net)} / 日`;
   return isDeficit(finance) ? `${text}（赤字）` : text;
+}
+
+/**
+ * 借金で公共サービスが縮んでいることの知らせ。funding は施設が動く割合（%）。
+ * 割合は 1 時間ごとに揺れるので、閉じた知らせは割合が変わっても出し直さない。
+ */
+export function debtNotices(funding: number): Notice[] {
+  if (funding >= 100) {
+    return [];
+  }
+  return [
+    {
+      id: "debt",
+      key: "debt",
+      headline: "借金で公共サービスが縮んでいる",
+      details: [
+        `所持金が足りず、医療や学校などが ${funding}% しか動いていない`,
+        "税を上げるか、維持費のかかる施設を減らして、所持金を 0 以上に戻す",
+      ],
+      jump: null,
+    },
+  ];
 }
 
 /** 所持金の横に添える文。赤字でなければ空。 */

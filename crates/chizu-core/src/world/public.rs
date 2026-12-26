@@ -55,6 +55,19 @@ impl World {
         self.allot_public(service, &self.residents()).nearest
     }
 
+    /// 公共サービスの施設が動く割合（%）。借金がかさむと、人も物も足りなくなって下がる。
+    pub fn public_funding(&self) -> u8 {
+        if self.facilities.iter().all(|f| f.kind.public().is_none()) {
+            return public_service::QUALITY_MAX;
+        }
+        public_service::funded_percent(self.money, self.housed_citizens())
+    }
+
+    /// 届き方の質 `quality` に、施設が動く割合 `funding` をかける。
+    fn funded(quality: u8, funding: u8) -> u8 {
+        (u32::from(quality) * u32::from(funding) / u32::from(public_service::QUALITY_MAX)) as u8
+    }
+
     /// 公共サービスの求められ方と、住宅ごとの届き方を求め直す。
     pub(crate) fn refresh_public(&mut self) {
         let citizens = self.housed_citizens();
@@ -65,10 +78,11 @@ impl World {
             return;
         }
         let residents = self.residents();
+        let funding = self.public_funding();
         let mut levels = vec![PublicLevels::default(); self.buildings.slots()];
         for s in PublicService::ALL {
             for (id, q) in self.allot_public(s, &residents).homes {
-                levels[id.slot()][s.index()] = q;
+                levels[id.slot()][s.index()] = Self::funded(q, funding);
             }
         }
         self.buildings.set_public(&levels);
@@ -147,10 +161,11 @@ impl World {
         let a = self.allot_public(service, &residents);
         let people = |id: crate::id::BuildingId| residents[id.slot()];
         let citizens = self.housed_citizens();
+        let funding = self.public_funding();
         let points: u64 = a
             .homes
             .iter()
-            .map(|(id, q)| people(*id) * u64::from(*q))
+            .map(|(id, q)| people(*id) * u64::from(Self::funded(*q, funding)))
             .sum();
         PublicSummary {
             need: self.public.need[service.index()],
@@ -306,6 +321,35 @@ mod tests {
         w.public.need[EDUCATION] = 100;
         let some = w.city_stats().schooled;
         assert!((1..100).contains(&some), "{some}");
+    }
+
+    /// 借金がかさむほど、公共サービスの届き方が落ちる。返せば戻る。
+    #[test]
+    fn debt_starves_the_public_services() {
+        let mut w = grown();
+        place(&mut w, ServiceKind::Clinic, 20);
+        let full = quality(&w);
+        let worst = w.housed_citizens() as i64 * public_service::WORST_DEBT_PER_CITIZEN;
+        let summary = |w: &World| w.public_summary(PublicService::Health).quality;
+        let served = summary(&w);
+        let under = |w: &mut World, money| {
+            w.money = Money(money);
+            w.refresh_public();
+            w.public_funding()
+        };
+        for (money, funding) in [(0, 100), (-worst / 2, 60), (-worst, 20), (i64::MIN, 20)] {
+            assert_eq!(under(&mut w, money), funding, "{money}");
+            let all = u32::from(served) * u32::from(funding) / 100;
+            assert!(u32::from(summary(&w)).abs_diff(all) <= 1, "{money}");
+            for (id, q) in quality(&w) {
+                assert_eq!(
+                    u32::from(q),
+                    u32::from(full[&id]) * u32::from(funding) / 100
+                );
+            }
+        }
+        under(&mut w, 1);
+        assert_eq!(quality(&w), full);
     }
 
     /// 施設は、自分のサービスだけを受け持つ。
