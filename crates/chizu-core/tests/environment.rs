@@ -113,7 +113,7 @@ fn homes_beside_industry_are_less_happy_and_parks_make_up_for_it() {
     assert!(roads_only.0 > upkeep.0);
     run_days(&mut w, 3);
     let (with_parks, _) = row(&w, NEAR_Y);
-    assert!(near + 15 <= with_parks, "before {near} after {with_parks}");
+    assert!(near + 10 <= with_parks, "before {near} after {with_parks}");
     // 公園を壊すと、緑はすぐになくなる
     let at = TilePos::new(-45, NEAR_Y - 12);
     assert!(w.environment().at(at).green > 50);

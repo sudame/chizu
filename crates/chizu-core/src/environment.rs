@@ -9,7 +9,7 @@
 //! 揺れないようにするためである。交通量は区間ではなく区切りごとに持つので、道路が分かれて区間の ID が
 //! 変わっても引き継がれる。
 //!
-//! 値は [`REFRESH_TICKS`] ごとと、施設を置いたときと取り壊したときに求め直す。住民の幸福度の「環境」の点
+//! 値は [`REFRESH_TICKS`] ごとと、施設を置いたとき、施設か建物を取り壊したとき、土地を買ったときに求め直す。住民の幸福度の「環境」の点
 //! （[`Reading::score`]）は、家の正面のマスの値から決める。
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::building::{Building, Buildings};
 use crate::citizens::HAPPINESS_MAX;
 use crate::command::{ServiceKind, ZoneKind};
-use crate::network::Network;
+use crate::network::{Dir, LinkId, Network};
 use crate::routing::{BAND_TICKS, TIME_BANDS};
 use crate::service::Facility;
 use crate::state_hash::{StateHash, StateHasher};
@@ -130,7 +130,7 @@ pub struct Environment {
     /// 区切りごとの、ならした 1 日の交通量（通った車の台数 × 区切りの中を走ったマスの数）。0 の区切りは持たない。
     /// 鍵は区切りの座標（マスの座標を [`CELL_SIDE`] で割った値）である。
     traffic: BTreeMap<(i64, i64), u32>,
-    /// 値がすべて 0 のチャンクは持たない。
+    /// 買った土地のチャンクの値。街じゅうの値が 0 なら空にする。
     chunks: BTreeMap<ChunkCoord, EnvChunk>,
     /// 値を求め直した回数。画面が、値が変わったかを見分けるのに使う。
     version: u64,
@@ -234,29 +234,35 @@ fn green_at(f: &Facility, park: Park, (x, y): (i64, i64)) -> u32 {
 }
 
 impl Environment {
-    /// 前に呼んでからリンクを抜けた車の数 `passed`（区間と台数）を、区切りごとの 1 日の交通量に混ぜる。
+    /// 前に呼んでからリンクを抜けた車の数 `passed`（リンクと台数）を、区切りごとの 1 日の交通量に混ぜる。
     /// 時間帯（[`BAND_TICKS`]）ごとに 1 回呼ぶ。`has` は、値を持つチャンク（メモリにあるチャンク）かを答える。
+    /// リンクの途中で着いて終わる車は抜けないので数えない。
     pub(crate) fn count_traffic(
         &mut self,
         net: &Network,
-        passed: impl Iterator<Item = (crate::network::SegmentId, u32)>,
+        passed: impl Iterator<Item = (LinkId, u32)>,
         has: impl Fn(ChunkCoord) -> bool,
     ) {
         self.traffic.retain(|_, v| {
             *v -= v.div_ceil(u32::from(TIME_BANDS));
             *v > 0
         });
-        let mut by_segment = BTreeMap::<_, u32>::new();
+        let mut by_link = BTreeMap::<_, u32>::new();
         for (s, n) in passed {
-            let e = by_segment.entry(s).or_default();
+            let e = by_link.entry((s.segment, s.dir)).or_default();
             *e = e.checked_add(n).expect("交通量があふれた");
         }
-        for (s, n) in by_segment {
+        for ((s, dir), n) in by_link {
             // 数えたあとに消えた区間は飛ばす。
             let Some(line) = net.segment_line(s) else {
                 continue;
             };
-            for t in line.tiles() {
+            // 交差点を通り抜ける車を手前と先のリンクで二重に数えないよう、リンクの始まりのノードのマスを除く。
+            let start = match dir {
+                Dir::Forward => line.start,
+                Dir::Backward => line.end(),
+            };
+            for t in line.tiles().filter(|t| *t != start) {
                 if t.chunk().is_some_and(&has) {
                     let e = self.traffic.entry(cell_of(t)).or_default();
                     *e = e.checked_add(n).expect("交通量があふれた");
@@ -330,11 +336,15 @@ impl Environment {
                 e.green[i] = g.min(u32::from(ENV_MAX)) as u8;
             }
         }
-        self.chunks.retain(|_, e| {
+        // 値を持つチャンクかで買った土地かを見分けるので（[`Self::at`]）、値が 0 のチャンクも残す。
+        let blank = self.chunks.values().all(|e| {
             [&e.noise, &e.pollution, &e.green]
                 .iter()
-                .any(|v| v.iter().any(|x| *x > 0))
+                .all(|v| v.iter().all(|x| *x == 0))
         });
+        if blank {
+            self.chunks.clear();
+        }
         self.version += 1;
     }
 
@@ -343,15 +353,22 @@ impl Environment {
         self.version
     }
 
-    fn cell(&self, cell: (i64, i64)) -> Reading {
-        chunk_of(cell)
-            .and_then(|(c, i)| self.chunks.get(&c).map(|e| e.cell(i)))
-            .unwrap_or_default()
+    /// 区切りの値。値を持たない（買っていない）所は、チャンク `home` の中でいちばん近い区切りの値にする。
+    /// そうしないと、買った土地の端で値が 0 に引かれて低く出る。
+    fn cell(&self, cell: (i64, i64), home: ChunkCoord) -> Reading {
+        let get = |cell| chunk_of(cell).and_then(|(c, i)| Some(self.chunks.get(&c)?.cell(i)));
+        get(cell).unwrap_or_else(|| {
+            let (x, y) = cell_of(home.origin());
+            let last = CELLS as i64 - 1;
+            get((cell.0.clamp(x, x + last), cell.1.clamp(y, y + last))).unwrap_or_default()
+        })
     }
 
     /// マス `t` の値。区切りの真ん中のあいだを、縦横に一様につないで求める。
     pub fn at(&self, t: TilePos) -> Reading {
-        blend(t, |c| self.cell(c))
+        t.chunk()
+            .map(|home| blend(t, |c| self.cell(c, home)))
+            .unwrap_or_default()
     }
 
     /// チャンク `at` のマスごとの値。行ごとに並べ、どのマスも [`Environment::at`] と同じ値になる。
@@ -361,7 +378,7 @@ impl Environment {
         // まわりの 1 区切りずつを足した表に写してから、マスごとにつなぐ。
         let side = CELLS as i64 + 2;
         let around: Vec<Reading> = (0..side * side)
-            .map(|i| self.cell((ox - 1 + i % side, oy - 1 + i / side)))
+            .map(|i| self.cell((ox - 1 + i % side, oy - 1 + i / side), at))
             .collect();
         if around.iter().all(|r| *r == Reading::default()) {
             return None;
@@ -432,6 +449,7 @@ fn blend(t: TilePos, cell: impl Fn((i64, i64)) -> Reading) -> Reading {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::network::LaneMode;
     use crate::tile::TileRect;
 
     fn facility(kind: ServiceKind, x: i64, y: i64) -> Facility {
@@ -513,6 +531,30 @@ mod tests {
     }
 
     #[test]
+    fn the_edge_of_the_owned_land_is_not_diluted() {
+        // 買った土地の角の発電所。隣を買っていてもいなくても、発電所の脇の値は同じである
+        let plant = [facility(ServiceKind::PowerPlant, 60, 60)];
+        let refresh = |owned: &[ChunkCoord]| {
+            let mut e = Environment::default();
+            e.refresh(&Buildings::with_seed(1), &plant, owned.iter().copied());
+            e
+        };
+        let alone = refresh(&[ChunkCoord::new(0, 0)]);
+        let corner = TilePos::new(63, 63);
+        assert_eq!(alone.at(corner), alone.at(TilePos::new(62, 62)));
+        assert_eq!(
+            alone.chunk_readings(ChunkCoord::new(0, 0)).unwrap()[CHUNK_AREA - 1],
+            alone.at(corner)
+        );
+        let around: Vec<_> = (0..=1)
+            .flat_map(|cy| (0..=1).map(move |cx| ChunkCoord::new(cx, cy)))
+            .collect();
+        let joined = refresh(&around).at(corner);
+        let gap = alone.at(corner).pollution.abs_diff(joined.pollution);
+        assert!(gap <= 10, "{:?} {joined:?}", alone.at(corner));
+    }
+
+    #[test]
     fn chunk_readings_match_the_reading_of_each_tile() {
         let e = with(&[
             facility(ServiceKind::PowerPlant, -3, 60),
@@ -544,7 +586,11 @@ mod tests {
         let line = crate::network::Line::between(TilePos::new(0, 2), TilePos::new(40, 2)).unwrap();
         net.build_road(&line, crate::command::RoadKind::Small)
             .unwrap();
-        let s = net.segments_through(TilePos::new(0, 2))[0];
+        let s = LinkId {
+            segment: net.segments_through(TilePos::new(0, 2))[0],
+            dir: Dir::Forward,
+            mode: LaneMode::Car,
+        };
         let mut e = Environment::default();
         // 時間帯ごとに 20 台が通る道路。1 日では 1,920 台になる
         for _ in 0..u32::from(TIME_BANDS) * 10 {

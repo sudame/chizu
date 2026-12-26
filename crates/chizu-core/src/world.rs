@@ -762,8 +762,7 @@ impl World {
     // 消した道路の建設費は払い戻さない。
     // 施設と建物も道路と同じく、長方形にかかれば取り除く。建物の下の区画は残すので、需要があればまた建つ。
     fn bulldoze(&mut self, area: TileRect) -> ApplyOutcome {
-        let facilities = self.bulldoze_facilities(area);
-        let cleared = facilities + self.bulldoze_buildings(area);
+        let cleared = self.bulldoze_facilities(area) + self.bulldoze_buildings(area);
         let rail = self.rail.bulldoze(area);
         let removed = match self.network.bulldoze(area) {
             Ok(removed) => removed,
@@ -782,7 +781,7 @@ impl World {
             self.prune_zones(around(line.start, line.end()));
         }
         self.refresh_buildings();
-        if facilities > 0 {
+        if cleared > 0 {
             self.refresh_environment();
         }
         ApplyOutcome::Applied
@@ -955,6 +954,7 @@ impl World {
         if fresh {
             self.sync_chunk_roads(coord);
         }
+        self.refresh_environment();
         ApplyOutcome::Applied
     }
 
