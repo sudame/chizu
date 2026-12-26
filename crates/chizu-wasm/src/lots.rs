@@ -150,23 +150,9 @@ pub fn lot_shape(net: &Network, b: &Building, seed: u64) -> Option<LotShape> {
                 count: slots,
             });
         }
-        ParkingCut::Side { columns, tiles } => {
+        ParkingCut::Side { columns, .. } => {
             let rows = depth as u64;
-            let last_rows = tiles - (columns - 1) * rows;
             let last_slots = layout.surface - (columns - 1) * rows * SLOTS_PER_TILE;
-            // 満ちた列は 1 つの長方形にまとめ、浅い最後の列だけを別にする。深さがそろっていれば全体で 1 つにする
-            let full = if last_rows == rows {
-                columns
-            } else {
-                columns - 1
-            };
-            if full > 0 {
-                shape.faces.push(rect(0.0, 0.0, full as f64, depth));
-            }
-            if last_rows != rows {
-                let j = (columns - 1) as f64;
-                shape.faces.push(rect(j, 0.0, j + 1.0, last_rows as f64));
-            }
             for j in 0..columns {
                 let n = if j + 1 == columns {
                     last_slots
@@ -180,8 +166,11 @@ pub fn lot_shape(net: &Network, b: &Building, seed: u64) -> Option<LotShape> {
                 } else {
                     (col, col + SLOT_DEPTH, direction(1, 0))
                 };
+                // 面は枠の並びの長さだけにする。マスの端までの余りは、建物の庭に残す
+                let length = n as f64 * SLOT_WIDTH;
+                shape.faces.push(rect(col, 0.0, col + 1.0, length));
                 shape.strips.push(Strip {
-                    rect: rect(u0, 0.0, u1, n as f64 * SLOT_WIDTH),
+                    rect: rect(u0, 0.0, u1, length),
                     open,
                     count: n,
                 });
@@ -481,10 +470,10 @@ mod tests {
                     shape.strips.iter().map(|s| s.count).sum::<u64>(),
                     layout.surface
                 );
-                // 面積は、前面の帯なら枠の数ぶん、脇の駐車場ならマスの数ぶんになる
+                // 面積は、前面の帯なら枠の数ぶん、脇の駐車場なら枠の数ぶんに通路を足したものになる
                 let expect = match layout.cut {
                     ParkingCut::FrontStrip { slots } => slots as f64 * SLOT_WIDTH * SLOT_DEPTH,
-                    ParkingCut::Side { tiles, .. } => tiles as f64,
+                    ParkingCut::Side { .. } => layout.surface as f64 * SLOT_WIDTH,
                     ParkingCut::Lane { houses } => houses as f64 * SLOT_WIDTH * SLOT_DEPTH,
                     ParkingCut::None => unreachable!(),
                 };
@@ -702,7 +691,7 @@ mod tests {
             for w in 1..=4_i64 {
                 for h in 1..=4_i64 {
                     for toward in [(0, -1), (0, 1), (1, 0), (-1, 0), (1, 1)] {
-                        for level in [1, 3, 5] {
+                        for level in [1, 2, 3, 5] {
                             let b = variant(template, zone, (w, h), toward, level);
                             let layout = b.parking_layout(sim.world().seed());
                             let at = format!("{zone:?} {w}×{h} {toward:?} 段階 {level}");
@@ -854,7 +843,7 @@ mod tests {
     }
 
     #[test]
-    fn encode_parked_lists_parked_cars_by_building_key() {
+    fn encode_parked_lists_parked_cars_by_building_key_and_lots_stay_small() {
         use chizu_core::{CommandLog, World, replay};
         // 人が遊んだ街（種 0）。14 日目の昼まで再生すると、職場の建物の中の駐車場にも車が停まっている
         let log = CommandLog::decode(include_bytes!("../tests/fixtures/town.rec"))
@@ -887,6 +876,18 @@ mod tests {
         }
         assert!(total >= 1.0);
         assert!(indoor_parked >= 1.0, "建物の中に停めた車が1台もない");
+        // 地図に描く駐車場の面は、区画に建った建物の敷地の 2 割に収める（docs/map-style.md の「駐車場」）
+        let (mut lots, mut sites) = (0.0, 0.0);
+        for (_, b) in world.buildings().iter() {
+            sites += b.tile_count() as f64;
+            if let Some(shape) = lot_shape(world.network(), b, world.seed()) {
+                lots += area(&shape);
+            }
+        }
+        assert!(
+            lots <= sites * 0.2,
+            "駐車場の面が広すぎる：{lots} / {sites}"
+        );
     }
 
     /// 共同の駐車場の枠は、敷地の中に重ならずに収まり、数が台数（駐車場ビルは屋上の 1 層分）と合う。
