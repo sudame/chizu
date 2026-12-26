@@ -27,6 +27,8 @@ fn no_car_stays_on_the_road_for_a_day_in_a_jammed_city() {
     // そこでこのテストだけ、どの住宅にも世帯の数だけ自宅の枠を持たせ、#81 のときと同じだけの車を走らせる。
     // このテストのバイナリにはほかのテストがないので、プロセス全体で効く口を使ってよい。
     chizu_core::car_place::testing::set_every_home_lot(true);
+    // 工場の夕方と夜の組は、車を 1 日に散らして混雑を軽くする。朝夕に集中する街のまま見る。
+    chizu_core::world::people::testing::set_daytime_only(true);
     let mut world = World::new(0);
     replay(&mut world, &log, BEFORE_JAM);
     let mut busiest = 0;

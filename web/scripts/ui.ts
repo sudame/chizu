@@ -1,4 +1,4 @@
-// test:wasm、test:save、test:commute が共有する、画面の部品を操作する小さな関数。
+// ブラウザのテストとベンチマークが共有する、画面の部品を操作する小さな関数。
 // 道具の 2 段目、レイヤーのパネル、詳細の欄は、押して開くまで見えないので、開いてから押す。
 
 import { accessSync, constants } from "node:fs";

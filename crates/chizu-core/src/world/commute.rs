@@ -53,7 +53,14 @@ impl World {
         let (from, to) = match row.schedule.next {
             Activity::Work => home.zip(row.workplace),
             Activity::Home => self.errands.at_shop(id).or(row.workplace).zip(home),
-            Activity::Shop => row.workplace.or(home).zip(self.errands.shop(id)),
+            Activity::Shop => {
+                let from = if self.errands.leaves_home(id) {
+                    home
+                } else {
+                    row.workplace.or(home)
+                };
+                from.zip(self.errands.shop(id))
+            }
         }?;
         Some(CommuteRequest {
             who: Commuter {
@@ -971,7 +978,8 @@ mod car_place_tests {
                 .map(|(h, _)| h)
                 .collect()
         };
-        while w.tick.0 < 3 * TICKS_PER_DAY && driving(&w).is_empty() {
+        // 自宅の枠は世帯の数に足りないことがあるので、何世帯かが走っているときを選ぶ。
+        while w.tick.0 < 3 * TICKS_PER_DAY && driving(&w).len() < 5 {
             w.step();
         }
         let moving = driving(&w);

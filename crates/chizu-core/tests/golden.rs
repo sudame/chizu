@@ -955,7 +955,8 @@ fn signals_scenario_stops_cars_on_red() {
         }
     };
     let (mut waited, mut entered) = (0, 0);
-    for _ in 6..COMMUTE_TICKS {
+    // 車の少ない街なので、1 日目の朝だけでは赤に当たる車がいないことがある。もう 1 日回す。
+    for _ in 6..COMMUTE_TICKS + TICKS_PER_DAY {
         // 信号の交差点へ向かうリンクの上の、停止線の手前の車。進めたあとに停止線を越えたかリンクが変わっていれば、
         // 交差点に入った。
         let now = world.tick();
