@@ -546,7 +546,10 @@ fn industry_and_office_demand(s: &CityStats, workers: u64) -> [WorkerDemand; 2] 
     if s.schooled < 100 {
         // 学校が足りないために余ったオフィスの分まで工業を建てると、働き手より職場が多くなり、空いた職場に
         // 引かれて人が増える。足りない職場の分だけを工業に回し、余った分は街が育つあいだに薄まるのを待つ。
-        demand[0] = demand[0].min(split(100).1[0].max(missing));
+        // オフィスも、職場が余った街で工業が余りをかぶる分だけ、学校が足りる街より多く要ることがないようにする。
+        let full = split(100).1;
+        demand[0] = demand[0].min(full[0].max(missing));
+        demand[1] = demand[1].min(full[1]);
     }
 
     [0, 1].map(|z| {
@@ -837,8 +840,11 @@ pub fn demand_factors(s: &CityStats) -> DemandBreakdown {
         ],
         office: [
             f(K::Workers, office_if_schooled.workers),
-            f(K::Schooling, office.workers - office_if_schooled.workers),
-            f(K::Tax, office.tax),
+            f(
+                K::Schooling,
+                office.workers + office.tax - office_if_schooled.workers - office_if_schooled.tax,
+            ),
+            f(K::Tax, office_if_schooled.tax),
             f(K::Existing, -w(ZoneKind::Office)),
         ],
     }
@@ -1103,6 +1109,17 @@ mod tests {
                     assert!(sum == before[2] || floored && sum > before[2], "{s:?}");
                 }
             }
+            // 学校が足りなければ、オフィスの需要は足りるときより増えず、減った分がそのまま内訳に出る。
+            let lacking = CityStats {
+                schooled: next(100) as u8,
+                ..s
+            };
+            let f = demand_factors(&lacking);
+            let schooling = factor(f.zone(3), K::Schooling);
+            assert!(schooling <= 0, "{lacking:?}");
+            assert_eq!(f.totals(), demand(&lacking), "{lacking:?}");
+            assert_eq!(f.totals()[3], now[3] + schooling, "{lacking:?}");
+
             let f = demand_factors(&s);
             assert_eq!(f.totals(), now, "{s:?}");
             for z in [2, 3] {
