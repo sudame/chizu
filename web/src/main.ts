@@ -467,10 +467,17 @@ function currentLook(): SaveLook {
     segments: roadSegments,
     tracks: cityTracks,
   };
-  const box = cityBox(cityBuildings, cityFacilities, roadSegments, cityTracks);
+  let picture: string | null = null;
+  try {
+    const box = cityBox(cityBuildings, cityFacilities, roadSegments, cityTracks);
+    picture = box === null ? null : drawCityPicture(tables, box);
+  } catch (error) {
+    // 絵は飾りなので、描けなくても街は保存する
+    console.warn("街の絵を描けなかった", error);
+  }
   return {
     view: { x: camera.x, y: camera.y, zoom: camera.zoom },
-    picture: box === null ? null : drawCityPicture(tables, box),
+    picture,
     population: overview?.population ?? 0,
   };
 }

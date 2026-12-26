@@ -74,11 +74,18 @@ export function drawCityPicture(tables: CityTables, box: TileBox): string | null
     ctx.lineWidth = px / scale;
     ctx.stroke();
   };
+  // 数万棟あっても画面が止まらないよう、同じ種類は 1 回の塗りにまとめる
   const boxes = (table: ArrayLike<number>, stride: number, colorOf: (kind: number) => Color) => {
+    const paths = new Map<number, Path2D>();
     for (let i = 0; i + stride <= table.length; i += stride) {
-      const [x0, y0] = [table[i] ?? 0, table[i + 1] ?? 0];
-      ctx.fillStyle = css(colorOf(table[i + 4] ?? 0));
-      ctx.fillRect(x0, y0, (table[i + 2] ?? 0) - x0 + 1, (table[i + 3] ?? 0) - y0 + 1);
+      const [x0, y0, kind] = [table[i] ?? 0, table[i + 1] ?? 0, table[i + 4] ?? 0];
+      const path = paths.get(kind) ?? new Path2D();
+      paths.set(kind, path);
+      path.rect(x0, y0, (table[i + 2] ?? 0) - x0 + 1, (table[i + 3] ?? 0) - y0 + 1);
+    }
+    for (const [kind, path] of paths) {
+      ctx.fillStyle = css(colorOf(kind));
+      ctx.fill(path);
     }
   };
   // 道路は淡い地面の上で見えるよう、縁を先に引いてから白で重ねる

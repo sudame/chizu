@@ -117,6 +117,19 @@ export function setupSaves(
   saveDialog.setAttribute("aria-labelledby", saveTitle.id);
   saveDialog.append(saveTitle, saveList, saveResult, closeButton);
   closeButton.addEventListener("click", () => saveDialog.close());
+  // ほかの所を押したら、上書きを取りやめる
+  saveDialog.addEventListener(
+    "click",
+    (event) => {
+      for (const card of saveList.querySelectorAll<HTMLElement>("[data-armed]")) {
+        if (!card.contains(event.target as Node)) {
+          delete card.dataset.armed;
+          saveResult.textContent = "";
+        }
+      }
+    },
+    { capture: true },
+  );
   saveButton.disabled = true;
   saveButton.addEventListener("click", () => {
     renderSaveList();
@@ -271,7 +284,15 @@ export function setupSaves(
           broken.has(slot) ? BROKEN : null,
         );
         button.dataset.save = slot;
+        const filled = records.has(slot) || broken.has(slot);
+        // 中身のある枠は、もう一度押すまで上書きしない
         button.addEventListener("click", () => {
+          if (filled && button.dataset.armed === undefined) {
+            button.dataset.armed = "";
+            saveResult.textContent = "もう一度押すと、前の街に上書きする";
+            return;
+          }
+          delete button.dataset.armed;
           saveResult.textContent = "保存している";
           send({ kind: "save:request", slot });
         });

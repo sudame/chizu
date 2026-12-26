@@ -1210,6 +1210,21 @@
         height: 56px;
         margin: auto;
       }
+      /* 上書きの確かめ。前の街の絵を薄くし、赤い印を真ん中に大きく出す */
+      .save-card[data-armed] {
+        border-color: var(--bad);
+      }
+      .save-card[data-armed] img {
+        opacity: 0.25;
+      }
+      .save-card[data-armed] .save-action {
+        --size: 28px;
+        inset: 0;
+        width: 44px;
+        height: 44px;
+        margin: auto;
+        background: var(--bad);
+      }
       .save-card:disabled .save-action {
         display: none;
       }

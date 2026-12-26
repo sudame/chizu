@@ -27,7 +27,12 @@ async function saveToSlot1(page: Page, game: Game): Promise<{ hash: string; mone
   await expect(page.locator("#city-numbers")).toHaveAttribute("data-buildings", /^[1-9]/);
   await openHudDetails(page);
   await game.saveOpen.click();
-  await page.locator('#save-dialog button[data-save="manual-1"]').click();
+  // 保存 1 には開いた街が入っているので、もう一度押すまで上書きしない
+  const card = page.locator('#save-dialog button[data-save="manual-1"]');
+  await card.click();
+  await expect(card).toHaveAttribute("data-armed", "");
+  await expect(game.saveOpen).not.toHaveAttribute("data-last-slot", "manual-1");
+  await card.click();
   await expect(game.saveOpen).toHaveAttribute("data-last-slot", "manual-1");
   const hash = (await game.saveOpen.getAttribute("data-last-hash")) ?? "";
   const money = (await game.saveOpen.getAttribute("data-last-money")) ?? "";
