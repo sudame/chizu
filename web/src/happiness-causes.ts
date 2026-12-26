@@ -55,8 +55,8 @@ function causeLabel(name: HappinessCauseName, c: HappinessCauses): string {
   switch (name) {
     case "longCommute":
       return c.commuteMinutes === null
-        ? "通勤が 60 分より長い"
-        : `通勤が 60 分より長い（平均 ${Math.round(c.commuteMinutes)} 分）`;
+        ? "通勤が長い"
+        : `通勤が長い（平均 ${Math.round(c.commuteMinutes)} 分）`;
     case "noPower":
       return "電気が届かない";
     case "noWater":
@@ -142,39 +142,47 @@ export function signedPoints(v: number): string {
   return Math.abs(v) < SHOWN ? text : `${v < 0 ? "−" : "+"}${text}`;
 }
 
-const changeText = (change: number | null) =>
-  change === null || Math.abs(change) < SHOWN ? "" : `1 日前より ${signedPoints(change)}`;
-
-const inParens = (...parts: string[]) => {
-  const shown = parts.filter((p) => p !== "");
-  return shown.length === 0 ? "" : `（${shown.join("、")}）`;
+/** 理由 1 つの行。change は 1 日前からの動きで、比べる値がないか、動いていなければ null。 */
+export type CauseRow = CauseEffect & {
+  name: HappinessCauseName;
+  label: string;
+  change: number | null;
 };
 
-/** 1 つの点の説明。summary は点の行に添える文、lines は効きの大きい順に並べた理由の行である。 */
-export type PartExplanation = { summary: string; lines: string[] };
+function rowsOf(
+  names: readonly HappinessCauseName[],
+  now: HappinessCauses,
+  before: HappinessCauses | null,
+): CauseRow[] {
+  return names
+    .map((name) => {
+      const { effect, citizens } = now.causes[name];
+      const moved = before === null ? 0 : effect - before.causes[name].effect;
+      const change = Math.abs(moved) < SHOWN ? null : moved;
+      return { name, label: causeLabel(name, now), effect, citizens, change };
+    })
+    .filter((r) => Math.abs(r.effect) >= SHOWN || r.change !== null)
+    .sort((a, b) => Math.abs(b.effect) - Math.abs(a.effect));
+}
 
-export function explainPart(
+/** 1 つの点の理由を、効きの大きい順に並べる。なくなったばかりの理由も、動いたものとして入れる。 */
+export function partCauses(
   part: HappinessPartName,
   now: HappinessCauses,
   before: HappinessCauses | null,
-): PartExplanation {
-  const rows = CAUSES_OF[part].map((name) => {
-    const { effect, citizens } = now.causes[name];
-    const change = before === null ? null : effect - before.causes[name].effect;
-    return { name, effect, citizens, change };
-  });
-  const sum = rows.reduce((s, r) => s + r.effect, 0);
-  const change = before === null ? null : rows.reduce((s, r) => s + (r.change ?? 0), 0);
-  return {
-    summary: `幸福度 ${signedPoints(sum)}${inParens(changeText(change))}`,
-    lines: rows
-      .filter((r) => Math.abs(r.effect) >= SHOWN || Math.abs(r.change ?? 0) >= SHOWN)
-      .sort((a, b) => Math.abs(b.effect) - Math.abs(a.effect))
-      .map((r) => {
-        const people = `${r.citizens.toLocaleString("ja-JP")} 人`;
-        return `${causeLabel(r.name, now)} ${signedPoints(r.effect)}${inParens(people, changeText(r.change))}`;
-      }),
-  };
+): CauseRow[] {
+  return rowsOf(CAUSES_OF[part], now, before);
+}
+
+/** 街全体で、幸福度をいちばん下げている理由を count 個まで。 */
+export function worstCauses(
+  now: HappinessCauses,
+  before: HappinessCauses | null,
+  count: number,
+): CauseRow[] {
+  return rowsOf(Object.values(CAUSES_OF).flat(), now, before)
+    .filter((r) => r.effect <= -SHOWN)
+    .slice(0, count);
 }
 
 /** 届いた理由を控え、いまと 1 日前を並べて返す。 */
@@ -189,8 +197,13 @@ export class HappinessCauseTracker {
     this.before = causesADayAgo(this.series, tick);
   }
 
-  /** まだ届いていなければ null。 */
-  explain(part: HappinessPartName): PartExplanation | null {
-    return this.now === null ? null : explainPart(part, this.now, this.before);
+  /** 点を選んでいればその理由を、いなければ街全体でいちばん下げている理由を返す。まだ届いていなければ空。 */
+  rows(part: HappinessPartName | null, count: number): CauseRow[] {
+    if (this.now === null) {
+      return [];
+    }
+    return part === null
+      ? worstCauses(this.now, this.before, count)
+      : partCauses(part, this.now, this.before);
   }
 }

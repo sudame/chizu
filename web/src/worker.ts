@@ -308,7 +308,7 @@ function sendOverview(sim: Simulation, now: number, paused: boolean, force = fal
 }
 
 // 幸福度が下がる理由は、住民全員を見て求める。画面が 1 日前と比べられるよう、ゲーム内の 6 時間ごとに送り、
-// 内訳の欄が開いているあいだは、およそ 1 秒に 1 回送る
+// 詳細の欄が開いているあいだは、およそ 1 秒に 1 回送る
 const CAUSES_INTERVAL_MS = 1000;
 const CAUSES_INTERVAL_TICKS = TICKS_PER_DAY / 4;
 let causesActive = false;

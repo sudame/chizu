@@ -1,11 +1,12 @@
 import { describe, expect, test } from "vitest";
 import {
   causesADayAgo,
-  explainPart,
   HappinessCauseTracker,
   parseHappinessCauses,
+  partCauses,
   pushCauseSample,
   signedPoints,
+  worstCauses,
 } from "./happiness-causes.ts";
 import { HAPPINESS_CAUSE, HAPPINESS_CAUSES_LENGTH } from "./protocol/city-stats.ts";
 import { isWorkerToMain } from "./protocol/messages.ts";
@@ -43,27 +44,35 @@ describe("幸福度が下がる理由", () => {
 
   test("効きの大きい順に並べ、効いていない理由は出さない", () => {
     const now = causes({ jobless: [1.2, 30], lowSavings: [8, 900], tax: [-3, 900] });
-    expect(explainPart("wealth", now, null)).toEqual({
-      summary: "幸福度 −6.2",
-      lines: [
-        "世帯の蓄えが少ない −8.0（900 人）",
-        "住宅の税率が低い +3.0（900 人）",
-        "職がない −1.2（30 人）",
-      ],
-    });
-    expect(explainPart("services", now, null)).toEqual({ summary: "幸福度 0.0", lines: [] });
+    expect(partCauses("wealth", now, null)).toEqual([
+      { name: "lowSavings", label: "世帯の蓄えが少ない", effect: -8, citizens: 900, change: null },
+      { name: "tax", label: "住宅の税率が低い", effect: 3, citizens: 900, change: null },
+      { name: "jobless", label: "職がない", effect: -1.2, citizens: 30, change: null },
+    ]);
+    expect(partCauses("services", now, null)).toEqual([]);
+  });
+
+  test("街全体では、下げている理由だけを点をまたいで大きい順に出す", () => {
+    const now = causes({ jobless: [1, 30], tax: [-9, 900], noise: [4, 80], noWater: [6, 50] });
+    expect(worstCauses(now, null, 2).map((r) => r.name)).toEqual(["noWater", "noise"]);
+    expect(worstCauses(now, null, 9)).toHaveLength(3);
   });
 
   test("1 日前からの動きを添え、なくなった理由も動いたものとして出す", () => {
-    const before = causes({ longCommute: [2.2, 300], noise: [1, 40] }, 61);
+    const before = causes({ longCommute: [2.5, 300], noise: [1, 40] }, 61);
     const now = causes({ longCommute: [9.5, 1234] }, 74.4);
-    expect(explainPart("commute", now, before)).toEqual({
-      summary: "幸福度 −9.5（1 日前より −7.3）",
-      lines: ["通勤が 60 分より長い（平均 74 分） −9.5（1,234 人、1 日前より −7.3）"],
-    });
-    expect(explainPart("environment", now, before).lines).toEqual([
-      "騒音 0.0（0 人、1 日前より +1.0）",
+    expect(partCauses("commute", now, before)).toEqual([
+      {
+        name: "longCommute",
+        label: "通勤が長い（平均 74 分）",
+        effect: -9.5,
+        citizens: 1234,
+        change: -7,
+      },
     ]);
+    expect(partCauses("environment", now, before)).toMatchObject([{ name: "noise", change: 1 }]);
+    // なくなった理由は、街全体の下げている理由には入れない
+    expect(worstCauses(now, before, 3).map((r) => r.name)).toEqual(["longCommute"]);
   });
 
   test("控えは 6 時間ごとに 1 つで、1 日前より古いものは 1 つだけ残す", () => {
@@ -87,24 +96,25 @@ describe("幸福度が下がる理由", () => {
 
   test("届いた値を控えて、1 日前と比べる", () => {
     const tracker = new HappinessCauseTracker();
-    expect(tracker.explain("parking")).toBeNull();
+    expect(tracker.rows("parking", 3)).toEqual([]);
     tracker.observe(values({ carless: [1, 10] }), 0);
-    expect(tracker.explain("parking")?.summary).toBe("幸福度 −1.0");
+    expect(tracker.rows("parking", 3)).toMatchObject([{ effect: -1, change: null }]);
     tracker.observe(values({ carless: [3, 30] }), TICKS_PER_DAY);
-    expect(tracker.explain("parking")?.summary).toBe("幸福度 −3.0（1 日前より −2.0）");
+    expect(tracker.rows("parking", 3)).toMatchObject([{ effect: -3, change: -2 }]);
+    expect(tracker.rows(null, 3)).toMatchObject([{ name: "carless" }]);
   });
 
   test("住民のいなかったころとは比べない", () => {
     const tracker = new HappinessCauseTracker();
     tracker.observe(values({}, -1, 0), 0);
     tracker.observe(values({ lowSavings: [10, 50] }), TICKS_PER_DAY);
-    expect(tracker.explain("wealth")?.summary).toBe("幸福度 −10.0");
+    expect(tracker.rows("wealth", 3)).toMatchObject([{ effect: -10, change: null }]);
   });
 
   test("税率を基準に戻した動きは、高いとも低いとも書かない", () => {
     const before = causes({ tax: [-5, 900] });
-    expect(explainPart("wealth", causes({}), before).lines).toEqual([
-      "住宅の税率 0.0（0 人、1 日前より −5.0）",
+    expect(partCauses("wealth", causes({}), before)).toMatchObject([
+      { label: "住宅の税率", change: -5 },
     ]);
   });
 
