@@ -1353,6 +1353,7 @@ const MESH_NAMES = [
   "lotLines",
   "parked",
   "parkedFine",
+  "ridges",
   "roofs",
   "marks",
   "railFar",
@@ -1372,6 +1373,7 @@ const MESH_NAMES = [
   "crossingArms",
   "crossingLampsA",
   "crossingLampsB",
+  "nearTrees",
   "streets",
   "signals",
   "lamps",
@@ -1385,6 +1387,10 @@ const MESH_NAMES = [
   "preview",
 ] as const;
 export type MeshName = (typeof MESH_NAMES)[number];
+
+/** detail.ts が、要るときだけ作るメッシュ。 */
+const DETAIL_MESH_NAMES = ["ridges", "nearTrees", "roofs", "streets", "lamps"] as const;
+type DetailMeshName = (typeof DETAIL_MESH_NAMES)[number];
 
 /** メッシュを描く順の区分。 */
 function drawPart(name: MeshName): "map" | "theme" | "preview" {
@@ -1420,7 +1426,8 @@ export function roadDrawOrder(zoom: number, blink: 0 | 1 = 0): [MeshName, number
     // 停まっている車は、車と人と同じ倍率で溶け込む。窓と屋根は細部の段で足す
     ["parked", w.movers],
     ["parkedFine", w.fine],
-    // 細部の段では、寄りの描き方に描き足す（detail.ts）
+    // 低い段階の住宅の棟の線は寄りの途中から描き、細部の段では屋根の形を同じ位置に描き足す（detail.ts）
+    ["ridges", w.ridges],
     ["roofs", w.fine],
     ["marks", w.marks],
     // 線路は引き、標準、寄り、細部で描き方を替える（rail.ts）。駅のホームと駅舎は寄りから、白線は細部から
@@ -1443,6 +1450,8 @@ export function roadDrawOrder(zoom: number, blink: 0 | 1 = 0): [MeshName, number
     ["crossingArms", w.detail],
     ["crossingLampsA", blink === 0 ? w.detail : 0],
     ["crossingLampsB", blink === 1 ? w.detail : 0],
+    // 大きい道路の街路樹は寄りから、すべての道路の街路樹は細部から描く
+    ["nearTrees", w.nearTrees],
     ["streets", w.fine],
     // 信号の灯火は、細部の段で 1 つから 3 つの並びに替わる
     ["signals", w.detail * (1 - w.fine)],
@@ -1608,9 +1617,9 @@ export class RoadLayer {
     this.#upload("trafficFineBands", meshes?.fineBands ?? empty);
   }
 
-  /** 細部の段で描き足すもの（detail.ts）。作り直したものだけを渡す。 */
-  setDetail(meshes: { roofs?: MeshSource; streets?: MeshSource; lamps?: MeshSource }): void {
-    for (const name of ["roofs", "streets", "lamps"] as const) {
+  /** 寄りと細部の段で描き足すもの（detail.ts）。作り直したものだけを渡す。 */
+  setDetail(meshes: Partial<Record<DetailMeshName, MeshSource>>): void {
+    for (const name of DETAIL_MESH_NAMES) {
       const mesh = meshes[name];
       if (mesh !== undefined) {
         this.#upload(name, mesh);

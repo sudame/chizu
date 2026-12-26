@@ -659,16 +659,16 @@ function rebuildParked(vp: Viewport): void {
   mapCanvas.dataset.parkedVertices = String(meshes.cars.vertexCount);
 }
 
-/** 細部の段に入っていて、画面が前に作った範囲を出たか、形が変わっていれば、細部の頂点を作り直す。 */
+/** 寄りか細部の段に入っていて、画面が前に作った範囲を出たか、形が変わっていれば、描き足すものの頂点を作り直す。 */
 function rebuildDetail(vp: Viewport): void {
   const min = camera.screenToWorld(0, 0, vp);
   const max = camera.screenToWorld(vp.width, vp.height, vp);
-  const meshes = detail.update(camera.zoom, {
-    minX: min.x,
-    minY: min.y,
-    maxX: max.x,
-    maxY: max.y,
-  });
+  const view = { minX: min.x, minY: min.y, maxX: max.x, maxY: max.y };
+  const near = detail.updateNear(camera.zoom, view);
+  if (near !== null) {
+    renderer?.roads.setDetail(near);
+  }
+  const meshes = detail.update(camera.zoom, view);
   if (meshes === null) {
     return;
   }
@@ -1780,6 +1780,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     railStations = stations;
     const crossings = parseCrossings(message.crossings);
     crossingBase = crossingMeshes(crossings);
+    detail.setCrossings(crossings.map((c) => c.at));
     renderer?.roads.setCrossings(crossingBase);
     crossingInfo = new Map(crossings.map((c) => [`${c.at.x},${c.at.y}`, c]));
     closedKey = null;

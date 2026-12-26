@@ -6,8 +6,11 @@ import {
   hasStreetTree,
   LAMP_SPACING,
   lampGeometry,
+  nearTreeGeometry,
+  RIDGE_HALF_PX,
   ROOF_RIDGE_HALF_PX,
   ROOF_STRIPE_SPACING,
+  ridgeGeometry,
   roofGeometry,
   SHRUB_COLOR,
   SIGNAL_OFF_COLOR,
@@ -32,6 +35,7 @@ import {
   buildingEdgeColor,
   DISC_SIDES,
   type Geometry,
+  roadNet,
   SIGNAL_BASE_COLOR,
   SIGNAL_COLOR,
   signalLampCenter,
@@ -428,6 +432,95 @@ describe("細部の頂点を作るとき", () => {
     cache.setBuildings(new Float64Array());
     expect(cache.update(16, view(0, 0))).toBeNull();
     expect(cache.update(128, view(0, 0))?.roofs?.vertexCount).toBe(0);
+  });
+});
+
+describe("寄りの段の描き足し", () => {
+  const home = (w: number, h: number, zone: number, level: number) =>
+    new Float64Array([0, 0, w - 1, h - 1, zone, level, 3]);
+
+  test("低い段階の住宅に、細部の寄棟の屋根と同じ位置の棟を 1px で引く", () => {
+    const ridge = vertices(ridgeGeometry(home(3, 1, 1, 4), WIDE));
+    expect(ridge.length).toBe(6);
+    expect(new Set(ridge.map((p) => p.min))).toEqual(new Set([RIDGE_HALF_PX]));
+    const at = (v: ReturnType<typeof vertices>) => v.slice(0, 6).map((p) => [p.x, p.y]);
+    expect(at(ridge)).toEqual(at(vertices(roofGeometry(home(3, 1, 1, 4), WIDE))));
+    const tall = vertices(ridgeGeometry(home(1, 3, 5, 1), WIDE));
+    expect(new Set(tall.map((p) => p.x))).toEqual(new Set([0.5]));
+  });
+
+  test("段階 5 の住宅、正方形の家、住宅でない建物には棟を引かない", () => {
+    expect(ridgeGeometry(home(3, 1, 1, 5), WIDE).vertexCount).toBe(0);
+    expect(ridgeGeometry(home(1, 1, 1, 1), WIDE).vertexCount).toBe(0);
+    for (const zone of [2, 3, 4]) {
+      expect(ridgeGeometry(home(3, 1, zone, 1), WIDE).vertexCount).toBe(0);
+    }
+  });
+
+  test("街路樹は大きい道路だけに、細部の段と同じ位置に立つ", () => {
+    const road = (kind: number) => new Float64Array([0, 4, 8, 4, kind]);
+    const nodes = new Float64Array([0, 4, 1, 0, 0, 8, 4, 1, 0, 0]);
+    const centers = (g: Geometry) =>
+      new Set(
+        vertices(g)
+          .filter((p) => p.color === f32(STREET_TREE_COLOR) && p.nx === 0 && p.ny === 0)
+          .map((p) => `${p.x},${p.y}`),
+      );
+    const near = centers(nearTreeGeometry(roadNet(road(3), nodes), WIDE));
+    expect(near.size).toBe(3 * 2);
+    expect(near).toEqual(centers(streetGeometry(road(3), nodes, WIDE)));
+    for (const kind of [1, 2, 4]) {
+      expect(nearTreeGeometry(roadNet(road(kind), nodes), WIDE).vertexCount).toBe(0);
+    }
+  });
+
+  test("街路樹は道路のマスの中に立ち、踏切のマスには立たない", () => {
+    const road = new Float64Array([0, 4, 8, 4, 3]);
+    const nodes = new Float64Array([0, 4, 1, 0, 0, 8, 4, 1, 0, 0]);
+    const net = roadNet(road, nodes);
+    const crossing = new Set(["4,4"]);
+    for (const p of vertices(nearTreeGeometry(net, WIDE))) {
+      expect(p.y).toBeGreaterThan(4);
+      expect(p.y).toBeLessThan(5);
+    }
+    const trees = [
+      nearTreeGeometry(net, WIDE, crossing),
+      streetGeometry(road, nodes, WIDE, false, net, crossing),
+    ];
+    for (const g of trees) {
+      const xs = vertices(g).filter((p) => p.color === f32(STREET_TREE_COLOR) && p.nx === 0);
+      expect(new Set(xs.map((p) => p.x))).toEqual(new Set([2.5, 6.5]));
+    }
+    const cache = new DetailCache();
+    cache.setRoads(road, nodes);
+    const before = cache.updateNear(12, WIDE)?.nearTrees?.vertexCount ?? 0;
+    cache.setCrossings([{ x: 4, y: 4 }]);
+    expect(cache.updateNear(12, WIDE)?.nearTrees?.vertexCount).toBe((before * 2) / 3);
+  });
+
+  test("現れる倍率に入ってから作り、範囲か形が変わるまで作り直さない", () => {
+    const view = { minX: -5, minY: -3, maxX: 5, maxY: 3 };
+    const cache = new DetailCache();
+    cache.setBuildings(home(3, 1, 1, 1));
+    cache.setRoads(
+      new Float64Array([0, 2, 8, 2, 3]),
+      new Float64Array([0, 2, 1, 0, 0, 8, 2, 1, 0, 0]),
+    );
+    expect(cache.updateNear(10, view)).toBeNull();
+    const trees = cache.updateNear(12, view);
+    expect(trees?.nearTrees?.vertexCount).toBeGreaterThan(0);
+    expect(trees?.ridges).toBeUndefined();
+    const ridges = cache.updateNear(17, view);
+    expect(ridges?.ridges?.vertexCount).toBe(6);
+    expect(ridges?.nearTrees).toBeUndefined();
+    expect(cache.updateNear(20, view)).toBeNull();
+    cache.setBuildings(new Float64Array());
+    expect(cache.updateNear(20, view)?.ridges?.vertexCount).toBe(0);
+    expect(cache.updateNear(48, view)).toBeNull();
+    cache.invalidate();
+    const all = cache.updateNear(20, view);
+    expect(all?.ridges).toBeDefined();
+    expect(all?.nearTrees).toBeDefined();
   });
 });
 
