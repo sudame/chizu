@@ -344,6 +344,13 @@
       }
       #overview-parts {
         margin-top: 2px;
+        max-width: 340px;
+      }
+      #overview-parts ul {
+        margin: 0 0 4px;
+        padding-left: 16px;
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
       }
       #demand {
         display: flex;
@@ -1194,6 +1201,14 @@
       }
       /* 幅 640px 以下では、道具の帯を絵だけにし、上の帯は折り返す */
       @media (max-width: 640px) {
+        /* 1 列だと背が高く、折り返した上の帯に届くので、2 列に並べる */
+        #layer-panel {
+          width: 240px;
+        }
+        #layers {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+        }
         #toolbar .tool {
           width: 44px;
         }

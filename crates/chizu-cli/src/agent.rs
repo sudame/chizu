@@ -27,6 +27,7 @@ use chizu_core::service::{
 };
 use chizu_core::world::economy::{Finances, Unlock, milestone_population, unlocks};
 use chizu_core::world::growth::{GrowthBlock, StalledNetwork};
+use chizu_core::world::happiness_causes::{CauseEffect, HappinessCause, HappinessCauses};
 use chizu_core::world::highway_line;
 use chizu_core::{
     ApplyOutcome, BuildingId, CHUNK_SIDE, CarPlace, CarSample, Carless, CarlessReason, ChunkCoord,
@@ -63,7 +64,7 @@ observe の sinceLastObserve（前の observe からの増減）:
   agent new で作ったセッションでは、observe を打つたびに主な数をセッションの last-observe.json に残し、
   次の observe で fromTick（前に見た tick）と toTick のあいだに変わった数を changes に出す。
   changes は {"money": {"from": a, "to": b, "delta": b-a}, ...} の形で、変わっていない数は出さない。
-  見る数は、お金、収支、人口、就業、幸福度、車、転入、需要、建物の数、電気と水道の余裕、施設の数、買ったチャンクの数、
+  見る数は、お金、収支、人口、就業、幸福度とその点と理由、車、転入、需要、建物の数、電気と水道の余裕、施設の数、買ったチャンクの数、
   線路のマスの数、駅の数、鉄道の維持費である。
   new の直後の observe は、new が見た街との増減になる。前の observe がないとき（フィードバックのディレクトリなど）は null で、何も書かない。
 
@@ -281,6 +282,15 @@ observe の population.happinessParts（幸福度の内訳）:
   8 マスまでは 0 で、32 マスで 40 になるまで一様に増える。高さは料金が 0 なら 0 で、世帯の払える上限で 30 になるまで
   一様に増える。上げるには、車を持てない世帯の多い所（parking.carlessAreas）の近くに共同の駐車場を置くか、料金を下げる。
   environment は世帯の全員が同じ点で、下の「環境」の score である。
+
+observe の population.happinessCauses（幸福度が満点から下がっている理由）:
+  理由ごとに、happiness 街の幸福度の平均を動かしている点（負なら下げ、正なら上げている）と、citizens 当てはまる家のある住民の数。家のある住民がいなければ null。
+  すべての happiness の和は、端数を除いて「幸福度の平均 − 100」になる。いまの状態から求めるので、上の happiness と少しずれることがある。
+  前の observe からの動きは sinceLastObserve に出るので、幸福度が下がったら、いちばん大きく減った理由を見る。
+  commute の点: longCommute 通勤が 60 分より長い。services の点: noPower 電気がない、noWater 水道がない（上限で抑えられた分を含む）。
+  parking の点: carless 車を持てない、farParking 借りた共同の駐車場が遠い、parkingFee 料金が高い。
+  wealth の点: jobless 働く年齢で職がない、notWorkingAge 子どもか高齢者、lowSavings 世帯の蓄えが 100000 より少ない、
+  tax 住宅の税率が 100‰ より高い（低ければ正）。environment の点: littleGreen 公園の緑が足りない、noise 騒音、pollution 汚染。
 
 observe の environment（環境。騒音、汚染、公園）:
   score は 60 ＋ 緑 × 0.4 − 騒音 × 0.35 − 汚染 × 0.5 を 0〜100 に収めた点で、騒音、汚染、緑はどれも 0〜100 である。
@@ -1755,6 +1765,23 @@ fn happiness_parts(h: HappinessParts) -> Value {
     })
 }
 
+/// 幸福度が満点から下がっている理由。当てはまる住民のいない理由も、0 のまま出す（増減を比べられるようにするため）。
+/// 家のある住民がいなければ `null` で、住民のいない街の 0 とは比べない。
+fn happiness_causes(causes: &HappinessCauses) -> Value {
+    if causes.housed == 0 {
+        return Value::Null;
+    }
+    HappinessCause::ALL
+        .into_iter()
+        .map(|c| {
+            let CauseEffect { centi, citizens } = causes.of(c);
+            let value = json!({"happiness": -centi as f64 / 100.0, "citizens": citizens});
+            (c.name().to_owned(), value)
+        })
+        .collect::<Map<_, _>>()
+        .into()
+}
+
 /// observe の `environment.worstHomes` に並べる住宅の数の上限。
 const WORST_HOMES: usize = 10;
 
@@ -2399,6 +2426,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
             "employed": employed,
             "happiness": happiness,
             "happinessParts": happiness_parts(world.happiness_summary().1),
+            "happinessCauses": happiness_causes(&world.happiness_causes()),
         },
         "environment": environment(world),
         "citizenPlaces": citizen_places(world.citizen_places()),
@@ -3101,8 +3129,23 @@ const WATCHED: &[&str] = &[
     "/population/employed",
     "/population/happiness",
     "/population/happinessParts/commute",
+    "/population/happinessParts/services",
     "/population/happinessParts/parking",
+    "/population/happinessParts/wealth",
     "/population/happinessParts/environment",
+    "/population/happinessCauses/longCommute/happiness",
+    "/population/happinessCauses/noPower/happiness",
+    "/population/happinessCauses/noWater/happiness",
+    "/population/happinessCauses/carless/happiness",
+    "/population/happinessCauses/farParking/happiness",
+    "/population/happinessCauses/parkingFee/happiness",
+    "/population/happinessCauses/jobless/happiness",
+    "/population/happinessCauses/notWorkingAge/happiness",
+    "/population/happinessCauses/lowSavings/happiness",
+    "/population/happinessCauses/tax/happiness",
+    "/population/happinessCauses/littleGreen/happiness",
+    "/population/happinessCauses/noise/happiness",
+    "/population/happinessCauses/pollution/happiness",
     "/environment/average/noise",
     "/environment/average/pollution",
     "/environment/average/green",
