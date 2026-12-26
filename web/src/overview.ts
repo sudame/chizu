@@ -2,11 +2,14 @@
 
 import { effectRow, smallIcon } from "./effect-row.ts";
 import {
+  type CauseFix,
   type CauseRow,
+  causeFix,
   HappinessCauseTracker,
   type HappinessPartName,
   signedPoints,
 } from "./happiness-causes.ts";
+import { toolName, toolPictureOf } from "./tool-pictures.ts";
 import { type Gift, unlockGifts, unlocksBetween } from "./unlocks.ts";
 
 /** chizu-wasm の overview を読んだもの。 */
@@ -274,8 +277,39 @@ function causeRow(c: CauseRow, widest: number): HTMLLIElement {
     change.setAttribute("role", "img");
     row.querySelector(".effect-label")?.append(" ", change);
   }
+  row.append(fixButton(c));
   return row;
 }
+
+/** 理由の手立てを押したときにすること。 */
+let applyFix: (fix: CauseFix) => void = () => {};
+
+/** 行の終わりに置く手立ての絵。道具と収支は押せるボタンにし、手立てがなければ空けておく。 */
+function fixButton(c: CauseRow): HTMLElement {
+  const fix = causeFix(c.name, c.effect);
+  if (fix === null || fix.kind === "jobs") {
+    const mark = document.createElement("span");
+    mark.className = "cause-fix";
+    if (fix !== null) {
+      mark.title = "職場の段階が上がると蓄えが増える。住宅の税率が 10% を超えると減る";
+      mark.role = "img";
+      mark.ariaLabel = mark.title;
+      mark.append(smallIcon("briefcase"), "▲");
+    }
+    return mark;
+  }
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "cause-fix";
+  button.dataset.fix = c.name;
+  button.title = fix.kind === "finance" ? "収支を開く" : `${toolName(fix.tool)}の道具を持つ`;
+  button.ariaLabel = button.title;
+  button.append(fix.kind === "finance" ? smallIcon("coin") : toolPictureOf(fix.tool));
+  button.addEventListener("click", () => applyFix(fix));
+  return button;
+}
+
+let causesShown = "";
 
 function renderCauses(): void {
   const list = document.querySelector<HTMLElement>("#overview-causes");
@@ -286,16 +320,29 @@ function renderCauses(): void {
     button.setAttribute("aria-pressed", String(button.dataset.part === openPart));
   }
   const rows = causeTracker.rows(openPart, WORST_COUNT);
+  // 同じ中身なら作り直さない。作り直すと、フォーカスと押している途中の操作が外れる
+  const key = JSON.stringify([rows, openPart]);
+  if (key === causesShown) {
+    return;
+  }
+  causesShown = key;
+  const focused = document.activeElement;
+  const refocus =
+    focused instanceof HTMLElement && list.contains(focused) ? focused.dataset.fix : undefined;
   const widest = Math.max(1, ...rows.map((r) => Math.abs(r.effect)));
   list.replaceChildren(
     ...(rows.length === 0 && openPart !== null
       ? [effectRow("下げている理由はない", 0, signedPoints(0))]
       : rows.map((r) => causeRow(r, widest))),
   );
+  if (refocus !== undefined) {
+    list.querySelector<HTMLElement>(`[data-fix="${refocus}"]`)?.focus();
+  }
 }
 
-/** 点の絵を押すと、その点の理由だけを出す。もう一度押すと、街全体に戻る。 */
-export function setupHappinessParts(): void {
+/** 点の絵を押すと、その点の理由だけを出す。もう一度押すと、街全体に戻る。fix は、手立ての絵を押したときに呼ぶ。 */
+export function setupHappinessParts(fix: (fix: CauseFix) => void): void {
+  applyFix = fix;
   for (const button of document.querySelectorAll<HTMLElement>("#overview-parts button")) {
     button.addEventListener("click", () => {
       const part = button.dataset.part as HappinessPartName;

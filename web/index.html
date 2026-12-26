@@ -724,6 +724,32 @@
         font-variant-numeric: tabular-nums;
         text-align: right;
       }
+      /* 理由を和らげる手立て。手立てのない行も、棒の位置がそろうよう幅を空ける */
+      .cause-fix {
+        display: flex;
+        flex: none;
+        align-items: center;
+        justify-content: center;
+        box-sizing: border-box;
+        width: 44px;
+        min-height: 28px;
+        padding: 0;
+        font-size: 10px;
+        color: var(--good);
+        background: none;
+        border: 0;
+      }
+      button.cause-fix {
+        margin: 2px 0;
+        color: var(--ink-sub);
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: var(--r-button);
+        cursor: pointer;
+      }
+      button.cause-fix:hover {
+        background: var(--hover);
+      }
       #demand-factors {
         display: flex;
         gap: 12px;
@@ -853,6 +879,10 @@
       @media (max-width: 420px) {
         .effect-bar {
           width: 56px;
+        }
+        /* 名前が 1 文字ずつ折れないよう、人数を省いて幅を空ける */
+        #overview-causes .figure {
+          display: none;
         }
       }
       #finance h2 {
@@ -2014,6 +2044,10 @@
         width: 34px;
         height: 24px;
         margin: -2px 0;
+      }
+      #overview-causes .tool-picture {
+        width: 36px;
+        height: 26px;
       }
       #toolbar .tool-picture ~ .icon {
         display: none;
