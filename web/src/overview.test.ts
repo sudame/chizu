@@ -14,7 +14,21 @@ const blocks = Array<number>(12).fill(0);
 
 // 人口、幸福度、通勤、生活サービス、暮らし向き、段階、次の人口、いまの枠、次の枠、区画ごとの数、駐車場、環境、公共サービス
 const at = (population: number, milestone: number, slots: number) =>
-  parseOverview([population, 64, 80, 90, 41, milestone, 600, slots, slots + 4, ...blocks, 70, 55, 95]);
+  parseOverview([
+    population,
+    64,
+    80,
+    90,
+    41,
+    milestone,
+    600,
+    slots,
+    slots + 4,
+    ...blocks,
+    70,
+    55,
+    95,
+  ]);
 
 describe("overview", () => {
   test("overview の並びを読む", () => {

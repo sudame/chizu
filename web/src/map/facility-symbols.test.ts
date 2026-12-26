@@ -62,7 +62,14 @@ describe("施設の記号の見た目", () => {
     for (const kind of [8, 9]) {
       expect(FACILITY_STYLES[kind]).toMatchObject({ circle: "#d93025", glyph: "cross" });
     }
-    expect(Object.keys(GLYPH_PATHS).sort()).toEqual(["bolt", "cross", "drop", "parking", "train", "tree"]);
+    expect(Object.keys(GLYPH_PATHS).sort()).toEqual([
+      "bolt",
+      "cross",
+      "drop",
+      "parking",
+      "train",
+      "tree",
+    ]);
   });
 });
 

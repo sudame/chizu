@@ -1049,7 +1049,11 @@ pub(crate) mod tests {
         // 歩いて着いた人はまだいないので、歩いた時間は -1、ずれは 0
         assert_eq!(found[18..22], [0.0, -1.0, 0.0, 0.0]);
         // 識別子（最後の 2 つ）で引き直すと同じ答えになる
-        let again = sim.inspect_target(found[0], found[INSPECT_LENGTH - 2], found[INSPECT_LENGTH - 1]);
+        let again = sim.inspect_target(
+            found[0],
+            found[INSPECT_LENGTH - 2],
+            found[INSPECT_LENGTH - 1],
+        );
         assert_eq!(again, found);
         // 駅のない所は空
         assert!(sim.inspect(TilePos::new(40, 30)).is_empty());

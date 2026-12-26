@@ -2213,7 +2213,7 @@ mod tests {
         );
         // 線路の維持費が収支の運賃の手前に出る
         let finance = sim.finance();
-        assert_eq!(finance.len(), 30);
+        assert_eq!(finance.len(), 31);
         assert_eq!(finance[16], sim.world().finances().rail_upkeep.0 as f64);
         assert!(finance[16] > 0.0);
     }
@@ -2450,7 +2450,7 @@ mod tests {
     fn finance_follows_tax_rate_commands_and_the_log() {
         let mut sim = Sim::new(0);
         let before = sim.finance();
-        assert_eq!(before.len(), 30);
+        assert_eq!(before.len(), 31);
         assert_eq!(before[0], f64::from(MAX_TAX_PERMILLE));
         // 住宅、商業、工業、オフィスの順の税率
         assert_eq!(&before[1..5], &[100.0; 4]);
@@ -2836,10 +2836,19 @@ mod tests {
     }
 
     #[test]
+    fn finance_ends_with_the_upkeep_of_the_clinics() {
+        let (mut sim, _guard) = crate::test_town::carless_town(0);
+        assert_eq!(sim.finance().last(), Some(&0.0));
+        crate::test_town::place_lot(&mut sim, ServiceKind::Clinic, 28);
+        let upkeep = ServiceKind::Clinic.upkeep_per_day().0 as f64;
+        assert_eq!(sim.finance().last(), Some(&upkeep));
+    }
+
+    #[test]
     fn finance_includes_the_parking_fee_and_its_income() {
         let (mut sim, _guard) = crate::test_town::carless_town(1);
         let f = sim.finance();
-        assert_eq!(f.len(), 30);
+        assert_eq!(f.len(), 31);
         assert_eq!(f[13], f64::from(chizu_core::world::INITIAL_PARKING_FEE));
         assert_eq!(f[14], f64::from(chizu_core::command::MAX_PARKING_FEE));
         assert_eq!(f[15], 0.0);

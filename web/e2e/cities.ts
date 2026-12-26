@@ -53,3 +53,26 @@ export const WITH_UTILITIES: Command[] = [
 
 /** 施設のない街で、住宅が建ち、新築が止まるまでの時間（1 時間）。 */
 export const UNTIL_HOMES = 300;
+
+/** 種 42 の高速道路の端 (-64, 25) から道路を引き、沿いに住宅と工業を塗った、人の越してくる街。 */
+export const CONNECTED: Command[] = [
+  { type: "BuildRoad", from: [-64, 25], to: [-24, 25], kind: "Medium" },
+  {
+    type: "PaintZone",
+    area: [
+      [-63, 26],
+      [-24, 31],
+    ],
+    zone: "Residential",
+  },
+  {
+    type: "PaintZone",
+    area: [
+      [-63, 19],
+      [-24, 24],
+    ],
+    zone: "Industrial",
+  },
+  { type: "PlaceBuilding", kind: "PowerPlant", at: [-54, 24], rotation: 2 },
+  { type: "PlaceBuilding", kind: "WaterPump", at: [-48, 24], rotation: 2 },
+];

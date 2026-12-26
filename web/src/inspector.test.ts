@@ -120,7 +120,8 @@ describe("parseInspect", () => {
 describe("describeInspect", () => {
   it("住宅の世帯、住民、幸福度とその要素、電気と水道、通勤を出す", () => {
     const view = parseInspect([
-      1, 1, 2, 1, 0, 8, 5, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, 3, 1, 2, 0, 43, 50, 0, 1, 90, 5, 2,
+      1, 1, 2, 1, 0, 8, 5, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, 3, 1, 2, 0, 43, 50, 0, 1, 90, 5,
+      2,
     ]);
     expect(view).not.toBeNull();
     const text = describeInspect(view as NonNullable<typeof view>);
@@ -381,9 +382,18 @@ describe("setupInspector", () => {
       (c) => sent.push(c),
     );
     const at = (n: number) =>
-      parseInspect([1, 3, 1, 1, 1, 10, n, ...Array(INSPECT_LENGTH - 9).fill(-1), 1, 1]) as NonNullable<
-        ReturnType<typeof parseInspect>
-      >;
+      parseInspect([
+        1,
+        3,
+        1,
+        1,
+        1,
+        10,
+        n,
+        ...Array(INSPECT_LENGTH - 9).fill(-1),
+        1,
+        1,
+      ]) as NonNullable<ReturnType<typeof parseInspect>>;
     inspector.show(at(1));
     const rows = [...list.children];
     const writes = made.map((m) => m.writes);

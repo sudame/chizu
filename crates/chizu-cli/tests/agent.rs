@@ -482,7 +482,7 @@ fn observe_shows_why_happiness_is_low() {
     let seen = json(&cli(&["agent", "observe", d]));
     assert!(seen["population"]["housedCitizens"].as_u64().unwrap() > 0);
     let causes = seen["population"]["happinessCauses"].as_object().unwrap();
-    assert_eq!(causes.len(), 13);
+    assert_eq!(causes.len(), 14);
     // 住民のいない街とは比べない
     let changes = &seen["sinceLastObserve"]["changes"];
     assert!(changes["population.happinessCauses.lowSavings.happiness"]["delta"].is_null());
@@ -1834,7 +1834,7 @@ fn map_marks_buildings_without_water_only() {
 
 /// 凡例を除いた、地図の本体の行。
 fn map_body(text: &str) -> String {
-    text.lines().skip(15).collect::<Vec<_>>().join("\n")
+    text.lines().skip(16).collect::<Vec<_>>().join("\n")
 }
 
 fn town_map(d: &str, x: i64, y: i64) -> String {
