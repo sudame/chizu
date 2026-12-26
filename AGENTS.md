@@ -163,7 +163,8 @@ cargo run -p chizu-cli -- feedback/<日時>-<番号>/commands.rec <seed> <tick>
 - 同じセッションに同時に打ってもよい。`session.lock` のロックで 1 つずつ動く。
 
 ```sh
-cargo run -p chizu-cli -- agent new <dir> <seed>          # セッションを作る
+cargo run -p chizu-cli -- agent new <dir>                 # 画面の新しい街と同じ種でセッションを作る
+cargo run -p chizu-cli -- agent new <dir> <seed>          # 種を決めてセッションを作る
 cargo run -p chizu-cli -- agent new <dir> --from <fb>     # フィードバックを写してセッションを作る
 cargo run -p chizu-cli -- agent act <dir> <commands.json> [--verbose]  # いまの tick でコマンドを適用する
 cargo run -p chizu-cli -- agent advance <dir> <ticks>     # 時間を進める
@@ -209,6 +210,14 @@ Issue にそのまま貼れる markdown で出す。何も書かないので、�
 コマンドや、遊ぶ人が見て判断する状態（お金、需要、サービスなど）を足したり変えたりしたら、同じ PR で `chizu-cli agent` の act と observe を追従させる。
 地図に出すもの（マスの種類、建物、施設、道路の種類）を足したら、`agent/map.rs` の凡例と文字も足す。
 コマンドと JSON を行き来する match はワイルドカードなしで書いてあるので、`Command` の種類や欄を足すと chizu-cli がコンパイルで止まる。
+
+## 地形
+
+水辺は `crates/chizu-core/src/terrain.rs` が種と座標だけから作る。作り方は 2 つあり、種のいちばん上のビットで分ける。
+
+- 立っている種（2 の 63 乗以上）は、川が海まで流れる作り方（`terrain/natural.rs`）になる。画面の新しい街は `NEW_GAME_SEED` で始める。
+- 立っていない種は、はじめの作り方のままにする。前からある街の保存データを、同じ地形で開くためである。
+- どちらも変えない。変えると、前からある街の建物が水に沈みうる。作り方を変えるときは、種の別のビットで分ける。
 
 ## 保存
 
