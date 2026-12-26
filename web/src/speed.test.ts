@@ -153,7 +153,20 @@ describe("advanceWithin", () => {
   });
 
   it("1 tick がどれだけ重くても、少しは進む", () => {
-    expect(advance(360, 100, 1_000).done).toBeGreaterThan(0);
+    expect(advance(360, 100, 1_000).done).toBe(2);
+  });
+
+  it("残りを次に回しても、遅れは上限より溜まらず、止めたり遅くしたりすれば捨てる", () => {
+    const rate = tickRate(TICKS_PER_SECOND, 288);
+    let budget = 0;
+    for (let i = 0; i < 20; i++) {
+      const step = stepBudget(budget, 100, rate, false, 0.25);
+      expect(step.ticks).toBeLessThanOrEqual(rate * 0.25);
+      budget = step.budget + step.ticks - advance(step.ticks, 100, 5).done;
+    }
+    expect(budget).toBeGreaterThan(100);
+    expect(stepBudget(budget, 0, rate, true, 0.25).ticks).toBe(0);
+    expect(stepBudget(budget, 0, TICKS_PER_SECOND, false, 0.25).ticks).toBe(1);
   });
 });
 
