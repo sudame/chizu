@@ -124,8 +124,11 @@ import {
   DISCONNECTED_NOTICE,
   EMPTY_ROAD_INDEX,
   isDisconnected,
+  type LandAt,
+  landRefusal,
   type RoadIndex,
   roadEndpoints,
+  snapRadius,
 } from "./map/snap.ts";
 import { showsFine } from "./map/stages.ts";
 import {
@@ -198,6 +201,7 @@ import {
   type ServiceName,
   SIGNAL_STRIDE,
   serviceCode,
+  TILE_WATER,
   type ZoneName,
 } from "./protocol/messages.ts";
 import { type SnapshotHeader, SnapshotReader } from "./protocol/snapshot.ts";
@@ -242,10 +246,11 @@ function send(message: MainToWorker): void {
 // 送ったコマンドの種類を、画面が振った番号で引く。結果の通知はこの番号で突き合わせる
 let nextCommandId = 0;
 const sentCommands = new Map<number, CommandMessage["kind"]>();
-function sendCommand(command: CommandMessage): void {
+function sendCommand(command: CommandMessage): number {
   const id = nextCommandId++;
   sentCommands.set(id, command.kind);
   send({ kind: "command", id, command });
+  return id;
 }
 
 // 最後に届いた収支の見込み。所持金の横の赤字の表示に使う
@@ -843,7 +848,22 @@ let money = 0;
 // 空き区画がない状態が続いた長さは、Worker の tick で数える（描画は背景のタブで止まる）
 let lotShortageSince: LotShortageSince = [];
 let roadStart: Tile | null = null;
+// 送った道路と線路の、続きの始点。断られたら、宙に浮いた終点から続けないよう、もとの始点に戻す
+const chained = new Map<number, { start: Tile; end: Tile }>();
 let roadIndex: RoadIndex = EMPTY_ROAD_INDEX;
+const touchScreen = window.matchMedia("(pointer: coarse)");
+const roadSnapRadius = () => snapRadius(camera.zoom, touchScreen.matches);
+/** 道路を引けるかを押す前に見る、手元のチャンクの土地。 */
+const landAt: LandAt = ({ x, y }) => {
+  const cx = Math.floor(x / CHUNK_SIDE);
+  const cy = Math.floor(y / CHUNK_SIDE);
+  const chunk = store.get(cx, cy);
+  if (chunk === undefined) {
+    return null;
+  }
+  const tile = chunk.tiles[(y - cy * CHUNK_SIDE) * CHUNK_SIDE + (x - cx * CHUNK_SIDE)] ?? 0;
+  return { owned: chunk.owned, water: (tile & TILE_WATER) !== 0 };
+};
 // 最後に届いた道路の区間（chizu-wasm の road_segments）。種類を変える道具の見積もりに使う
 let roadSegments: ArrayLike<number> = [];
 // Alt を押しているあいだは、道路を近くの道路に吸い付けない
@@ -886,7 +906,14 @@ function updatePreview(): void {
   let info = "";
   let infoText = "";
   if (tool.kind === "upgrade" && cursor !== null) {
-    const { from, to } = roadEndpoints(roadIndex, roadStart, cursor, noSnap);
+    const { from, to } = roadEndpoints(
+      roadIndex,
+      roadStart,
+      cursor,
+      noSnap,
+      roadSnapRadius(),
+      landAt,
+    );
     shownRoad = { start: roadStart, cursor, noSnap, from, to };
     geometry = new Geometry(from);
     if (roadStart === null) {
@@ -974,16 +1001,26 @@ function updatePreview(): void {
     }
     info = lineToolHint(lineDraft, stationLabel, (line) => lineName(line.index));
   } else if (tool.kind === "road" && cursor !== null) {
-    const { from, to } = roadEndpoints(roadIndex, roadStart, cursor, noSnap);
+    const { from, to } = roadEndpoints(
+      roadIndex,
+      roadStart,
+      cursor,
+      noSnap,
+      roadSnapRadius(),
+      landAt,
+    );
     shownRoad = { start: roadStart, cursor, noSnap, from, to };
     geometry = new Geometry(from);
     // 置いたあとの道路と同じく、通るマスをマスいっぱいに塗る
     if (roadStart !== null && roadCosts !== null) {
       const cost = roadCost(roadCosts, tool.road, from, to);
       const length = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y));
-      roadPreview(geometry, from, to, tool.road, cost <= money);
-      info = `長さ ${length} マス・費用 ${cost.toLocaleString("ja-JP")}`;
-      if (isDisconnected(roadIndex, from, to)) {
+      const refused = landRefusal(landAt, from, to) ?? (cost > money ? "所持金が足りない" : null);
+      roadPreview(geometry, from, to, tool.road, refused === null);
+      info = `${refused === null ? "" : `引けない：${refused}・`}長さ ${length} マス・費用 ${cost.toLocaleString("ja-JP")}`;
+      // test:wasm が読む
+      mapCanvas.dataset.roadPlaceable = String(refused === null);
+      if (refused === null && isDisconnected(roadIndex, from, to)) {
         info += `・${DISCONNECTED_NOTICE}`;
       }
       info += roadProbeSuffix(buildRoadCommand(tool.road, from, to));
@@ -1216,7 +1253,7 @@ function roadAt(at: Tile): { from: Tile; to: Tile } {
   ) {
     return shown;
   }
-  return roadEndpoints(roadIndex, roadStart, at, noSnap);
+  return roadEndpoints(roadIndex, roadStart, at, noSnap, roadSnapRadius(), landAt);
 }
 
 /** 同じマスへの問い合わせを、これだけの tick が空くまで繰り返さない（移住を見る間隔と同じ）。 */
@@ -1417,6 +1454,7 @@ setInterval(showLines, 1000);
 
 function cancelTool(): void {
   roadStart = null;
+  chained.clear();
   lineDraft = EMPTY_DRAFT;
   showLines();
   if (pointer?.mode === "area") {
@@ -1455,8 +1493,13 @@ function clickTile(at: Tile): void {
     } else {
       const end = roadAt(at).to;
       if (end.x !== roadStart.x || end.y !== roadStart.y) {
-        const make = tool.kind === "road" ? buildRoadCommand : upgradeRoadCommand;
-        sendCommand(make(tool.road, roadStart, end));
+        if (tool.kind === "road") {
+          const id = sendCommand(buildRoadCommand(tool.road, roadStart, end));
+          chained.set(id, { start: roadStart, end });
+        } else {
+          // 種類を変える道路はもうあるので、断られても終点から続けてよい
+          sendCommand(upgradeRoadCommand(tool.road, roadStart, end));
+        }
         // CS2 と同じく、引いた終点から続けて引ける
         roadStart = end;
       }
@@ -1467,7 +1510,7 @@ function clickTile(at: Tile): void {
     } else {
       const end = snapToEightDirections(roadStart, at);
       if (end.x !== roadStart.x || end.y !== roadStart.y) {
-        sendCommand(buildRailCommand(roadStart, end));
+        chained.set(sendCommand(buildRailCommand(roadStart, end)), { start: roadStart, end });
         // 道路と同じく、引いた終点から続けて引ける
         roadStart = end;
       }
@@ -2043,6 +2086,25 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   if (message.kind === "outcome") {
     const command = sentCommands.get(message.id);
     sentCommands.delete(message.id);
+    const chain = chained.get(message.id);
+    chained.delete(message.id);
+    if (
+      chain !== undefined &&
+      message.outcome !== "Applied" &&
+      message.outcome !== "AppliedPartly"
+    ) {
+      const fromEnd = (t: Tile | null) => t?.x === chain.end.x && t.y === chain.end.y;
+      // 結果が届く前に続きを引いていたら、その続きが断られたときに戻る先も付け替える
+      for (const later of chained.values()) {
+        if (fromEnd(later.start)) {
+          later.start = chain.start;
+        }
+      }
+      if (fromEnd(roadStart)) {
+        roadStart = chain.start;
+        updatePreview();
+      }
+    }
     forgetProbes();
     // 路線を作れなかったら、最初の駅を選んだ状態に戻す
     if (command === "CreateLine" && message.outcome !== "Applied") {

@@ -31,14 +31,14 @@ test("新しく始めると、高速道路の端に印が付き、そこから�
   await page.mouse.click(from.x, from.y);
   await page.mouse.click(from.x, from.y - 120);
   await expect(card(game)).toHaveAttribute("data-step", "utilities");
-  await expect(page.locator("#first-marker")).toBeHidden();
+  await expect(page.locator("#first-marker span")).toBeHidden();
 });
 
 test("案内を閉じると、次に新しく始めたときも出ない", async ({ page, game }) => {
   await game.start();
   await card(game).getByRole("button", { name: "案内を閉じる" }).click();
   await expect(card(game)).toBeHidden();
-  await expect(page.locator("#first-marker")).toBeHidden();
+  await expect(page.locator("#first-marker span")).toBeHidden();
   await expect(page.locator("[data-next-step]")).toHaveCount(0);
   await game.start();
   await expect(card(game)).toBeHidden();

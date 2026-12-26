@@ -183,3 +183,33 @@ test("取り壊しで囲んだ道路が消える", async ({ page, game }) => {
   await expect(game.map).toHaveAttribute("data-road-segments", String(segments - 1));
   await game.expectColor(32.5, 32.5, GROUND, 4);
 });
+
+test("断られた道路の終点からは続かず、もとの始点から引き直せる", async ({ page, game }) => {
+  await game.open([], 1);
+  const segments = await roadSegments(game);
+  await game.panTo(52, 110);
+  await pickTool(page, "road-Small");
+  await game.clickTile(52, 100);
+  // 買った土地は y = 127 まで
+  await game.hoverTile(52, 134);
+  await expect(game.map).toHaveAttribute("data-road-placeable", "false");
+  await expect(page.locator("#tool-info")).toContainText("買っていない土地を通る");
+  const refused = await game.outcomeOf(() => game.clickTile(52, 134));
+  expect(refused.outcome).toBe("Denied");
+  await game.hoverTile(60, 100);
+  await expect(game.map).toHaveAttribute("data-road-placeable", "true");
+  const redone = await game.outcomeOf(() => game.clickTile(60, 100));
+  expect(redone.outcome).toBe("Applied");
+  await expect(game.map).toHaveAttribute("data-preview-cost", "0");
+  await expect(game.map).toHaveAttribute("data-road-segments", String(segments + 1));
+});
+
+test("引いた画面で高速道路の途中を押しても、つなげる端から道路が始まる", async ({ page, game }) => {
+  await game.start();
+  await expect(page.locator("#first-marker span")).toBeVisible();
+  await game.waitAllDrawn();
+  await pickTool(page, "road-Medium");
+  await game.clickTile(40, 133);
+  await game.clickTile(40, 100);
+  await expect(page.locator("#first-steps")).toHaveAttribute("data-step", "utilities");
+});
