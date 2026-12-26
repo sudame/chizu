@@ -227,6 +227,7 @@ import { setupScaleBar } from "./scale-bar.ts";
 import { SHARE_ADDRESS, type ShareImages, setupShare } from "./share.ts";
 import { cityBox, cityShot, composeImage, type Shot, viewFrame, viewShot } from "./share-image.ts";
 import { BAR_SPEEDS, describeSpeed, isCoarseSpeed, nearestSpeed } from "./speed.ts";
+import { drawToolPictures, markUnaffordable } from "./tool-pictures.ts";
 import { movedText, setupUndo } from "./undo.ts";
 import { canUpgradeAt } from "./unlocks.ts";
 import { TICKS_PER_DAY } from "./utility-trend.ts";
@@ -259,6 +260,7 @@ const pauseButton = element<HTMLButtonElement>("#pause");
 const toolInfo = element<HTMLElement>("#tool-info");
 const toolMessage = element<HTMLElement>("#tool-message");
 const toolButtons = [...document.querySelectorAll<HTMLButtonElement>("button[data-tool]")];
+drawToolPictures(toolButtons, null);
 
 const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
 setupDemandFactors();
@@ -342,6 +344,7 @@ function draw(header: SnapshotHeader): void {
   hud.dataset.money = String(header.money);
   if (money !== header.money) {
     money = header.money;
+    markUnaffordable(toolButtons, money);
     refreshLandOffer();
   }
 }
@@ -2538,6 +2541,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   }
   roadCosts = parseRoadCostTable(message.roadCosts);
   services = parseServiceTable(message.serviceTable);
+  drawToolPictures(toolButtons, services);
+  markUnaffordable(toolButtons, money);
   labels.setSeed(message.seed);
   let reader: SnapshotReader;
   try {
