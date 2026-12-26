@@ -14,7 +14,8 @@ env:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # main では打ち切らない。マージが続くと、キャッシュを保存する前に毎回打ち切られてしまう
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   lint-md:
@@ -69,7 +70,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        # nextest が回す対象を 2 つに分け、それぞれ要るものだけをビルドする。合わせるとすべてになる
+        include:
+          - part: unit
+            targets: --lib --bins
+          - part: integration
+            targets: --test *
     env:
       # テストの時間の大半は街を何日も回すところなので、CI ではビルドが少し延びても最適化を上げる。
       # overflow-checks と debug-assertions は dev の profile のまま有効である
@@ -85,18 +91,20 @@ jobs:
       # rust の版は mise.toml の設定で rust-toolchain.toml から読む
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          cache_save: ${{ github.ref == 'refs/heads/main' && matrix.part == 1 }}
+          cache_save: ${{ github.ref == 'refs/heads/main' && matrix.part == 'unit' }}
           install_args: rust aqua:nextest-rs/nextest/cargo-nextest
-      - run: mise run test:rust -- --partition "slice:$PART/2"
+      - run: |
+          read -ra targets <<< "$TARGETS"
+          mise run test:rust -- "${targets[@]}"
         env:
-          PART: ${{ matrix.part }}
-      - if: github.ref == 'refs/heads/main' && matrix.part == 1 && steps.cargo-cache.outputs.target-hit != 'true'
+          TARGETS: ${{ matrix.targets }}
+      - if: github.ref == 'refs/heads/main' && matrix.part == 'unit' && steps.cargo-cache.outputs.target-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target
           key: cargo-target-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
       # ネイティブの registry の保存は 1 つのジョブだけが行う
-      - if: github.ref == 'refs/heads/main' && matrix.part == 1 && steps.cargo-cache.outputs.registry-hit != 'true'
+      - if: github.ref == 'refs/heads/main' && matrix.part == 'unit' && steps.cargo-cache.outputs.registry-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
