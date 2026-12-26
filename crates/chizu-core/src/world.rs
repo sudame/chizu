@@ -247,11 +247,13 @@ mod errand;
 pub mod growth;
 pub mod people;
 mod ride;
+mod site;
 mod traffic;
 
 pub use bulldoze::BulldozePreview;
 pub use catchment::Catchment;
 pub use crossing::CrossingDenial;
+pub use site::{SiteBlock, SitePreview};
 pub use traffic::{CarSample, CitizenPlaces, CommuteDistances, CommuteTimes, DayTraffic, Traffic};
 
 /// 網から作り直せる経路探索。状態に入れず、`World` どうしを比べるときも見ない。
