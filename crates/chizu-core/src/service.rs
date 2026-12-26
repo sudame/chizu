@@ -647,7 +647,7 @@ pub fn evaluate_supply(
     buildings: &Buildings,
 ) -> Vec<(BuildingId, Supply)> {
     let t = tally(network, facilities, buildings);
-    // 供給量が需要の合計に足りる成分では、近い順によらずすべての建物に届く。足りない成分だけ、道のりで並べて配る。
+    // 供給量が需要の合計に足りる成分では、近い順によらずすべての建物に届く。足りない成分が 1 つでもあれば、道のりで並べて配る。
     let short = |c: usize, slot: usize| t.balance[c][slot].demand > t.balance[c][slot].capacity;
     let any_short = (0..t.balance.len()).any(|c| short(c, 0) || short(c, 1));
     if !any_short {

@@ -317,6 +317,8 @@ impl AstarRouter {
             return;
         }
         self.delays.clone_from(delays);
+        // 端のリンクの道のりは信号の待ちを除いて按分する。待ちの内訳は、費用が同じままでも変わる。
+        self.ahead = Ahead::default();
         if self.car.set_delays(delays) {
             self.forget_cars();
         }
@@ -326,13 +328,13 @@ impl AstarRouter {
     /// グラフは作り直さない。待ちの見込みが変わったら、遅れが変わったときと同じく覚えた車の結果を捨てる。
     /// 走っている車の経路はここでは探し直さず、次の見直しの番（`Trips::divert`）から新しい費用が効く。グラフが網より古ければ何もしない。次に作り直すときに網の信号を読む。
     pub fn set_signals(&mut self, net: &Network) {
-        if self.version != net.version()
-            || !self.car.set_signals(net)
-            || !self.car.set_delays(&self.delays)
-        {
+        if self.version != net.version() || !self.car.set_signals(net) {
             return;
         }
-        self.forget_cars();
+        self.ahead = Ahead::default();
+        if self.car.set_delays(&self.delays) {
+            self.forget_cars();
+        }
     }
 
     /// 車の費用が変わったので、古い費用で求めた車の結果と目印の表を捨てる。
