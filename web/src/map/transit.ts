@@ -1,7 +1,6 @@
 // 主題図「公共交通」（docs/map-style.md の「主題図」）。駅まで歩く範囲の円、路線、駅を、薄めた地図の上に重ねる。
 // 値は chizu-wasm の rail_stats が、1 秒ほどごとに送る。列車ごとの混み具合は、列車の描き方（trains.ts）が窓の濃さで見せる。
 
-import { TICKS_PER_DAY } from "../utility-trend.ts";
 import { laneLayout, lineColorCode, MAX_LANES, type RailLineInfo } from "./lines.ts";
 import { type Color, hex } from "./palette.ts";
 import type { RailStation } from "./rail.ts";
@@ -10,7 +9,7 @@ import { STATION_WALK_RADIUS } from "./tools.ts";
 
 /** chizu-wasm の rail_stats の見出しの数と、駅 1 つ、路線 1 本の数の個数。 */
 export const RAIL_STATS_HEADER = 4;
-export const RAIL_STATS_STATION = 14;
+export const RAIL_STATS_STATION = 15;
 export const RAIL_STATS_LINE = 8;
 
 export type StationStat = {
@@ -25,9 +24,11 @@ export type StationStat = {
   households: number;
   carless: number;
   waiting: number;
-  /** 始まりからの乗った人と降りた人。 */
+  /** 始まりからの乗った人。 */
   boarded: number;
-  alighted: number;
+  /** 直近 24 時間に乗った人と降りた人。 */
+  dayBoarded: number;
+  dayAlighted: number;
   /** 直前に乗りきれず人が残ったか。 */
   leftBehind: boolean;
   /** 徒歩圏の世帯のうち、ほかの駅の徒歩圏にも入る世帯の数。 */
@@ -78,9 +79,10 @@ export function parseRailStats(tick: number, data: ArrayLike<number>): RailStats
       carless: at(i + 8),
       waiting: at(i + 9),
       boarded: at(i + 10),
-      alighted: at(i + 11),
-      leftBehind: at(i + 12) === 1,
-      shared: at(i + 13),
+      dayBoarded: at(i + 11),
+      dayAlighted: at(i + 12),
+      leftBehind: at(i + 13) === 1,
+      shared: at(i + 14),
     });
   }
   const lines: LineStat[] = [];
@@ -107,84 +109,6 @@ export function parseRailStats(tick: number, data: ArrayLike<number>): RailStats
 /** 駅の ID を文字にしたもの。 */
 export function stationKey(s: { index: number; generation: number }): string {
   return `${s.index}.${s.generation}`;
-}
-
-/** chizu-wasm の rail_tally の見出しの数と、駅 1 つの数の個数。 */
-export const RAIL_TALLY_HEADER = 1;
-export const RAIL_TALLY_STATION = 4;
-
-/** 乗った人と降りた人の、その日の数。 */
-export type DayRides = { boarded: number; alighted: number };
-
-/**
- * 駅ごとの、その日の乗り降りの数。中核が持つのは始まりからの積み上げだけなので、日が変わった最初の値を控えて差を取る。
- * 起点は、Worker が日の変わり目の tick で送る積み上げ（`markDay`）である。届く前の途中の日は、開いてからの数になる（`fullDay` が偽）。
- * 別の街になるときは `reset` で控えを捨てる。
- * 取り消しで tick が起点より前に戻ったときも、起点を取り直す。
- */
-export class RideDays {
-  #day = -1;
-  /** 起点を控えた tick。 */
-  #baseTick = -1;
-  #base = new Map<string, DayRides>();
-  #fullDay = false;
-
-  /** 控えを捨てる。別の街（読み込み、新しい街）になるときに呼ぶ。 */
-  reset(): void {
-    this.#day = -1;
-    this.#baseTick = -1;
-    this.#base = new Map();
-    this.#fullDay = false;
-  }
-
-  /** 日が変わった tick の積み上げ（chizu-wasm の rail_tally）を、その日の起点にする。 */
-  markDay(tick: number, tally: ArrayLike<number>): void {
-    const base = new Map<string, DayRides>();
-    for (
-      let i = RAIL_TALLY_HEADER;
-      i + RAIL_TALLY_STATION <= tally.length;
-      i += RAIL_TALLY_STATION
-    ) {
-      const key = stationKey({ index: tally[i] ?? 0, generation: tally[i + 1] ?? 0 });
-      base.set(key, { boarded: tally[i + 2] ?? 0, alighted: tally[i + 3] ?? 0 });
-    }
-    this.#base = base;
-    this.#day = Math.floor(tick / TICKS_PER_DAY);
-    this.#baseTick = tick;
-    this.#fullDay = true;
-  }
-
-  update(stats: RailStats): void {
-    const day = Math.floor(stats.tick / TICKS_PER_DAY);
-    const restarted = stats.tick < this.#baseTick;
-    if (restarted || this.#day < 0 || day !== this.#day) {
-      // 日が変わった最初の値を控える。最初の 1 回は、日の途中かもしれない
-      this.#fullDay = !restarted && this.#day >= 0 && day === this.#day + 1;
-      this.#base = new Map(
-        stats.stations.map((s) => [stationKey(s), { boarded: s.boarded, alighted: s.alighted }]),
-      );
-      this.#day = day;
-      this.#baseTick = stats.tick;
-    }
-  }
-
-  /** 駅の、その日の乗り降り。控えがなければ（新しくできた駅など）始まりからの数を引いた 0 から数える。 */
-  today(s: StationStat): DayRides {
-    const base = this.#base.get(stationKey(s));
-    if (base === undefined) {
-      // 日の途中でできた駅の積み上げは、できてからの数である
-      return { boarded: s.boarded, alighted: s.alighted };
-    }
-    return {
-      boarded: Math.max(0, s.boarded - base.boarded),
-      alighted: Math.max(0, s.alighted - base.alighted),
-    };
-  }
-
-  /** 控えが日の変わり目からか。偽なら、開いてからの数である。 */
-  get fullDay(): boolean {
-    return this.#fullDay;
-  }
 }
 
 // 色
@@ -223,7 +147,7 @@ export function loadPx(permille: number): number {
   return LOAD_PX_MIN + (LOAD_PX_MAX - LOAD_PX_MIN) * t;
 }
 
-/** 駅の丸の半径（マス）。その日の乗り降りの数の平方根に比べて大きくし、上限で止める。 */
+/** 駅の丸の半径（マス）。直近 24 時間の乗り降りの数の平方根に比べて大きくし、上限で止める。 */
 export function stationRadius(rides: number): number {
   return Math.min(1.6 + 0.12 * Math.sqrt(Math.max(rides, 0)), 5);
 }
@@ -251,13 +175,12 @@ const center = (st: RailStation): { x: number; y: number } => ({
  * 公共交通の主題図のメッシュを作る。
  * - 円：出入口のマスの真ん中から、駅まで歩く範囲（中核が駅を探す物差しと同じ）
  * - 路線：路線の色の線。太さは、いちばん混んだ列車の乗車率に応じて太くする。止まっている路線は灰色の細い線にする
- * - 駅：灰青の丸。大きさはその日の乗り降りの数で変え、乗りきれない人がいる駅は赤の輪を重ねる
+ * - 駅：灰青の丸。大きさは直近 24 時間の乗り降りの数で変え、乗りきれない人がいる駅は赤の輪を重ねる
  */
 export function transitMeshes(
   lines: readonly RailLineInfo[],
   stations: readonly RailStation[],
   stats: RailStats | null,
-  rides: (s: StationStat) => DayRides,
 ): TransitMeshes {
   const origin = stations[0]?.min ?? lines[0]?.tracks[0]?.a ?? { x: 0, y: 0 };
   const meshes: TransitMeshes = {
@@ -286,8 +209,7 @@ export function transitMeshes(
   for (const st of stations) {
     const stat = statOf.get(`${st.min.x},${st.min.y}`);
     const c = center(st);
-    const day = stat === undefined ? { boarded: 0, alighted: 0 } : rides(stat);
-    const r = stationRadius(day.boarded + day.alighted);
+    const r = stationRadius(stat === undefined ? 0 : stat.dayBoarded + stat.dayAlighted);
     if (stat !== undefined && stationCrowded(stat)) {
       meshes.stations.disc(c.x, c.y, r + 0.8, STATION_ALERT_COLOR, 13);
     }

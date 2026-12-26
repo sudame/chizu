@@ -7,7 +7,6 @@ import {
   type FacilityView,
   formatDuration,
   type InspectView,
-  type StationRides,
   type StationView,
 } from "./inspector.ts";
 import { GLYPH_PATHS } from "./map/facility-symbols.ts";
@@ -261,10 +260,7 @@ function facilityCard(view: FacilityView, d: InspectDetail | null): string {
   return head(facilityMark(view) + pips, upkeep) + body.join("");
 }
 
-function stationCard(view: StationView, rides: StationRides | null): string {
-  const [on, off] =
-    rides === null ? [view.boarded, view.alighted] : [rides.boarded, rides.alighted];
-  const since = rides === null ? "これまでに" : rides.fullDay ? "今日" : "開いてから";
+function stationCard(view: StationView): string {
   const lines = view.lines.map(
     (l) =>
       `<span class="line-chip" style="background: ${lineColorCode(l)}" title="${lineName(l)}" role="img" aria-label="${lineName(l)}">${icon("rail")}</span>`,
@@ -288,19 +284,15 @@ function stationCard(view: StationView, rides: StationRides | null): string {
       ),
     ),
     lines.length === 0 ? "" : `<div class="stops">${lines.join("")}</div>`,
-    `<div class="places">${stat("board", n(on), `${since}乗った人`)}${stat("alight", n(off), `${since}降りた人`)}</div>`,
+    `<div class="places"><span class="stat span" title="直近 24 時間" role="img" aria-label="直近 24 時間">${icon("clock")}24h</span>${stat("board", n(view.boarded), "直近 24 時間に乗った人")}${stat("alight", n(view.alighted), "直近 24 時間に降りた人")}</div>`,
     `<div class="places">${[...homes, ...works, ...walk].join("")}</div>`,
   ].join("");
 }
 
 /** 欄の絵の HTML。 */
-export function inspectCard(
-  view: InspectView,
-  detail: InspectDetail | null,
-  rides: StationRides | null,
-): string {
+export function inspectCard(view: InspectView, detail: InspectDetail | null): string {
   if (view.kind === "station") {
-    return stationCard(view, rides);
+    return stationCard(view);
   }
   if (view.kind === "facility") {
     return facilityCard(view, detail);
