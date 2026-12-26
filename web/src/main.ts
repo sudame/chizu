@@ -203,7 +203,7 @@ import { GaveUpWindow, RecentRides, railNotices } from "./rail-notice.ts";
 import { parseRoadProbe, RoadProbeGate, roadProbeText } from "./road-probe.ts";
 import { setupSaves } from "./save/main-side.ts";
 import { setupScaleBar } from "./scale-bar.ts";
-import { BAR_SPEEDS, describeSpeed, nearestSpeed } from "./speed.ts";
+import { BAR_SPEEDS, describeSpeed, isCoarseSpeed, nearestSpeed } from "./speed.ts";
 import { canUpgradeAt } from "./unlocks.ts";
 
 function element<T extends Element>(selector: string): T {
@@ -707,7 +707,7 @@ function rebuildTraffic(): void {
 
 /** 主題図の凡例を、中身が変わったときだけ描き直す。 */
 function updateThemeLegend(): void {
-  const items = themeLegend(theme, camera.zoom, demand);
+  const items = themeLegend(theme, camera.zoom, demand, isCoarseSpeed(Number(hud.dataset.speed)));
   const key = `${theme}:${JSON.stringify(items)}`;
   if (key === themeLegendShown) {
     return;

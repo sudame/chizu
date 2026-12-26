@@ -255,8 +255,10 @@
         font-weight: 600;
         color: var(--bad);
       }
-      /* 公開する本番のビルドだけに出す、開発中であることの断り */
+      /* 公開する本番のビルドだけに出す、開発中であることの断り。道具の 2 段目と地図のボタンに重ならない幅で折り返す */
       #dev-notice {
+        box-sizing: border-box;
+        max-width: 164px;
         margin: 0;
         padding: 2px 8px;
         font-size: 11px;
@@ -959,6 +961,9 @@
         height: 4px;
         border-radius: 2px;
         background: var(--c);
+      }
+      .theme-note {
+        display: none;
       }
       .theme-dash {
         background: repeating-linear-gradient(90deg, var(--c) 0 5px, var(--a, transparent) 5px 8px);

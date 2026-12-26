@@ -5,13 +5,13 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { build, preview } from "vite";
 
 const NOTICE = "開発中のため、保存したデータは予告なく消えることがある";
 const root = fileURLToPath(new URL("..", import.meta.url));
 
-// 2 つのテストが同じビルドを使うので、1 つのワーカーで順に回す
+// どのテストも同じビルドを使うので、1 つのワーカーで順に回す
 test.describe.configure({ mode: "default" });
 
 let outDir: string;
@@ -47,7 +47,8 @@ test("本番のビルドのファイルに、開発用の部品とコードが�
   expect(devWords.filter((word) => scripts.includes(word))).toEqual([]);
 });
 
-test("本番のビルドを開くと、街が動き、開発中の断りが見え、開発用の部品がない", async ({ page }) => {
+/** 本番のビルドを配って開き、街が動きはじめてから act を回す。 */
+async function openProd(page: Page, act: () => Promise<void>): Promise<void> {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const server = await preview({
@@ -64,13 +65,74 @@ test("本番のビルドを開くと、街が動き、開発中の断りが見�
     await page.goto(url);
     await expect(page.locator("#status")).toHaveAttribute("data-state", "running");
     await expect(page.locator("#hud")).toHaveAttribute("data-tick", /^[1-9]/);
+    await act();
+    expect(errors, "ページで例外が起きていない").toEqual([]);
+  } finally {
+    await server.close();
+  }
+}
+
+test("本番のビルドを開くと、街が動き、開発中の断りが見え、開発用の部品がない", async ({ page }) => {
+  await openProd(page, async () => {
     await expect(page.locator("#dev-notice")).toBeVisible();
     await expect(page.locator("#dev-notice")).toHaveText(NOTICE);
     await expect(
       page.locator('#feedback-open, #feedback, [data-tool="dev-walks"], #dev-tools'),
     ).toHaveCount(0);
-    expect(errors, "ページで例外が起きていない").toEqual([]);
-  } finally {
-    await server.close();
-  }
+  });
 });
+
+test("開発中の断りが、道具の 2 段目と地図のボタンに重ならない", async ({ page }) => {
+  await openProd(page, async () => {
+    // 2 段目はそれぞれ幅が違うので、すべて開いて見る
+    const menus = await page
+      .locator("button[data-menu]")
+      .evaluateAll((buttons) => buttons.map((b) => (b as HTMLElement).dataset.menu ?? ""));
+    expect(menus).toContain("zone");
+    for (const width of [1280, 1024, 901, 900, 390, 320]) {
+      await page.setViewportSize({ width, height: 720 });
+      for (const menu of [null, ...menus]) {
+        const button = page.locator(`button[data-menu="${menu}"]`);
+        if (menu !== null) {
+          await button.click();
+          await expect(page.locator(`#menu-${menu}`)).toBeVisible();
+        }
+        // 幅を変えたあとの並べ直しは次の枠までかかる
+        await expect
+          .poll(() => overlapped(page), { message: `幅 ${width}、2 段目 ${menu ?? "なし"}` })
+          .toEqual([]);
+        if (menu !== null) {
+          await button.click();
+        }
+      }
+    }
+  });
+});
+
+/** 開発中の断りに重なっている部品。隠れているものは数えない。 */
+function overlapped(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const visibleBox = (selector: string) => {
+      const el = document.querySelector(selector);
+      const r = el?.getBoundingClientRect();
+      return el === null ||
+        r === undefined ||
+        r.width === 0 ||
+        getComputedStyle(el).visibility === "hidden"
+        ? null
+        : r;
+    };
+    const notice = visibleBox("#dev-notice");
+    return ["#toolstack", "#map-controls", "#hudbar"].filter((selector) => {
+      const box = visibleBox(selector);
+      return (
+        notice !== null &&
+        box !== null &&
+        notice.left < box.right &&
+        box.left < notice.right &&
+        notice.top < box.bottom &&
+        box.top < notice.bottom
+      );
+    });
+  });
+}

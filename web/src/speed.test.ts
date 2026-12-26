@@ -5,6 +5,8 @@ import {
   BAR_SPEEDS,
   describeSpeed,
   EXTRA_SPEEDS,
+  FINE_MAX_TICKS_PER_SECOND,
+  isCoarseSpeed,
   nearestSpeed,
   stepBudget,
   tickRate,
@@ -40,6 +42,14 @@ describe("Rust との写し", () => {
       /pub const MAX: SimSpeed = SimSpeed\((\d+)\);/,
     );
     expect(Math.max(...BAR_SPEEDS, ...EXTRA_SPEEDS)).toBe(Number(rust?.[1]));
+  });
+
+  it("移動を 1 人ずつ動かさない速さの境目は chizu-core と同じで、いまの段では最高速だけである", () => {
+    const rust = source("../../crates/chizu-core/src/command.rs").match(
+      /pub const FINE_MAX_TICKS_PER_SECOND: u32 = (\d+);/,
+    );
+    expect(FINE_MAX_TICKS_PER_SECOND).toBe(Number(rust?.[1]));
+    expect([...BAR_SPEEDS, ...EXTRA_SPEEDS].filter(isCoarseSpeed)).toEqual([288]);
   });
 
   it("index.html のボタンは段の並びと同じ", () => {
