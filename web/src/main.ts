@@ -261,7 +261,8 @@ function fail(message: string): void {
   loadingScreen.fail(message);
 }
 const hud = element<HTMLElement>("#hud");
-const hudClock = element<HTMLElement>("#hud-clock");
+const hudDay = element<HTMLElement>("#hud-day");
+const hudTime = element<HTMLElement>("#hud-time");
 const financeToggle = element<HTMLButtonElement>("#finance-toggle");
 const hudMoney = element<HTMLElement>("#hud-money");
 const hudDeficit = element<HTMLElement>("#hud-deficit");
@@ -302,10 +303,10 @@ const financePanel: FinancePanel = setupFinance(
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-function describeClock(header: SnapshotHeader): string {
+function describeTime(header: SnapshotHeader): string {
   const hour = Math.floor(header.secondOfDay / 3600);
   const minute = Math.floor(header.secondOfDay / 60) % 60;
-  return `${header.day + 1} 日目 ${pad(hour)}:${pad(minute)}`;
+  return ` ${pad(hour)}:${pad(minute)}`;
 }
 
 // 同じ文字なら書き換えない（毎フレーム呼ぶので、レイアウトをやり直させない）
@@ -331,7 +332,8 @@ function alignSpeed(speed: number): void {
 
 function draw(header: SnapshotHeader): void {
   alignSpeed(header.speed);
-  setText(hudClock, describeClock(header));
+  setText(hudDay, `${header.day + 1} 日目`);
+  setText(hudTime, describeTime(header));
   setText(hudMoney, header.money.toLocaleString("ja-JP"));
   // 収支が赤字のあいだは、所持金の横に知らせる
   const note = deficitNote(finance);

@@ -235,6 +235,10 @@
       #hud-population {
         font-weight: 600;
       }
+      /* 日と時刻のあいだの空きを残す */
+      #hud-time {
+        white-space: pre;
+      }
       .vsep {
         width: 1px;
         height: 20px;
@@ -2584,15 +2588,120 @@
         #toolbar .tool {
           width: 38px;
         }
-        /* 上の帯の 1 行目に、速度、取り消し、「⋯」のボタンが収まるように詰める */
+      }
+      /* 幅 480px 以下では、上の帯を 2 行に決める。1 行目に速度、「⋯」、需要、2 行目に日付、お金、人口を置く。
+         収支の札や案内の文が変わっても、行の数と地図の見える広さは変わらない */
+      @media (max-width: 480px) {
+        #hudbar,
+        #first-steps {
+          width: 100vw;
+        }
         #hudbar {
-          column-gap: 2px;
+          gap: 2px 4px;
         }
-        #speeds button[data-speed] {
-          width: 38px;
-        }
+        #speeds button,
         #hud-toggle {
+          width: 36px;
+          height: 34px;
           padding: 0;
+          border-radius: 17px;
+        }
+        #hud-demand {
+          order: 0;
+          height: 34px;
+          margin-left: auto;
+        }
+        /* 需要の棒を、絵の後ろに重ねる */
+        .mini-bars {
+          gap: 3px;
+        }
+        .mini-bars > span {
+          position: relative;
+          justify-content: center;
+          width: 18px;
+          height: 30px;
+        }
+        .mini-bars svg.demand-icon {
+          position: relative;
+          z-index: 1;
+        }
+        .mini-bars i {
+          position: absolute;
+          inset: 0;
+          width: 100%;
+          height: 100%;
+          border-radius: 3px;
+        }
+        .mini-bars i::before {
+          opacity: 0.4;
+        }
+        #hud {
+          display: flex;
+          flex: 1 0 100%;
+          flex-wrap: nowrap;
+          gap: 12px;
+          min-height: 28px;
+        }
+        #hud > * {
+          margin-left: 0;
+        }
+        #hud > #hud-clock {
+          margin-left: 8px;
+        }
+        #hud > #finance-toggle {
+          padding: 4px;
+          margin: 0;
+        }
+        #hud-time {
+          display: none;
+        }
+        /* 取り消しとやり直しは、右上の丸いボタンの下に縦に並べる */
+        #history {
+          position: fixed;
+          top: calc(var(--edge) + 3 * (32px + var(--gap)));
+          right: var(--edge);
+          flex-direction: column;
+          background: var(--panel);
+          border-radius: 16px;
+          box-shadow: var(--shadow);
+        }
+        #history button {
+          width: 32px;
+          min-width: 32px;
+          height: 34px;
+          border-radius: 16px;
+        }
+        /* 右の端から開く一覧と、下から伸びるレイヤーの欄に重なるので隠す */
+        body[data-notices-open] #history,
+        body[data-layers-open] #history {
+          visibility: hidden;
+        }
+        /* 案内は、いまの手順だけを絵にし、ほかは点にして 1 行に収める */
+        #first-steps {
+          flex-wrap: nowrap;
+          gap: 8px;
+          box-sizing: border-box;
+        }
+        #first-steps strong {
+          flex: 1;
+          font-size: 13px;
+          line-height: 1.3;
+        }
+        .step-icon:not([data-state="now"]) {
+          min-width: 8px;
+          width: 8px;
+          height: 8px;
+          background: #dadce0;
+        }
+        .step-icon[data-state="done"] {
+          background: var(--good);
+        }
+        .step-icon:not([data-state="now"]) > svg {
+          display: none;
+        }
+        /* 押した結果が出ているあいだは、道具の説明を引っ込めて 1 行にする。値段はカーソルのそばの札に出る */
+        #tool-status:has(#tool-message:not(:empty)) #tool-info {
+          display: none;
         }
       }
       /* 街をシェアする画面。写す範囲は、実際の画像の札で選ぶ */
@@ -3248,7 +3357,7 @@
         <button type="button" id="hud-demand" aria-label="需要" aria-controls="hud-details" aria-expanded="false"><span class="mini-bars" aria-hidden="true"><span style="--c: #5b7f3a"><svg class="icon demand-icon" aria-hidden="true"><use href="#i-home" /></svg><i></i></span><span style="--c: #4a69a8"><svg class="icon demand-icon" aria-hidden="true"><use href="#i-shop" /></svg><i></i></span><span style="--c: #8a6d24"><svg class="icon demand-icon" aria-hidden="true"><use href="#i-factory" /></svg><i></i></span><span style="--c: #33808a"><svg class="icon demand-icon" aria-hidden="true"><use href="#i-office" /></svg><i></i></span></span></button>
         <span class="vsep" aria-hidden="true"></span>
         <p id="hud">
-          <span id="hud-clock">1 日目 00:00</span>
+          <span id="hud-clock"><span id="hud-day">1 日目</span><span id="hud-time"> 00:00</span></span>
           <span class="vsep" aria-hidden="true"></span>
           <button type="button" id="finance-toggle" aria-controls="finance" aria-expanded="false">
             <svg class="icon hud-icon coin" aria-hidden="true"><use href="#i-coin" /></svg>

@@ -124,6 +124,7 @@ function measure(page: Page) {
       .map((b) => b.id || b.dataset.tool || b.dataset.menu || b.textContent);
     const parts = [
       "#hudbar",
+      "#history",
       "#first-steps",
       "#hud-details",
       "#finance",
@@ -154,7 +155,9 @@ function measure(page: Page) {
             a.box.top < b.box.bottom &&
             b.box.top < a.box.bottom,
         )
-        .map((b) => `${a.name} と ${b.name}`),
+        .map((b) => `${a.name} と ${b.name}`)
+        // 取り消しのボタンは、広い幅では上の帯の中にある
+        .filter((pair) => pair !== "#hudbar と #history"),
     );
     const find = (name: string) => parts.find((p) => p.name === name)?.box;
     return {
