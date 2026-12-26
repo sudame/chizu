@@ -11,5 +11,20 @@
     "shoppers": 6,
     "workers": 7,
     "existing": 8
+  },
+  "happinessCauses": {
+    "longCommute": 0,
+    "noPower": 1,
+    "noWater": 2,
+    "carless": 3,
+    "farParking": 4,
+    "parkingFee": 5,
+    "jobless": 6,
+    "notWorkingAge": 7,
+    "lowSavings": 8,
+    "tax": 9,
+    "littleGreen": 10,
+    "noise": 11,
+    "pollution": 12
   }
 }
