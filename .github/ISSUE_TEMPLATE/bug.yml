@@ -1,0 +1,31 @@
+name: 不具合を知らせる
+description: 動かない、表示がおかしい、街の様子が変、など
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        遊んでくれてありがとうございます。分かるところだけ書いてもらえれば大丈夫です。
+        ここに書いた内容は誰でも読めるので、個人の情報は書かないでください。
+  - type: textarea
+    id: what
+    attributes:
+      label: 何が起きましたか
+      description: 画面の写真があれば、この欄に貼り付けられます。
+      placeholder: 例）線路を敷いたら、駅の近くの道路が消えた
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 起きる前に何をしていましたか
+      description: もう一度起こせる手順が分かれば、それも書いてください。
+      placeholder: |
+        例）
+        1. 道路の近くに駅を置いた
+        2. 駅から線路を伸ばした
+  - type: input
+    id: environment
+    attributes:
+      label: 使っている機器とブラウザ
+      placeholder: 例）Windows のパソコン、Chrome

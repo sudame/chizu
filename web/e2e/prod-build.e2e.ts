@@ -114,6 +114,51 @@ test("開発中の断りが、道具の 2 段目と地図のボタンに重な�
   });
 });
 
+test("GitHub の issue を書くページへのリンクが見え、知らせが多くても一覧がリンクと道具の帯に重ならない", async ({
+  page,
+}) => {
+  await openProd(page, async () => {
+    const link = page.getByRole("link", { name: "感想や不具合を GitHub で送る" });
+    await expect(link).toHaveAttribute("href", "https://github.com/sudame/chizu/issues/new/choose");
+    // 遊んでいる街を閉じないよう、別のタブで開く
+    await expect(link).toHaveAttribute("target", "_blank");
+    await page.locator("#pause").click();
+    await page.locator("#notice-bell").click();
+    await expect(page.locator("#notice-panel")).toBeVisible();
+    // 一覧が高さの上限に届くまで、知らせを詰める
+    await page.locator("#notice-list").evaluate((list) => {
+      for (let i = 0; i < 40; i++) {
+        list.append(Object.assign(document.createElement("li"), { textContent: `知らせ ${i}` }));
+      }
+    });
+    for (const width of [1280, 901, 900, 390, 320]) {
+      await page.setViewportSize({ width, height: 720 });
+      await afterFrames(page);
+      // trial は、ほかの部品に覆われていれば失敗する
+      await link.click({ trial: true });
+      for (const [a, b] of [
+        ["#issue-open", "#hudbar"],
+        ["#issue-open", "#notice-bell"],
+        ["#issue-open", "#notice-panel"],
+        ["#notice-panel", "#toolbar"],
+      ] as const) {
+        expect(await apart(page, a, b), `幅 ${width}、${a} と ${b}`).toBe(true);
+      }
+    }
+  });
+});
+
+/** 2 つの部品がどちらも見えていて、重なっていないか。 */
+async function apart(page: Page, a: string, b: string): Promise<boolean> {
+  const p = await page.locator(a).boundingBox();
+  const q = await page.locator(b).boundingBox();
+  return (
+    p !== null &&
+    q !== null &&
+    (p.x + p.width <= q.x || q.x + q.width <= p.x || p.y + p.height <= q.y || q.y + q.height <= p.y)
+  );
+}
+
 /** 開発中の断りに重なっている部品。隠れているものは数えない。 */
 function overlapped(page: Page): Promise<string[]> {
   return page.evaluate(() => {

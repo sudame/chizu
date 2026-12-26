@@ -34,6 +34,7 @@ mod parking;
 #[cfg(test)]
 mod parking_tests;
 mod pos;
+mod queue;
 mod rail_crossing;
 #[cfg(test)]
 mod rail_crossing_tests;
@@ -70,7 +71,7 @@ pub use parking::{
 pub use pos::SidewalkPos;
 pub use rail_crossing::RailCrossings;
 
-use crate::command::NodeId;
+use crate::command::{Detail, NodeId};
 use crate::id::{Slots, TripId};
 use crate::network::{Dir, LaneId, LaneMode, LinkId, Network, SegmentId};
 use crate::rng::{RngPurpose, mix_words};
@@ -145,7 +146,7 @@ pub struct Trip {
     via: Via,
     /// いまのリンクに、始まりのノードから入った tick。リンクの途中から出た主体は `None` で、所要時間を測らない。
     entered: Option<Tick>,
-    /// 一括の計算での、リンクを抜ける tick。`leg` と `offset` は、予定を立てたときの位置のままにする。
+    /// 粗い計算での、リンクを抜ける tick。`leg` と `offset` は、予定を立てたときの位置のままにする。
     schedule: Option<coarse::Schedule>,
     /// 車線や歩道が変わった直後の、描くずれの移り変わり。描画のためだけの値で、状態ハッシュには入れない。
     blend: Option<lane_shift::Blend>,
@@ -800,13 +801,15 @@ pub struct Trips {
     counted_version: u64,
     /// リンクごとの所要時間の表。
     stats: link_stats::LinkStats,
-    /// 一括の計算で動かしているか。
-    coarse: bool,
-    /// 進めている tick。一括の計算で、位置と予定を求めるのに使う。
+    /// どの計算で動かしているか。
+    detail: Detail,
+    /// 区間の計算の車の、リンクごとの待ち行列。
+    queues: queue::Queues,
+    /// 進めている tick。粗い計算で、位置と予定を求めるのに使う。
     clock: Tick,
     /// 計算を切り替えた tick。時間帯の途中で切り替えたら、その時間帯に数えた値は使わない。
     switched_at: Tick,
-    /// 一括の計算の主体の、着く tick と行。主体の予定から作り直せるので、書き出さない。
+    /// 粗い計算の主体の、区切りの終わりに着く tick と行。区間の計算の車は、最後のリンクに入ってから載せる。主体の予定から作り直せるので、書き出さない。
     #[serde(skip)]
     due: BTreeSet<(Tick, u32)>,
     /// 駅の出入口に着いて休ませた移動。`World` が同じ tick のうちに取り出すので、書き出さない。
@@ -1397,7 +1400,7 @@ impl Trips {
                 let mut t = make_trip(net, route, e, *to, *started, jay);
                 t.via = *via;
                 self.rows[id.slot()] = Some(t);
-                if self.coarse {
+                if self.is_coarse() {
                     self.schedule(net, id.slot());
                 }
                 true
@@ -1542,7 +1545,7 @@ impl Trips {
         // 車は、出発のリンクの車線のうち車の少ない車線に置く。前の車と重なるなら、その後ろの空いた
         // 位置まで下げる。どの車線にも空きがなければ、空くまで待たせる。
         // 歩く主体は車線に置かないので、車線の様子を調べない。
-        let (mut ix, zones, entering) = if mode == LaneMode::Car && !self.coarse {
+        let (mut ix, zones, entering) = if mode == LaneMode::Car && !self.is_coarse() {
             (
                 car::LaneIndex::of(&self.rows, net),
                 crossing::jay_zones(net, &self.rows),
@@ -1558,7 +1561,7 @@ impl Trips {
                 (*e)?;
                 let (route, e, jay) = routes.next().expect("探した経路の数が合わない")?;
                 let id = self.insert(make_trip(net, route, e, *to, now, jay));
-                if self.coarse {
+                if self.is_coarse() {
                     self.schedule(net, id.slot());
                 } else if mode == LaneMode::Car {
                     car::place(
@@ -1592,13 +1595,13 @@ impl Trips {
         rail: &RailCrossings,
     ) -> Vec<TripId> {
         self.finished.clear();
-        let done = if self.coarse {
+        let done = if self.is_coarse() {
             self.advance_coarse(net, router)
         } else {
             self.advance(net, router.connectors(), now, rail)
         };
         let mut ended = self.next_legs(net, router, done, (rail, now));
-        if !self.coarse {
+        if !self.is_coarse() {
             self.stop_waiting(net, router, &mut ended);
         }
         ended.sort_unstable();
@@ -1793,7 +1796,7 @@ impl Trips {
             }
             let ends: Vec<_> = found.iter().map(|f| f.1).collect();
             // 車線の上の車。1 台ごとに作り直すと全車を数え直すので、一度だけ作り、置き直した車の分だけ直す。
-            let mut ix = (mode == LaneMode::Car && !self.coarse && !found.is_empty())
+            let mut ix = (mode == LaneMode::Car && !self.is_coarse() && !found.is_empty())
                 .then(|| car::LaneIndex::of(&self.rows, net));
             for ((id, _, dest), route) in
                 found
@@ -1854,7 +1857,7 @@ impl Trips {
                 }
                 self.unschedule(id.slot());
                 let old = self.rows[id.slot()].replace(t);
-                if self.coarse {
+                if self.is_coarse() {
                     self.schedule(net, id.slot());
                 } else if let Some(ix) = &mut ix {
                     ix.remove(net, &old.expect("探し直す主体がない"));
@@ -1863,7 +1866,8 @@ impl Trips {
                     }
                     ix.add(net, self.rows[id.slot()].as_ref().expect("置いた車がない"));
                 }
-                if let Some(t) = self.rows[id.slot()].as_mut().filter(|_| !self.coarse) {
+                let coarse = self.is_coarse();
+                if let Some(t) = self.rows[id.slot()].as_mut().filter(|_| !coarse) {
                     t.blend = Some(lane_shift::Blend {
                         from: shown,
                         start: t.offset.0,
@@ -2047,7 +2051,10 @@ impl StateHash for Trips {
         h.write(&self.counted_since.0);
         h.write(&self.counted_version);
         h.write(&self.stats);
-        h.write(&self.coarse);
+        h.write(&self.is_coarse());
+        if self.detail == Detail::Links {
+            h.write(&self.queues);
+        }
         h.write(&self.clock);
         h.write(&self.switched_at);
         // 控えがあるのは、網を変えてから次に進めるまでのあいだだけである。

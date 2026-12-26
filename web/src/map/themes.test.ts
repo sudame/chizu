@@ -122,7 +122,7 @@ describe("主題図の凡例", () => {
     expect(themeLegend("water", 8, null)).toEqual(items);
   });
 
-  test("歩く人は、待っている人数の 4 段を出し、最高速では数えないことを断る", () => {
+  test("歩く人は、待っている人数の 4 段を出し、48 倍以上では数えないことを断る", () => {
     const items = themeLegend("walkers", 8, null);
     expect(items.map((i) => i.label)).toEqual([
       "渡るのを待つ人 5 人以上",
@@ -133,7 +133,7 @@ describe("主題図の凡例", () => {
     expect(new Set(items.map((i) => i.color)).size).toBe(4);
     const coarse = themeLegend("walkers", 8, null, true);
     expect(coarse.slice(0, 4)).toEqual(items);
-    expect(coarse.at(-1)).toMatchObject({ kind: "note", label: "最高速では数えない" });
+    expect(coarse.at(-1)).toMatchObject({ kind: "note", label: "48 倍以上では数えない" });
   });
 
   test("需要は、区画の種類ごとの需要を -1〜1 の棒で出す", () => {

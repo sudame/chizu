@@ -88,7 +88,7 @@ impl CarSample {
                             trips.position_of(net, t).world(),
                             t.waiting_to_depart(),
                             t.waiting(),
-                            t.speed().0 == 0,
+                            t.speed().0 == 0 || trips.is_held(t),
                         ),
                     )
                 })

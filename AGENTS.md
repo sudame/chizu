@@ -70,7 +70,8 @@ mise run bench:draw    # 段ごとに 1 フレームの描画の時間を測る�
 1 つの置き場所で動かせるのは 1 つだけで、2 つ動かすときは `CHIZU_PLAY_DIR` とポートを変える。
 
 フィードバックと「歩く人を出す」道具は開発用の UI で、開発サーバー（`mise run dev` と `mise run play`）と e2e のモードのビルドにだけ出す。
-`mise run build:web` の本番のビルドでは、`web/dev-tools.ts` の決まりで部品とコードを外し、代わりに開発中であることの断りを左下に出す。
+`mise run build:web` の本番のビルドでは、`web/dev-tools.ts` の決まりで部品とコードを外し、代わりに開発中であることの断りを左下に、GitHub の issue を書くページへのリンクを右上に出す。
+リンクの先で選ぶ issue のテンプレートは `.github/ISSUE_TEMPLATE/` にある。
 `index.html` の開発用の部品は `<!-- dev-only -->` で、本番だけの部品は `<!-- prod-only -->` で囲む。本番のビルドの形は test:wasm の `e2e/prod-build.e2e.ts` で確かめる。
 
 `test` と `lint` は、`test:*` と `lint:*` のタスクを束ねたものである。CI はそれぞれを別のジョブで呼ぶ。

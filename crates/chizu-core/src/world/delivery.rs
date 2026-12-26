@@ -462,12 +462,18 @@ mod tests {
         }
     }
 
-    /// 最高速の一括の計算でも、車は家を回って帰る。途中で速度を変えても、書き出しても、移動と予定は食い違わない。
+    /// 中速と最高速の粗い計算でも、車は家を回って帰る。途中で速度を変えても、書き出しても、移動と予定は食い違わない。
     #[test]
-    fn vans_go_round_at_max_speed_and_survive_switching() {
+    fn vans_go_round_at_high_speeds_and_survive_switching() {
+        for speed in [SimSpeed::new(48).unwrap(), SimSpeed::MAX] {
+            vans_go_round_at(speed);
+        }
+    }
+
+    fn vans_go_round_at(high: SimSpeed) {
         let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
         let set = |w: &mut World, speed| w.apply(&Command::SetSimSpeed { speed });
-        set(&mut w, SimSpeed::MAX);
+        set(&mut w, high);
         run_days(&mut w, 3);
         let (mut stops, mut homeward) = (0, 0);
         for k in 0..TICKS_PER_DAY {
@@ -480,7 +486,7 @@ mod tests {
                     if k % 1_000 == 0 {
                         SimSpeed::NORMAL
                     } else {
-                        SimSpeed::MAX
+                        high
                     },
                 );
                 assert!(World::from_snapshot(&w.to_snapshot()).expect("読み戻せない") == w);
