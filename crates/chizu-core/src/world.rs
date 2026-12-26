@@ -813,6 +813,7 @@ impl World {
         self.buildings.set_seed(self.seed);
         self.rail.restore_plans();
         self.trips.restore_due();
+        self.car_places.restore();
     }
 
     /// 次に進める tick。これまでに進めた tick 数でもある。
