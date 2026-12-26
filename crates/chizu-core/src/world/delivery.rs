@@ -18,7 +18,7 @@ use crate::command::ZoneKind;
 use crate::id::{BuildingId, TripId};
 use crate::movement::SidewalkPos;
 use crate::movement::building_spot;
-use crate::movement::curb::{CurbStop, LeaveCurb, curb_spot};
+use crate::movement::curb::{CurbStop, LeaveCurb, curb_spot, may_stop};
 use crate::rng::{RngPurpose, rng};
 use crate::state_hash::{StateHash, StateHasher};
 use crate::tile::TilePos;
@@ -47,6 +47,14 @@ pub const STOP_SPREAD: u32 = 10;
 
 /// 車線に空きがないか確かめ直す間隔（tick）。
 const RETRY_TICKS: u64 = 5;
+
+/// 停まる時間が過ぎてから、車線の空きを待つ長さの上限（tick）。過ぎた車は消す。車線の外で待つほかの車が
+/// あきらめるのと同じ長さである。
+const GIVE_UP_TICKS: u64 = 300;
+
+/// 停まっている所からこのマス数のうちにある家は、同じ停車で届けたことにする。道路の向かいの家や隣の家へ、
+/// 区画を回って着け直さないためである。
+const SAME_STOP_TILES: u64 = 2;
 
 /// 街の中を同時に回れる車の数。これだけいるあいだに出るはずの車は出ない。
 pub const MAX_VANS: usize = 100;
@@ -210,14 +218,20 @@ impl World {
     /// 建物の前の、路肩に停まる位置。停まれる所がなければ `None`。
     fn curb_of(&self, b: &Building) -> Option<SidewalkPos> {
         let at = curb_spot(&self.network, building_spot(&self.network, b)?)?;
-        let clear = |t: TilePos| apart(t, at.tile) > CROSSING_TILES;
-        self.rail.crossings().all(clear).then_some(at)
+        self.clear_of_crossings(at).then_some(at)
     }
 
-    /// 次に回る家の前の位置。消えた家と、停まれる所のない家は飛ばす。
-    fn next_stop(&self, round: &mut Round) -> Option<SidewalkPos> {
+    fn clear_of_crossings(&self, at: SidewalkPos) -> bool {
+        let mut crossings = self.rail.crossings();
+        crossings.all(|t| apart(t, at.tile) > CROSSING_TILES)
+    }
+
+    /// 次に回る家の前の位置。消えた家、停まれる所のない家、いま停まっている `here` のそばの家は飛ばす。
+    fn next_stop(&self, round: &mut Round, here: Option<TilePos>) -> Option<SidewalkPos> {
         while let Some(id) = round.left.pop() {
-            if let Some(at) = self.buildings.get(id).and_then(|b| self.curb_of(b)) {
+            if let Some(at) = self.buildings.get(id).and_then(|b| self.curb_of(b))
+                && here.is_none_or(|h| apart(h, at.tile) > SAME_STOP_TILES)
+            {
                 return Some(at);
             }
         }
@@ -235,7 +249,7 @@ impl World {
                 continue;
             }
             if let Some(from) = self.depot_spot(round.base)
-                && let Some(to) = self.next_stop(&mut round)
+                && let Some(to) = self.next_stop(&mut round, None)
             {
                 starts.push((round, (from, to)));
             }
@@ -255,27 +269,33 @@ impl World {
         }
     }
 
-    /// 停まる時間が過ぎた車か。車線に空きがなければ、少し待ってから確かめ直す。
-    fn ready_to_leave(&self, id: TripId, stop: CurbStop) -> bool {
+    /// 停まる時間が過ぎてからの長さ。まだ過ぎていなければ `None`。
+    fn overstayed(&self, id: TripId, stop: CurbStop) -> Option<u64> {
         let key = u64::from(id.index);
         let mut r = rng(self.seed, RngPurpose::Delivery, (1 << 32) | key, stop.since);
         let stay = STOP_MIN + u64::from(r.below(STOP_SPREAD));
-        let waited = self.tick.0.saturating_sub(stop.since.0);
-        waited >= stay && (waited - stay).is_multiple_of(RETRY_TICKS)
+        self.tick.0.saturating_sub(stop.since.0).checked_sub(stay)
     }
 
     /// 用の済んだ車を、次の家か拠点へ走らせる。行ける所がなくなった車は消す。
     fn leave_curbs(&mut self) {
-        let ready: Vec<TripId> = self
+        // 車線に空きがなければ、少し待ってから確かめ直す。
+        let ready: Vec<(TripId, SidewalkPos, u64)> = self
             .trips
             .curb_stops()
-            .filter(|(id, s)| self.ready_to_leave(*id, *s))
-            .map(|(id, _)| id)
+            .filter_map(|(id, s)| Some((id, s.at, self.overstayed(id, s)?)))
+            .filter(|(.., over)| over.is_multiple_of(RETRY_TICKS))
             .collect();
-        for id in ready {
+        for (id, here, over) in ready {
+            // 停まっているあいだに、そばに交差点や踏切ができることもある。そこからは車線に入れない。
+            let safe = may_stop(&self.network, here) && self.clear_of_crossings(here);
+            if over > GIVE_UP_TICKS || !safe {
+                self.drop_van(id);
+                continue;
+            }
             loop {
                 let mut round = self.delivery.out[&id].clone();
-                let next = self.next_stop(&mut round);
+                let next = self.next_stop(&mut round, Some(here.tile));
                 let again = next.is_some();
                 round.returning = !again;
                 let Some(to) = next.or_else(|| self.depot_spot(round.base)) else {

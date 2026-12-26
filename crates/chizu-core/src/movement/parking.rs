@@ -1306,7 +1306,7 @@ impl Trips {
 
     /// 主体を消す。押さえていた駐車場の空きは返す。
     pub(super) fn remove(&mut self, id: TripId) {
-        // 駅で休ませている移動は、行がない。
+        // 駅で休ませている移動と路肩に停まっている車は、行がない。
         if self.slots.release(id.index, id.generation)
             && let Some(t) = self.rows[id.slot()].take()
             && let Some(lot) = t.then.lot()

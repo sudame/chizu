@@ -1606,7 +1606,7 @@ impl Trips {
         if !(self.slots.is_consistent() && self.rows.len() == self.slots.len()) {
             return false;
         }
-        // 行のない使用中の番号は、駅で待つか列車に乗って休ませている移動である。
+        // 行のない使用中の番号は、駅で待つか列車に乗って休ませている移動か、路肩に停まっている車である。
         let rows = self.rows.iter().enumerate().all(|(slot, row)| {
             row.as_ref()
                 .is_none_or(|t| self.slots.is_live(slot) && t.is_consistent(net, synced))

@@ -1,7 +1,7 @@
 //! 路肩の短い停車。
 //!
 //! 路肩に停まる車は、着いた所で車線を外れる。停まっているあいだは車線の上にいなく、後ろの車を止めない。出るときは、
-//! 駐車場から出る車と同じ決まり（`car::place`）で車線の空きに入り、空きがなければ停まったまま待つ。
+//! 駐車場から出る車と同じ決まり（`car::place`）で車線に入る。横に空きがなければ、停まったまま待つ。
 //! 停まれるのは、交差点の停止線と、交差点を抜けた直後の合流から離れた所だけである（[`curb_spot`]）。
 //!
 //! 停まっている移動は、行を休ませて [`CurbStop`] に置く。ID はそのまま持ち続ける。
@@ -29,6 +29,10 @@ const PULL_IN_MM: u32 = 6_000;
 
 /// 路肩に寄せ終わるまでの時間（tick）。
 const PULL_IN_TICKS: u64 = 3;
+
+/// 路肩から出るときに、停まっている位置から後ろへ下がって車線に入ってよい距離（mm）。路肩の車は見えているので、
+/// 駐車場から出る車のように、列の後ろまで下げて置くことはしない。
+const LEAVE_BACK_MM: u32 = 3_000;
 
 /// 路肩に停まっている移動。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +90,13 @@ pub fn curb_spot(net: &Network, door: SidewalkPos) -> Option<SidewalkPos> {
         .flatten()
 }
 
+/// 位置 `at` が、いまの網でも停まってよい所か。停まったあとに道路が変わることがある。
+pub fn may_stop(net: &Network, at: SidewalkPos) -> bool {
+    at.resolve_on(net, LaneMode::Car)
+        .and_then(|(link, offset)| Some((offset.0, curb_range(net, link)?)))
+        .is_some_and(|(at, (from, to))| (from..=to).contains(&at))
+}
+
 impl Trips {
     /// 路肩に停まっている移動。ID の順に並ぶ。
     pub fn curb_stops(&self) -> impl Iterator<Item = (TripId, CurbStop)> + '_ {
@@ -95,7 +106,18 @@ impl Trips {
     /// 路肩に着いた行 `i` を休ませて、停車に移す。
     pub(super) fn stop_at_curb(&mut self, net: &Network, i: usize, now: Tick) {
         let (index, generation) = self.slots.current(i).expect("着いた主体がない");
+        let id = TripId { index, generation };
         let t = self.rows[i].take().expect("着いた主体がない");
+        if !t.last_leg() || t.offset < t.dest_offset {
+            // 詰まりの救済で着いたことになった車は、ほかの車と同じく行き先へ移す。
+            let stop = CurbStop {
+                at: t.dest,
+                since: now,
+                pulled: 0,
+            };
+            self.curb.insert(id, stop);
+            return;
+        }
         // 着いた位置から少し先まで寄せる。1 tick で行き先を通り越した車も、停まれる範囲に収める。
         let limit = curb_range(net, t.link()).map_or(t.offset.0, |(_, to)| to);
         let at = (t.offset.0 + PULL_IN_MM).min(limit);
@@ -104,7 +126,7 @@ impl Trips {
             since: now,
             pulled: at.saturating_sub(t.offset.0),
         };
-        self.curb.insert(TripId { index, generation }, stop);
+        self.curb.insert(id, stop);
     }
 
     /// 路肩の移動 `id` を `to` へ走らせる。踏切のそばには停めないこと（車線に入る位置は踏切を避けない）。`stop_again` なら次も路肩に停まり、そうでなければ敷地に入って消える。
@@ -136,15 +158,12 @@ impl Trips {
         } else {
             parking::Then::Base
         };
-        t.blend = Some(lane_shift::Blend {
-            from: lane_shift::curb(net, t.link(), t.step),
-            start: t.offset.0,
-        });
+        let (from, here) = (lane_shift::curb(net, t.link(), t.step), t.offset.0);
         let mut ix = car::LaneIndex::of(&self.rows, net);
         let zones = crossing::jay_zones(net, &self.rows);
         let entering = car::Entering::of(&self.rows, net, router.connectors());
         self.rows[id.slot()] = Some(t);
-        if car::place(
+        let placed = car::place(
             &mut self.rows,
             net,
             &mut ix,
@@ -152,12 +171,20 @@ impl Trips {
             &zones,
             &RailCrossings::default(),
             &entering,
-        ) {
-            self.curb.remove(&id);
-            LeaveCurb::Left
-        } else {
-            self.rows[id.slot()] = None;
-            LeaveCurb::Blocked
+        );
+        match self.rows[id.slot()].as_mut() {
+            Some(t) if placed && t.offset.0 + LEAVE_BACK_MM >= here => {
+                t.blend = Some(lane_shift::Blend {
+                    from,
+                    start: t.offset.0,
+                });
+                self.curb.remove(&id);
+                LeaveCurb::Left
+            }
+            _ => {
+                self.rows[id.slot()] = None;
+                LeaveCurb::Blocked
+            }
         }
     }
 
@@ -224,3 +251,99 @@ impl Trips {
 }
 
 const _: () = assert!(CURB_WALK_MM as i64 == 4 * TILE_MM);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command::RoadKind;
+    use crate::network::Line;
+    use crate::tile::TilePos;
+
+    fn at(x: i64) -> SidewalkPos {
+        SidewalkPos {
+            tile: TilePos::new(x, 0),
+            step: (1, 0),
+            along: LaneOffset(4_000),
+        }
+    }
+
+    fn street() -> (Network, AstarRouter) {
+        let mut n = Network::new();
+        let line = Line::between(TilePos::new(0, 0), TilePos::new(60, 0)).unwrap();
+        n.build_road(&line, RoadKind::Small).unwrap();
+        let r = AstarRouter::new(&n);
+        (n, r)
+    }
+
+    /// x = 30 の路肩に停まった車と、その世界。
+    fn stopped() -> (Network, AstarRouter, Trips, TripId, Tick) {
+        let (net, mut router) = street();
+        let mut trips = Trips::default();
+        let id = trips.spawn_vans(&net, &mut router, &[(at(5), at(30))], Tick(0))[0].unwrap();
+        let mut now = Tick(0);
+        while trips.curb_stops().next().is_none() {
+            assert!(now.0 < 200, "着かない");
+            assert!(trips.step(&net, &mut router, now).is_empty());
+            now = now.next();
+        }
+        (net, router, trips, id, now)
+    }
+
+    #[test]
+    fn a_stopped_van_leaves_its_lane_and_keeps_its_id() {
+        let (net, mut router, mut trips, id, now) = stopped();
+        let (_, s) = trips.curb_stops().next().unwrap();
+        assert_eq!((s.at.tile.x - 30).abs(), 1, "{s:?}");
+        assert!(trips.get(id).is_none());
+        assert!(!trips.is_suspended(id));
+        let left = trips.leave_curb(&net, &mut router, id, (at(50), false), now);
+        assert_eq!(left, LeaveCurb::Left);
+        assert_eq!(trips.curb_stops().count(), 0);
+        let t = trips.get(id).unwrap();
+        assert_eq!(t.position(), s.at);
+        // 描く位置は、路肩から車線へ少しずつ移る。
+        let edge = lane_shift::curb(&net, t.link(), (1, 0));
+        assert_eq!(t.shift(&net), (Mm(edge.0), Mm(edge.1)));
+        let mut ended = Vec::new();
+        for k in 0..100 {
+            ended.extend(trips.step(&net, &mut router, Tick(now.0 + k)));
+        }
+        assert_eq!(ended, [id]);
+    }
+
+    /// 横が車列で埋まっているあいだは、列の後ろへ回らずに、停まったまま待つ。
+    #[test]
+    fn a_van_beside_a_queue_waits_at_the_curb() {
+        let (net, mut router, mut trips, id, now) = stopped();
+        let (_, before) = trips.curb_stops().next().unwrap();
+        // 停まっている所を真ん中に、間隔を詰めた車を並べる。
+        let queue: Vec<_> = (0..6).map(|_| (at(33), at(55))).collect();
+        trips.spawn_drives(&net, &mut router, &queue, now);
+        let left = trips.leave_curb(&net, &mut router, id, (at(50), false), now);
+        assert_eq!(left, LeaveCurb::Blocked);
+        assert_eq!(trips.curb_stops().next().unwrap(), (id, before));
+        for k in 0..60 {
+            trips.step(&net, &mut router, Tick(now.0 + k));
+        }
+        let left = trips.leave_curb(&net, &mut router, id, (at(50), false), Tick(now.0 + 60));
+        assert_eq!(left, LeaveCurb::Left);
+    }
+
+    #[test]
+    fn curb_spots_keep_away_from_both_ends_of_a_junction_link() {
+        let (mut net, _) = street();
+        for x in [20, 26, 40] {
+            let line = Line::between(TilePos::new(x, 0), TilePos::new(x, 10)).unwrap();
+            net.build_road(&line, RoadKind::Small).unwrap();
+        }
+        // 6 マスの区間には、どちらの交差点からも離れた所がない。
+        assert_eq!(curb_spot(&net, at(23)), None);
+        for x in 27..39 {
+            if let Some(p) = curb_spot(&net, at(x)) {
+                assert!(may_stop(&net, p), "{x}");
+                assert!((p.tile.x - x).abs() <= 4, "{x} {p:?}");
+            }
+        }
+        assert_eq!(curb_spot(&net, at(33)), Some(at(33)));
+    }
+}
