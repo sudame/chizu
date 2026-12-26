@@ -337,12 +337,7 @@ mod tests {
             w.refresh_public();
             w.public_funding()
         };
-        for (money, funding) in [
-            (0, 100),
-            (-worst / 2, 60),
-            (-worst, 20),
-            (i64::MIN, 20),
-        ] {
+        for (money, funding) in [(0, 100), (-worst / 2, 60), (-worst, 20), (i64::MIN, 20)] {
             assert_eq!(under(&mut w, money), funding, "{money}");
             let all = u32::from(served) * u32::from(funding) / 100;
             assert!(u32::from(summary(&w)).abs_diff(all) <= 1, "{money}");
