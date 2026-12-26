@@ -191,12 +191,16 @@ function causeRow(c: CauseRow, widest: number): HTMLLIElement {
   people.className = "figure";
   people.append(smallIcon("people"), n(c.citizens));
   const row = effectRow(c.label, c.effect / widest, signedPoints(c.effect), [people]);
+  if (c.name === "longCommute") {
+    row.title = "通勤が 60 分より長い住民";
+  }
   if (c.change !== null) {
-    row.title = `1 日前より ${signedPoints(c.change)}`;
+    const moved = `1 日前より ${signedPoints(c.change)}`;
+    row.title = [row.title, moved].filter((t) => t !== "").join("。");
     const change = document.createElement("span");
     change.textContent = c.change > 0 ? "▲" : "▼";
     change.style.color = c.change > 0 ? "var(--good)" : "var(--bad)";
-    change.setAttribute("aria-label", row.title);
+    change.setAttribute("aria-label", moved);
     change.setAttribute("role", "img");
     row.querySelector(".effect-label")?.append(" ", change);
   }
@@ -213,7 +217,11 @@ function renderCauses(): void {
   }
   const rows = causeTracker.rows(openPart, WORST_COUNT);
   const widest = Math.max(1, ...rows.map((r) => Math.abs(r.effect)));
-  list.replaceChildren(...rows.map((r) => causeRow(r, widest)));
+  list.replaceChildren(
+    ...(rows.length === 0 && openPart !== null
+      ? [effectRow("下げている理由はない", 0, signedPoints(0))]
+      : rows.map((r) => causeRow(r, widest))),
+  );
 }
 
 /** 点の絵を押すと、その点の理由だけを出す。もう一度押すと、街全体に戻る。 */
@@ -235,11 +243,17 @@ function setScore(el: HTMLElement, score: number, text: string, empty: boolean):
   el.setAttribute("aria-label", text);
 }
 
-function renderScores(o: Overview): void {
+let shownOverview: Overview | null = null;
+
+function renderScores(): void {
+  const o = shownOverview;
+  if (o === null) {
+    return;
+  }
   const empty = o.population === 0;
   const total = document.querySelector<HTMLElement>("#overview-happiness");
   if (total !== null) {
-    setScore(total, o.happiness, formatHappiness(o), empty);
+    setScore(total, o.happiness, empty ? "幸福度：住民がいない" : formatHappiness(o), empty);
     total
       .querySelector("use")
       ?.setAttribute("href", FACES[empty ? "low" : scoreLevel(o.happiness)]);
@@ -251,7 +265,11 @@ function renderScores(o: Overview): void {
   for (const p of happinessParts(o)) {
     const button = document.querySelector<HTMLElement>(`#overview-parts [data-part="${p.name}"]`);
     if (button !== null) {
-      setScore(button, p.value, p.text, empty);
+      const why = causeTracker.summary(p.name);
+      const text = empty
+        ? `${p.label}：住民がいない`
+        : [p.text, why ?? ""].filter(Boolean).join("・");
+      setScore(button, p.value, text, empty);
     }
   }
 }
@@ -259,6 +277,7 @@ function renderScores(o: Overview): void {
 /** Worker から届いた、幸福度が下がっている理由を出す。 */
 export function renderHappinessCauses(values: readonly number[], tick: number): void {
   causeTracker.observe(values, tick);
+  renderScores();
   renderCauses();
 }
 
@@ -297,13 +316,16 @@ export function renderOverview(o: Overview): void {
   set("#overview-next", formatNextMilestone(o));
   const summary = document.querySelector<HTMLElement>("#overview-goal summary");
   if (summary !== null) {
-    summary.title = formatRemaining(o);
+    const text = `${formatPopulation(o)}。${formatRemaining(o)}`;
+    summary.title = text;
+    summary.setAttribute("aria-label", text);
     summary.style.setProperty(
       "--v",
       Math.min(1, o.population / Math.max(1, o.nextPopulation)).toFixed(3),
     );
   }
-  renderScores(o);
+  shownOverview = o;
+  renderScores();
   const root = document.querySelector<HTMLElement>("#overview");
   if (root !== null) {
     // test:wasm が読む

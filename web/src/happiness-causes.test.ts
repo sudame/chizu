@@ -4,6 +4,7 @@ import {
   HappinessCauseTracker,
   parseHappinessCauses,
   partCauses,
+  partSummary,
   pushCauseSample,
   signedPoints,
   worstCauses,
@@ -71,6 +72,8 @@ describe("幸福度が下がる理由", () => {
       },
     ]);
     expect(partCauses("environment", now, before)).toMatchObject([{ name: "noise", change: 1 }]);
+    expect(partSummary("commute", now, before)).toBe("幸福度 −9.5（1 日前より −7.0）");
+    expect(partSummary("services", now, before)).toBe("幸福度 0.0");
     // なくなった理由は、街全体の下げている理由には入れない
     expect(worstCauses(now, before, 3).map((r) => r.name)).toEqual(["longCommute"]);
   });

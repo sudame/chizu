@@ -65,6 +65,7 @@ describe("街の数字", () => {
       used: 0,
       people: "–",
       until: null,
+      others: null,
       text: "発電所がまだない",
     });
   });
@@ -73,7 +74,7 @@ describe("街の数字", () => {
     // 電気は 1,800 / 3,600 で足り、水道は施設がなくて足りない
     const stats = parseCityStats([5, 0, 0, 0, 0, 0, 0, 3600, 0, 1800, 0, 1]);
     const { power, water } = utilityMeters(stats, still, 0);
-    expect(power).toMatchObject({ level: "ok", used: 0.5, people: "1,800" });
+    expect(power).toMatchObject({ level: "ok", used: 0.5, people: "–" });
     expect(water).toMatchObject({ level: "bad", used: 1 });
   });
 
@@ -84,7 +85,7 @@ describe("街の数字", () => {
     expect([900, 901, 1000, 1001].map(level)).toEqual(["ok", "low", "low", "bad"]);
   });
 
-  test("主の網が足りていても、ほかの道路網で足りないか余りが少なければ色に出す", () => {
+  test("ほかの道路網で足りないか余りが少なければ、主の網の状態とは別に数で出す", () => {
     const at = (short: number, tight: number) => {
       const v = new Array(CITY_STATS_LENGTH).fill(0);
       v.splice(7, 4, 3600, 5000, 1000, short);
@@ -92,11 +93,14 @@ describe("街の数字", () => {
       v[27] = tight;
       return parseCityStats(v);
     };
-    expect(utilityMeters(at(1, 0), still, 3).power).toMatchObject({ level: "bad" });
+    expect(utilityMeters(at(1, 0), still, 3).power).toMatchObject({
+      level: "ok",
+      others: { count: 1, level: "bad" },
+    });
     expect(utilityMeters(at(1, 0), still, 3).power.text).toContain("ほかの道路網 1 つで足りない");
     // 届いていない建物がまだなければ、建った直後の揺れなので知らせない
-    expect(utilityMeters(at(1, 0), still, 0).power.level).toBe("ok");
-    expect(utilityMeters(at(0, 2), still, 0).power.level).toBe("low");
+    expect(utilityMeters(at(1, 0), still, 0).power.others).toBeNull();
+    expect(utilityMeters(at(0, 2), still, 0).power.others).toEqual({ count: 2, level: "low" });
   });
 
   test("余りは主の網で見て、ほかの網にある施設の分は足さない", () => {
@@ -104,7 +108,9 @@ describe("街の数字", () => {
     const stats = parseCityStats([
       5, 0, 0, 0, 0, 0, 0, 7200, 3000, 3500, 1, 0, 0, 0, 0, 0, 3600, 3000, 3500, 1, 0,
     ]);
-    expect(utilityMeters(stats, still, 0).power.text).toBe("電気：供給 3,600、需要 3,500");
+    expect(utilityMeters(stats, still, 0).power.text).toBe(
+      "電気：供給 3,600、需要 3,500。つながっていない道路網がほかに 1 つ",
+    );
     expect(utilityLowHeadroom(stats)?.reasons).toEqual([
       "電気の余りが 2% になった。発電所を足す用意をする",
     ]);
@@ -121,11 +127,11 @@ describe("街の数字", () => {
     expect(utilityLowHeadroom(known)?.reasons).toEqual([
       "電気の余りが 2% になり、街の成長が鈍っている（あと 約 40 人分）。発電所を足す用意をする",
     ]);
-    // 人口が 0 などで人数が決まらないときは、供給量で出す
+    // 人口が 0 などで人数が決まらないときは、人数を出さない
     const unknown = parseCityStats([
       5, 0, 0, 0, 0, 0, 0, 3600, 5000, 3500, 0, 0, 0, 0, 0, 0, 3600, 5000, 3500, 0, 0, 0, 0, 0,
     ]);
-    expect(utilityMeters(unknown, still, 0).power.people).toBe("100");
+    expect(utilityMeters(unknown, still, 0).power.people).toBe("–");
   });
 
   test("需要が伸びているときだけ、施設 1 基で増える人数と足りなくなるまでの時間を出す", () => {
@@ -155,7 +161,13 @@ describe("街の数字", () => {
     untilAt(at(2500), 0);
     untilAt(at(2500, 7200), 3600);
     expect(untilAt(at(3000, 7200), 7200)[0]).toBe("8 日");
+    // 1 時間を切ったら、1 時間台とは別の形にする
+    resetUtilityTrends();
+    untilAt(at(2500), 0);
+    expect(untilAt(at(3590), 7200)[0]).toBe("<1 時間");
     // 文の説明には、施設 1 基で増える人数も入れる
+    resetUtilityTrends();
+    untilAt(at(2500), 0);
     const { power } = utilityMeters(at(3000), trackUtilityTrends(at(3000), 7200), 0);
     expect(power.text).toContain("約 28 時間で足りなくなる。発電所 1 基で 約 1,500 人分");
   });

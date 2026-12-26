@@ -176,6 +176,19 @@ export function partCauses(
   return rowsOf(CAUSES_OF[part], now, before);
 }
 
+/** 1 つの点が幸福度を動かしている量と、1 日前からの動きの文。点の絵の説明に添える。 */
+export function partSummary(
+  part: HappinessPartName,
+  now: HappinessCauses,
+  before: HappinessCauses | null,
+): string {
+  const sum = (c: HappinessCauses) =>
+    CAUSES_OF[part].reduce((s, name) => s + c.causes[name].effect, 0);
+  const moved = before === null ? 0 : sum(now) - sum(before);
+  const change = Math.abs(moved) < SHOWN ? "" : `（1 日前より ${signedPoints(moved)}）`;
+  return `幸福度 ${signedPoints(sum(now))}${change}`;
+}
+
 /** 街全体で、幸福度をいちばん下げている理由を count 個まで。 */
 export function worstCauses(
   now: HappinessCauses,
@@ -197,6 +210,11 @@ export class HappinessCauseTracker {
     this.now = parseHappinessCauses(values);
     this.series = pushCauseSample(this.series, tick, this.now);
     this.before = causesADayAgo(this.series, tick);
+  }
+
+  /** まだ届いていなければ null。 */
+  summary(part: HappinessPartName): string | null {
+    return this.now === null ? null : partSummary(part, this.now, this.before);
   }
 
   /** 点を選んでいればその理由を、いなければ街全体でいちばん下げている理由を返す。まだ届いていなければ空。 */

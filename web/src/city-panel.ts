@@ -162,15 +162,20 @@ export type UtilityTrends = { power: HeadroomTrend | null; water: HeadroomTrend 
 /** メーターの状態。none は、施設も建物もまだない街である。 */
 export type UtilityLevel = "ok" | "low" | "bad" | "none";
 
-/** 電気か水道のメーター 1 つ。text は、絵と数字だけで出しているものを文にした説明である。 */
+/** 主の網とつながっていない道路網のうち、足りないか余りが少ないものの数。 */
+export type OtherNetworks = { count: number; level: "low" | "bad" };
+
+/** 電気か水道のメーター 1 つ。level と used は主の網のものである。text は、絵と数字だけで出しているものを文にした説明である。 */
 export type UtilityMeter = {
   level: UtilityLevel;
   /** 供給量のうち使っている割合（0〜1）。 */
   used: number;
-  /** 人の絵に添える、余りか不足の人数。人数が決まらないときは供給量で出す。 */
+  /** 人の絵に添える、余りか不足の人数。住民がいなくて決まらないときは「–」。 */
   people: string;
   /** 時計の絵に添える、足りなくなるまでの時間。減っていなければ null。 */
   until: string | null;
+  /** 道路の絵に添える、困っているほかの道路網。なければ null。 */
+  others: OtherNetworks | null;
   text: string;
 };
 
@@ -182,10 +187,12 @@ export function signedPeople(people: number): string {
   return `${people < 0 ? "−" : "+"}${shown.toLocaleString("ja-JP")}`;
 }
 
-/**
- * 電気と水道のメーター。主の網の供給量と需要で見る。
- * ほかの道路網で届いていない建物があれば足りない、余りが少なければ少ないとして色に出す。
- */
+/** 尽きるまでの時間を、時計の絵に添える短い形にする。 */
+function shortUntil(text: string): string {
+  return text.startsWith("1 時間も") ? "<1 時間" : text.replace(/^約 |で$/g, "");
+}
+
+/** 電気と水道のメーター。主の網の供給量と需要で見て、ほかの道路網の困りごとは数で添える。 */
 export function utilityMeters(
   stats: CityStats,
   trends: UtilityTrends,
@@ -202,9 +209,17 @@ export function utilityMeters(
     trend: HeadroomTrend | null,
     shortNetworks: number,
     tightOthers: number,
+    otherNetworks: number,
   ): UtilityMeter => {
     if (supply <= 0 && m.demand <= 0) {
-      return { level: "none", used: 0, people: "–", until: null, text: `${facility}がまだない` };
+      return {
+        level: "none",
+        used: 0,
+        people: "–",
+        until: null,
+        others: null,
+        text: `${facility}がまだない`,
+      };
     }
     const mainShort = m.demand > supply;
     // 建った直後の、届き方が決まる前の建物を不足に数えない（utilityShortage と同じ）
@@ -220,16 +235,22 @@ export function utilityMeters(
       const each = n(onePeople >= 100 ? Math.floor(onePeople / 10) * 10 : onePeople);
       parts.push(`このペースだと ${until}足りなくなる`, `${facility} 1 基で 約 ${each} 人分`);
     }
+    let others: OtherNetworks | null = null;
     if (othersShort > 0) {
+      others = { count: othersShort, level: "bad" };
       parts.push(`ほかの道路網 ${n(othersShort)} つで足りない`);
     } else if (tightOthers > 0) {
+      others = { count: tightOthers, level: "low" };
       parts.push(`ほかの道路網 ${n(tightOthers)} つで余りが少ない`);
+    } else if (otherNetworks > 0) {
+      parts.push(`つながっていない道路網がほかに ${n(otherNetworks)} つ`);
     }
     return {
-      level: mainShort || othersShort > 0 ? "bad" : low || tightOthers > 0 ? "low" : "ok",
+      level: mainShort ? "bad" : low ? "low" : "ok",
       used: supply <= 0 ? 1 : Math.min(1, m.demand / supply),
-      people: stats.peopleKnown ? signedPeople(people) : n(supply - m.demand),
-      until: until === null ? null : until.replace(/^約 |で$|もたたずに$/g, ""),
+      people: stats.peopleKnown ? signedPeople(people) : "–",
+      until: until === null ? null : shortUntil(until),
+      others,
       text: parts.join("。"),
     };
   };
@@ -243,6 +264,7 @@ export function utilityMeters(
       trends.power,
       stats.powerShort,
       stats.powerTightOthers,
+      m.powerOthers,
     ),
     water: meter(
       "水道",
@@ -253,6 +275,7 @@ export function utilityMeters(
       trends.water,
       stats.waterShort,
       stats.waterTightOthers,
+      m.waterOthers,
     ),
   };
 }
@@ -547,7 +570,8 @@ function renderUtility(selector: string, meter: UtilityMeter): void {
   const root = document.querySelector<HTMLElement>(selector);
   const people = root?.querySelector("[data-people]");
   const until = root?.querySelector<HTMLElement>("[data-until]");
-  if (!root || !people || !until) {
+  const others = root?.querySelector<HTMLElement>("[data-others]");
+  if (!root || !people || !until || !others) {
     return;
   }
   root.dataset.level = meter.level;
@@ -559,6 +583,12 @@ function renderUtility(selector: string, meter: UtilityMeter): void {
   const time = until.querySelector("span");
   if (time !== null) {
     time.textContent = meter.until;
+  }
+  others.hidden = meter.others === null;
+  others.dataset.level = meter.others?.level;
+  const count = others.querySelector("span");
+  if (count !== null) {
+    count.textContent = String(meter.others?.count ?? 0);
   }
 }
 
@@ -573,6 +603,11 @@ export function renderCityStats(stats: CityStats, unsupplied = 0, tick = 0): voi
         el.textContent = stats[key].toLocaleString("ja-JP");
       }
     }
+    const n = (v: number) => v.toLocaleString("ja-JP");
+    numbers.setAttribute(
+      "aria-label",
+      `建物 ${n(stats.buildings)} 棟、住める世帯 ${n(stats.households)}、職場の枠 ${n(stats.workplaces)}`,
+    );
     // test:wasm が読む
     numbers.dataset.buildings = String(stats.buildings);
   }

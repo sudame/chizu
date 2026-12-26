@@ -542,6 +542,13 @@
       .effect .figure {
         min-width: 52px;
       }
+      #hud-details .figure[data-others] {
+        font-weight: 600;
+        color: var(--fill);
+      }
+      #hud-details .figure[data-others] svg.icon {
+        color: inherit;
+      }
       .utility[data-level="bad"] .figure:first-child {
         font-weight: 600;
         color: var(--bad);
@@ -1860,6 +1867,7 @@
                 <div class="figures">
                   <span class="figure"><svg class="icon small" aria-hidden="true"><use href="#i-people" /></svg><span data-people></span></span>
                   <span class="figure" data-until hidden><svg class="icon small" aria-hidden="true"><use href="#i-clock" /></svg><span></span></span>
+                  <span class="figure" data-others hidden><svg class="icon small" aria-hidden="true"><use href="#i-road" /></svg><span></span></span>
                 </div>
               </div>
             </div>
@@ -1870,6 +1878,7 @@
                 <div class="figures">
                   <span class="figure"><svg class="icon small" aria-hidden="true"><use href="#i-people" /></svg><span data-people></span></span>
                   <span class="figure" data-until hidden><svg class="icon small" aria-hidden="true"><use href="#i-clock" /></svg><span></span></span>
+                  <span class="figure" data-others hidden><svg class="icon small" aria-hidden="true"><use href="#i-road" /></svg><span></span></span>
                 </div>
               </div>
             </div>
@@ -1879,7 +1888,7 @@
           <ul class="effects"></ul>
           <button type="button" id="demand-paint"><span class="tile"><svg class="icon" aria-hidden="true"><use /></svg></span>塗る</button>
         </div>
-        <p id="city-numbers" class="figures">
+        <p id="city-numbers" class="figures" role="img">
           <span class="figure" title="建物の数"><svg class="icon small" aria-hidden="true"><use href="#i-office" /></svg><span data-number="buildings">0</span></span>
           <span class="figure" title="住める世帯の数"><svg class="icon small" aria-hidden="true"><use href="#i-home" /></svg><span data-number="households">0</span></span>
           <span class="figure" title="職場の枠の数"><svg class="icon small" aria-hidden="true"><use href="#i-briefcase" /></svg><span data-number="workplaces">0</span></span>
@@ -1905,7 +1914,7 @@
             <button type="button" class="chip" data-speed="288" title="288 倍（4）" aria-pressed="false">288 倍</button>
           </div>
         </div>
-        <p id="key-help"><span><kbd>Space</kbd> 止める</span><span><kbd>1</kbd>–<kbd>4</kbd> 速さ</span><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 動かす</span><span><kbd>＋</kbd><kbd>−</kbd> 拡大</span><span><kbd>R</kbd> 施設を回す</span><span><kbd>Esc</kbd> 戻る</span></p>
+        <p id="key-help"><span><kbd>Space</kbd> 止める</span><span><kbd>1</kbd>–<kbd>4</kbd> 速さ</span><span><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 動かす</span><span><kbd>＋</kbd><kbd>−</kbd> 拡大</span><span><kbd>R</kbd> 施設を回す</span><span><kbd>Esc</kbd> 戻る</span></p>
       </div>
       <aside id="inspector" data-map-panel class="panel" hidden>
         <header>
