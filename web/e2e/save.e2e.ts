@@ -43,9 +43,13 @@ function editSlot1(page: Page, change: { dropState?: true; stateHash?: string })
         const open = indexedDB.open("chizu");
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
-          const store = open.result.transaction("saves", "readwrite").objectStore("saves");
+          const tx = open.result.transaction("saves", "readwrite");
+          // put が成功しても、確定する前にページを読み直すと、書き換えは取り消される
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+          tx.onabort = () => reject(tx.error);
+          const store = tx.objectStore("saves");
           const get = store.get("manual-1");
-          get.onerror = () => reject(get.error);
           get.onsuccess = () => {
             const save = get.result;
             if (save.state === undefined) {
@@ -56,9 +60,7 @@ function editSlot1(page: Page, change: { dropState?: true; stateHash?: string })
               delete save.state;
             }
             save.meta.stateHash = change.stateHash ?? save.meta.stateHash;
-            const put = store.put(save);
-            put.onsuccess = () => resolve();
-            put.onerror = () => reject(put.error);
+            store.put(save);
           };
         };
       }),

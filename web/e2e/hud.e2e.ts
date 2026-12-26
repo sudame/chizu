@@ -1,4 +1,5 @@
 import { chooseLayer } from "../scripts/ui.ts";
+import { WITHOUT_UTILITIES } from "./cities.ts";
 import { expect, test } from "./fixtures.ts";
 
 test("帯は見え、たためる欄と収支の欄は閉じて始まり、画面の 6% も覆わない", async ({
@@ -93,5 +94,26 @@ test("収支の欄は、お金をもう一度押すか、地図を押すか、Es
     await expect(finance).toBeVisible();
     await close();
     await expect(finance).toBeHidden();
+  }
+});
+
+test("お金や収支の文字が伸びても、帯のボタンは動かない", async ({ page, game }) => {
+  const buttons = page.locator("#speeds button, #hud-toggle");
+  const places = () =>
+    buttons.evaluateAll((all) => all.map((b) => b.getBoundingClientRect()).map((r) => [r.x, r.y]));
+  await game.start();
+  const before = await places();
+  expect(before).toHaveLength(5);
+  const width = async () => (await page.locator("#hud").boundingBox())?.width ?? 0;
+  const narrow = await width();
+  // 赤字の額と「一時停止中」が出て、帯が伸びる
+  await game.open(WITHOUT_UTILITIES, 1);
+  await expect(page.locator("#hud-deficit")).toBeVisible();
+  await expect(page.locator("#hud-speed")).toBeVisible();
+  expect(await width()).toBeGreaterThan(narrow);
+  // 押した速度は太字になるので、1 ピクセルに満たないずれは残る
+  for (const [i, [x = 0, y = 0]] of (await places()).entries()) {
+    expect(Math.abs(x - (before[i]?.[0] ?? 0))).toBeLessThan(1);
+    expect(y).toBe(before[i]?.[1]);
   }
 });
