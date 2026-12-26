@@ -4,7 +4,7 @@
 
 import { demandBar } from "../city-panel.ts";
 import type { LayerCode } from "../protocol/messages.ts";
-import { PUBLIC_SERVICES, type PublicServiceId } from "../public-services.ts";
+import { PUBLIC_ICONS, PUBLIC_SERVICES, type PublicServiceId } from "../public-services.ts";
 import { HIGHWAY_CODE } from "./lanes.ts";
 import {
   GREEN_LAYER,
@@ -80,12 +80,6 @@ const onScale = (items: ThemeLegendItem[], ends?: Ends): ThemeLegendItem[] =>
     const short = scale === "first" ? ends?.[0] : scale === "last" ? ends?.[1] : undefined;
     return { ...item, scale, ...(short === undefined ? {} : { short }) };
   });
-
-const PUBLIC_ICONS: Readonly<Record<PublicServiceId, string>> = {
-  health: "i-health",
-  garbage: "i-garbage",
-  education: "i-school",
-};
 
 /** パネルに並べる順。 */
 export const THEMES: readonly Theme[] = [
