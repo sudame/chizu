@@ -172,3 +172,29 @@ test("2 つ目のタブでは、自動保存しないと示し、閉じるまで
   await alert.locator("button").click();
   await expect(alert).toBeHidden();
 });
+
+test("保存したときに見ていた所で開く", async ({ page, game }) => {
+  await game.open(WITHOUT_UTILITIES, 9, UNTIL_HOMES);
+  await game.panTo(60, 10);
+  const before = await game.camera();
+  await openHudDetails(page);
+  await game.saveOpen.click();
+  await page.locator('#save-dialog button[data-save="manual-2"]').click();
+  await expect(game.saveOpen).toHaveAttribute("data-last-slot", "manual-2");
+  await game.openSlot("manual-2");
+  await expect(game.saveOpen).toHaveAttribute("data-loaded-hash", /./);
+  await expect.poll(() => game.camera()).toEqual(before);
+});
+
+test("見ていた所を覚えていない保存データは、街全体が収まる所で開く", async ({ page, game }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await game.start();
+  await game.putSave("manual-1", buildCity(WITHOUT_UTILITIES, UNTIL_HOMES), null);
+  await game.openSlot("manual-1");
+  // 始まりの (32, 32) から、街の真ん中へ動く
+  await expect.poll(async () => (await game.camera()).x).not.toBe(32);
+  const home = await game.firstBuilding();
+  const at = await game.screenOf(home.x, home.y);
+  expect(at.x).toBeGreaterThan(0);
+  expect(at.x).toBeLessThan(390);
+});

@@ -5,6 +5,7 @@ import {
   isSaveRecord,
   isSaveToWorker,
   type SaveRecord,
+  savedView,
   unreadableReason,
 } from "./protocol.ts";
 
@@ -59,6 +60,21 @@ describe("保存データ", () => {
     expect(isSaveToWorker({ kind: "save:start", save: null, autoSave: true })).toBe(true);
     expect(isSaveToWorker({ kind: "save:start", save: null })).toBe(false);
     expect(isSaveFromWorker({ kind: "ready" })).toBe(false);
+  });
+
+  it("見ていた所は、使える値だけを使い、崩れていても街は読む", () => {
+    const view = { x: 10.5, y: -3, zoom: 8 };
+    expect(savedView(view)).toEqual(view);
+    for (const broken of [
+      undefined,
+      null,
+      { x: 1, y: 2 },
+      { ...view, x: Number.NaN },
+      { ...view, zoom: 0 },
+    ]) {
+      expect(savedView(broken)).toBeNull();
+      expect(isSaveRecord({ ...record, view: broken })).toBe(true);
+    }
   });
 
   it("街の状態は、ないか ArrayBuffer のときだけ受け付ける", () => {

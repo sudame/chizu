@@ -18,6 +18,26 @@ export type SaveMeta = {
   stateHash: string;
 };
 
+/** 地図の見ている所。x と y は真ん中のマスの座標、zoom は 1 マスのピクセル数。 */
+export type SavedView = { x: number; y: number; zoom: number };
+
+/** 使える値なら SavedView として返す。古い保存データにはなく、崩れていても街は読めるので、断らずに null にする。 */
+export function savedView(value: unknown): SavedView | null {
+  if (!isObject(value)) {
+    return null;
+  }
+  const { x, y, zoom } = value;
+  return typeof x === "number" &&
+    typeof y === "number" &&
+    typeof zoom === "number" &&
+    Number.isFinite(x) &&
+    Number.isFinite(y) &&
+    Number.isFinite(zoom) &&
+    zoom > 0
+    ? { x, y, zoom }
+    : null;
+}
+
 /**
  * IndexedDB の 1 枠に書くもの。commands は記録を encode したもの。state は街の状態を書き出したもので、
  * 街の状態を入れる前の保存データにはない。読み込むときは state があればそこから開き、なければ記録を再生する。
@@ -29,6 +49,8 @@ export type SaveRecord = {
   meta: SaveMeta;
   commands: ArrayBuffer;
   state?: ArrayBuffer;
+  /** 保存したときに見ていた所。開いたときに同じ所を見せる。 */
+  view?: SavedView;
 };
 
 /** Worker に渡して読み込む保存データ。 */
