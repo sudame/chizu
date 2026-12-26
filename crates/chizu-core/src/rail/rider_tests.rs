@@ -257,12 +257,19 @@ fn commuters_ride_the_train_and_arrive() {
     let y = w.traffic().yesterday.expect("前の日の集計がない");
     assert!(y.rode > 20, "鉄道で着いた移動が少ない: {y:?}");
     assert_eq!(y.walked + y.drove + y.rode, y.arrived);
-    let day = w.tick().0 / crate::TICKS_PER_DAY;
-    assert!(w.rail().ride_tally().fares_yesterday(day) > 0);
-    assert_eq!(
-        w.finances().fares.0,
-        w.rail().ride_tally().fares_yesterday(day)
-    );
+    let day = w.finances().fares.0;
+    assert!(day > 0 && day < t.fares, "直近 24 時間の運賃: {day}");
+    assert_eq!(day, t.fares_last_day(w.tick()));
+    // 駅ごとの直近 24 時間の数は、始まりからの数を超えず、日付が変わった直後にも 0 に戻らない。
+    let (mut on, mut off) = (0, 0);
+    for (id, all) in &t.station_counts {
+        let recent = t.station_last_day(*id, w.tick());
+        assert!(recent.0 <= all.0 && recent.1 <= all.1, "{recent:?} {all:?}");
+        on += recent.0;
+        off += recent.1;
+    }
+    assert!(on > 0 && off > 0);
+    assert_eq!(on as i64 * i64::from(INITIAL_FARE), day);
 }
 
 /// 駅まで歩いて着いた人を駅ごとに数え、実際に歩いた時間と、手段を選んだときの見積もりを比べられる。見積もりは

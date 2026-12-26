@@ -253,8 +253,7 @@ impl World {
             ),
             mul(trains, TRAIN_UPKEEP_PER_DAY.0),
         ));
-        let day = self.tick.0 / TICKS_PER_DAY;
-        f.fares = Money(self.rail.ride_tally().fares_yesterday(day));
+        f.fares = Money(self.rail.ride_tally().fares_last_day(self.tick));
         for facility in &self.facilities {
             let upkeep = facility.stats().upkeep;
             match facility.kind.utility_slot() {
