@@ -58,7 +58,7 @@ pub const MILESTONES: [(u64, u32); 10] = [
 
 /// マイルストーンに届いたときに 1 度だけ受け取る祝い金。[`MILESTONES`] と同じ並びである。
 ///
-/// 届いたころの 1 日の黒字ほどにする。次に要るもの（施設の改良、土地、大きな施設）を、待たずに 1 つ買える額である。
+/// 届いたころの 1〜2 日の黒字ほどにする。次に要るもの（施設の改良、土地、大きな施設）の足しになり、待つ時間が縮む。
 pub const MILESTONE_REWARDS: [i64; MILESTONES.len()] = [
     10_000, 20_000, 30_000, 50_000, 80_000, 150_000, 300_000, 500_000, 800_000, 1_200_000,
 ];
@@ -622,8 +622,7 @@ mod tests {
         assert_eq!(buy(&mut w, next), ApplyOutcome::Applied);
     }
 
-    /// 一度届いた段階は、人口が減っても戻らない。
-    /// 祝い金は段階に届いた時に 1 度だけ入り、人口が減って戻っても重ねて入らない。
+    /// 祝い金は段階に届いた時に 1 度だけ入り、同じ段階にいるあいだは入らない。
     #[test]
     fn reaching_a_milestone_pays_once() {
         let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
@@ -644,6 +643,7 @@ mod tests {
         );
     }
 
+    /// 一度届いた段階は、人口が減っても戻らない。だから祝い金も重ねて入らない。
     #[test]
     fn milestones_stay_after_the_population_falls() {
         let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
