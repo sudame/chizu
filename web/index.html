@@ -18,6 +18,19 @@
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="chizu で作った街の地図" />
     <meta name="twitter:card" content="summary_large_image" />
+    <script>
+      // 画面のスクリプトが届かないか、動き出す前に止まると、読み込み画面を消す人がいない。失敗の印に替える
+      addEventListener(
+        "error",
+        () => {
+          const loading = document.getElementById("loading");
+          if (loading?.dataset.state === "loading") {
+            loading.dataset.state = "error";
+          }
+        },
+        true,
+      );
+    </script>
     <style>
       /* 地図の部品の見た目は docs/map-style.md の「地図の部品」に従う。
          角丸は 3 段（ボタン 8、パネル 12、帯 16〜20）、余白は端から 12、部品どうし 8、字は 11、12、13、14、16 の 5 つに絞る */
@@ -1822,9 +1835,318 @@
           aspect-ratio: 1;
         }
       }
+
+      /* 読み込み画面。スクリプトを待たずに出すので、絵も動きもこの HTML の中だけで作る。色は地図の色の表に合わせる */
+      #loading {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        overflow: hidden;
+        background: #f4f2ec;
+        transition: opacity 300ms ease-out;
+      }
+      #loading[data-state="done"] {
+        opacity: 0;
+        pointer-events: none;
+      }
+      #loading-town {
+        position: absolute;
+        width: 100%;
+        height: 100%;
+      }
+      #loading-town .road {
+        fill: none;
+        stroke-dasharray: 1;
+        animation: loading-draw 900ms ease-in-out var(--d, 0ms) backwards;
+      }
+      #loading-town .edge {
+        stroke: #d5d1c5;
+        stroke-width: 22;
+      }
+      #loading-town .face {
+        stroke: #fff;
+        stroke-width: 18;
+      }
+      #loading-town .edge.highway {
+        stroke: #d4843a;
+        stroke-width: 30;
+      }
+      #loading-town .face.highway {
+        stroke: #f7b267;
+        stroke-width: 25;
+      }
+      #loading-town .lots > * {
+        stroke-width: 1.5;
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: loading-pop 350ms ease-out var(--d, 0ms) backwards;
+      }
+      #loading-town .home {
+        fill: #d3e3c0;
+        stroke: #a7c18e;
+      }
+      #loading-town .shop {
+        fill: #c9d7ee;
+        stroke: #91a9d4;
+      }
+      #loading-town .factory {
+        fill: #e6d7ae;
+        stroke: #c0a462;
+      }
+      #loading-town .office {
+        fill: #c2e0e3;
+        stroke: #84bbc1;
+      }
+      #loading-town .park {
+        fill: #c8e6c0;
+        stroke: #a9d3a0;
+      }
+      #loading-town .car {
+        /* 走り出すまでは画面の外に置く */
+        transform: translate(-50px, -50px);
+        animation: loading-drive var(--t) linear var(--d) infinite;
+      }
+      /* 回る輪。地図だけだと、もう遊べる画面に見える */
+      #loading-badge {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        display: grid;
+        place-items: center;
+        width: 88px;
+        height: 88px;
+        margin: -44px 0 0 -44px;
+        color: var(--accent);
+        background: var(--panel);
+        border-radius: 50%;
+        box-shadow: var(--shadow);
+      }
+      #loading-badge svg {
+        width: 36px;
+        height: 36px;
+      }
+      #loading-badge::before {
+        position: absolute;
+        inset: 6px;
+        content: "";
+        border: 5px solid var(--accent-bg);
+        border-top-color: var(--accent);
+        border-radius: 50%;
+        animation: loading-spin 900ms linear infinite;
+      }
+      #loading-badge .failed,
+      #loading-error {
+        display: none;
+      }
+      #loading[data-state="error"] #loading-town {
+        filter: grayscale(1);
+        opacity: 0.5;
+      }
+      #loading[data-state="error"] #loading-town * {
+        animation: none;
+      }
+      #loading[data-state="error"] .car,
+      #loading[data-state="error"] .working {
+        display: none;
+      }
+      #loading[data-state="error"] #loading-badge {
+        color: var(--bad);
+      }
+      #loading[data-state="error"] #loading-badge .failed {
+        display: block;
+      }
+      #loading[data-state="error"] #loading-badge::before {
+        border-color: var(--bad);
+        animation: none;
+      }
+      #loading[data-state="error"] #loading-error {
+        position: absolute;
+        top: calc(50% + 60px);
+        left: 50%;
+        display: grid;
+        justify-items: center;
+        gap: 12px;
+        width: min(320px, calc(100vw - 2 * var(--edge)));
+        transform: translateX(-50%);
+      }
+      #loading-retry {
+        display: grid;
+        place-items: center;
+        width: 56px;
+        height: 56px;
+        color: #fff;
+        background: var(--accent);
+        border: 0;
+        border-radius: 50%;
+        box-shadow: var(--shadow);
+        cursor: pointer;
+      }
+      #loading-retry svg {
+        width: 28px;
+        height: 28px;
+      }
+      #loading-error-detail {
+        margin: 0;
+        font-size: 12px;
+        color: var(--ink-sub);
+        text-align: center;
+        overflow-wrap: anywhere;
+      }
+      /* 街を選んでいるあいだは、読み込みではなく人を待っている */
+      body:has(#save-start[open]) #loading-badge {
+        visibility: hidden;
+      }
+      @keyframes loading-draw {
+        from {
+          stroke-dashoffset: 1;
+        }
+      }
+      @keyframes loading-pop {
+        from {
+          opacity: 0;
+          transform: scale(0.4);
+        }
+      }
+      @keyframes loading-drive {
+        from {
+          transform: translate(var(--from));
+        }
+        to {
+          transform: translate(var(--to));
+        }
+      }
+      @keyframes loading-spin {
+        to {
+          transform: rotate(1turn);
+        }
+      }
+      @keyframes loading-breathe {
+        50% {
+          opacity: 0.3;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #loading #loading-town * {
+          animation: none;
+        }
+        #loading #loading-town .car {
+          display: none;
+        }
+        #loading-badge::before {
+          animation: loading-breathe 2s ease-in-out infinite;
+        }
+      }
     </style>
   </head>
   <body>
+    <!-- 読み込み画面。src/loading.ts が、最初の地図を描けたら消す -->
+    <div id="loading" data-state="loading">
+      <svg id="loading-town" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <path fill="#a8cde5" stroke="#8fbcd9" stroke-width="2" d="M-20 700C200 660 380 740 600 712S1000 660 1220 706V1000H-20z" />
+        <g class="lots">
+          <rect class="home" x="18" y="18" width="66" height="73" rx="3" style="--d: 1670ms" />
+          <rect class="home" x="18" y="99" width="66" height="73" rx="3" style="--d: 1760ms" />
+          <rect class="home" x="92" y="18" width="90" height="73" rx="3" style="--d: 1850ms" />
+          <rect class="home" x="92" y="99" width="90" height="73" rx="3" style="--d: 1940ms" />
+          <rect class="home" x="218" y="18" width="74" height="85" rx="3" style="--d: 1490ms" />
+          <rect class="home" x="218" y="111" width="74" height="61" rx="3" style="--d: 1580ms" />
+          <rect class="home" x="300" y="18" width="102" height="85" rx="3" style="--d: 1670ms" />
+          <rect class="home" x="300" y="111" width="102" height="61" rx="3" style="--d: 1760ms" />
+          <rect class="office" x="438" y="18" width="68" height="73" rx="3" style="--d: 1310ms" />
+          <rect class="office" x="438" y="99" width="68" height="73" rx="3" style="--d: 1400ms" />
+          <rect class="office" x="514" y="18" width="68" height="73" rx="3" style="--d: 1490ms" />
+          <rect class="office" x="514" y="99" width="68" height="73" rx="3" style="--d: 1580ms" />
+          <rect class="home" x="618" y="18" width="57" height="61" rx="3" style="--d: 1310ms" />
+          <rect class="home" x="618" y="87" width="57" height="85" rx="3" style="--d: 1400ms" />
+          <rect class="home" x="683" y="18" width="79" height="61" rx="3" style="--d: 1490ms" />
+          <rect class="home" x="683" y="87" width="79" height="85" rx="3" style="--d: 1580ms" />
+          <rect class="home" x="798" y="18" width="74" height="61" rx="3" style="--d: 1490ms" />
+          <rect class="home" x="798" y="87" width="74" height="85" rx="3" style="--d: 1580ms" />
+          <rect class="home" x="880" y="18" width="102" height="61" rx="3" style="--d: 1670ms" />
+          <rect class="home" x="880" y="87" width="102" height="85" rx="3" style="--d: 1760ms" />
+          <rect class="home" x="1018" y="18" width="78" height="85" rx="3" style="--d: 1670ms" />
+          <rect class="home" x="1018" y="111" width="78" height="61" rx="3" style="--d: 1760ms" />
+          <rect class="home" x="1104" y="18" width="78" height="85" rx="3" style="--d: 1850ms" />
+          <rect class="home" x="1104" y="111" width="78" height="61" rx="3" style="--d: 1940ms" />
+          <rect class="home" x="18" y="208" width="78" height="70" rx="3" style="--d: 1550ms" />
+          <rect class="home" x="18" y="286" width="78" height="96" rx="3" style="--d: 1640ms" />
+          <rect class="home" x="104" y="208" width="78" height="70" rx="3" style="--d: 1730ms" />
+          <rect class="home" x="104" y="286" width="78" height="96" rx="3" style="--d: 1820ms" />
+          <rect class="home" x="218" y="208" width="74" height="96" rx="3" style="--d: 1370ms" />
+          <rect class="home" x="218" y="312" width="74" height="70" rx="3" style="--d: 1460ms" />
+          <rect class="home" x="300" y="208" width="102" height="96" rx="3" style="--d: 1550ms" />
+          <rect class="home" x="300" y="312" width="102" height="70" rx="3" style="--d: 1640ms" />
+          <rect class="shop" x="438" y="208" width="79" height="83" rx="3" style="--d: 1190ms" />
+          <rect class="shop" x="438" y="299" width="79" height="83" rx="3" style="--d: 1280ms" />
+          <rect class="shop" x="525" y="208" width="57" height="83" rx="3" style="--d: 1370ms" />
+          <rect class="shop" x="525" y="299" width="57" height="83" rx="3" style="--d: 1460ms" />
+          <rect class="office" x="618" y="208" width="68" height="70" rx="3" style="--d: 1190ms" />
+          <rect class="office" x="618" y="286" width="68" height="96" rx="3" style="--d: 1280ms" />
+          <rect class="office" x="694" y="208" width="68" height="70" rx="3" style="--d: 1370ms" />
+          <rect class="office" x="694" y="286" width="68" height="96" rx="3" style="--d: 1460ms" />
+          <rect class="shop" x="798" y="208" width="74" height="83" rx="3" style="--d: 1370ms" />
+          <rect class="shop" x="798" y="299" width="74" height="83" rx="3" style="--d: 1460ms" />
+          <rect class="shop" x="880" y="208" width="102" height="83" rx="3" style="--d: 1550ms" />
+          <rect class="shop" x="880" y="299" width="102" height="83" rx="3" style="--d: 1640ms" />
+          <rect class="home" x="1018" y="208" width="66" height="70" rx="3" style="--d: 1550ms" />
+          <rect class="home" x="1018" y="286" width="66" height="96" rx="3" style="--d: 1640ms" />
+          <rect class="home" x="1092" y="208" width="90" height="70" rx="3" style="--d: 1730ms" />
+          <rect class="home" x="1092" y="286" width="90" height="96" rx="3" style="--d: 1820ms" />
+          <rect class="factory" x="18" y="418" width="90" height="81" rx="3" style="--d: 1670ms" />
+          <rect class="factory" x="18" y="507" width="90" height="81" rx="3" style="--d: 1760ms" />
+          <rect class="factory" x="116" y="418" width="66" height="81" rx="3" style="--d: 1850ms" />
+          <rect class="factory" x="116" y="507" width="66" height="81" rx="3" style="--d: 1940ms" />
+          <rect class="home" x="218" y="418" width="88" height="68" rx="3" style="--d: 1490ms" />
+          <rect class="home" x="218" y="494" width="88" height="94" rx="3" style="--d: 1580ms" />
+          <rect class="home" x="314" y="418" width="88" height="68" rx="3" style="--d: 1670ms" />
+          <rect class="home" x="314" y="494" width="88" height="94" rx="3" style="--d: 1760ms" />
+          <rect class="shop" x="438" y="418" width="57" height="81" rx="3" style="--d: 1310ms" />
+          <rect class="shop" x="438" y="507" width="57" height="81" rx="3" style="--d: 1400ms" />
+          <rect class="shop" x="503" y="418" width="79" height="81" rx="3" style="--d: 1490ms" />
+          <rect class="shop" x="503" y="507" width="79" height="81" rx="3" style="--d: 1580ms" />
+          <rect class="park" x="618" y="418" width="144" height="170" rx="10" style="--d: 1310ms" />
+          <rect class="factory" x="798" y="418" width="88" height="94" rx="3" style="--d: 1490ms" />
+          <rect class="factory" x="798" y="520" width="88" height="68" rx="3" style="--d: 1580ms" />
+          <rect class="factory" x="894" y="418" width="88" height="94" rx="3" style="--d: 1670ms" />
+          <rect class="factory" x="894" y="520" width="88" height="68" rx="3" style="--d: 1760ms" />
+          <rect class="factory" x="1018" y="418" width="90" height="81" rx="3" style="--d: 1670ms" />
+          <rect class="factory" x="1018" y="507" width="90" height="81" rx="3" style="--d: 1760ms" />
+          <rect class="factory" x="1116" y="418" width="66" height="81" rx="3" style="--d: 1850ms" />
+          <rect class="factory" x="1116" y="507" width="66" height="81" rx="3" style="--d: 1940ms" />
+        </g>
+        <path class="road edge" pathLength="1" d="M600 610V-20" style="--d: 350ms" />
+        <path class="road edge" pathLength="1" d="M-20 400H1220" style="--d: 700ms" />
+        <path class="road edge" pathLength="1" d="M-20 190H1220" style="--d: 900ms" />
+        <path class="road edge" pathLength="1" d="M420 610V-20" style="--d: 900ms" />
+        <path class="road edge" pathLength="1" d="M780 610V-20" style="--d: 1050ms" />
+        <path class="road edge" pathLength="1" d="M200 610V-20" style="--d: 1200ms" />
+        <path class="road edge" pathLength="1" d="M1000 610V-20" style="--d: 1350ms" />
+        <path class="road face" pathLength="1" d="M600 610V-20" style="--d: 350ms" />
+        <path class="road face" pathLength="1" d="M-20 400H1220" style="--d: 700ms" />
+        <path class="road face" pathLength="1" d="M-20 190H1220" style="--d: 900ms" />
+        <path class="road face" pathLength="1" d="M420 610V-20" style="--d: 900ms" />
+        <path class="road face" pathLength="1" d="M780 610V-20" style="--d: 1050ms" />
+        <path class="road face" pathLength="1" d="M200 610V-20" style="--d: 1200ms" />
+        <path class="road face" pathLength="1" d="M1000 610V-20" style="--d: 1350ms" />
+        <path class="road edge highway" pathLength="1" d="M-20 610H1220" style="--d: 0ms" />
+        <path class="road face highway" pathLength="1" d="M-20 610H1220" style="--d: 0ms" />
+        <rect class="car" width="13" height="7" rx="2.5" fill="#5f6b7a" style="--from: -30px, 599px; --to: 1230px, 599px; --t: 5s; --d: 900ms" />
+        <rect class="car" width="13" height="7" rx="2.5" fill="#1a73e8" style="--from: 1230px, 617px; --to: -30px, 617px; --t: 6s; --d: 1300ms" />
+        <rect class="car" width="13" height="7" rx="2.5" fill="#b3261e" style="--from: -30px, 401px; --to: 1230px, 401px; --t: 9s; --d: 1700ms" />
+        <rect class="car" width="13" height="7" rx="2.5" fill="#5f6b7a" style="--from: 1230px, 392px; --to: -30px, 392px; --t: 8s; --d: 2100ms" />
+        <rect class="car" width="7" height="13" rx="2.5" fill="#1e8e3e" style="--from: 601px, 600px; --to: 601px, -30px; --t: 6s; --d: 1900ms" />
+        <rect class="car" width="7" height="13" rx="2.5" fill="#5f6b7a" style="--from: 415px, -30px; --to: 415px, 600px; --t: 7s; --d: 2300ms" />
+        <rect class="car" width="13" height="7" rx="2.5" fill="#1a73e8" style="--from: 1230px, 182px; --to: -30px, 182px; --t: 9s; --d: 2000ms" />
+      </svg>
+      <div id="loading-badge" role="status" aria-label="街を読み込んでいる">
+        <svg class="icon working" aria-hidden="true"><use href="#i-land" /></svg>
+        <svg class="icon failed" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v7.5M10 15.5v.1" /></svg>
+      </div>
+      <div id="loading-error" role="alert">
+        <button type="button" id="loading-retry" aria-label="もう一度読み込む" title="もう一度読み込む" onclick="location.reload()"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10a6 6 0 11-2-4.5M16.5 3v4h-4" /></svg></button>
+        <p id="loading-error-detail">始められなかった</p>
+      </div>
+    </div>
     <svg width="0" height="0" style="position: absolute" aria-hidden="true" focusable="false">
       <defs>
         <symbol id="i-select" viewBox="0 0 20 20"><path d="M5 3l11 6-4.5 1.6L9.5 15z" /></symbol>
@@ -2088,7 +2410,7 @@
       <!-- prod-only -->
       <p id="dev-notice">開発中のため、保存したデータは予告なく消えることがある</p>
       <!-- /prod-only -->
-      <p id="status" data-state="loading">準備している</p>
+      <p id="status" data-state="loading"></p>
       <div id="scale">
         <div data-scale-label>100 m</div>
         <div data-scale-line></div>

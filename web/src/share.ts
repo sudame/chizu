@@ -81,9 +81,6 @@ export function setupShare(deps: ShareDeps): void {
     : "Ctrl V";
 
   let blobs: Record<ShareScope, Blob> | null = null;
-  // 閉じたら、描きかけの画像を取り消す
-  let drawing = new AbortController();
-  let wasPaused = false;
   let doneTimer: ReturnType<typeof setTimeout> | undefined;
 
   const scope = (): ShareScope =>
@@ -104,9 +101,8 @@ export function setupShare(deps: ShareDeps): void {
     doneTimer = setTimeout(clearDone, DONE_MS);
   };
 
-  const show = async () => {
-    drawing = new AbortController();
-    const { signal } = drawing;
+  /** 画面を開き、画像を描く。閉じたら signal で取り消される。 */
+  const show = async (signal: AbortSignal) => {
     blobs = null;
     clearDone();
     status.textContent = "";
@@ -140,15 +136,26 @@ export function setupShare(deps: ShareDeps): void {
     }
   };
 
+  let finish = () => {};
   open.addEventListener("click", () => {
+    // close の知らせは遅れて届くので、閉じてすぐ開き直したときは、先に前の回を片づける
+    finish();
     // 選んでいるあいだに街が進まないよう止め、閉じたら元に戻す
-    wasPaused = deps.isPaused();
+    const wasPaused = deps.isPaused();
     deps.setPaused(true);
-    void show();
+    const drawing = new AbortController();
+    finish = () => {
+      finish = () => {};
+      drawing.abort();
+      deps.setPaused(wasPaused);
+    };
+    void show(drawing.signal);
   });
   dialog.addEventListener("close", () => {
-    drawing.abort();
-    deps.setPaused(wasPaused);
+    // 開き直したあとに届いた、前の回の知らせでは片づけない
+    if (!dialog.open) {
+      finish();
+    }
   });
   find<HTMLButtonElement>("#share-close").addEventListener("click", () => dialog.close());
   // 窓の外を押しても閉じる

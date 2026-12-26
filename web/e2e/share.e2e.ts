@@ -125,6 +125,20 @@ test("窓の中の余白を押しても閉じず、外を押すと閉じる", as
   await expect(page.locator("#share")).toBeHidden();
 });
 
+test("閉じてすぐ開き直しても、画像ができ、閉じれば街が動き出す", async ({ page, game }) => {
+  await game.start();
+  await openShare(page);
+  // close の知らせが届く前に開き直す
+  await page.evaluate(() => {
+    document.querySelector<HTMLDialogElement>("#share")?.close();
+    document.querySelector<HTMLElement>("#share-open")?.click();
+  });
+  await expect(page.locator("#share")).toHaveAttribute("data-state", "ready");
+  await expect(page.locator('[data-share="save"]')).toBeEnabled();
+  await page.locator("#share-close").click();
+  await expect(page.locator("#hud")).toHaveAttribute("data-paused", "false");
+});
+
 test("画像ができる前に閉じると、取り消して、また開ける", async ({ page, game }) => {
   await game.start();
   await page.locator("#share-open").click();

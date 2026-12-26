@@ -34,6 +34,7 @@ import { applyInspectReply, type InspectView, setupInspector } from "./inspector
 import { keyAction, PanKeys } from "./keys.ts";
 import { renderLegend } from "./legend.ts";
 import { renderLines } from "./line-panel.ts";
+import { setupLoading } from "./loading.ts";
 import {
   type BulldozePreview,
   bulldozeSummary,
@@ -238,6 +239,13 @@ function element<T extends Element>(selector: string): T {
 }
 
 const status = element<HTMLElement>("#status");
+const loadingScreen = setupLoading(element<HTMLElement>("#loading"));
+/** 動かせなくなったことを示す。 */
+function fail(message: string): void {
+  status.textContent = message;
+  status.dataset.state = "error";
+  loadingScreen.fail(message);
+}
 const hud = element<HTMLElement>("#hud");
 const hudClock = element<HTMLElement>("#hud-clock");
 const hudMoney = element<HTMLElement>("#hud-money");
@@ -365,7 +373,7 @@ let frameStart = false;
 const store = new ChunkStore();
 // Worker から届いた、車を描く道筋
 const moverPaths = new MoverPaths();
-// WebGL2 を使えなくても、時計と操作は動かす
+// WebGL2 を使えないと、読み込み画面が失敗の印を出す
 let mapError: string | null = null;
 function createRenderer(): MapRenderer | null {
   try {
@@ -901,6 +909,13 @@ function startDrawing(reader: SnapshotReader): void {
       draw(header);
     }
     drawMap(reader, header);
+    // 地形が届く前の枠は何も描いていない
+    if (Number(mapCanvas.dataset.drawnChunks) > 0) {
+      loadingScreen.finish();
+    } else if (mapError !== null) {
+      // 覆いを消すと、無地の画面が残る
+      loadingScreen.fail(mapError);
+    }
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
@@ -2517,8 +2532,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "error") {
-    status.textContent = `WASM を動かせなかった：${message.message}`;
-    status.dataset.state = "error";
+    fail(`WASM を動かせなかった：${message.message}`);
     return;
   }
   roadCosts = parseRoadCostTable(message.roadCosts);
@@ -2528,8 +2542,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   try {
     reader = new SnapshotReader(message.memory, message.snapshotOffset);
   } catch (error) {
-    status.textContent = `三重バッファを読めない：${String(error)}`;
-    status.dataset.state = "error";
+    fail(`三重バッファを読めない：${String(error)}`);
     return;
   }
   // 遊ぶ人には、うまく動いているあいだは何も出さない
@@ -2544,6 +2557,6 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
 });
 
 worker.addEventListener("error", (event) => {
-  status.textContent = `Worker を起こせなかった：${event.message}`;
-  status.dataset.state = "error";
+  // スクリプトを取れなかったときの知らせには、message がない
+  fail(["Worker を起こせなかった", event.message].filter(Boolean).join("："));
 });
