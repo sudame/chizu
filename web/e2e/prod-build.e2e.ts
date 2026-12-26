@@ -138,7 +138,10 @@ test("GitHub の issue を書くページへのリンクが見え、知らせが
       await link.click({ trial: true });
       for (const [a, b] of [
         ["#issue-open", "#hudbar"],
-        ["#issue-open", "#notice-bell"],
+        ["#issue-open", "#share-open"],
+        ["#share-open", "#notice-bell"],
+        ["#share-open", "#hudbar"],
+        ["#share-open", "#notice-panel"],
         ["#issue-open", "#notice-panel"],
         ["#notice-panel", "#toolbar"],
       ] as const) {
