@@ -41,7 +41,7 @@ pub const ROAD_UPKEEP_PERMILLE_PER_DAY: i64 = 10;
 
 /// 街の外から買う電気の、供給量 1 あたりの 1 日の値段。
 ///
-/// 発電所の維持費（0.3 ほど）よりずっと高く、買い続ければ半月ほどで発電所を建てる費用を超える。
+/// 発電所の維持費（0.3 ほど）よりずっと高く、買い続ければ 4 日ほどで、同じ量の発電所を建てる費用を超える。
 /// 急いで育てたいときや、発電所のお金が貯まるまでのつなぎに向く。
 pub const BOUGHT_POWER_PRICE: i64 = 4;
 
@@ -328,7 +328,7 @@ impl World {
         if self.policies.is_on(policy) != on {
             self.policies.set(policy, on);
             if policy == Policy::BuyPower {
-                self.supply_dirty = true;
+                self.update_supply();
             } else {
                 self.refresh_environment();
             }
@@ -640,7 +640,6 @@ mod tests {
                 w.apply(&Command::SetPolicy { policy, on }),
                 ApplyOutcome::Applied
             );
-            w.update_supply();
         };
         let dark = |w: &World| {
             w.buildings()

@@ -25,7 +25,7 @@ export const POLICIES: readonly { policy: PolicyName; label: string; effect: str
   {
     policy: "BuyPower",
     label: "電気の買い足し",
-    effect: "足りない電気を、発電所の供給量と同じ量まで、街の外から高く買う",
+    effect: "足りない電気を、発電所の供給量と同じ量まで、街の外から 1 あたり 1 日 4 で買う",
   },
 ];
 
