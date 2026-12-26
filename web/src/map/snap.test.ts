@@ -7,7 +7,9 @@ import {
   isDisconnected,
   isRefused,
   isRoadTile,
+  landRefusal,
   roadEndpoints,
+  snapRadius,
   snapRoadEnd,
   snapRoadStart,
 } from "./snap.ts";
@@ -60,6 +62,12 @@ describe("snapRoadStart", () => {
       new Float64Array([0, 0, 1, 0, 0, 10, 0, 1, 1, 0]),
     );
     expect(snapRoadStart(highway, t(5, 1))).toEqual(t(5, 1));
+    // 高速道路そのものを押したら、つなげる端を始点にする
+    expect(snapRoadStart(highway, t(5, 0))).toEqual(t(0, 0));
+    // 買っていない土地では、近くを押しただけでも同じにする
+    const unowned = () => ({ owned: false, water: false });
+    expect(snapRoadStart(highway, t(5, 2), 2, unowned)).toEqual(t(0, 0));
+    expect(snapRoadStart(highway, t(5, 3), 2, unowned)).toEqual(t(5, 3));
     // 内側の端には吸い付けるが、外の世界につながる外側の端には吸い付けない
     expect(snapRoadStart(highway, t(-1, 1))).toEqual(t(0, 0));
     expect(snapRoadStart(highway, t(11, 0))).toEqual(t(11, 0));
@@ -198,5 +206,52 @@ describe("roadEndpoints", () => {
       from: t(0, 10),
       to: t(9, 10),
     });
+  });
+});
+
+describe("引いて見ているとき", () => {
+  test("吸い付く範囲は、画面での大きさがそろうように広がる", () => {
+    expect(snapRadius(32, false)).toBe(1);
+    expect(snapRadius(8, false)).toBe(1);
+    expect(snapRadius(4, false)).toBe(2);
+    expect(snapRadius(4, true)).toBe(4);
+    expect(snapRadius(1, true)).toBe(6);
+  });
+
+  test("離れた道路にも、近いほうから吸い付く。端は 1 マス遠くても選ぶ", () => {
+    expect(snapRoadStart(roads, t(7, 10), 3)).toEqual(t(10, 10));
+    expect(snapRoadStart(roads, t(15, 13), 3)).toEqual(t(15, 10));
+    expect(snapRoadStart(roads, t(12, 11), 3)).toEqual(t(10, 10));
+    expect(snapRoadStart(roads, t(13, 11), 3)).toEqual(t(13, 10));
+  });
+
+  test("終点は、まだ通っていない道路の手前で離すとつながる", () => {
+    expect(snapRoadEnd(roads, t(15, 0), t(15, 7), 3)).toEqual(t(15, 10));
+  });
+
+  test("短く引いた道路を、曲げて隣の道路へつながない", () => {
+    const corner = buildRoadIndex(
+      new Float64Array([0, 0, 40, 0, 0, 23, 0, 23, 30, 0]),
+      new Float64Array([0, 0, 1, 0, 0, 40, 0, 1, 0, 0, 23, 0, 3, 0, 0, 23, 30, 1, 0, 0]),
+    );
+    for (let y = 3; y <= 7; y++) {
+      expect(snapRoadEnd(corner, t(20, 0), t(20, y), 4)).toEqual(t(20, y));
+    }
+  });
+
+  test("通り越した道路へは戻さず、先へ短く突き出せる", () => {
+    expect(snapRoadEnd(roads, t(15, 0), t(15, 12), 3)).toEqual(t(15, 12));
+  });
+});
+
+describe("landRefusal", () => {
+  const land = ({ x }: { x: number; y: number }) =>
+    x > 20 ? null : { owned: x < 10, water: x === 5 };
+
+  test("買っていない土地と水辺を通る道路を断り、分からないマスでは断らない", () => {
+    expect(landRefusal(land, t(0, 0), t(4, 0))).toBeNull();
+    expect(landRefusal(land, t(0, 0), t(8, 0))).toBe("水辺を通る");
+    expect(landRefusal(land, t(0, 0), t(12, 0))).toBe("買っていない土地を通る");
+    expect(landRefusal(land, t(21, 0), t(25, 0))).toBeNull();
   });
 });
