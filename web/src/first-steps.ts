@@ -217,6 +217,7 @@ export function setupFirstSteps(card: HTMLElement, storage: Storage | null): Fir
   const title = document.createElement("strong");
   const close = document.createElement("button");
   close.type = "button";
+  close.id = "first-steps-close";
   close.textContent = "×";
   close.setAttribute("aria-label", "案内を閉じる");
   const head = document.createElement("header");
