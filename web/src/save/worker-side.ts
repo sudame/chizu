@@ -1,7 +1,12 @@
 // Worker の側の保存と読み込み。画面から始め方を受け取って街を作り、そのあとは保存データを求めに応じて返す。
 // 自動保存の頃合いもここで決め、データを画面へ送る。IndexedDB に書くのは画面の側である。
 
-import { Restoring, record_format_version, Simulation } from "../../wasm/chizu_wasm.js";
+import {
+  new_game_seed,
+  Restoring,
+  record_format_version,
+  Simulation,
+} from "../../wasm/chizu_wasm.js";
 import {
   isSaveToWorker,
   type SaveBody,
@@ -11,7 +16,6 @@ import {
   type SlotId,
 } from "./protocol.ts";
 
-const NEW_GAME_SEED = 0n;
 /** 再生を一続きに回す時間の上限（ミリ秒）。過ぎたら進み具合を送り、ほかのメッセージに譲る。 */
 const RESTORE_SLICE_MS = 50;
 /** 1 回の step で進める tick 数。 */
@@ -127,7 +131,7 @@ export function startSimulation(): Promise<Simulation> {
       starting = true;
       try {
         const loaded = message.save === null ? null : await restore(message.save);
-        const created = loaded?.sim ?? new Simulation(NEW_GAME_SEED);
+        const created = loaded?.sim ?? new Simulation(new_game_seed());
         sim = created;
         post({
           kind: "save:started",

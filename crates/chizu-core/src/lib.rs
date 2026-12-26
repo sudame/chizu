@@ -63,7 +63,7 @@ pub use rng::{Pcg32, RngPurpose, mix_words, rng};
 pub use schedule::{BUCKET_COUNT, DepartureQueue, bucket_at, bucket_of};
 pub use snapshot::{SNAPSHOT_VERSION, SnapshotError};
 pub use state_hash::{StateHash, StateHasher, state_hash_of};
-pub use terrain::{TerrainTiles, is_water, terrain};
+pub use terrain::{NATURAL_SEED_BIT, NEW_GAME_SEED, TerrainTiles, is_water, terrain};
 pub use tile::{CHUNK_AREA, CHUNK_SIDE, ChunkCoord, TilePos, TileRect};
 pub use units::{LaneOffset, Mm, MmPerTick, Money, Tick, WorldPos};
 pub use world::CrossingDenial;

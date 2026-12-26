@@ -13,6 +13,7 @@ import { closeEscapePanels, closeWithEscape, escapeStep, handlesEscape } from ".
 import { setupFeedback } from "./feedback.ts";
 import {
   balanceNote,
+  compactMoney,
   deficitNote,
   type Finance,
   type FinancePanel,
@@ -236,7 +237,8 @@ import {
 import { type SnapshotHeader, SnapshotReader } from "./protocol/snapshot.ts";
 import { GaveUpWindow, RecentRides, railNotices } from "./rail-notice.ts";
 import { parseRoadProbe, RoadProbeGate, roadProbeText } from "./road-probe.ts";
-import { setupSaves } from "./save/main-side.ts";
+import { type SaveLook, setupSaves } from "./save/main-side.ts";
+import { drawCityPicture } from "./save/picture.ts";
 import { setupScaleBar } from "./scale-bar.ts";
 import { SHARE_ADDRESS, type ShareImages, setupShare } from "./share.ts";
 import { cityBox, cityShot, composeImage, type Shot, viewFrame, viewShot } from "./share-image.ts";
@@ -262,9 +264,12 @@ function fail(message: string): void {
   loadingScreen.fail(message);
 }
 const hud = element<HTMLElement>("#hud");
-const hudClock = element<HTMLElement>("#hud-clock");
+const hudDay = element<HTMLElement>("#hud-day");
+const hudTime = element<HTMLElement>("#hud-time");
 const financeToggle = element<HTMLButtonElement>("#finance-toggle");
 const hudMoney = element<HTMLElement>("#hud-money");
+/** 上の帯を 2 行に決める幅。index.html の @media とそろえる。 */
+const narrowScreen = window.matchMedia("(max-width: 480px)");
 const hudDeficit = element<HTMLElement>("#hud-deficit");
 const speedButtons = [...document.querySelectorAll<HTMLButtonElement>("button[data-speed]")];
 const hudSpeed = element<HTMLElement>("#hud-speed");
@@ -303,10 +308,10 @@ const financePanel: FinancePanel = setupFinance(
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-function describeClock(header: SnapshotHeader): string {
+function describeTime(header: SnapshotHeader): string {
   const hour = Math.floor(header.secondOfDay / 3600);
   const minute = Math.floor(header.secondOfDay / 60) % 60;
-  return `${header.day + 1} 日目 ${pad(hour)}:${pad(minute)}`;
+  return ` ${pad(hour)}:${pad(minute)}`;
 }
 
 // 同じ文字なら書き換えない（毎フレーム呼ぶので、レイアウトをやり直させない）
@@ -332,12 +337,16 @@ function alignSpeed(speed: number): void {
 
 function draw(header: SnapshotHeader): void {
   alignSpeed(header.speed);
-  setText(hudClock, describeClock(header));
-  setText(hudMoney, header.money.toLocaleString("ja-JP"));
+  setText(hudTime, describeTime(header));
+  // 狭い幅では桁を縮める。全部の桁は、ボタンの名前と収支の欄にある
+  const compact = narrowScreen.matches;
+  setText(hudDay, compact ? `${header.day + 1}日` : `${header.day + 1} 日目`);
+  setText(hudMoney, compact ? compactMoney(header.money) : header.money.toLocaleString("ja-JP"));
   // 収支が赤字のあいだは、所持金の横に知らせる
   const note = deficitNote(finance);
   const balance = balanceNote(finance);
-  setText(hudDeficit, finance === null ? "" : formatSigned(finance.net));
+  const net = finance?.net ?? 0;
+  setText(hudDeficit, compact ? compactMoney(Math.abs(net), 1e4) : formatSigned(net));
   const moneyLabel = `お金 ${header.money.toLocaleString("ja-JP")}${balance === "" ? "" : `、${balance}`}`;
   if (financeToggle.title !== moneyLabel) {
     financeToggle.title = moneyLabel;
@@ -395,6 +404,19 @@ const firstMarker = element<HTMLElement>("#first-marker");
 const coach = setupCoach(document.querySelector<SVGSVGElement>("#coach") as SVGSVGElement);
 // 新しく始めた街では、道路網が届いたら、高速道路の端が見える所へ地図を動かす
 let frameStart = false;
+// 見ていた所を覚えていない保存データを開いたら、道路と建物が届くのを待って、街全体が収まる所へ地図を動かす
+let frameCityAfter = new Set<"roads" | "buildings">();
+function frameCity(arrived: "roads" | "buildings"): void {
+  if (!frameCityAfter.delete(arrived) || frameCityAfter.size > 0) {
+    return;
+  }
+  const box = cityBox(cityBuildings, cityFacilities, roadSegments, cityTracks);
+  if (box !== null) {
+    camera.fit(box, viewport(), CITY_INSET);
+  }
+}
+/** 街全体を見せるときに空ける、画面の端の幅。上の帯、下の道具、右のボタンの分である。 */
+const CITY_INSET = { left: 32, right: 64, top: 110, bottom: 112 };
 const store = new ChunkStore();
 // Worker から届いた、車を描く道筋
 const moverPaths = new MoverPaths();
@@ -437,9 +459,37 @@ let railStats: RailStats | null = null;
 const gaveUpWindow = new GaveUpWindow();
 const recentRides = new RecentRides();
 // 別の街になるので、駅の乗った人と歩いた人の控えは前の街のものを捨てる
-setupSaves(worker, element<HTMLElement>("#controls"), (isNew) => {
+/** 保存データに添える、見ている所と街の絵。 */
+function currentLook(): SaveLook {
+  const tables = {
+    buildings: cityBuildings,
+    facilities: cityFacilities,
+    segments: roadSegments,
+    tracks: cityTracks,
+  };
+  let picture: string | null = null;
+  try {
+    const box = cityBox(cityBuildings, cityFacilities, roadSegments, cityTracks);
+    picture = box === null ? null : drawCityPicture(tables, box);
+  } catch (error) {
+    // 絵は飾りなので、描けなくても街は保存する
+    console.warn("街の絵を描けなかった", error);
+  }
+  return {
+    view: { x: camera.x, y: camera.y, zoom: camera.zoom },
+    picture,
+    population: overview?.population ?? 0,
+  };
+}
+setupSaves(worker, element<HTMLElement>("#controls"), currentLook, (isNew, view) => {
   firstSteps.begin(isNew);
   frameStart = isNew;
+  frameCityAfter = new Set(isNew || view !== null ? [] : (["roads", "buildings"] as const));
+  if (view !== null) {
+    camera.x = view.x;
+    camera.y = view.y;
+    camera.zoom = Math.min(Math.max(view.zoom, MIN_ZOOM), MAX_ZOOM);
+  }
   gaveUpWindow.reset();
   recentRides.reset();
   railStats = null;
@@ -1924,6 +1974,8 @@ function selectTool(next: Tool, button: HTMLButtonElement): void {
 }
 
 function clickTile(at: Tile): void {
+  // 前に押した結果が、次にすることの案内と混ざらないようにする
+  clearToolMessage();
   if (tool.kind === "road" || tool.kind === "upgrade") {
     if (roadStart === null) {
       roadStart = roadAt(at).from;
@@ -2477,6 +2529,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
         camera.y = at.y;
       }
     }
+    frameCity("roads");
     // test:wasm が読む
     mapCanvas.dataset.removedCrosswalks = String(crosswalks.filter((arm) => arm.removed).length);
     updatePreview();
@@ -2571,6 +2624,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     buildings = buildingMeshes(message.buildings, message.facilities, message.lots);
     cityBuildings = message.buildings;
     cityFacilities = message.facilities;
+    frameCity("buildings");
     if (tool.kind === "none" && cursor !== null) {
       updatePreview();
     }

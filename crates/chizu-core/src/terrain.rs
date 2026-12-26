@@ -3,27 +3,44 @@
 //! 地形は種とマスのワールド座標だけで決まる。チャンクの境目のマスも隣のチャンクを作らずに
 //! 決まるので、水辺は境目で途切れない。
 //!
+//! 作り方は 2 つあり、種のいちばん上のビット（[`NATURAL_SEED_BIT`]）で分ける。
+//!
+//! - 立っている：川が海まで流れる、本物の地形に近い水辺（[`natural`]）。新しい街はこちらで始める。
+//! - 立っていない：下に書く、はじめの作り方。前からある街の保存データや記録を、同じ地形のまま開くために残す。
+//!
+//! 保存データ、記録、フィードバックはどれも種を持つので、作り方を別に覚えなくても、街は始めたときの地形に戻る。
+//!
+//! どちらの作り方も、変えると同じ種から別の地形が生まれ、前からある街の建物が水に沈みうる。
+//! 作り方を変えたいときは、いまのものを残し、種の別のビットで分ける。
+//!
+//! # はじめの作り方
+//!
 //! 水辺は整数だけの値ノイズで作る。格子点に種から引いた値を置き、そのあいだを
 //! smoothstep（3t² − 2t³）で補間する。格子の間隔は 2 の累乗のマス数にして、
 //! 格子点の添え字を算術右シフト（負の座標でも切り下げになる）で求める。
 //!
 //! - 海：間隔の広いノイズが低いところ。
-//! - 川：中くらいの間隔のノイズが真ん中の値をとる等高線のまわりの細い帯。滑らかなノイズの
-//!   等高線は途切れずにつながるので、蛇行する川になる。
+//! - 川：中くらいの間隔のノイズが真ん中の値をとる等高線のまわりの細い帯。
 //! - 開始地点：始めたときに買ってあるチャンクには水辺を置かない。その外側の
 //!   [`START_MARGIN`] マスのあいだは、離れるほど海と川の閾値を本来の値に近づける。
 //!   閾値も座標だけで決まるので、境目のつながりは崩れない。
 //! - 高速道路：外部接続の高速道路の通り道から [`HIGHWAY_CLEARANCE`] マスのあいだには水辺を置かず、
 //!   その外側の [`HIGHWAY_MARGIN`] マスで閾値を本来の値に近づける。通り道も種だけで決まる。
 //!   橋を入れるまでは、高速道路を陸の上に通すためである。
-//!
-//! ここを変えると、同じ種から別の地形が生まれ、ゴールデンのハッシュがすべて変わる。
 
 use crate::rng::{RngPurpose, mix_words};
 use crate::state_hash::{StateHash, StateHasher};
 use crate::tile::{CHUNK_AREA, CHUNK_SIDE, ChunkCoord, TilePos, local_index};
 use crate::world::{START_CHUNK_RADIUS, highway_line};
 use serde::{Deserialize, Serialize};
+
+mod natural;
+
+/// 種のこのビットが立っている街は、本物の地形に近い水辺（[`natural`]）になる。
+pub const NATURAL_SEED_BIT: u64 = 1 << 63;
+
+/// 新しい街の種。北に湾、東に蛇行する川があり、始まりの土地のまわりは平らに開けている。
+pub const NEW_GAME_SEED: u64 = NATURAL_SEED_BIT | 3676;
 
 /// 開始地点のまわりで水辺を抑える幅（マス）。
 pub const START_MARGIN: u64 = 64;
@@ -120,6 +137,14 @@ fn layered_noise(seed: u64, octaves: &[Octave], x: i64, y: i64) -> u64 {
 
 /// マスが水辺（海か川）か。種とワールド座標だけで決まる。
 pub fn is_water(seed: u64, tile: TilePos) -> bool {
+    if seed & NATURAL_SEED_BIT != 0 {
+        return natural::is_water(seed, tile);
+    }
+    is_water_by_threshold(seed, tile)
+}
+
+/// はじめの作り方で、マスが水辺か。
+fn is_water_by_threshold(seed: u64, tile: TilePos) -> bool {
     let from_start = distance_from_start(tile).min(START_MARGIN) * SUPPRESSION_SCALE / START_MARGIN;
     let from_highway = distance_from_highway(seed, tile)
         .saturating_sub(HIGHWAY_CLEARANCE)
@@ -203,12 +228,18 @@ impl TerrainTiles {
 
 /// チャンクの地形を種から作る。同じ種と座標からは必ず同じ地形になる。
 pub fn terrain(seed: u64, coord: ChunkCoord) -> TerrainTiles {
+    if seed & NATURAL_SEED_BIT != 0 {
+        return TerrainTiles {
+            elevation: Box::new([0; CHUNK_AREA]),
+            water: natural::water_rows(seed, coord),
+        };
+    }
     let origin = coord.origin();
     let mut water = [0_u64; CHUNK_SIDE];
     for (ly, row) in water.iter_mut().enumerate() {
         for lx in 0..CHUNK_SIDE {
             let tile = TilePos::new(origin.x + lx as i64, origin.y + ly as i64);
-            if is_water(seed, tile) {
+            if is_water_by_threshold(seed, tile) {
                 *row |= 1 << lx;
             }
         }
@@ -270,7 +301,9 @@ mod tests {
             ChunkCoord::new(-3, 7),
             ChunkCoord::new(i32::MIN, i32::MAX),
         ] {
-            assert_eq!(terrain(42, coord), terrain(42, coord));
+            for seed in [42, NEW_GAME_SEED] {
+                assert_eq!(terrain(seed, coord), terrain(seed, coord));
+            }
         }
     }
 
@@ -285,9 +318,18 @@ mod tests {
 
     #[test]
     fn chunk_tiles_match_the_world_function() {
-        let seed = 7;
-        let coord = ChunkCoord::new(-1, 2);
+        for (seed, coord) in [
+            (7, ChunkCoord::new(-1, 2)),
+            (NEW_GAME_SEED, ChunkCoord::new(1, -4)),
+            (NEW_GAME_SEED, ChunkCoord::new(5, 0)),
+        ] {
+            check_chunk_tiles(seed, coord);
+        }
+    }
+
+    fn check_chunk_tiles(seed: u64, coord: ChunkCoord) {
         let t = terrain(seed, coord);
+        assert!(t.water_count() > 0, "水のないチャンクでは確かめられない");
         let origin = coord.origin();
         for ly in 0..CHUNK_SIDE {
             for lx in 0..CHUNK_SIDE {
@@ -397,6 +439,8 @@ mod tests {
     proptest! {
         #[test]
         fn is_water_is_pure(seed in any::<u64>(), x in any::<i64>(), y in any::<i64>()) {
+            // 自然な水辺は、種ごとに地方の計算がかかるので、`natural` のテストで確かめる
+            let seed = seed & !NATURAL_SEED_BIT;
             let tile = TilePos::new(x, y);
             prop_assert_eq!(is_water(seed, tile), is_water(seed, tile));
         }

@@ -295,6 +295,13 @@ impl Population {
             .then(|| self.citizens.row(id.slot()))
     }
 
+    /// 住民 `id` の職場。行をまるごと読むより軽い。
+    pub fn workplace(&self, id: CitizenId) -> Option<BuildingId> {
+        self.contains_citizen(id)
+            .then(|| self.citizens.workplace[id.slot()])
+            .flatten()
+    }
+
     /// いる住民の ID を ID の順に返す。
     pub fn citizen_ids(&self) -> impl Iterator<Item = CitizenId> + '_ {
         let slots = &self.citizens.slots;

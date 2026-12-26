@@ -235,6 +235,10 @@
       #hud-population {
         font-weight: 600;
       }
+      /* 日と時刻のあいだの空きを残す */
+      #hud-time {
+        white-space: pre;
+      }
       .vsep {
         width: 1px;
         height: 20px;
@@ -1135,28 +1139,127 @@
       dialog p:empty {
         margin: 0;
       }
-      /* 保存の枠。名前と中身を左に、ボタンを右に置く */
-      .save-row {
-        display: flex;
+      /* 保存の枠。街の絵の札を並べ、いちばん新しい街を大きく見せる */
+      .save-cards {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: 12px;
-        align-items: center;
-        justify-content: space-between;
-        padding: 8px 0;
-        border-bottom: 1px solid var(--line);
       }
-      .save-row strong,
-      .save-row span {
+      .save-card {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 0;
+        padding: 6px;
+        font: inherit;
+        color: var(--ink);
+        text-align: left;
+        background-color: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+      }
+      .save-card.primary {
+        grid-column: 1 / -1;
+        border: 2px solid var(--accent);
+      }
+      .save-picture {
+        --size: 32px;
+        position: relative;
+        display: grid;
+        place-items: center;
+        aspect-ratio: 16 / 9;
+        overflow: hidden;
+        color: var(--ink-sub);
+        background: #f4f2ec;
+        border-radius: 8px;
+      }
+      .save-picture[data-empty] {
+        background: none;
+        border: 1.5px dashed #bdc1c6;
+        box-sizing: border-box;
+      }
+      .save-picture img {
         display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
       }
-      .save-row span {
+      /* 絵の大きさは、置く所が --size で決める */
+      svg.save-icon {
+        width: var(--size);
+        height: var(--size);
+      }
+      /* 押すとどうなるかの印。続きからは再生、保存は下向きの矢印 */
+      .save-action {
+        --size: 20px;
+        position: absolute;
+        right: 6px;
+        bottom: 6px;
+        display: grid;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        color: #fff;
+        background: var(--accent);
+        border-radius: 50%;
+      }
+      .save-card.primary .save-action {
+        --size: 32px;
+        inset: 0;
+        width: 56px;
+        height: 56px;
+        margin: auto;
+      }
+      /* 上書きの確かめ。前の街の絵を薄くし、赤い印を真ん中に大きく出す */
+      .save-card[data-armed] {
+        border-color: var(--bad);
+      }
+      .save-card[data-armed] img {
+        opacity: 0.25;
+      }
+      .save-card[data-armed] .save-action {
+        --size: 28px;
+        inset: 0;
+        width: 44px;
+        height: 44px;
+        margin: auto;
+        background: var(--bad);
+      }
+      .save-card:disabled .save-action {
+        display: none;
+      }
+      .save-card:disabled .save-picture {
+        opacity: 0.4;
+      }
+      .save-figures {
+        --size: 15px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0 10px;
+        font-size: 13px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+      .save-figures > span {
+        display: flex;
+        gap: 3px;
+        align-items: center;
+      }
+      .save-name,
+      .save-trouble {
         font-size: 12px;
         color: var(--ink-sub);
       }
+      .save-trouble {
+        color: var(--bad);
+      }
+      @media (max-width: 480px) {
+        .save-cards {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
       dialog > .chip {
         margin-top: 16px;
-      }
-      .save-row .chip {
-        flex: none;
       }
       #save-progress {
         display: block;
@@ -1840,7 +1943,10 @@
         flex-flow: wrap;
         gap: 8px 24px;
         justify-content: center;
-        max-width: 700px;
+        /* 左右の真ん中に置くと幅が画面の半分までになるので、中身の幅を指定する */
+        width: max-content;
+        /* 広い画面では、左下の縮尺に届かない幅まで広げて段を減らす */
+        max-width: min(900px, calc(100vw - 380px));
       }
       #menu-road .row + .row {
         padding-left: 8px;
@@ -2526,6 +2632,10 @@
         #theme-legend {
           display: none;
         }
+        /* 2 段目を開いているあいだはボタンを隠すので、幅いっぱいまで使う */
+        #menu-service {
+          max-width: 100%;
+        }
         /* 右下の拡大と縮小のボタンに届かない幅で折り返す */
         #tool-status {
           max-width: calc(100vw - 2 * (var(--edge) + 40px + var(--gap)));
@@ -2634,15 +2744,170 @@
         #toolbar .tool {
           width: 38px;
         }
-        /* 上の帯の 1 行目に、速度、取り消し、「⋯」のボタンが収まるように詰める */
+      }
+      /* 幅 480px 以下では、上の帯を 2 行に決める。1 行目に速度、「⋯」、需要、2 行目に日付、お金、人口を置く。
+         収支の札や案内の文が変わっても、行の数と地図の見える広さは変わらない */
+      @media (max-width: 480px) {
+        #hudbar,
+        #first-steps {
+          width: 100vw;
+        }
         #hudbar {
-          column-gap: 2px;
+          gap: 2px 4px;
         }
-        #speeds button[data-speed] {
-          width: 38px;
-        }
+        #speeds button,
+        #speeds button[data-speed],
         #hud-toggle {
+          width: 36px;
+          height: 34px;
           padding: 0;
+          border-radius: 17px;
+        }
+        #hud-demand {
+          order: 0;
+          height: 34px;
+          margin-left: auto;
+        }
+        /* 需要の棒を、絵の後ろに重ねる */
+        .mini-bars {
+          gap: 3px;
+        }
+        .mini-bars > span {
+          position: relative;
+          justify-content: center;
+          width: 18px;
+          height: 30px;
+        }
+        .mini-bars svg.demand-icon {
+          position: relative;
+          z-index: 1;
+        }
+        .mini-bars i {
+          position: absolute;
+          inset: 0;
+          width: 100%;
+          height: 100%;
+          border-radius: 3px;
+        }
+        .mini-bars i::before {
+          opacity: 0.4;
+        }
+        #hud {
+          display: flex;
+          flex: 1 0 100%;
+          flex-wrap: nowrap;
+          gap: 10px;
+          min-height: 28px;
+        }
+        #hud > * {
+          margin-left: 0;
+          line-height: 20px;
+        }
+        #hud > #hud-clock {
+          margin-left: 8px;
+        }
+        #hud > #finance-toggle {
+          padding: 4px;
+          margin: 0;
+        }
+        #hud-time {
+          display: none;
+        }
+        /* 取り消しとやり直しは、右上の丸いボタンの下に縦に並べる */
+        #history {
+          position: fixed;
+          top: calc(var(--edge) + 3 * (32px + var(--gap)));
+          right: var(--edge);
+          flex-direction: column;
+          background: var(--panel);
+          border-radius: 16px;
+          box-shadow: var(--shadow);
+        }
+        #history button {
+          width: 32px;
+          min-width: 32px;
+          height: 34px;
+          border-radius: 16px;
+        }
+        /* 右の端から開く一覧と、下から伸びるレイヤーの欄に重なるので隠す */
+        body[data-notices-open] #history,
+        body[data-layers-open] #history {
+          visibility: hidden;
+        }
+        /* 案内は、いまの手順だけを絵にし、ほかは点にして 1 行に収める */
+        #first-steps {
+          flex-wrap: nowrap;
+          gap: 8px;
+          box-sizing: border-box;
+        }
+        #first-steps strong {
+          flex: 1;
+          font-size: 13px;
+          line-height: 1.3;
+        }
+        .step-icon:not([data-state="now"]) {
+          min-width: 8px;
+          width: 8px;
+          height: 8px;
+          background: #dadce0;
+        }
+        .step-icon[data-state="done"] {
+          background: var(--good);
+        }
+        .step-icon:not([data-state="now"]) > svg {
+          display: none;
+        }
+        /* 押した結果が出ているあいだは、道具の説明を引っ込めて 1 行にする。次に地図を押すと、結果のほうが消える */
+        #tool-status:has(#tool-message:not(:empty)) #tool-info {
+          display: none;
+        }
+      }
+      @media (max-width: 380px) {
+        #speeds button,
+        #speeds button[data-speed],
+        #hud-toggle {
+          width: 32px;
+        }
+        #hud {
+          gap: 8px;
+        }
+        /* 字の幅は端末のフォントで変わるので、ゆとりを残す */
+        #hud > * {
+          font-size: 13px;
+        }
+        #hud > #hud-clock {
+          margin-left: 4px;
+        }
+      }
+      @media (max-width: 340px) {
+        #hudbar {
+          padding: 4px 6px;
+        }
+        #speeds button,
+        #speeds button[data-speed],
+        #hud-toggle {
+          min-width: 26px;
+          width: 26px;
+        }
+        .mini-bars > span {
+          width: 16px;
+        }
+        #hud {
+          gap: 5px;
+        }
+        #hud > * {
+          font-size: 12px;
+        }
+        /* 額は収支の欄に任せ、黒字か赤字かの三角だけにする */
+        #hud-deficit {
+          gap: 0;
+          font-size: 0;
+        }
+      }
+      /* 背の低い画面では、下から開いた道具の 2 段目が取り消しのボタンまで届く */
+      @media (max-width: 480px) and (max-height: 640px) {
+        body[data-menu-open] #history {
+          visibility: hidden;
         }
       }
       /* 街をシェアする画面。写す範囲は、実際の画像の札で選ぶ */
@@ -3265,11 +3530,14 @@
         <symbol id="i-smoke" viewBox="0 0 20 20"><path d="M6 15.5h8a3.2 3.2 0 00.6-6.3 4.6 4.6 0 00-8.8-.9A3.7 3.7 0 006 15.5z" /></symbol>
         <symbol id="i-garbage" viewBox="0 0 20 20"><path d="M4 6h12M8 6V4h4v2M5.5 6l1 10.5h7l1-10.5M8.5 9v5M11.5 9v5" /></symbol>
         <symbol id="i-school" viewBox="0 0 20 20"><path d="M10 4L2.5 7.5 10 11l7.5-3.5zM5.5 9v4.5c2.5 2 6.5 2 9 0V9M17.5 7.5v5" /></symbol>
+        <symbol id="i-fire" viewBox="0 0 20 20"><path d="M9.5 2.5c.5 3 4 4 4.5 7 .5-.5.8-1.2.8-2 1.7 3 1 10-4.8 10s-6-6.5-3-9c1.5-1.3 2.5-3 2.5-6zM10 12c-2 2-1.5 5.5 0 5.5s2-3.5 0-5.5" /></symbol>
+        <symbol id="i-police" viewBox="0 0 20 20"><path d="M10 2.5l6 2.2v5c0 4-2.7 6.5-6 7.8-3.3-1.3-6-3.8-6-7.8v-5zM7.3 9.8l2 2 3.5-3.6" /></symbol>
         <symbol id="i-chat" viewBox="0 0 20 20"><path d="M4 4.5h12v8H9.5L6 15.5v-3H4z" /></symbol>
         <symbol id="i-share" viewBox="0 0 20 20"><path d="M10 12.5V3M6.5 6.2L10 2.8l3.5 3.4M6 9H4.5v8h11V9H14" /></symbol>
         <symbol id="i-city" viewBox="0 0 20 20"><path d="M2.5 6.5v-4h4M13.5 2.5h4v4M17.5 13.5v4h-4M6.5 17.5h-4v-4" /><path d="M5.5 14V9H9v5M9 14V6h3v8M12 14v-3.5h2.5V14M4.8 14h10.4" /></symbol>
         <symbol id="i-view" viewBox="0 0 20 20"><path d="M2 10s3-5.2 8-5.2S18 10 18 10s-3 5.2-8 5.2S2 10 2 10z" /><circle cx="10" cy="10" r="2.4" /></symbol>
         <symbol id="i-copy" viewBox="0 0 20 20"><rect x="7" y="7" width="9.5" height="9.5" rx="1.5" /><path d="M13 7V5A1.5 1.5 0 0011.5 3.5H5A1.5 1.5 0 003.5 5v6.5A1.5 1.5 0 005 13h2" /></symbol>
+        <symbol id="i-start" viewBox="0 0 20 20"><path d="M7 4.5v11l8.5-5.5z" fill="currentcolor" /></symbol>
         <symbol id="i-save" viewBox="0 0 20 20"><path d="M10 3v9.5M6.5 9.3l3.5 3.400 3.5-3.400M3.5 14v3h13v-3" /></symbol>
         <symbol id="i-image" viewBox="0 0 20 20"><rect x="2.5" y="4" width="15" height="12" rx="1.5" /><circle cx="7" cy="8" r="1.3" /><path d="M3 14.5l4.5-3.5 3 2 3.5-4 3.5 3.5" /></symbol>
         <symbol id="i-next" viewBox="0 0 20 20"><path d="M7.5 4.5L13 10l-5.5 5.5" /></symbol>
@@ -3301,7 +3569,7 @@
         <button type="button" id="hud-demand" aria-label="需要" aria-controls="hud-details" aria-expanded="false"><span class="mini-bars" aria-hidden="true"><span style="--c: #5b7f3a"><svg class="icon demand-icon" aria-hidden="true"><use href="#i-home" /></svg><i></i></span><span style="--c: #4a69a8"><svg class="icon demand-icon" aria-hidden="true"><use href="#i-shop" /></svg><i></i></span><span style="--c: #8a6d24"><svg class="icon demand-icon" aria-hidden="true"><use href="#i-factory" /></svg><i></i></span><span style="--c: #33808a"><svg class="icon demand-icon" aria-hidden="true"><use href="#i-office" /></svg><i></i></span></span></button>
         <span class="vsep" aria-hidden="true"></span>
         <p id="hud">
-          <span id="hud-clock">1 日目 00:00</span>
+          <span id="hud-clock"><span id="hud-day">1 日目</span><span id="hud-time"> 00:00</span></span>
           <span class="vsep" aria-hidden="true"></span>
           <button type="button" id="finance-toggle" aria-controls="finance" aria-expanded="false">
             <svg class="icon hud-icon coin" aria-hidden="true"><use href="#i-coin" /></svg>
@@ -3466,6 +3734,14 @@
         <div class="row">
           <button type="button" class="tool-card" data-tool="service-SmallSchool" aria-pressed="false">小さな学校</button>
           <button type="button" class="tool-card" data-tool="service-LargeSchool" aria-pressed="false">大きな学校</button>
+        </div>
+        <div class="row">
+          <button type="button" class="tool-card" data-tool="service-FireHouse" aria-pressed="false">消防分署</button>
+          <button type="button" class="tool-card" data-tool="service-FireStation" aria-pressed="false">消防署</button>
+        </div>
+        <div class="row">
+          <button type="button" class="tool-card" data-tool="service-PoliceBox" aria-pressed="false">交番</button>
+          <button type="button" class="tool-card" data-tool="service-PoliceStation" aria-pressed="false">警察署</button>
         </div>
       </div>
       <div id="menu-rail" class="tool-menu panel" hidden>

@@ -27,7 +27,12 @@ async function saveToSlot1(page: Page, game: Game): Promise<{ hash: string; mone
   await expect(page.locator("#city-numbers")).toHaveAttribute("data-buildings", /^[1-9]/);
   await openHudDetails(page);
   await game.saveOpen.click();
-  await page.locator('#save-dialog button[data-save="manual-1"]').click();
+  // 保存 1 には開いた街が入っているので、もう一度押すまで上書きしない
+  const card = page.locator('#save-dialog button[data-save="manual-1"]');
+  await card.click();
+  await expect(card).toHaveAttribute("data-armed", "");
+  await expect(game.saveOpen).not.toHaveAttribute("data-last-slot", "manual-1");
+  await card.click();
   await expect(game.saveOpen).toHaveAttribute("data-last-slot", "manual-1");
   const hash = (await game.saveOpen.getAttribute("data-last-hash")) ?? "";
   const money = (await game.saveOpen.getAttribute("data-last-money")) ?? "";
@@ -83,7 +88,13 @@ test("ゲーム内の日が変わると自動保存され、続きから始め�
   await page.reload();
   await expect(slot(page, "auto")).toBeEnabled();
   await expect(slot(page, "manual-1")).toBeEnabled();
-  await expect(startDialog(page)).toContainText("日目");
+  // 札には、街の絵と、日やお金の数が並ぶ
+  await expect(slot(page, "auto").locator(".save-picture img")).toHaveJSProperty(
+    "naturalWidth",
+    320,
+  );
+  await expect(slot(page, "auto")).toContainText("2日");
+  await expect(slot(page, "auto")).toHaveAttribute("aria-label", /自動保存の続きから.*日目.*人口/);
 });
 
 test("保存した街を読み込むと、記録を再生せずに同じ街の続きから始まる", async ({ page, game }) => {
@@ -171,4 +182,29 @@ test("2 つ目のタブでは、自動保存しないと示し、閉じるまで
   await expect(alert).toBeVisible();
   await alert.locator("button").click();
   await expect(alert).toBeHidden();
+});
+
+test("保存したときに見ていた所で開く", async ({ page, game }) => {
+  await game.open(WITHOUT_UTILITIES, 9, UNTIL_HOMES);
+  await game.panTo(60, 10);
+  const before = await game.camera();
+  await openHudDetails(page);
+  await game.saveOpen.click();
+  await page.locator('#save-dialog button[data-save="manual-2"]').click();
+  await expect(game.saveOpen).toHaveAttribute("data-last-slot", "manual-2");
+  await game.openSlot("manual-2");
+  await expect(game.saveOpen).toHaveAttribute("data-loaded-hash", /./);
+  await expect.poll(() => game.camera()).toEqual(before);
+});
+
+test("見ていた所を覚えていない保存データは、街全体が収まる所で開く", async ({ page, game }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await game.start();
+  // 端から端までが、始まりの倍率（4）では画面の幅に入らない道路
+  const road = { type: "BuildRoad", from: [2, 30], to: [120, 30], kind: "Small" };
+  await game.putSave("manual-1", buildCity([road], 1), null);
+  await game.openSlot("manual-1");
+  await expect.poll(async () => (await game.camera()).zoom).toBeLessThan(4);
+  expect((await game.screenOf(2, 30)).x).toBeGreaterThan(0);
+  expect((await game.screenOf(121, 30)).x).toBeLessThan(390);
 });

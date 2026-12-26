@@ -165,13 +165,14 @@ cargo run -p chizu-cli -- feedback/<日時>-<番号>/commands.rec <seed> <tick>
 - 同じセッションに同時に打ってもよい。`session.lock` のロックで 1 つずつ動く。
 
 ```sh
-cargo run -p chizu-cli -- agent new <dir> <seed>          # セッションを作る
+cargo run -p chizu-cli -- agent new <dir>                 # 画面の新しい街と同じ種でセッションを作る
+cargo run -p chizu-cli -- agent new <dir> <seed>          # 種を決めてセッションを作る
 cargo run -p chizu-cli -- agent new <dir> --from <fb>     # フィードバックを写してセッションを作る
 cargo run -p chizu-cli -- agent act <dir> <commands.json> [--verbose]  # いまの tick でコマンドを適用する
 cargo run -p chizu-cli -- agent advance <dir> <ticks>     # 時間を進める
 cargo run -p chizu-cli -- agent observe <dir>             # 街の様子を JSON で出す
 cargo run -p chizu-cli -- agent export <dir>              # 再現の手順を、Issue に貼れる markdown で出す
-cargo run -p chizu-cli -- agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail|noise|pollution|park|health|garbage|education|walkers]  # 範囲の地図を文字のマス目で出す（traffic は道路を混み具合で、rail は線路を路線の色の番号で、noise と pollution と park は騒音と汚染と公園の緑の強さで、health と garbage と education は住宅への医療とゴミ処理と教育の届き方で、walkers は渡るのを待つ歩く人の溜まり場を人数の段階で出す）
+cargo run -p chizu-cli -- agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail|noise|pollution|park|health|garbage|education|fire|police|walkers]  # 範囲の地図を文字のマス目で出す（traffic は道路を混み具合で、rail は線路を路線の色の番号で、noise と pollution と park は騒音と汚染と公園の緑の強さで、health、garbage、education、fire、police は住宅への医療、ゴミ処理、教育、消防、警察の届き方で、walkers は渡るのを待つ歩く人の溜まり場を人数の段階で出す）
 ```
 
 map は observe と同じく何も書かず、フィードバックのディレクトリにも打てる。1 マスを 1 文字にして、先頭に凡例、上に x、行頭に y の目盛りを付ける。
@@ -212,6 +213,14 @@ Issue にそのまま貼れる markdown で出す。何も書かないので、�
 地図に出すもの（マスの種類、建物、施設、道路の種類）を足したら、`agent/map.rs` の凡例と文字も足す。
 コマンドと JSON を行き来する match はワイルドカードなしで書いてあるので、`Command` の種類や欄を足すと chizu-cli がコンパイルで止まる。
 
+## 地形
+
+水辺は `crates/chizu-core/src/terrain.rs` が種と座標だけから作る。作り方は 2 つあり、種のいちばん上のビットで分ける。
+
+- 立っている種（2 の 63 乗以上）は、川が海まで流れる作り方（`terrain/natural.rs`）になる。画面の新しい街は `NEW_GAME_SEED` で始める。
+- 立っていない種は、はじめの作り方のままにする。前からある街の保存データを、同じ地形で開くためである。
+- どちらも変えない。変えると、前からある街の建物が水に沈みうる。作り方を変えるときは、種の別のビットで分ける。
+
 ## 保存
 
 ブラウザの中の保存は、種、tick、コマンドの記録と、街の状態を IndexedDB（`chizu` の `saves`）に書く。
@@ -219,6 +228,7 @@ Issue にそのまま貼れる markdown で出す。何も書かないので、�
 種から作った街に記録を再生して作り直す。記録は、フィードバックの再現とこの作り直しのために残す。
 
 - 枠は自動保存 1 つと手動保存 3 つである。自動保存は、ゲーム内の日が変わったときと、実時間で 1 分たって何か変わっていたときに走る。
+- 保存データには、保存したときに見ていた所（真ん中のマスと拡大率）、街の絵、人口も書く。開いたときに同じ所を見せ、街を選ぶ画面と保存の画面には、街の絵の札を並べる（`web/src/save/picture.ts`）。覚えていない古い保存データは、街全体が収まる所で開く。
 - 自動保存があるときに新しく始めると、前の自動保存を「自動保存（前の街）」の枠に退避する。
 - 自動保存の枠に書けるのは、Web Locks の `chizu-auto-save` を取れた 1 つのタブだけである。
 - 保存データを作るのと再生するのは `crates/chizu-wasm/src/save.rs`、画面の側は `web/src/save/` にある。IndexedDB に書くのはメインスレッドで、再生は Worker の中で少しずつ回す。

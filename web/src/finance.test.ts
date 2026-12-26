@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   balanceNote,
   barShare,
+  compactMoney,
   deficitNote,
   EXPENSE_ICONS,
   fareCommand,
@@ -30,16 +31,16 @@ import {
 import { FINANCE_LENGTH, isWorkerToMain } from "./protocol/messages.ts";
 
 // 税率の上限、税率 4 つ、税収 4 つ、道路、発電所、浄水場、駐車場の維持費、駐車場の料金、料金の上限、料金の収入、鉄道の維持費、
-// 運賃、運賃の上限、運賃の収入、公園の維持費。続けて政策ごとに、入れているか、使えるようになる人口、費用。最後に医療、ゴミ処理、教育の維持費
+// 運賃、運賃の上限、運賃の収入、公園の維持費。続けて政策ごとに、入れているか、使えるようになる人口、費用。最後に医療、ゴミ処理、教育、消防、警察の維持費
 const SAMPLE = [
   300, 100, 120, 100, 0, 1_000, 400, 300, 0, 180, 1_200, 0, 96, 10, 50, 120, 24, 5, 20, 60, 150, 0,
-  0, 40, 0, 0, 60, 0, 10_000, 60, 70, 20, 10,
+  0, 40, 0, 0, 60, 0, 10_000, 60, 70, 20, 5, 3, 2,
 ];
 /** 切っている政策と、公共サービスの維持費。 */
-const NO_POLICIES = Array.from({ length: 12 }, () => 0);
+const NO_POLICIES = Array.from({ length: 14 }, () => 0);
 const DEFICIT = [
   300, 100, 100, 100, 100, 0, 0, 0, 0, 180, 1_200, 0, 96, 10, 50, 0, 0, 5, 20, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
 
 describe("parseFinance", () => {
@@ -60,7 +61,7 @@ describe("parseFinance", () => {
       parkingUpkeep: 96,
       railUpkeep: 24,
       parkUpkeep: 150,
-      publicUpkeep: [70, 20, 10],
+      publicUpkeep: [70, 20, 5, 3, 2],
       parkingFee: 10,
       maxParkingFee: 50,
       parkingFees: 120,
@@ -171,7 +172,9 @@ describe("文言と数字の整形", () => {
       { label: "公園の維持費", value: "-150" },
       { label: "医療の維持費", value: "-70" },
       { label: "ゴミ処理の維持費", value: "-20" },
-      { label: "教育の維持費", value: "-10" },
+      { label: "教育の維持費", value: "-5" },
+      { label: "消防の維持費", value: "-3" },
+      { label: "警察の維持費", value: "-2" },
     ]);
     expect(rows.parkingFees).toEqual({ label: "駐車場の料金", value: "+120" });
     expect(rows.fares).toEqual({ label: "鉄道の運賃", value: "+60" });
@@ -436,4 +439,19 @@ describe("政策のボタン", () => {
     button.press();
     expect(sent.at(-1)).toEqual({ kind: "SetPolicy", policy: "QuietRoads", on: false });
   });
+});
+
+it("狭い幅の額は、大きいときだけ万と億で縮め、多く見せない", () => {
+  expect([0, 999_999, 1_239_999, 123_456_789, -1_239_999].map((v) => compactMoney(v))).toEqual([
+    "0",
+    "999,999",
+    "123万",
+    "1.2億",
+    "-123万",
+  ]);
+  expect([9_999, 12_399, 123_456].map((v) => compactMoney(v, 1e4))).toEqual([
+    "9,999",
+    "1.2万",
+    "12万",
+  ]);
 });
