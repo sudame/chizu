@@ -74,7 +74,8 @@ observe の buildings.residentialByDensity: 住宅を密度で分けた数。hig
   buildings 建物の数、households 住める世帯の数の上限、housedHouseholds 住んでいる世帯の数。
 observe の zoneTiles: 塗る区画（Residential は高密度、ResidentialLow は低密度）ごとの、painted 塗ったマスの数と、
   empty そのうち建物の建っていないマスの数。低密度は間口 1 の深い敷地を作らないので、塗った間口の端数が 1 マスの列の奥は空きのまま残る。
-observe の shortages: 主の網の余りが負の種類（"power"、"water"）の一覧。足りているときは空。lowHeadroom は足りないと偽になるので、足りないことはここか main.shortage で読む。
+observe の shortages: 主の網の余りが 0 以下で、街の成長が止まっている種類（"power"、"water"）の一覧。余りがあるときは空。lowHeadroom は余りが負だと偽になるので、止まっていることはここか main.shortage で読む。
+  余りが供給量の 1 割を切る（lowHeadroom）と、新築と段階の上昇が、余りが減るほど間を空けて鈍る。余りを使い切ると止まる。
 observe の utilities（power と water）:
   capacity と demand 道路網をまたいだ供給量と需要の合計。この合計から余りは出さない。つながっていない施設の分まで足されて、
   主の網が足りないのに余っているように見えるからである。余りは次の 2 つに分けて読む。
@@ -84,7 +85,7 @@ observe の utilities（power と water）:
   perFacilityCapacity（その種類の施設 1 基の供給量。電気は発電所、水道は浄水場）、
   perFacilityPeople（施設 1 基で増える人数。perFacilityCapacity × housedCitizens ÷ 街の需要の合計を整数で求め、小数は切り捨てる。headroomPeople と同じ 1 人あたりの需要で割る。人口か需要の合計が 0 なら null）、
   trend（余りの減り方。下）、
-  shortage（headroom < 0。足りなくて新築が止まる）、shortBy（足りない量。足りているときは 0）、
+  shortage（需要があって headroom <= 0。新築と段階の上昇が止まる）、shortBy（足りない量。足りているときは 0）、
   at（網の中で需要が最も大きい建物の道路に面したマス）。
   others 主の網以外で、施設か建物のある道路網の networks（数）と capacity、demand、headroom（その差）、headroomPeople、
     each（その網ごとの capacity、demand、headroom、headroomPeople、代表のマス at）。
@@ -2025,8 +2026,8 @@ fn observe(world: &World, before: &CarSample) -> Value {
                 "perFacilityCapacity": kind.capacity(),
                 "perFacilityPeople": facility_people(kind, need, housed),
                 "lowHeadroom": b.demand > 0 && headroom >= 0 && permille.is_some_and(|p| p < 100),
-                // 足りない（headroom < 0）。lowHeadroom は足りないと偽になるので、足りないことはこちらで読む。
-                "shortage": headroom < 0,
+                // 余りがなく、成長が止まっている。lowHeadroom は余りが負だと偽になるので、止まっていることはこちらで読む。
+                "shortage": b.demand > 0 && headroom <= 0,
                 "shortBy": (-headroom).max(0),
                 "at": balance.spots[i].map(|p| json!([p.x, p.y])),
                 "networkMark": balance.network_mark(i),
@@ -2077,7 +2078,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
         })
     };
     let utilities = json!({"power": utility(0), "water": utility(1)});
-    // 主の網の余りが負の種類（power、water）。lowHeadroom は足りないと偽になるので、足りないことは shortage と shortages で知らせる。
+    // 主の網の余りが 0 以下の種類（power、water）。lowHeadroom は余りが負だと偽になるので、止まっていることは shortage と shortages で知らせる。
     let shortages: Vec<&str> = ["power", "water"]
         .into_iter()
         .filter(|k| utilities[k]["main"]["shortage"] == true)

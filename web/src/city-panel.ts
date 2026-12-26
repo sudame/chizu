@@ -263,7 +263,12 @@ export function utilityLowHeadroom(stats: CityStats): UtilityShortage | null {
     const left = Math.floor(((supply - m.demand) * 100) / supply);
     if (left < LOW_HEADROOM_PERCENT) {
       const rest = stats.peopleKnown ? `（${formatPeople(people)}）` : "";
-      reasons.push(`${name}の余りが ${left}% になった${rest}。${facility}を足す用意をする`);
+      // 中核は、余りが 1 割を切ると新築と段階の上昇を間引き、尽きると止める
+      reasons.push(
+        m.demand >= supply
+          ? `${name}の余りがなくなり、街の成長が止まっている。${facility}を足す`
+          : `${name}の余りが ${left}% になり、街の成長が鈍っている${rest}。${facility}を足す用意をする`,
+      );
     }
   };
   add("電気", "発電所", m.power, stats.powerPeople);
