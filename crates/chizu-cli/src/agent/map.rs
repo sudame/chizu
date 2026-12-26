@@ -11,8 +11,8 @@ use chizu_core::network::{NodeControl, SegmentKind};
 use chizu_core::rail::choice::{STATION_WALK_RADIUS, in_walk_range};
 use chizu_core::tile::local_index;
 use chizu_core::{
-    CHUNK_SIDE, CROWD_LEVELS, Congestion, PublicService, Reading, ServiceKind, TilePos, TileRect,
-    World, Zone, ZoneKind, crowd_level, is_water,
+    CHUNK_SIDE, CROWD_LEVELS, Congestion, NATURAL_SEED_BIT, PublicService, Reading, ServiceKind,
+    TilePos, TileRect, World, Zone, ZoneKind, crowd_level, is_water,
 };
 
 /// 1 回の出力に載せる文字（セル）の数の上限。始めに買ってある 192×192 マスが、縮尺 2 でちょうど収まる。
@@ -442,6 +442,10 @@ fn min_scale(width: u64, height: u64) -> u64 {
     lo
 }
 
+/// 川が海まで流れる地形の街で、一度に描ける範囲の 1 辺（マス）。
+/// 川は 4,096 マス四方ごとに流れを解くので、広すぎると描き終わらない。
+const MAX_NATURAL_SPAN: u64 = 12_288;
+
 /// 見本のマスの位置。セルの幅 `len` マスを `SAMPLES_PER_SIDE` 点までに間引く。
 fn sample_offsets(len: i64) -> impl Iterator<Item = i64> {
     let n = len.min(SAMPLES_PER_SIDE);
@@ -468,6 +472,11 @@ pub fn render(
             "--scale {scale} は範囲の長い辺 {} マスより大きい。1 以上、{} 以下にする",
             width.max(height),
             width.max(height)
+        ));
+    }
+    if world.seed() & NATURAL_SEED_BIT != 0 && width.max(height) > MAX_NATURAL_SPAN {
+        return Err(format!(
+            "範囲 {width}×{height} マスは広すぎる。1 辺を {MAX_NATURAL_SPAN} マス以下にする"
         ));
     }
     let (cols, rows) = (width.div_ceil(scale), height.div_ceil(scale));

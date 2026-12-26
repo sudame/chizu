@@ -29,7 +29,7 @@ use crate::rng::{RngPurpose, mix_words};
 use crate::tile::{CHUNK_SIDE, ChunkCoord, TilePos};
 use crate::world::{START_CHUNK_RADIUS, highway_line};
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, VecDeque};
+use std::collections::{BTreeSet, BinaryHeap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// 地方の 1 辺（マス）。始まりの土地の地方は原点を真ん中に置き、高速道路の全体を含む。
@@ -50,7 +50,7 @@ const UNIT: i64 = 1 << 16;
 const RIVER_CELLS: u32 = 240;
 /// 流れを解く回数。
 const FLOW_ROUNDS: usize = 6;
-/// これより小さい、海とつながらない窪み（セルの数）は埋める。
+/// 海とみなす、つながった水のセルの数。これより小さい窪みは埋める。
 const MIN_SEA_CELLS: usize = 1200;
 
 /// 高さを決める層。波長（マスの 2 の累乗）と強さ（[`UNIT`] を 256 とする）。
@@ -315,16 +315,19 @@ impl Region {
             (min.x + x * CELL + CELL / 2, min.y + y * CELL + CELL / 2)
         };
 
-        let mut height: Vec<i64> = (0..n)
+        let height: Vec<i64> = (0..n)
             .map(|i| {
                 let (x, y) = center(i);
                 raw_height(seed, &origin, x, y)
             })
             .collect();
-        let fill = fill_hollows(&mut height);
-
-        // 海が 1 つもない地方には、川も湖もできない
-        let sinks: Vec<bool> = height.iter().map(|h| *h < 0).collect();
+        // 川は海にだけ注ぐ。海が 1 つもない地方には、川も湖もできない
+        let (sinks, fill) = find_sea(&Cells {
+            seed,
+            origin: &origin,
+            min: (min.x / CELL, min.y / CELL),
+            height: &height,
+        });
 
         let resist: Vec<i64> = (0..n)
             .map(|i| {
@@ -434,43 +437,130 @@ impl Segment {
     }
 }
 
-/// 海とつながらない小さな窪みを `height` で 0 以上にし、そこを埋める高さをセルの角ごとに返す。
-/// 縁に近い窪みは、隣の地方から見ても同じになるように残す。
-fn fill_hollows(height: &mut [i64]) -> Vec<i64> {
+/// セルの真ん中の高さと、つながりを調べる。セルは、世界のどこからでも同じ座標で指す。
+struct Cells<'a> {
+    seed: u64,
+    origin: &'a Origin,
+    /// 地方の左上のセル。
+    min: (i64, i64),
+    /// 地方の中のセルの高さ。
+    height: &'a [i64],
+}
+
+impl Cells<'_> {
+    /// 地方の中のセルの添え字。
+    fn index(&self, (x, y): (i64, i64)) -> Option<usize> {
+        let side = CELLS as i64;
+        let (x, y) = (x - self.min.0, y - self.min.1);
+        ((0..side).contains(&x) && (0..side).contains(&y)).then(|| (y * side + x) as usize)
+    }
+
+    fn height(&self, c: (i64, i64)) -> i64 {
+        self.index(c).map_or_else(
+            || {
+                raw_height(
+                    self.seed,
+                    self.origin,
+                    c.0 * CELL + CELL / 2,
+                    c.1 * CELL + CELL / 2,
+                )
+            },
+            |i| self.height[i],
+        )
+    }
+
+    /// `c` と隣の水のセルのうち、真ん中どうしを結ぶ線がずっと水の上にあるもの。
+    /// 線は高さを求める点を通るので、点がどれも負なら、あいだのマスもすべて水になる。
+    fn joined(&self, c: (i64, i64)) -> impl Iterator<Item = (i64, i64)> {
+        let here = self.height(c);
+        [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            .into_iter()
+            .filter_map(move |(dx, dy)| {
+                let next = (c.0 + dx, c.1 + dy);
+                let (x, y) = (c.0 * CELL + CELL / 2, c.1 * CELL + CELL / 2);
+                let far = self.height(next);
+                // どちらも深ければ、あいだに陸が顔を出すことはない
+                let deep = here.max(far) < -UNIT / 2;
+                let wet = far < 0
+                    && (deep
+                        || (1..CELL / HEIGHT_STEP).all(|k| {
+                            let d = k * HEIGHT_STEP;
+                            raw_height(self.seed, self.origin, x + dx * d, y + dy * d) < 0
+                        }));
+                wet.then_some(next)
+            })
+    }
+}
+
+/// 海のセルと、窪みを埋めるためにセルの角ごとに足す高さ。
+///
+/// 海は、[`MIN_SEA_CELLS`] セル以上つながった水である。地方の縁にかかる水は、地方の外までたどって数えるので、
+/// 隣の地方から見ても同じ答えになる。海でない窪みは埋める。縁にかかる窪みだけは、隣の地方とそろうように残す。
+fn find_sea(cells: &Cells) -> (Vec<bool>, Vec<i64>) {
+    let n = cells.height.len();
     let corners = |i: usize| {
         let at = (i / CELLS) * (CELLS + 1) + i % CELLS;
         [at, at + 1, at + CELLS + 1, at + CELLS + 2]
     };
-    let mut fill = vec![0; (CELLS + 1) * (CELLS + 1)];
-    let mut seen = vec![false; height.len()];
+    let mut sea = vec![false; n];
+    let mut water: Vec<bool> = cells.height.iter().map(|h| *h < 0).collect();
+    let mut seen = vec![false; n];
     let mut hollows = Vec::new();
-    for start in 0..height.len() {
-        if seen[start] || height[start] >= 0 {
+    for start in 0..n {
+        if seen[start] || !water[start] {
             continue;
         }
         seen[start] = true;
-        let mut hollow = vec![start];
-        let mut open = false;
+        let at = |i: usize| {
+            (
+                cells.min.0 + (i % CELLS) as i64,
+                cells.min.1 + (i / CELLS) as i64,
+            )
+        };
+        // 地方の中をたどり終えても足りないときだけ、外へ出たセルから続きをたどる
+        let mut inside = vec![start];
+        let mut outside: Vec<(i64, i64)> = Vec::new();
         let mut k = 0;
-        while k < hollow.len() {
-            let i = hollow[k];
-            k += 1;
-            open |= rim(i) < RIM;
-            for (j, _) in neighbors(i) {
-                if height[j] < 0 && !seen[j] {
-                    seen[j] = true;
-                    hollow.push(j);
+        while k < inside.len() {
+            for next in cells.joined(at(inside[k])) {
+                match cells.index(next) {
+                    Some(j) if !seen[j] => {
+                        seen[j] = true;
+                        inside.push(j);
+                    }
+                    Some(_) => {}
+                    None => outside.push(next),
                 }
             }
+            k += 1;
         }
-        if !open && hollow.len() < MIN_SEA_CELLS {
-            hollows.push(hollow);
+        let mut size = inside.len();
+        if size < MIN_SEA_CELLS && !outside.is_empty() {
+            let mut found: BTreeSet<(i64, i64)> = inside.iter().map(|&i| at(i)).collect();
+            while let Some(c) = outside.pop() {
+                if found.len() >= MIN_SEA_CELLS {
+                    break;
+                }
+                if found.insert(c) {
+                    outside.extend(cells.joined(c));
+                }
+            }
+            size = found.len();
+        }
+        if size >= MIN_SEA_CELLS {
+            for i in inside {
+                sea[i] = true;
+            }
+        } else if inside.iter().all(|&i| rim(i) >= RIM) {
+            hollows.push(inside);
         }
     }
-    for hollow in hollows {
-        let depth = hollow.iter().map(|&i| -height[i]).max().unwrap_or(0);
-        for i in hollow {
-            height[i] = 0;
+
+    let mut fill = vec![0; (CELLS + 1) * (CELLS + 1)];
+    for hollow in &hollows {
+        let depth = hollow.iter().map(|&i| -cells.height[i]).max().unwrap_or(0);
+        for &i in hollow {
+            water[i] = false;
             // 窪みの外の 1 セルまで埋めて、縁に水たまりを残さない
             for j in neighbors(i).map(|(j, _)| j).chain([i]) {
                 for c in corners(j) {
@@ -479,13 +569,30 @@ fn fill_hollows(height: &mut [i64]) -> Vec<i64> {
             }
         }
     }
-    // 残した海にかかる所は埋めない
-    for i in (0..height.len()).filter(|&i| height[i] < 0) {
+    // セルの真ん中の高さだけでは見つからない小さな水たまりは、水のセルから離れた所を少し高くして消す
+    let mut near_water = vec![false; fill.len()];
+    for i in (0..n).filter(|&i| water[i]) {
+        for j in neighbors(i).map(|(j, _)| j).chain([i]) {
+            for c in corners(j) {
+                near_water[c] = true;
+            }
+        }
+    }
+    for y in RIM..=CELLS - RIM {
+        for x in RIM..=CELLS - RIM {
+            let c = y * (CELLS + 1) + x;
+            if !near_water[c] {
+                fill[c] = fill[c].max(UNIT / 6);
+            }
+        }
+    }
+    // 残した水にかかる所は埋めない
+    for i in (0..n).filter(|&i| water[i]) {
         for c in corners(i) {
             fill[c] = 0;
         }
     }
-    fill
+    (sea, fill)
 }
 
 /// 流れの太い所を、なめらかな線にする。
@@ -898,8 +1005,8 @@ mod tests {
     }
 
     #[test]
-    fn rivers_and_lakes_reach_the_sea() {
-        for seed in seeds() {
+    fn large_waters_near_the_start_are_connected() {
+        for seed in (0..12).map(|k| NATURAL_SEED_BIT | k).chain([NEW_GAME_SEED]) {
             let w = Window::new(seed, 10);
             let mut seen = vec![false; w.water.len()];
             for i in 0..w.water.len() {
@@ -913,6 +1020,34 @@ mod tests {
                         i / w.side
                     );
                 }
+            }
+        }
+    }
+
+    /// 地方の全体で、川と湖のどのマスからも、水だけを伝って海に出られる。
+    #[test]
+    fn every_river_in_the_region_reaches_the_sea() {
+        let half = (REGION / 2) as i32 / CHUNK_SIDE as i32;
+        for seed in [NEW_GAME_SEED, NATURAL_SEED_BIT | 9] {
+            let region = region_at(seed, 0, 0);
+            assert!(!region.segments.is_empty());
+            // 縁の外まで見るので、窓は地方より 1 チャンク広い
+            let w = Window::new(seed, half);
+            let shift = i64::from(half) * CHUNK_SIDE as i64;
+            let mut seen = vec![false; w.water.len()];
+            for s in &region.segments {
+                let (x, y) = ((s.a.0 >> FP) + shift, (s.a.1 >> FP) + shift);
+                let at = y as usize * w.side + x as usize;
+                if !w.water[at] || seen[at] {
+                    continue;
+                }
+                let (count, edge) = w.flood(at, &mut seen);
+                let sea = MIN_SEA_CELLS * (CELL * CELL) as usize / 4;
+                assert!(
+                    edge || count >= sea,
+                    "種 {seed}：{:?} の川が、{count} マスの水で終わる",
+                    s.a
+                );
             }
         }
     }
@@ -978,10 +1113,13 @@ mod tests {
     fn terrain_of_existing_cities_does_not_change() {
         let hash_of = |seed: u64| {
             let mut bytes = Vec::new();
-            for cy in -8..8 {
-                for cx in -8..8 {
-                    for row in water_rows(seed, ChunkCoord::new(cx, cy)) {
-                        bytes.extend_from_slice(&row.to_le_bytes());
+            // 始まりの土地のまわり、地方の境目、遠くの地方
+            for (x0, y0) in [(-8, -8), (24, 24), (-40, 200)] {
+                for cy in y0..y0 + 16 {
+                    for cx in x0..x0 + 16 {
+                        for row in water_rows(seed, ChunkCoord::new(cx, cy)) {
+                            bytes.extend_from_slice(&row.to_le_bytes());
+                        }
                     }
                 }
             }
@@ -990,7 +1128,7 @@ mod tests {
         let got = [NEW_GAME_SEED, NATURAL_SEED_BIT | 4].map(hash_of);
         assert_eq!(
             got,
-            [0xC3ED_4A60_FCCF_93E8, 0x00B0_9457_C325_3645],
+            [0xC162_EC12_F036_2208, 0x212E_9FF0_D41C_AE60],
             "{got:x?}"
         );
     }
