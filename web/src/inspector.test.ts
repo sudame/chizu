@@ -26,7 +26,7 @@ describe("parseInspect", () => {
     expect(
       parseInspect([
         1, 1, 2, 1, 0, 8, 3, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, 3, 1, 2, 0, 43, 50, 0, 1, 90,
-        70, 5, 2,
+        70, 60, 5, 2,
       ]),
     ).toEqual({
       kind: "building",
@@ -48,7 +48,7 @@ describe("parseInspect", () => {
       },
       carPlaces: { homeSpaces: 4, home: 1, shared: 0, none: 2 },
       environment: { score: 43, noise: 50, pollution: 0, green: 1 },
-      publicQuality: [90, 70],
+      publicQuality: [90, 70, 60],
       lot: { surface: 3, indoor: 1, surfaceParked: 2, indoorParked: 0 },
     });
   });
@@ -58,7 +58,7 @@ describe("parseInspect", () => {
     expect(empty).toMatchObject({ kind: "building", residents: null });
     const jobless = parseInspect([
       1, 1, 1, 1, 1, 2, 1, 2, 40, 100, 100, 0, -1, -1, -1, -1, -1, 100, -1, -1, -1, -1, -1, -1, -1,
-      -1, 0, 0, 6, 1,
+      -1, 0, 0, 0, 6, 1,
     ]);
     expect(jobless).toMatchObject({ residents: { commuteSeconds: null } });
   });
@@ -123,7 +123,7 @@ describe("describeInspect", () => {
   it("住宅の世帯、住民、幸福度とその要素、電気と水道、通勤を出す", () => {
     const view = parseInspect([
       1, 1, 2, 1, 0, 8, 5, 9, 62, 80, 50, 55, 3960, 4, 1, 0, 2, 44, 3, 1, 2, 0, 43, 50, 0, 1, 90,
-      70, 5, 2,
+      70, 60, 5, 2,
     ]);
     expect(view).not.toBeNull();
     const text = describeInspect(view as NonNullable<typeof view>);
@@ -140,6 +140,7 @@ describe("describeInspect", () => {
       { label: "水道", value: "届いていない" },
       { label: "医療の届き方", value: "90 / 100" },
       { label: "ゴミ処理の届き方", value: "70 / 100" },
+      { label: "教育の届き方", value: "60 / 100" },
       { label: "通勤の所要時間", value: "約 66 分" },
       { label: "環境", value: "43 / 100" },
       { label: "　騒音・汚染・緑", value: "50・0・1" },
@@ -212,7 +213,7 @@ describe("describeInspect", () => {
   it("低密度の住宅（区画の番号 5）は高密度と分けて読み、住宅の欄を出す", () => {
     const view = parseInspect([
       1, 5, 2, 1, 1, 3, 1, 3, 62, 80, 50, 55, 3960, 3, 1, 0, 0, 100, 3, 0, 1, 0, 60, 0, 0, 0, 100,
-      100, 5, 2,
+      100, 100, 5, 2,
     ]);
     expect(view).toMatchObject({ kind: "building", zone: "ResidentialLow" });
     const text = describeInspect(view as NonNullable<typeof view>);
@@ -507,7 +508,7 @@ describe("駅", () => {
   const info = (over: Record<number, number> = {}) => {
     const base = [
       3, 12, 340, 310, 480, 60, 0, 2, 0, 1, -1, -1, -1, -1, -1, -1, -1, -1, 120, 1440, 180, 25, -1,
-      -1, -1, -1, -1, -1, 4, 0,
+      -1, -1, -1, -1, -1, -1, 4, 0,
     ];
     return base.map((v, i) => over[i] ?? v);
   };

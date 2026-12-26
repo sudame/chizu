@@ -60,7 +60,7 @@ WebGL2 と、WASM のスレッドと SIMD に対応したブラウザが要る�
 | 交通 | 徒歩、自家用車、鉄道（駅、線路、路線、踏切）、物流のトラック、宅配の車 |
 | 街 | 需要、税と維持費、街の政策、騒音と汚染、幸福度（通勤、駐車場、生活サービス、医療、暮らし向き、環境） |
 
-バス、ゴミ処理、学校、警察、消防、高低差、高架、地下鉄はまだない。目指す姿は[要件定義](docs/requirements.md)に、残っている作業は [Issues](https://github.com/sudame/chizu/issues) にある。
+バス、警察、消防、高低差、高架、地下鉄はまだない。目指す姿は[要件定義](docs/requirements.md)に、残っている作業は [Issues](https://github.com/sudame/chizu/issues) にある。
 
 ## 仕組み
 

@@ -315,6 +315,8 @@ const SERVICE_LABEL: Record<ServiceName, string> = {
   Hospital: "病院",
   Landfill: "埋立地",
   Incinerator: "清掃工場",
+  SmallSchool: "小さな学校",
+  LargeSchool: "大きな学校",
 };
 
 const n = (v: number) => v.toLocaleString("ja-JP");

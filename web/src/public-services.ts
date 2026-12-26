@@ -1,6 +1,6 @@
 // 公共サービスの表。並びは chizu-core の PublicService::ALL と同じで、維持費、届き方の質、レイヤーがこの順に並ぶ。
 
-export type PublicServiceId = "health" | "garbage";
+export type PublicServiceId = "health" | "garbage" | "education";
 
 export type PublicServiceInfo = {
   id: PublicServiceId;
@@ -31,5 +31,13 @@ export const PUBLIC_SERVICES: readonly PublicServiceInfo[] = [
     layer: 10,
     wantedFrom: 6_000,
     swatch: "#795548",
+  },
+  {
+    id: "education",
+    label: "教育",
+    upkeepLabel: "教育の維持費",
+    layer: 11,
+    wantedFrom: 4_000,
+    swatch: "#8e24aa",
   },
 ];
