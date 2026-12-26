@@ -1842,7 +1842,8 @@
         justify-content: center;
         /* 左右の真ん中に置くと幅が画面の半分までになるので、中身の幅を指定する */
         width: max-content;
-        max-width: min(900px, calc(100vw - 24px));
+        /* 広い画面では、左下の縮尺に届かない幅まで広げて段を減らす */
+        max-width: min(900px, calc(100vw - 380px));
       }
       #menu-road .row + .row {
         padding-left: 8px;
@@ -2527,6 +2528,10 @@
         /* 狭い画面では浮かべた凡例が左下の部品と知らせに届くので、レイヤーのパネルの中の凡例だけにする */
         #theme-legend {
           display: none;
+        }
+        /* 2 段目を開いているあいだはボタンを隠すので、幅いっぱいまで使う */
+        #menu-service {
+          max-width: 100%;
         }
         /* 右下の拡大と縮小のボタンに届かない幅で折り返す */
         #tool-status {
