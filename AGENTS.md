@@ -153,7 +153,7 @@ cargo run -p chizu-cli -- agent act <dir> <commands.json> [--verbose]  # いま�
 cargo run -p chizu-cli -- agent advance <dir> <ticks>     # 時間を進める
 cargo run -p chizu-cli -- agent observe <dir>             # 街の様子を JSON で出す
 cargo run -p chizu-cli -- agent export <dir>              # 再現の手順を、Issue に貼れる markdown で出す
-cargo run -p chizu-cli -- agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail|noise|pollution|park]  # 範囲の地図を文字のマス目で出す（traffic は道路を混み具合で、rail は線路を路線の色の番号で、noise と pollution と park は騒音と汚染と公園の緑の強さで出す）
+cargo run -p chizu-cli -- agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail|noise|pollution|park|walkers]  # 範囲の地図を文字のマス目で出す（traffic は道路を混み具合で、rail は線路を路線の色の番号で、noise と pollution と park は騒音と汚染と公園の緑の強さで、walkers は渡るのを待つ歩く人の溜まり場を人数の段階で出す）
 ```
 
 map は observe と同じく何も書かず、フィードバックのディレクトリにも打てる。1 マスを 1 文字にして、先頭に凡例、上に x、行頭に y の目盛りを付ける。

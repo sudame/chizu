@@ -1,4 +1,4 @@
-// 主題図（docs/map-style.md の「主題図」）。地図アプリのレイヤーにならい、なし、交通、電気、水道、需要の
+// 主題図（docs/map-style.md の「主題図」）。地図アプリのレイヤーにならい、なし、交通、歩く人、電気、水道、需要などの
 // 1 つだけを選ぶ。初めは交通を選び、選んだものはブラウザの localStorage に覚えさせる。
 // 主題図は画面の側だけの設定で、記録にも保存データにも入れない。
 
@@ -17,6 +17,8 @@ import {
   THEME_COLORS,
   TRAFFIC_LAYER,
   TRAFFIC_LEVELS,
+  WALKER_LAYER,
+  WALKER_LEVELS,
 } from "./layers.ts";
 import { type Color, hex } from "./palette.ts";
 import { buildingEdgeColor, roadStyle } from "./roads.ts";
@@ -27,6 +29,7 @@ import { TRAFFIC_UNCOUNTED_COLOR } from "./traffic.ts";
 export type ThemeId =
   | "none"
   | "traffic"
+  | "walkers"
   | "power"
   | "water"
   | "parking"
@@ -53,7 +56,7 @@ function levelColor(levels: readonly { color: Color }[], i: number): Color | nul
   return levels[i]?.color ?? null;
 }
 
-/** 騒音、汚染、緑の段階の凡例。 */
+/** 騒音、汚染、緑、歩く人の溜まり場の段階の凡例。 */
 const levelLegend = (levels: readonly { label: string; color: Color }[]): ThemeLegendItem[] =>
   levels.map((l) => ({ label: l.label, kind: "fill", color: overWash(l.color) }));
 
@@ -61,6 +64,7 @@ const levelLegend = (levels: readonly { label: string; color: Color }[]): ThemeL
 export const THEMES: readonly Theme[] = [
   { id: "none", label: "なし", layer: null, swatch: null },
   { id: "traffic", label: "交通", layer: TRAFFIC_LAYER, swatch: TRAFFIC_LEVELS[0]?.color ?? null },
+  { id: "walkers", label: "歩く人", layer: WALKER_LAYER, swatch: levelColor(WALKER_LEVELS, 1) },
   { id: "power", label: "電気", layer: 1, swatch: THEME_COLORS.suppliedBuilding },
   { id: "water", label: "水道", layer: 2, swatch: THEME_COLORS.enoughRoad },
   { id: "parking", label: "駐車場", layer: PARKING_LAYER, swatch: THEME_COLORS.lotNearlyFull },
@@ -182,11 +186,11 @@ export function setupThemePanel(
 
 /**
  * 主題図の凡例の 1 項目。`line` は線の見本、`dash` は破線の見本、`fill` は面の見本、`hatch` は斜線つきの面の見本、
- * `bar` は需要の棒（`value` は -1〜1）である。
+ * `bar` は需要の棒（`value` は -1〜1）、`note` は見本のない断り書きである。
  */
 export type ThemeLegendItem = {
   label: string;
-  kind: "line" | "dash" | "fill" | "hatch" | "bar";
+  kind: "line" | "dash" | "fill" | "hatch" | "bar" | "note";
   color: string;
   accent?: string;
   value?: number;
@@ -197,11 +201,13 @@ const ZONE_LABELS = ["住宅", "商業", "工業", "オフィス"];
 /**
  * 主題図の凡例。交通は、引きの段では描かない「空いている」を外す。需要は、区画の種類ごとの需要の棒を出す。
  * `demand` は住宅・商業・工業・オフィスの需要（街の数字の値）である。
+ * `coarse` は最高速で動いているかである。最高速では歩く人の待ちを 1 人ずつ計算しないので、溜まり場が出ないことを断る。
  */
 export function themeLegend(
   id: ThemeId,
   zoom: number,
   demand: readonly number[] | null,
+  coarse = false,
 ): ThemeLegendItem[] {
   switch (id) {
     case "none":
@@ -269,6 +275,13 @@ export function themeLegend(
           color: cssColor(hex("#5f6b7a")),
         },
         { label: "乗りきれない人がいる駅", kind: "fill", color: cssColor(hex("#ea4335")) },
+      ];
+    case "walkers":
+      return [
+        ...levelLegend(WALKER_LEVELS),
+        ...(coarse
+          ? [{ label: "最高速では数えない", kind: "note", color: "transparent" } as const]
+          : []),
       ];
     case "noise":
       return levelLegend(NOISE_LEVELS);
