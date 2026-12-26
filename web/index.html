@@ -1597,33 +1597,81 @@
 
       /* 新しい街で、最初にすることを 1 つずつ案内する札。上の帯の下に置き、ほかの欄を開いているあいだは譲る */
       #first-steps {
-        width: 340px;
-        max-width: 100%;
-      }
-      #first-steps header {
         display: flex;
-        gap: 8px;
+        flex-wrap: wrap;
+        gap: 4px 12px;
         align-items: center;
-        font-size: 14px;
+        max-width: 100%;
+        padding: 6px 8px 6px 12px;
+        border-radius: var(--r-top);
       }
-      #first-steps header strong {
-        flex: 1;
-      }
-      #first-steps .step-count {
-        padding: 0 8px;
-        font-size: 12px;
-        font-weight: 600;
-        font-variant-numeric: tabular-nums;
-        color: var(--accent);
-        background: var(--accent-bg);
-        border-radius: var(--r-button);
-      }
-      #first-steps .step-count:empty {
+      #first-steps[hidden] {
         display: none;
       }
-      #first-steps p {
-        margin: 4px 0 0;
-        color: var(--ink-sub);
+      #first-steps strong {
+        font-weight: 600;
+      }
+      /* 手順を絵で並べ、済んだものは緑、いまのものは青い地にする */
+      .step-icons {
+        display: flex;
+        gap: 4px;
+        align-items: center;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .step-icon {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 28px;
+        height: 28px;
+        color: #9aa0a6;
+        border-radius: 14px;
+      }
+      .step-icon[data-state="now"] {
+        padding: 0 8px;
+        color: #fff;
+        background: var(--accent);
+      }
+      .step-icon[data-state="done"] {
+        color: var(--good);
+        background: #e6f4ea;
+      }
+      /* 最初の手順の手本 */
+      #coach {
+        position: fixed;
+        inset: 0;
+        z-index: 1;
+        display: none;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+      #coach.shown {
+        display: block;
+      }
+      /* 欄を開いているあいだは、案内の帯と一緒に譲る */
+      body:has(#finance:not([hidden]), #hud-details:not([hidden]), #inspector:not([hidden])) #coach {
+        display: none;
+      }
+      .coach-ring {
+        fill: none;
+        stroke: var(--accent);
+        stroke-width: 3;
+      }
+      .coach-shape {
+        fill: rgb(26 115 232 / 45%);
+        stroke: var(--accent);
+        stroke-width: 2;
+      }
+      .coach-shape.homes {
+        fill: rgb(169 194 79 / 60%);
+        stroke: #7d9430;
+      }
+      .coach-shape.jobs {
+        fill: rgb(145 169 212 / 65%);
+        stroke: #5f7fb8;
       }
       #overlay:has(
           #finance:not([hidden]),
@@ -1657,20 +1705,6 @@
         border-radius: 50%;
         content: "";
         animation: first-marker 1.6s ease-out infinite;
-      }
-      #first-marker span {
-        position: absolute;
-        bottom: 14px;
-        left: 0;
-        padding: 4px 10px;
-        font-size: 13px;
-        font-weight: 600;
-        color: #fff;
-        white-space: nowrap;
-        background: var(--accent);
-        border-radius: var(--r-button);
-        box-shadow: var(--shadow);
-        transform: translateX(-50%);
       }
       @keyframes first-marker {
         from {
@@ -2494,7 +2528,7 @@
     </svg>
     <canvas id="map" data-tool="none"></canvas>
     <canvas id="labels" aria-hidden="true"></canvas>
-    <div id="first-marker" aria-hidden="true" hidden><span>ここから</span></div>
+    <div id="first-marker" aria-hidden="true" hidden></div>
     <div id="overlay">
       <div id="hudbar" data-map-panel>
         <!-- お金や日数の文字が伸びてもボタンが動かないように、ボタンを先に置く。押すあいだに動くと、押したことにならない -->
@@ -2703,6 +2737,8 @@
         <button type="button" class="tool" data-tool="bulldoze" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-bulldoze" /></svg><span>取り壊す</span></button>
       </div>
     </div>
+    <!-- 最初の手順の手本。押すボタンの上にも手を出すので、ほかの部品より前に置く -->
+    <svg id="coach" aria-hidden="true"></svg>
     <div id="map-controls">
       <div class="layer-wrap">
         <button type="button" id="layers-open" data-map-panel class="map-button" aria-label="レイヤー" aria-controls="layer-panel" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-layers" /></svg></button>

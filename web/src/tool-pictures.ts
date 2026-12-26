@@ -187,12 +187,17 @@ function service(
     const stroke = `rx="1.5" stroke="${style.circle}" stroke-width="1.2"`;
     site = rect(W - 1 - PLAN_WIDTH / 2 - w / 2, cy - h / 2, w, h, style.site, stroke);
   }
+  return site + facilityMark(name, cx, cy, r);
+}
+
+/** 地図と同じ施設の丸い記号の、SVG の中身。 */
+export function facilityMark(name: ServiceName, x: number, y: number, r: number): string {
+  const style = facilityStyle(serviceCode(name));
   return (
-    site +
-    disc(cx, cy, r, style.circle) +
+    disc(x, y, r, style.circle) +
     path(
       GLYPH_PATHS[style.glyph],
-      `fill="#fff" transform="translate(${cx} ${cy}) scale(${r * GLYPH_SCALE})"`,
+      `fill="#fff" transform="translate(${x} ${y}) scale(${r * GLYPH_SCALE})"`,
     )
   );
 }
