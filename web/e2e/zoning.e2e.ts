@@ -1,0 +1,153 @@
+import { chooseLayer, pickSpeed, pickTool } from "../scripts/ui.ts";
+import { stageWeights } from "../src/map/stages.ts";
+import { COMMERCIAL, ROAD, UNTIL_HOMES, WITHOUT_UTILITIES } from "./cities.ts";
+import { colorDistance, GROUND, mixHex, rgb } from "./colors.ts";
+import { expect, type Game, test } from "./fixtures.ts";
+
+// 引きと標準のあいだの倍率では、区画の地面に街区の面を、建物の上に建物のまとまりを薄く重ねる
+const emptyZone = (ground: string, block: string, zoom: number) =>
+  mixHex(ground, block, stageWeights(zoom).blocks);
+const buildingColor = (ground: string, block: string, cluster: string, zoom: number) =>
+  mixHex(emptyZone(ground, block, zoom), cluster, stageWeights(zoom).clusters);
+const highHome = (zoom: number) => buildingColor("#eef4e6", "#cde0b9", "#d3e3c0", zoom);
+const lowHome = (zoom: number) => buildingColor("#f0f5d6", "#d6e59c", "#dce8ad", zoom);
+const commercialGround = (zoom: number) => emptyZone("#eaf0f8", "#dde6f3", zoom);
+
+/** カーソルの下の仮の表示が、色を読むマスにかからないよう離す。 */
+const moveAway = (game: Game) => game.hoverTile(45, 48);
+
+test("区画の道具を選ぶと、塗れるマスが青みがかる", async ({ page, game }) => {
+  await game.open([ROAD], 1);
+  await game.hideTheme();
+  await pickTool(page, "zone-Commercial");
+  await moveAway(game);
+  // 塗れるのは道路から 6 マス以内で、地面に青（#1a73e8）を 10% 重ねる
+  await game.expectColor(45.5, 37.5, mixHex(GROUND, "#1a73e8", 0.1), 3);
+  await game.expectColor(45.5, 45.5, GROUND, 2);
+});
+
+for (const [name, zone, hex] of [
+  ["商業", "Commercial", commercialGround],
+  ["低密度の住宅", "ResidentialLow", (z: number) => emptyZone("#f0f5d6", "#e7efc3", z)],
+] as const) {
+  test(`${name}の区画を塗ると、その種類の地面の色で描かれる`, async ({ page, game }) => {
+    await game.open([ROAD], 1);
+    await game.hideTheme();
+    await pickTool(page, `zone-${zone}`);
+    const result = await game.outcomeOf(() => game.dragTiles([40, 33], [50, 36]));
+    expect(result).toMatchObject({ command: "PaintZone", outcome: "Applied" });
+    await moveAway(game);
+    await game.expectColor(45.5, 34.5, hex((await game.camera()).zoom), 4);
+  });
+}
+
+test("区画を消す道具で、塗った区画が消える", async ({ page, game }) => {
+  await game.open([ROAD, COMMERCIAL], 1);
+  await game.hideTheme();
+  await pickTool(page, "zone-Clear");
+  const result = await game.outcomeOf(() => game.dragTiles([40, 33], [50, 36]));
+  expect(result).toMatchObject({ command: "PaintZone", outcome: "Applied" });
+  await pickTool(page, "none");
+  await game.expectColor(45.5, 34.5, GROUND, 2);
+});
+
+test("道路から離れた場所は、理由つきで断られる", async ({ page, game }) => {
+  await game.open([ROAD], 1);
+  await pickTool(page, "zone-Commercial");
+  const result = await game.outcomeOf(() => game.dragTiles([45, 45], [47, 47]));
+  expect(result.outcome).toBe("Denied");
+  expect(result.text).toContain("塗れるマスがない");
+});
+
+test("住宅の区画に、時間を進めると建物が建ち、数と人口と需要が出る", async ({ page, game }) => {
+  await game.open([ROAD], 1);
+  await pickTool(page, "zone-Residential");
+  await game.outcomeOf(() => game.dragTiles([14, 26], [30, 31]));
+  const numbers = page.locator("#city-numbers");
+  await expect(numbers).toHaveAttribute("data-buildings", "0");
+  await game.resume();
+  await pickSpeed(page, 288);
+  await expect(numbers).toHaveAttribute("data-buildings", /^[1-9]/);
+  await expect(page.locator("#overview")).toHaveAttribute("data-population", /^\d+$/);
+  await expect(page.locator("#overview-happiness")).toHaveText(/^幸福度/);
+  await expect(page.locator("#demand .bar").first()).toHaveAttribute("data-demand", /^-?\d+$/);
+});
+
+test("高密度の住宅の建物が、緑で描かれる", async ({ game }) => {
+  await game.open(WITHOUT_UTILITIES, 1, UNTIL_HOMES);
+  await game.hideTheme();
+  const { x, y } = await game.firstBuilding();
+  // 印と重ならない、左上のマスの下寄りを読む
+  await game.expectColor(x + 0.5, y + 0.8, highHome((await game.camera()).zoom), 4);
+});
+
+test("低密度の住宅の建物が、高密度と違う黄緑で描かれる", async ({ game }) => {
+  const low = {
+    type: "PaintZone",
+    area: [
+      [14, 29],
+      [18, 31],
+    ],
+    zone: "ResidentialLow",
+  };
+  await game.open([ROAD, low], 1, UNTIL_HOMES);
+  await game.hideTheme();
+  await game.firstBuilding();
+  const { zoom } = await game.camera();
+  expect(colorDistance([...rgb(lowHome(zoom)), 255], highHome(zoom))).toBeGreaterThan(4);
+  // 敷地には私道や駐車場の淡い面もかかるので、区画の中から建物の本体の色の点を探す
+  const points: [number, number][] = [];
+  for (let x = 14; x <= 18; x++) {
+    for (let y = 29; y <= 31; y++) {
+      points.push([x + 0.6, y + 0.8]);
+    }
+  }
+  await expect
+    .poll(async () =>
+      Math.min(...(await game.colorsAt(points)).map((c) => colorDistance(c, lowHome(zoom)))),
+    )
+    .toBeLessThanOrEqual(4);
+});
+
+test("需要の主題図では、建物のない区画を需要の高さの濃さで塗る", async ({ page, game }) => {
+  await game.open([ROAD, COMMERCIAL], 1);
+  await chooseLayer(page, "demand");
+  await page.keyboard.press("Escape");
+  const demand = page.locator("#demand .bar").nth(1);
+  await expect(demand).toHaveAttribute("data-demand", /./);
+  const level = Math.min(Math.max(Number(await demand.getAttribute("data-demand")) / 100, 0), 1);
+  const painted = mixHex("#ffffff", "#91a9d4", 0.15 + 0.85 * level);
+  await game.expectColor(45.5, 34.5, painted, 3);
+  // 塗る前の区画の地面とは見分けられる
+  const ground = commercialGround((await game.camera()).zoom);
+  expect(colorDistance([...rgb(painted), 255], ground)).toBeGreaterThan(4);
+  await expect(page.locator("#theme-legend")).toHaveAttribute("data-theme", "demand");
+  await expect(page.locator("#theme-legend li")).toHaveCount(4);
+});
+
+test("上限まで寄ると、住宅に屋根の線を描き足す", async ({ game }) => {
+  await game.open(WITHOUT_UTILITIES, 1, UNTIL_HOMES);
+  await game.hideTheme();
+  await game.firstBuilding();
+  // 細部の段（倍率 32 から上）に入るまでは、細部の頂点を作らない
+  await game.zoomTo(20);
+  await expect(game.map).not.toHaveAttribute("data-detail-builds");
+  const roof = (await game.map.getAttribute("data-first-roof")) ?? "";
+  const [, , right = 0, bottom = 0] = roof.split(",").map(Number);
+  await game.panTo(right, bottom);
+  await game.zoomTo(128);
+  await expect(game.map).toHaveAttribute("data-detail-roofs", /^[1-9]/);
+  // 屋根の右下の角から 45 度に隅棟が延びる。角から 0.15 マス先の、隅棟の上と脇を比べる
+  const ridge: [number, number][] = [];
+  for (const dx of [-1, 0, 1]) {
+    for (const dy of [-1, 0, 1]) {
+      ridge.push([right - 0.15 + dx / 128, bottom - 0.15 + dy / 128]);
+    }
+  }
+  await expect
+    .poll(async () =>
+      Math.min(...(await game.colorsAt(ridge)).map((c) => colorDistance(c, "#a7c18e"))),
+    )
+    .toBeLessThanOrEqual(8);
+  await game.expectColor(right - 0.18, bottom - 0.04, "#d3e3c0", 8);
+});
