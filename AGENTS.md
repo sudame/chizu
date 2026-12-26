@@ -47,7 +47,7 @@ mise run lint:wasm     # wasm32 のターゲットで chizu-wasm に cargo clipp
 mise run lint:web      # Biome と tsc --noEmit
 mise run test:web      # Vitest
 mise run test:wasm     # ビルドしたページをヘッドレスの Chrome で開き、スレッドつきの WASM が動くかを確かめる
-mise run test:wasm:city  # test:wasm の一部だけを回す。ほかに :screen、:trains、:save がある
+mise run test:wasm:city  # test:wasm の一部だけを回す。ほかに :screen、:save、:e2e がある
 mise run build         # build:wasm と build:web をまとめて回す
 mise run build:wasm    # chizu-wasm をスレッドつきでビルドし、wasm-bindgen で web/wasm につなぎのコードを作る
 mise run build:web     # Vite で web/dist にビルドする
@@ -70,6 +70,13 @@ mise run bench:draw    # 段ごとに 1 フレームの描画の時間を測る�
 `test` と `lint` は、`test:*` と `lint:*` のタスクを束ねたものである。CI はそれぞれを別のジョブで呼ぶ。
 `test:wasm` は、さらに `test:wasm:*` の 4 つを束ねたもので、手元では 1 つずつ順に回る。CI では 1 つずつ別のジョブで回すので、`test:wasm:*` を足したら `ci.yml` の `test-wasm` にも足す。
 CI の WASM は `build` のジョブが 1 回だけビルドし、`lint-web` と `test-wasm` に渡す。
+
+ブラウザのテストは `web/e2e/` に Playwright Test で書く。`web/scripts/test-*.ts` の続きものの確かめは、順にここへ移しているので、新しい確かめを足さない。
+
+- 1 つのテストは 1 つのことを確かめ、ほかのテストの後に回ることを前提にしない。
+- 始まりの街は `game.open(コマンドの列)` で作る。画面の操作で作るのは、その操作を確かめるテストだけにする。
+- 時間で待たず、画面が `data-*` に出す値を `expect` で待つ。
+- ブラウザがなくても確かめられることは、Vitest か Rust のテストに書く。
 
 test:rust は nextest で回すので、doctest は回らない。`cargo test --workspace --doc` は cdylib と bin のクレートを外してビルドするので、依存まで別の成果物になり、ビルドし直しになる。
 そのため、いまは doctest を置かず、lint:rust の `scripts/check-no-doctest.sh` で doctest になるコードのブロックを断る。doctest を足すときは、test:rust に `cargo test --workspace --doc` を足し、この検査を外す。

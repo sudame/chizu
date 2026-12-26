@@ -1,0 +1,54 @@
+import { chooseLayer, pickSpeed, pickTool } from "../scripts/ui.ts";
+import { expect, test } from "./fixtures.ts";
+import { TRAIN_RUNNING, TWO_STATIONS } from "./rail-cities.ts";
+
+test("駅を 2 つ押すと、本数 0 の路線ができる", async ({ page, game }) => {
+  await game.open(TWO_STATIONS, 16);
+  await pickTool(page, "line");
+  await game.clickTile(25, 30);
+  await game.hoverTile(45, 30);
+  await game.clickTile(45, 30);
+  await expect(game.map).toHaveAttribute("data-rail-lines", "1");
+  await expect(page.locator("#line-list li")).toHaveAttribute("data-trains", "0");
+  await expect(game.map).toHaveAttribute("data-drawn-train-cars", "0");
+});
+
+test("＋を押すと本数が増え、4 両の列車が走る", async ({ page, game }) => {
+  await game.open(TWO_STATIONS, 16);
+  await pickTool(page, "line");
+  await game.clickTile(25, 30);
+  await game.hoverTile(45, 30);
+  await game.clickTile(45, 30);
+  await page.getByRole("button", { name: /の本数を増やす$/ }).click();
+  await expect(page.locator("#line-list li")).toHaveAttribute("data-trains", "1");
+  await game.resume();
+  await pickSpeed(page, 6);
+  await expect(game.map).toHaveAttribute("data-drawn-train-cars", "4");
+  const first = (await game.map.getAttribute("data-first-train-car")) ?? "";
+  await expect(game.map).not.toHaveAttribute("data-first-train-car", first);
+});
+
+test("公共交通の主題図に、凡例と駅ごとの数が出る", async ({ page, game }) => {
+  await game.open(TRAIN_RUNNING, 16);
+  await chooseLayer(page, "transit");
+  await expect(page.locator("#layers")).toHaveAttribute("data-active", "transit");
+  await expect(page.locator("#theme-legend li")).toHaveCount(4);
+  await expect(game.map).toHaveAttribute("data-rail-stats", /^[^,]+,[^,]+$/);
+});
+
+test("駅を押すと、検査の欄に駅の様子が出る", async ({ page, game }) => {
+  await game.open(TRAIN_RUNNING, 16);
+  await game.clickTile(25, 30);
+  await expect(page.locator("#inspector")).toHaveAttribute("data-title", "駅");
+  const names = page.locator("#inspector dt");
+  for (const name of ["待っている人", "徒歩圏の世帯", "止まる路線"]) {
+    await expect(names.filter({ hasText: name })).not.toHaveCount(0);
+  }
+});
+
+test("3 日乗る人のいない駅を、通知センターが知らせる", async ({ page, game }) => {
+  await game.open(TRAIN_RUNNING, 16);
+  await game.resume();
+  await pickSpeed(page, 288);
+  await expect(page.locator('#notice-list li[data-notice="rail-unused"]')).toBeAttached();
+});

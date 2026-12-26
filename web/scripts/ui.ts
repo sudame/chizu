@@ -3,7 +3,7 @@
 
 import { accessSync, constants } from "node:fs";
 import { join } from "node:path";
-import type { Page } from "playwright-core";
+import type { Page } from "@playwright/test";
 
 const MENUS: Record<string, string> = {
   road: "road",

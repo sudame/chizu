@@ -9,7 +9,7 @@
 import { accessSync, constants, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { chromium } from "@playwright/test";
 import { preview } from "vite";
 // 移動体の画素は、車か歩く人の色のどれかに近い。道路の色は、どの移動体の色からも離してある
 import { moverColorAt } from "../src/map/mover-colors.ts";
