@@ -56,7 +56,7 @@ export function bundleLinks(
   for (const l of links) {
     const color = LINK_COLORS[l.zone] ?? "#5f6368";
     const width = linkWidth(l);
-    const dotted = l.role === "shopping";
+    const dotted = l.role === "errand";
     const key = `${color}|${width}|${dotted}`;
     const [a, b] = fromSelf ? [self, l] : [l, self];
     const d = linkPath(local(a), local(b));

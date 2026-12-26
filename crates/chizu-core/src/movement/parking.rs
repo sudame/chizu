@@ -384,7 +384,7 @@ pub(super) fn lot_exists(lot: LotId, buildings: &Buildings, facilities: &[Facili
 
 /// 駐車場 `lot` が、建物 `from` から歩いて車を取りに行ける近さにあるか。どちらの正面のマスも、
 /// [`PARK_RADIUS`] マスの中（縦と横の大きいほうの差）にあるときである。建物 `from` の駐車場はいつも近い。
-pub(super) fn lot_near(
+pub(crate) fn lot_near(
     lot: LotId,
     from: BuildingId,
     buildings: &Buildings,

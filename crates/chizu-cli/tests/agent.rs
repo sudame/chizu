@@ -1235,7 +1235,7 @@ fn observe_gives_people_and_traffic_counts() {
     let n = |v: &serde_json::Value| v.as_u64().unwrap();
     let people = &o["citizenPlaces"];
     let sum: u64 = [
-        "atHome", "atWork", "atShop", "walking", "driving", "homeless",
+        "atHome", "atWork", "atErrand", "walking", "driving", "homeless",
     ]
     .iter()
     .map(|k| n(&people[k]))

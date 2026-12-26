@@ -20,12 +20,12 @@ describe("bundleLinks", () => {
     expect(start(false)).toBe(linkPath({ x: 12, y: 2 }, { x: 2, y: 2 }));
   });
 
-  it("見た目の同じ線を 1 つにまとめ、人数の多い線、買い物、受け持ちを分ける", () => {
+  it("見た目の同じ線を 1 つにまとめ、人数の多い線、通勤でない用、受け持ちを分ける", () => {
     const links = [
       link({}),
       link({ x: 30 }),
       link({ count: 12 }),
-      link({ role: "shopping" }),
+      link({ role: "errand" }),
       link({ role: "service", count: 80 }),
     ];
     const bundles = bundleLinks(links, self, true, origin);

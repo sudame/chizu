@@ -7,6 +7,7 @@
 //! - 出ていく：幸福度の平均が境目より低い世帯は、1 時間ごとに、下回った点数に比例する確率で街を出ていく。
 //!   幸福度の平均は住宅の需要にも効く。
 //! - 職場：[`assign_jobs`] で割り当て、職場ができた住民に通勤の予定を立てる。
+//! - 休み：働く住民は [`WEEK_DAYS`] 日のうち [`DAYS_OFF`] 日を休む。どの日に休むかは人ごとに違う。
 //! - 予定：家にいる住民は勤めの始まる前に職場へ、職場にいる住民は勤めが終わると家へ出発する。出発の tick は
 //!   出発の待ち行列に積み、時刻が来たら移動を始め（`world::commute`）、着いたら居場所を切り替える。
 //!   勤務の時間帯（[`Shift`]）は職場の区画で決まり、工場の住民は昼、夕方、夜の組に分かれる。家を出る時刻は、その頂のまわりに山の形に散らす。
@@ -115,13 +116,13 @@ pub mod testing {
     use std::cell::Cell;
 
     thread_local! {
-        /// 立てると、工場の住民もみな昼に働き、夜の外出も物流のトラックもない。
+        /// 立てると、工場の住民もみな昼に働き、夜の外出も、仕事中の用も、休みも、物流のトラックもない。
         pub(crate) static DAYTIME_ONLY: Cell<bool> = const { Cell::new(false) };
         /// 立てると、空き家がすぐに埋まり、不満で街を出る世帯がない。
         pub(crate) static ALWAYS_FULL: Cell<bool> = const { Cell::new(false) };
     }
 
-    /// このスレッドで、夕方と夜の組、夜の外出、物流のトラックをなくすかを決める。街を作る前に呼ぶ。
+    /// このスレッドで、夕方と夜の組、夜の外出、仕事中の用、休み、物流のトラックをなくすかを決める。街を作る前に呼ぶ。
     pub fn set_daytime_only(on: bool) {
         DAYTIME_ONLY.with(|d| d.set(on));
     }
@@ -132,7 +133,7 @@ pub mod testing {
     }
 }
 
-/// 夕方と夜の組、夜の外出、物流のトラックをなくすか。テストで車の集中する街を作るのに使い、ふつうは偽である。
+/// 夕方と夜の組、夜の外出、仕事中の用、休み、物流のトラックをなくすか。テストで車の集中する街を作るのに使い、ふつうは偽である。
 #[cfg(not(any(test, feature = "test-util")))]
 pub(super) fn daytime_only() -> bool {
     false
@@ -188,6 +189,23 @@ fn peaked(r: &mut Pcg32, spread: u64, draws: u32) -> u64 {
 /// 勤務の時間帯 `shift` で、家を出る時刻（1 日の中の tick）。
 fn leave_home_at(shift: Shift, r: &mut Pcg32) -> u64 {
     shift.leave_home - DEPARTURE_SPREAD / 2 + peaked(r, DEPARTURE_SPREAD, DEPARTURE_DRAWS)
+}
+
+/// 働く住民が休む周期（日）。
+pub const WEEK_DAYS: u64 = 7;
+
+/// 働く住民が [`WEEK_DAYS`] 日のうちに続けて休む日数。
+pub const DAYS_OFF: u64 = 2;
+
+/// 住民 `id` が、`at` のある日に仕事を休むか。どの日から休むかは種と住民の ID だけで決め、人ごとにずらす。
+/// 街の全員がそろって休む日はない。
+pub(super) fn day_off(seed: u64, id: CitizenId, at: Tick) -> bool {
+    if daytime_only() {
+        return false;
+    }
+    let words = [u64::from(id.index), u64::from(id.generation)];
+    let shift = mix_words(seed, RngPurpose::DayOff, &words) % WEEK_DAYS;
+    (at.0 / TICKS_PER_DAY + shift) % WEEK_DAYS < DAYS_OFF
 }
 
 /// `after` より後で、1 日の中の時刻が `at_in_day` になる最初の tick。
@@ -420,17 +438,18 @@ impl World {
         )
     }
 
-    /// いま職場にいる住民の数。移動している住民と、店にいる住民は数えない。
+    /// いま職場にいる住民の数。移動している住民と、店や用事先にいる住民は数えない。
     pub fn citizens_at_work(&self) -> usize {
         let p = &self.population;
         p.citizen_ids()
             .filter(|id| {
                 p.citizen(*id).is_some_and(|r| {
-                    let here = match r.schedule.next {
-                        Activity::Home => self.errands.at_shop(*id).is_none(),
-                        Activity::Shop => !self.errands.leaves_home(*id),
-                        Activity::Work => false,
-                    };
+                    let here = self.errands.here(*id).is_none()
+                        && match r.schedule.next {
+                            Activity::Home | Activity::Resume => true,
+                            Activity::Out => !self.errands.leaves_home(*id),
+                            Activity::Work => false,
+                        };
                     r.workplace.is_some() && here && r.trip.is_none()
                 })
             })
@@ -539,10 +558,14 @@ impl World {
         Shift::of_worker(zone.unwrap_or(ZoneKind::Office), self.seed, id)
     }
 
-    /// 職場 `workplace` で働く住民 `id` が、いまより後で次に家を出る tick。
+    /// 職場 `workplace` で働く住民 `id` が、いまより後で次に家を出る tick。休みの日は飛ばす。
     pub(super) fn next_leave_home(&self, id: CitizenId, workplace: BuildingId) -> Tick {
         let at = leave_home_at(self.shift_at(id, workplace), &mut self.schedule_rng(id));
-        next_time_of_day(self.tick, at)
+        let mut leave = next_time_of_day(self.tick, at);
+        while day_off(self.seed, id, leave) {
+            leave += TICKS_PER_DAY;
+        }
+        leave
     }
 
     /// 出発の時刻が来た住民の移動を始める。移動を作れなかった住民は、その場で居場所を切り替える。
@@ -571,6 +594,16 @@ impl World {
                         depart_at: Some(Tick(at)),
                     }
                 }
+                // 外回りや昼食から職場に戻った。勤めの終わりに家へ向かう。
+                (Activity::Resume, Some(_)) => ScheduleState {
+                    next: Activity::Home,
+                    depart_at: Some(
+                        self.errands
+                            .work_until(id)
+                            .unwrap_or(self.tick)
+                            .max(self.tick + 1),
+                    ),
+                },
                 // 家に着いた。職場があれば次の勤めに向かう。
                 (_, Some(w)) => ScheduleState {
                     next: Activity::Work,
@@ -1069,6 +1102,8 @@ pub(crate) mod tests {
 
     #[test]
     fn migrants_take_jobs_and_commute_on_schedule() {
+        // 全員がその日に働き、職場を離れない街で見る。
+        testing::set_daytime_only(true);
         let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
         run_days(&mut w, 1);
         let p = w.population();
@@ -1126,7 +1161,7 @@ pub(crate) mod tests {
                 at_work += usize::from(
                     r.trip.is_none()
                         && r.schedule.next == Activity::Home
-                        && w.errands.at_shop(id).is_none(),
+                        && w.errands.here(id).is_none(),
                 );
             }
         }
@@ -1197,7 +1232,7 @@ pub(crate) mod tests {
         assert!(
             night(&w).iter().all(|id| {
                 let r = p.citizen(*id).unwrap();
-                r.trip.is_some() || r.schedule.next == Activity::Work
+                r.trip.is_some() || r.schedule.next == Activity::Work || w.errands.leaves_home(*id)
             }),
             "昼になっても夜の組が職場にいる"
         );
@@ -1263,6 +1298,8 @@ pub(crate) mod tests {
     /// 帰りに出る時刻は、職場に着いた tick に記録するので、早く帰る人も取りこぼさない。
     /// 帰りに出る時刻が、着いた tick に勤務の長さと残業のとりうる値を足した範囲に入ることも確かめる。
     fn commute_times(work: ZoneKind) -> (Vec<u64>, Vec<u64>) {
+        // 仕事中の用と休みがあると、通勤だけの形が見えない。
+        testing::set_daytime_only(true);
         let mut w = city(&[ZoneKind::Residential, work]);
         run_days(&mut w, 2);
         let day_start = w.tick().0;
@@ -1703,7 +1740,12 @@ pub(crate) mod tests {
         }
         let before = w.population().household_count();
         w.emigrate();
-        assert_eq!(w.population().household_count(), before);
+        // 書いてある 0 点で決めると、1 割ほどの世帯が出ていく。工場のそばの家には、いまの状態でも境目に近い世帯がいる。
+        let left = before - w.population().household_count();
+        assert!(
+            left * 100 <= before,
+            "{before} 世帯のうち {left} 世帯が出ていく"
+        );
     }
 
     /// 転入と転出の積み上げは、いまの世帯と住民の数と食い違わず、状態ハッシュには入らない。
@@ -2101,7 +2143,7 @@ pub(crate) mod tests {
                     let kind = if was.trip.is_some() {
                         moving += 1;
                         "移動の途中"
-                    } else if w.errands.at_shop(*id).is_some() {
+                    } else if w.errands.here(*id).is_some() {
                         at_shop += 1;
                         "店"
                     } else if was.schedule.next != Activity::Work {

@@ -64,6 +64,7 @@ pub use congestion::{Congestion, classify as classify_congestion};
 pub use crowds::{CROWD_LEVELS, crowd_level};
 pub use junction::Rescues;
 pub use link_stats::RoadHours;
+pub(crate) use parking::lot_near;
 pub use parking::{
     CurbWait, DailyLotMisses, Lot, LotEnd, LotId, LotMisses, PARK_RADIUS, ParkingTally,
     SHORTAGE_LOTS_FULL, SharedLot, building_spot, facility_end, facility_spot, lane_tiles, lot_end,

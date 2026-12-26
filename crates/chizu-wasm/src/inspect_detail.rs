@@ -23,8 +23,8 @@ pub const MAX_HOUSEHOLDS: usize = 24;
 pub enum Role {
     /// 家と職場。
     Commute = 1,
-    /// 家と、買い物に向かっているか居る店。
-    Shopping = 2,
+    /// 家と、通勤でない用（買い物、通院、人に会う、外回りなど）で向かっているか居る建物。
+    Errand = 2,
     /// 公共サービスの施設と、受け持つ家。
     Service = 3,
     /// 共同の駐車場と、枠を借りている世帯の家。
@@ -78,9 +78,9 @@ pub struct Detail {
     pub stages: [u64; 3],
     /// 職のない働く年齢の人。
     pub jobless: u64,
-    /// 家、職場、店、歩き、車、鉄道の順の、いま居る人数。
+    /// 家、職場、用の行き先、歩き、車、鉄道の順の、いま居る人数。
     pub places: [u64; 6],
-    /// 店の建物だけ。いま店の中にいる客。
+    /// 職場の建物だけ。店の客や仕事の相手など、用で来て、いま中にいる人。
     pub customers: u64,
     /// 幸福度の和と、通勤、電気と水道、駐車場、暮らし向き、環境、公共サービスの点の和。
     happiness: [u64; 7],
@@ -117,7 +117,7 @@ impl Detail {
         let place = match world.citizen_place(id) {
             Some(CitizenPlace::Home) => Some(0),
             Some(CitizenPlace::Work) => Some(1),
-            Some(CitizenPlace::Shop) => Some(2),
+            Some(CitizenPlace::Errand) => Some(2),
             Some(CitizenPlace::Walking) => Some(3),
             Some(CitizenPlace::Driving) => Some(4),
             Some(CitizenPlace::Riding) => Some(5),
@@ -228,8 +228,8 @@ fn home_detail(world: &World, id: BuildingId) -> Detail {
             out.households.push(members);
         }
     }
-    for (_, shop) in world.errands().filter(|(c, _)| residents.contains(c)) {
-        *counts.entry((Role::Shopping, shop)).or_default() += 1;
+    for (_, place) in world.errands().filter(|(c, _)| residents.contains(c)) {
+        *counts.entry((Role::Errand, place)).or_default() += 1;
     }
     out.set_links(counts);
     out
@@ -248,12 +248,15 @@ fn workplace_detail(world: &World, id: BuildingId) -> Detail {
             *counts.entry((Role::Commute, home)).or_default() += 1;
         }
     }
-    for (c, _) in world.errands().filter(|(_, shop)| *shop == id) {
-        if world.citizen_place(c) == Some(CitizenPlace::Shop) {
-            out.customers += 1;
+    for (c, place) in world.errands() {
+        // 次の行き先を決めてある人も、出るまではここにいる
+        let here = world.errand_place(c) == Some(id);
+        out.customers += u64::from(here);
+        if !here && place != id {
+            continue;
         }
         if let Some(home) = pop.citizen(c).and_then(|r| home_of(world, &r)) {
-            *counts.entry((Role::Shopping, home)).or_default() += 1;
+            *counts.entry((Role::Errand, home)).or_default() += 1;
         }
     }
     out.set_links(counts);
