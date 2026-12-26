@@ -230,8 +230,9 @@ pub fn harsh_environment(score: u8) -> u64 {
     u64::from(HARSH_ENVIRONMENT_BELOW.saturating_sub(score)) * HARSH_ENVIRONMENT_PERCENT
 }
 
-/// 職を得て、電気と水道の届く家に住む、蓄えが上限の半分の働く年齢の人が越してきたときの幸福度。
-/// 移住する人は、この見込みで街を選ぶ。通勤の点は、街の職のある住民の平均 `commute`
+/// 職を得て、電気と水道の届く家に住む働く年齢の人が越してきたときの幸福度。
+/// 移住する人は、この見込みで街を選ぶ。蓄えは、街の世帯の平均 `savings`
+/// （[`crate::world::World::newcomer_savings`]）を見込む。よい職場の多い街ほど、越してくる人が増える。通勤の点は、街の職のある住民の平均 `commute`
 /// （[`crate::world::World::newcomer_commute`]）を見込む。渋滞で通勤の長い街ほど、越してくる人が減る。
 /// 駐車場の点は、街の住宅の世帯の駐車場の点の平均 `parking`
 /// （[`crate::world::World::newcomer_parking`]）を見込む。車を持てない世帯の多い街ほど、越してくる人が減る。
@@ -239,6 +240,7 @@ pub fn harsh_environment(score: u8) -> u64 {
 /// 公共サービスの点も同じである（[`crate::world::World::newcomer_public`]）。
 pub fn newcomer_happiness(
     tax_permille: u16,
+    savings: Money,
     commute: u8,
     parking: u8,
     environment: u8,
@@ -248,7 +250,7 @@ pub fn newcomer_happiness(
         commute,
         services: HAPPINESS_MAX,
         parking,
-        wealth: wealth_score(30, true, Money(SAVINGS_FOR_FULL_BONUS.0 / 2), tax_permille),
+        wealth: wealth_score(30, true, savings, tax_permille),
         environment,
         public,
     })
@@ -334,6 +336,9 @@ pub fn update_citizen(
 mod tests {
     use super::*;
 
+    /// 満点になる額の半分の蓄え。
+    const HALF: Money = Money(SAVINGS_FOR_FULL_BONUS.0 / 2);
+
     #[test]
     fn commute_score_falls_between_the_limits() {
         assert_eq!(commute_score(0), 100);
@@ -367,6 +372,7 @@ mod tests {
         let at = |tax| {
             newcomer_happiness(
                 tax,
+                HALF,
                 HAPPINESS_MAX,
                 HAPPINESS_MAX,
                 CLEAN_SCORE,
@@ -377,10 +383,27 @@ mod tests {
     }
 
     #[test]
+    fn newcomers_expect_more_where_households_save() {
+        let at = |savings| {
+            let max = HAPPINESS_MAX;
+            newcomer_happiness(100, savings, max, max, CLEAN_SCORE, max)
+        };
+        let full = SAVINGS_FOR_FULL_BONUS;
+        assert_eq!([at(Money::ZERO), at(HALF), at(full)], [76, 86, 96]);
+    }
+
+    #[test]
     fn newcomers_expect_less_where_households_cannot_keep_a_car() {
         // 街の世帯がみな車を持てなければ、見込みは 6 点下がる。
         let at = |tax, parking| {
-            newcomer_happiness(tax, HAPPINESS_MAX, parking, CLEAN_SCORE, HAPPINESS_MAX)
+            newcomer_happiness(
+                tax,
+                HALF,
+                HAPPINESS_MAX,
+                parking,
+                CLEAN_SCORE,
+                HAPPINESS_MAX,
+            )
         };
         assert_eq!(at(100, PARKING_CARLESS), 80);
         assert_eq!(at(100, 65), 83);
@@ -391,7 +414,14 @@ mod tests {
     fn newcomers_expect_less_where_commutes_are_long() {
         // 通勤の点が半分の街では 12 点、0 の街では 25 点下がる。
         let at = |tax, commute| {
-            newcomer_happiness(tax, commute, HAPPINESS_MAX, CLEAN_SCORE, HAPPINESS_MAX)
+            newcomer_happiness(
+                tax,
+                HALF,
+                commute,
+                HAPPINESS_MAX,
+                CLEAN_SCORE,
+                HAPPINESS_MAX,
+            )
         };
         assert_eq!([at(100, 100), at(100, 50), at(100, 0)], [86, 74, 61]);
     }
@@ -401,6 +431,7 @@ mod tests {
         let at = |environment| {
             newcomer_happiness(
                 100,
+                HALF,
                 HAPPINESS_MAX,
                 HAPPINESS_MAX,
                 environment,
