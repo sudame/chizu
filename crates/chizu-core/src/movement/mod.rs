@@ -882,6 +882,8 @@ fn walked_mm(net: &Network, route: &Route, (from, to): Ends) -> Option<u64> {
 }
 
 /// 経路 `route` で `from` から `to` まで車で走る費用（ms）。リンクの費用を、走る長さの割合で按分する。
+/// 信号の待ちの見込みはリンクの終わりでだけかかるので按分せず、終わりまで走るリンクでは全部を足し、
+/// 途中で着く最後のリンクでは足さない。
 fn driven_ms(net: &Network, g: &Graph, route: &Route, (from, to): Ends) -> Option<u64> {
     let last = route.links.len().checked_sub(1)?;
     route
@@ -892,11 +894,14 @@ fn driven_ms(net: &Network, g: &Graph, route: &Route, (from, to): Ends) -> Optio
             let len = u64::from(pos::link_geometry(net, *l)?.2.0);
             let start = if i == 0 { u64::from(from.1.0) } else { 0 };
             let end = if i == last { u64::from(to.1.0) } else { len };
+            let wait = g.signal_wait(*l)?;
             let part = g
                 .link_cost(*l)?
+                .checked_sub(wait)?
                 .checked_mul(end.checked_sub(start)?)?
                 .checked_div(len)?;
-            acc.checked_add(part)
+            acc.checked_add(part)?
+                .checked_add(if i == last { 0 } else { wait })
         })
 }
 
