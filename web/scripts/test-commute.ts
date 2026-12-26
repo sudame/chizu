@@ -9,7 +9,7 @@
 import { accessSync, constants, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { chromium } from "@playwright/test";
 import { preview } from "vite";
 // 移動体の画素は、車か歩く人の色のどれかに近い。道路の色は、どの移動体の色からも離してある
 import { moverColorAt } from "../src/map/mover-colors.ts";
@@ -132,26 +132,41 @@ try {
 
   // 歩く人と車は寄りの段でだけ描くので、濃さがそろう倍率まで寄る。描かれるまで待ち、止めてから画素を読む
   await zoomInTo(page, 16);
-  await page.waitForFunction(
-    (both) => {
-      const d = document.querySelector<HTMLElement>("#map")?.dataset;
-      const [walker, car] = [(d?.firstWalker ?? "") !== "", (d?.firstCar ?? "") !== ""];
-      return both ? walker && car : walker || car;
-    },
-    NEED_BOTH,
-    { timeout: TIMEOUT_MS },
-  );
+  const waitMovers = () =>
+    page.waitForFunction(
+      (both) => {
+        const d = document.querySelector<HTMLElement>("#map")?.dataset;
+        const [walker, car] = [(d?.firstWalker ?? "") !== "", (d?.firstCar ?? "") !== ""];
+        return both ? walker && car : walker || car;
+      },
+      NEED_BOTH,
+      { timeout: TIMEOUT_MS },
+    );
+  await waitMovers();
   // 補間の割合を測るため、しばらく走らせてから止める
   await page.waitForTimeout(RUN_MS);
-  await page.locator("#pause").click();
-  await page
-    .locator("#hud")
-    .and(page.locator("[data-paused=true]"))
-    .waitFor({ timeout: TIMEOUT_MS });
-  await page.waitForTimeout(200);
   const map = page.locator("#map");
   const dataset = () => map.evaluate((el) => ({ ...(el as HTMLElement).dataset }));
+  const setPaused = async (paused: boolean) => {
+    await page.locator("#pause").click();
+    await page
+      .locator("#hud")
+      .and(page.locator(`[data-paused=${paused}]`))
+      .waitFor({ timeout: TIMEOUT_MS });
+  };
+  // 走らせたあいだに、画面の範囲から車か人がいなくなることがある。いるときに止まるまで、動かしてやり直す
   let d = await dataset();
+  for (let i = 0; i < 20; i++) {
+    await waitMovers();
+    await setPaused(true);
+    await page.waitForTimeout(200);
+    d = await dataset();
+    const [walker, car] = [(d.firstWalker ?? "") !== "", (d.firstCar ?? "") !== ""];
+    if (NEED_BOTH ? walker && car : walker || car) {
+      break;
+    }
+    await setPaused(false);
+  }
   const size = page.viewportSize() ?? { width: 1280, height: 720 };
   const zoom = Number(d.zoom);
   const screenOf = (at: string) => {

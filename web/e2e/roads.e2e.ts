@@ -1,0 +1,185 @@
+import { pickTool } from "../scripts/ui.ts";
+import { stageWeights } from "../src/map/stages.ts";
+import { ROAD, T_JUNCTION } from "./cities.ts";
+import { GROUND, mixHex } from "./colors.ts";
+import { expect, type Game, test } from "./fixtures.ts";
+
+/** 外部接続の高速道路も数えるので、道路網が届けば 0 にはならない。 */
+async function roadSegments(game: Game): Promise<number> {
+  await expect(game.map).toHaveAttribute("data-road-segments", /^[1-9]/);
+  return Number(await game.map.getAttribute("data-road-segments"));
+}
+
+/** 引きの段では、小の道路の色を地面の色に寄せて薄くする。区間の途中もノードも同じ色になる。 */
+const roadColor = async (game: Game) =>
+  mixHex(GROUND, "#ffffff", stageWeights((await game.camera()).zoom).minorRoad);
+
+/** 縦に 1 マスずらした終点は横に寄せるので、(12, 32) から (52, 32) への小の道路になる。 */
+async function drawRoad(game: Game) {
+  await game.clickTile(12, 32);
+  await game.hoverTile(52, 33);
+  const cost = Number(await game.map.getAttribute("data-preview-cost"));
+  const result = await game.outcomeOf(() => game.clickTile(52, 33));
+  await game.page.keyboard.press("Escape");
+  return { cost, result };
+}
+
+test("止めた街でも道路を引け、見積もりの分だけ所持金が減り、地図に描かれる", async ({
+  page,
+  game,
+}) => {
+  await game.open([], 1);
+  await game.hideTheme();
+  await game.expectColor(32.5, 32.5, GROUND, 4);
+  const [segments, money, tick] = [await roadSegments(game), await game.money(), await game.tick()];
+  await pickTool(page, "road-Small");
+  const { cost, result } = await drawRoad(game);
+  expect(result.outcome).toBe("Applied");
+  expect(cost).toBe(40 * 250);
+  await expect(game.map).toHaveAttribute("data-road-segments", String(segments + 1));
+  await expect(page.locator("#hud")).toHaveAttribute("data-money", String(money - cost));
+  expect(await game.tick()).toBe(tick);
+  // 出したままの地図が描き直される。カーソルのある道路には印が重なるので、離してから読む
+  await game.hoverTile(32, 5);
+  await game.expectColor(32.5, 32.5, await roadColor(game), 3);
+});
+
+test("動いている街でも道路を引ける", async ({ page, game }) => {
+  await game.open([], 1);
+  const segments = await roadSegments(game);
+  await game.resume();
+  await pickTool(page, "road-Small");
+  expect((await drawRoad(game)).result.outcome).toBe("Applied");
+  await expect(game.map).toHaveAttribute("data-road-segments", String(segments + 1));
+});
+
+test("引いた道路が、引いたマスにだけ描かれる", async ({ game }) => {
+  await game.open([ROAD], 1);
+  await game.hideTheme();
+  const road = await roadColor(game);
+  for (const x of [12, 32, 52]) {
+    await game.expectColor(x + 0.5, 32.5, road, 3);
+  }
+  for (const [x, y] of [
+    [32, 31],
+    [32, 33],
+    [10, 32],
+    [54, 32],
+  ] as const) {
+    await game.expectColor(x + 0.5, y + 0.5, GROUND, 4);
+  }
+});
+
+test("同じ場所に引くと、理由つきで断られる", async ({ page, game }) => {
+  await game.open([ROAD], 1);
+  await pickTool(page, "road-Small");
+  const { result } = await drawRoad(game);
+  expect(result.outcome).toBe("Denied");
+  expect(result.text).toContain("重なる");
+});
+
+test("既存の道路の 1 マス手前で離すと、つながる", async ({ page, game }) => {
+  await game.open([ROAD], 1);
+  const segments = await roadSegments(game);
+  const info = page.locator("#tool-info");
+  await pickTool(page, "road-Small");
+  await game.clickTile(30, 20);
+  await game.hoverTile(40, 20);
+  await expect(info).toContainText("つながらない");
+  await game.hoverTile(30, 31);
+  await expect(info).toContainText("長さ 12 マス");
+  await expect(info).not.toContainText("つながらない");
+  const result = await game.outcomeOf(() => game.clickTile(30, 31));
+  expect(result.outcome).toBe("Applied");
+  // 新しい道路 1 本と、つながった既存の道路が分かれた 1 本で、区間が 2 本増える
+  await expect(game.map).toHaveAttribute("data-road-segments", String(segments + 2));
+});
+
+test("交差点に信号を置くと、腕ごとの灯火が描かれる", async ({ page, game }) => {
+  await game.open(T_JUNCTION, 1);
+  await pickTool(page, "signal-on");
+  const result = await game.outcomeOf(() => game.clickTile(30, 32));
+  expect(result).toMatchObject({ command: "SetSignal", outcome: "Applied" });
+  await expect(game.map).toHaveAttribute("data-signal-arms", "3");
+});
+
+test("信号を外すと、灯火が描かれなくなる", async ({ page, game }) => {
+  await game.open([...T_JUNCTION, { type: "SetSignal", at: [30, 32], on: true }], 1);
+  await expect(game.map).toHaveAttribute("data-signal-arms", "3");
+  await pickTool(page, "signal-off");
+  const result = await game.outcomeOf(() => game.clickTile(30, 32));
+  expect(result.outcome).toBe("Applied");
+  await expect(game.map).toHaveAttribute("data-signal-arms", "0");
+});
+
+test("交差点のないマスには、信号を置けない", async ({ page, game }) => {
+  await game.open(T_JUNCTION, 1);
+  await pickTool(page, "signal-on");
+  const result = await game.outcomeOf(() => game.clickTile(40, 32));
+  expect(result.outcome).toBe("Rejected");
+  expect(result.text).toContain("交差点がない");
+});
+
+/** T 字路 (30, 32) の北の腕の、縞の真ん中（交差点のマスの中心から北へ約 0.38 マス）を押す。 */
+async function clickNorthCrosswalk(game: Game): Promise<void> {
+  const p = await game.screenOf(30.5, 32.5 - 0.38);
+  await game.page.mouse.move(p.x, p.y, { steps: 2 });
+  await game.page.mouse.click(p.x, p.y);
+}
+
+test("交差点の腕の横断歩道を外せる", async ({ page, game }) => {
+  await game.open(T_JUNCTION, 1);
+  await expect(game.map).toHaveAttribute("data-removed-crosswalks", "0");
+  await pickTool(page, "crosswalk-off");
+  const result = await game.outcomeOf(() => clickNorthCrosswalk(game));
+  expect(result).toMatchObject({ command: "SetCrosswalk", outcome: "Applied" });
+  await expect(game.map).toHaveAttribute("data-removed-crosswalks", "1");
+});
+
+test("外した横断歩道を戻せる", async ({ page, game }) => {
+  await game.open([...T_JUNCTION, { type: "SetCrosswalk", at: [30, 32], arm: "N", on: false }], 1);
+  await expect(game.map).toHaveAttribute("data-removed-crosswalks", "1");
+  await pickTool(page, "crosswalk-on");
+  const result = await game.outcomeOf(() => clickNorthCrosswalk(game));
+  expect(result.outcome).toBe("Applied");
+  await expect(game.map).toHaveAttribute("data-removed-crosswalks", "0");
+});
+
+test("取り壊しは、消える区間の全体を先に示し、消すと見積もりが新しい街のものに変わる", async ({
+  page,
+  game,
+}) => {
+  await game.open([ROAD], 1);
+  await game.hideTheme();
+  await pickTool(page, "bulldoze");
+  const p = await game.screenOf(20.5, 32.5);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down();
+  await page.mouse.move(p.x + 1, p.y, { steps: 2 });
+  await expect
+    .poll(async () => Number(await game.map.getAttribute("data-bulldoze-road-tiles")))
+    .toBeGreaterThan(1);
+  await expect(game.map).not.toHaveAttribute("data-bulldoze-segments", "0");
+  await expect(page.locator("#tool-info")).toHaveText(/^消える：道路/);
+  // 引きずった 1 マスの外の、消える区間も赤く塗る
+  await expect
+    .poll(async () => {
+      const [r, g, b] = await game.colorAt(25.5, 32.5);
+      return r - Math.max(g, b);
+    })
+    .toBeGreaterThan(40);
+  await game.outcomeOf(() => page.mouse.up());
+  await expect(game.map).toHaveAttribute("data-bulldoze-road-tiles", "0");
+});
+
+test("取り壊しで囲んだ道路が消える", async ({ page, game }) => {
+  await game.open([ROAD], 1);
+  await game.hideTheme();
+  await game.expectColor(32.5, 32.5, await roadColor(game), 3);
+  const segments = await roadSegments(game);
+  await pickTool(page, "bulldoze");
+  const result = await game.outcomeOf(() => game.dragTiles([7, 27], [57, 37]));
+  expect(result).toMatchObject({ command: "Bulldoze", outcome: "Applied" });
+  await expect(game.map).toHaveAttribute("data-road-segments", String(segments - 1));
+  await game.expectColor(32.5, 32.5, GROUND, 4);
+});
