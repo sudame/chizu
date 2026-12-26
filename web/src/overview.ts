@@ -1,6 +1,12 @@
 // 人口、幸福度、人口のマイルストーンの表示。左上のパネルに出し、届いたときは数秒で消える知らせを出す。
 
-import { HappinessCauseTracker, type HappinessPartName } from "./happiness-causes.ts";
+import { effectRow, smallIcon } from "./effect-row.ts";
+import {
+  type CauseRow,
+  HappinessCauseTracker,
+  type HappinessPartName,
+  signedPoints,
+} from "./happiness-causes.ts";
 import { unlocksBetween } from "./unlocks.ts";
 
 /** chizu-wasm の overview を読んだもの。 */
@@ -67,11 +73,6 @@ export function formatRemaining(o: Overview): string {
   return `次の段階まであと ${n(Math.max(0, o.nextPopulation - o.population))} 人`;
 }
 
-/** 上の帯で、人口の横に出す次の目標。 */
-export function formatGoal(o: Overview): string {
-  return `/ ${n(o.nextPopulation)}`;
-}
-
 /** 次の段階に届く人口と、そこで増える土地の枠と、使えるようになるもの。 */
 export function formatNextMilestone(o: Overview): string {
   const gain = Math.max(0, o.nextSlots - o.slots);
@@ -96,6 +97,19 @@ export function happinessParts(
   ];
   return rows.map((p) => ({ ...p, text: `${p.label} ${n(p.value)} / ${HAPPINESS_FULL}` }));
 }
+
+/** 幸福度とその内訳の点数の段。顔の絵と色を決める。 */
+export type ScoreLevel = "good" | "low" | "bad";
+
+export function scoreLevel(score: number): ScoreLevel {
+  return score >= 70 ? "good" : score >= 40 ? "low" : "bad";
+}
+
+const FACES: Record<ScoreLevel, string> = {
+  good: "#i-face-good",
+  low: "#i-face-mid",
+  bad: "#i-face-bad",
+};
 
 /** 段階に届いたときの知らせの文。 */
 export type MilestoneNotice = { headline: string; detail: string };
@@ -160,59 +174,118 @@ function showNotice(notice: MilestoneNotice): void {
 }
 
 const causeTracker = new HappinessCauseTracker();
-let shownOverview: Overview | null = null;
 
-/** 幸福度の点ごとに、点、幸福度への効き、その理由を並べる。理由がまだ届いていなければ、点だけを出す。 */
-function renderParts(): void {
-  const parts = document.querySelector<HTMLElement>("#overview-parts");
-  if (parts === null || shownOverview === null) {
+/** 理由を出している点。null なら、街全体でいちばん下げている理由を出す。 */
+let openPart: HappinessPartName | null = null;
+
+/** 点を選んでいないときに出す理由の数。 */
+const WORST_COUNT = 3;
+
+function causeRow(c: CauseRow, widest: number): HTMLLIElement {
+  const people = document.createElement("span");
+  people.className = "figure";
+  people.append(smallIcon("people"), n(c.citizens));
+  const row = effectRow(c.label, c.effect / widest, signedPoints(c.effect), [people]);
+  if (c.name === "longCommute") {
+    row.title = "通勤が 60 分より長い住民";
+  }
+  if (c.change !== null) {
+    const moved = `1 日前より ${signedPoints(c.change)}`;
+    row.title = [row.title, moved].filter((t) => t !== "").join("。");
+    const change = document.createElement("span");
+    change.textContent = c.change > 0 ? "▲" : "▼";
+    change.style.color = c.change > 0 ? "var(--good)" : "var(--bad)";
+    change.setAttribute("aria-label", moved);
+    change.setAttribute("role", "img");
+    row.querySelector(".effect-label")?.append(" ", change);
+  }
+  return row;
+}
+
+function renderCauses(): void {
+  const list = document.querySelector<HTMLElement>("#overview-causes");
+  if (list === null) {
     return;
   }
-  parts.replaceChildren(
-    ...happinessParts(shownOverview).map((p) => {
-      const block = document.createElement("div");
-      block.dataset.part = p.name;
-      const head = document.createElement("div");
-      const why = causeTracker.explain(p.name);
-      head.textContent = why === null ? p.text : `${p.text}・${why.summary}`;
-      block.append(head);
-      if (why !== null && why.lines.length > 0) {
-        const list = document.createElement("ul");
-        list.append(
-          ...why.lines.map((text) => {
-            const line = document.createElement("li");
-            line.textContent = text;
-            return line;
-          }),
-        );
-        block.append(list);
-      }
-      return block;
-    }),
+  for (const button of document.querySelectorAll<HTMLElement>("#overview-parts button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.part === openPart));
+  }
+  const rows = causeTracker.rows(openPart, WORST_COUNT);
+  const widest = Math.max(1, ...rows.map((r) => Math.abs(r.effect)));
+  list.replaceChildren(
+    ...(rows.length === 0 && openPart !== null
+      ? [effectRow("下げている理由はない", 0, signedPoints(0))]
+      : rows.map((r) => causeRow(r, widest))),
   );
+}
+
+/** 点の絵を押すと、その点の理由だけを出す。もう一度押すと、街全体に戻る。 */
+export function setupHappinessParts(): void {
+  for (const button of document.querySelectorAll<HTMLElement>("#overview-parts button")) {
+    button.addEventListener("click", () => {
+      const part = button.dataset.part as HappinessPartName;
+      openPart = openPart === part ? null : part;
+      renderCauses();
+    });
+  }
+}
+
+/** 点数を、段の色とメーターの長さと説明の文に写す。住民がいなければ、点数がまだないものとして出す。 */
+function setScore(el: HTMLElement, score: number, text: string, empty: boolean): void {
+  el.dataset.level = empty ? "none" : scoreLevel(score);
+  el.style.setProperty("--v", empty ? "0" : (score / HAPPINESS_FULL).toFixed(3));
+  el.title = text;
+  el.setAttribute("aria-label", text);
+}
+
+let shownOverview: Overview | null = null;
+
+function renderScores(): void {
+  const o = shownOverview;
+  if (o === null) {
+    return;
+  }
+  const empty = o.population === 0;
+  const total = document.querySelector<HTMLElement>("#overview-happiness");
+  if (total !== null) {
+    setScore(total, o.happiness, empty ? "幸福度：住民がいない" : formatHappiness(o), empty);
+    total
+      .querySelector("use")
+      ?.setAttribute("href", FACES[empty ? "low" : scoreLevel(o.happiness)]);
+    const number = total.querySelector("strong");
+    if (number !== null) {
+      number.textContent = empty ? "–" : n(o.happiness);
+    }
+  }
+  for (const p of happinessParts(o)) {
+    const button = document.querySelector<HTMLElement>(`#overview-parts [data-part="${p.name}"]`);
+    if (button !== null) {
+      const why = causeTracker.summary(p.name);
+      const text = empty
+        ? `${p.label}：住民がいない`
+        : [p.text, why ?? ""].filter(Boolean).join("・");
+      setScore(button, p.value, text, empty);
+    }
+  }
 }
 
 /** Worker から届いた、幸福度が下がっている理由を出す。 */
 export function renderHappinessCauses(values: readonly number[], tick: number): void {
   causeTracker.observe(values, tick);
-  renderParts();
+  renderScores();
+  renderCauses();
 }
 
-/** 内訳の欄が見えているあいだだけ watch(true) になるよう、欄の開け閉めを伝える。 */
-export function watchOverview(
-  panel: HTMLElement,
-  details: HTMLDetailsElement,
-  watch: (active: boolean) => void,
-): void {
+/** 詳細の欄が見えているあいだだけ watch(true) になるよう、欄の開け閉めを伝える。 */
+export function watchOverview(panel: HTMLElement, watch: (active: boolean) => void): void {
   let last = false;
   const update = () => {
-    const active = !panel.hidden && details.open;
+    const active = !panel.hidden;
     if (active !== last) {
       last = active;
       watch(active);
     }
   };
-  details.addEventListener("toggle", update);
   new MutationObserver(update).observe(panel, {
     attributes: true,
     attributeFilter: ["hidden"],
@@ -227,18 +300,27 @@ export function renderOverview(o: Overview): void {
       el.textContent = text;
     }
   };
-  set("#overview-population", formatPopulation(o));
-  set("#hud-population", formatPopulation(o));
-  const goal = document.querySelector<HTMLElement>("#hud-goal");
-  if (goal !== null) {
-    goal.textContent = formatGoal(o);
-    goal.title = formatNextMilestone(o);
+  set("#overview-population", n(o.population));
+  set("#hud-population", n(o.population));
+  set("#hud-target", n(o.nextPopulation));
+  const progress = Math.min(1, o.population / Math.max(1, o.nextPopulation)).toFixed(3);
+  const people = document.querySelector<HTMLElement>("#hud-people");
+  if (people !== null) {
+    people.title = `${formatPopulation(o)}。${formatNextMilestone(o)}`;
+    people.setAttribute("aria-label", people.title);
+    people.style.setProperty("--v", progress);
   }
-  set("#overview-happiness", formatHappiness(o));
-  set("#overview-remaining", formatRemaining(o));
+  set("#overview-target", n(o.nextPopulation));
   set("#overview-next", formatNextMilestone(o));
+  const summary = document.querySelector<HTMLElement>("#overview-goal summary");
+  if (summary !== null) {
+    const text = `${formatPopulation(o)}。${formatRemaining(o)}`;
+    summary.title = text;
+    summary.setAttribute("aria-label", text);
+    summary.style.setProperty("--v", progress);
+  }
   shownOverview = o;
-  renderParts();
+  renderScores();
   const root = document.querySelector<HTMLElement>("#overview");
   if (root !== null) {
     // test:wasm が読む

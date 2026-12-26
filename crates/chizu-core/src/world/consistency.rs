@@ -135,6 +135,10 @@ impl World {
             && moving == self.trips.commuter_count()
             && p.household_ids()
                 .all(|h| p.home(h).flatten().is_none_or(exists))
+            // いなくなった住民の用は、次に掃除するまで残ることがある。
+            && self
+                .errands()
+                .all(|(id, to)| p.citizen(id).is_none() || exists(to))
     }
 }
 

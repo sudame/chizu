@@ -32,6 +32,8 @@ export class Game {
     await this.page.goto(this.url);
     await expect(this.page.locator("#status")).toHaveAttribute("data-state", "running");
     await expect(this.page.locator("#hud")).toHaveAttribute("data-tick", /./);
+    // 覆われているあいだは、座標で押す操作が地図に届かない
+    await expect(this.page.locator("#loading")).toHaveCount(0);
   }
 
   /** コマンドの列から作って ticks だけ進めた街を、時間を止め、指した倍率まで寄った状態で開く。 */
@@ -252,7 +254,7 @@ export class Game {
 
   /** いちばん初めに建った建物の、左上のマス。 */
   async firstBuilding(): Promise<{ x: number; y: number }> {
-    await expect(this.map).toHaveAttribute("data-first-building", /^\d+,\d+,/);
+    await expect(this.map).toHaveAttribute("data-first-building", /^-?\d+,-?\d+,/);
     const [x = 0, y = 0] = ((await this.map.getAttribute("data-first-building")) ?? "")
       .split(",")
       .map(Number);

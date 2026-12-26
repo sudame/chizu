@@ -58,8 +58,9 @@ describe("Rust との写し", () => {
     const speedsIn = (id: string) => {
       const start = html.indexOf(`id="${id}"`);
       const end = html.indexOf("</div>", start);
-      return [...html.slice(start, end).matchAll(/data-speed="([\d.]+)"[^>]*>([^<]*)</g)].map(
-        (m) => [Number(m[1]), m[2]],
+      return [...html.slice(start, end).matchAll(/data-speed="([\d.]+)"([^>]*)>([^<]*)</g)].map(
+        // 帯のボタンは絵なので、読み上げの名前を見る
+        (m) => [Number(m[1]), /aria-label="([^"]*)"/.exec(m[2] ?? "")?.[1] ?? m[3]],
       );
     };
     expect(speedsIn("speeds")).toEqual(BAR_SPEEDS.map((s) => [s, `${s} 倍`]));

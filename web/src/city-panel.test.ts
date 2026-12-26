@@ -1,24 +1,23 @@
 import { describe, expect, test } from "vitest";
 import {
-  BAR_HALF_PX,
+  BAR_GAP_PX,
+  BAR_MAX_PX,
   DEMAND_FULL_SCALE,
   demandBar,
   demandBars,
   demandFactorLines,
   factorLabel,
-  formatCityNumbers,
   formatPeople,
-  formatUtilities,
   parseCityStats,
   resetUtilityTrends,
-  shownZone,
-  togglePinned,
+  signedPeople,
+  TILE_PX,
   trackUtilityTrends,
   utilityKey,
   utilityLowHeadroom,
+  utilityMeters,
   utilityNotice,
   utilityShortage,
-  utilityTrendHints,
 } from "./city-panel.ts";
 import { CITY_STATS_LENGTH, FACTOR_KIND, validCityStats } from "./protocol/city-stats.ts";
 import { isWorkerToMain } from "./protocol/messages.ts";
@@ -56,12 +55,52 @@ describe("街の数字", () => {
       waterTightOthers: 0,
       demandFactors: [[], [], [], []],
     });
-    expect(formatUtilities(parseCityStats([0, 0, 0, 0, 0, 0, 0, 400, 0, 1200, 1, 2]))).toBe(
-      "電気 400 / 需要 1,200・水道 0 / 需要 1,200",
-    );
-    expect(formatUtilities(parseCityStats([0, 0, 0, 0, 0, 0, 0, 400, 300, 10, 0, 0]))).toBe(
-      "電気 400 / 需要 10・水道 300 / 需要 10",
-    );
+  });
+
+  const still = { power: null, water: null };
+
+  test("何もない街のメーターは、足りないとも足りているとも言わない", () => {
+    expect(utilityMeters(parseCityStats([]), still, 0).power).toEqual({
+      level: "none",
+      used: 0,
+      people: "–",
+      until: null,
+      others: null,
+      text: "発電所がまだない",
+    });
+  });
+
+  test("使っている割合と状態を、電気と水道で別に出す", () => {
+    // 電気は 1,800 / 3,600 で足り、水道は施設がなくて足りない
+    const stats = parseCityStats([5, 0, 0, 0, 0, 0, 0, 3600, 0, 1800, 0, 1]);
+    const { power, water } = utilityMeters(stats, still, 0);
+    expect(power).toMatchObject({ level: "ok", used: 0.5, people: "–" });
+    expect(water).toMatchObject({ level: "bad", used: 1 });
+  });
+
+  test("余りが 1 割を切ると少ない、需要が超えると足りない", () => {
+    const level = (demand: number) =>
+      utilityMeters(parseCityStats([5, 0, 0, 0, 0, 0, 0, 1000, 9000, demand]), still, 0).power
+        .level;
+    expect([900, 901, 1000, 1001].map(level)).toEqual(["ok", "low", "low", "bad"]);
+  });
+
+  test("ほかの道路網で足りないか余りが少なければ、主の網の状態とは別に数で出す", () => {
+    const at = (short: number, tight: number) => {
+      const v = new Array(CITY_STATS_LENGTH).fill(0);
+      v.splice(7, 4, 3600, 5000, 1000, short);
+      v.splice(16, 3, 3600, 5000, 1000);
+      v[27] = tight;
+      return parseCityStats(v);
+    };
+    expect(utilityMeters(at(1, 0), still, 3).power).toMatchObject({
+      level: "ok",
+      others: { count: 1, level: "bad" },
+    });
+    expect(utilityMeters(at(1, 0), still, 3).power.text).toContain("ほかの道路網 1 つで足りない");
+    // 届いていない建物がまだなければ、建った直後の揺れなので知らせない
+    expect(utilityMeters(at(1, 0), still, 0).power.others).toBeNull();
+    expect(utilityMeters(at(0, 2), still, 0).power.others).toEqual({ count: 2, level: "low" });
   });
 
   test("余りは主の網で見て、ほかの網にある施設の分は足さない", () => {
@@ -69,30 +108,30 @@ describe("街の数字", () => {
     const stats = parseCityStats([
       5, 0, 0, 0, 0, 0, 0, 7200, 3000, 3500, 1, 0, 0, 0, 0, 0, 3600, 3000, 3500, 1, 0,
     ]);
-    expect(formatUtilities(stats)).toBe(
-      "電気 3,600 / 需要 3,500（ほかの網 1）・水道 3,000 / 需要 3,500",
+    expect(utilityMeters(stats, still, 0).power.text).toBe(
+      "電気：供給 3,600、需要 3,500。つながっていない道路網がほかに 1 つ",
     );
     expect(utilityLowHeadroom(stats)?.reasons).toEqual([
       "電気の余りが 2% になった。発電所を足す用意をする",
     ]);
   });
 
-  test("余りが住民の何人分かを、電気と水道の欄と余りの知らせに添える", () => {
+  test("余りが住民の何人分かを、電気と水道のメーターと余りの知らせに添える", () => {
     // 主の網は電気 3,600 に需要 3,500。余りは電気が約 40 人分、水道が 1,234 人分、人数が決まっている。
     const known = parseCityStats([
       5, 0, 0, 0, 0, 0, 0, 3600, 5000, 3500, 0, 0, 0, 0, 0, 0, 3600, 5000, 3500, 0, 0, 40, 1234, 1,
     ]);
-    expect(formatUtilities(known)).toBe(
-      "電気 3,600 / 需要 3,500（あと 約 40 人分）・水道 5,000 / 需要 3,500（あと 約 1,230 人分）",
-    );
+    const meters = utilityMeters(known, still, 0);
+    expect([meters.power.people, meters.water.people]).toEqual(["+40", "+1,230"]);
+    expect(meters.power.text).toBe("電気：供給 3,600、需要 3,500。あと 約 40 人分");
     expect(utilityLowHeadroom(known)?.reasons).toEqual([
       "電気の余りが 2% になり、街の成長が鈍っている（あと 約 40 人分）。発電所を足す用意をする",
     ]);
-    // 人口が 0 などで人数が決まらないときは出さない
+    // 人口が 0 などで人数が決まらないときは、人数を出さない
     const unknown = parseCityStats([
       5, 0, 0, 0, 0, 0, 0, 3600, 5000, 3500, 0, 0, 0, 0, 0, 0, 3600, 5000, 3500, 0, 0, 0, 0, 0,
     ]);
-    expect(formatUtilities(unknown)).toBe("電気 3,600 / 需要 3,500・水道 5,000 / 需要 3,500");
+    expect(utilityMeters(unknown, still, 0).power.people).toBe("–");
   });
 
   test("需要が伸びているときだけ、施設 1 基で増える人数と足りなくなるまでの時間を出す", () => {
@@ -104,30 +143,33 @@ describe("街の数字", () => {
       v.splice(21, 5, 0, 0, 1, 1507, 1180); // 余りの人数（ここでは使わない）、決まるか、1 基の人数
       return parseCityStats(v);
     };
-    const hintsAt = (stats: ReturnType<typeof at>, tick: number) =>
-      utilityTrendHints(stats, trackUtilityTrends(stats, tick));
+    const untilAt = (stats: ReturnType<typeof at>, tick: number) => {
+      const { power, water } = utilityMeters(stats, trackUtilityTrends(stats, tick), 0);
+      return [power.until, water.until];
+    };
     resetUtilityTrends();
-    hintsAt(at(2500), 0);
+    untilAt(at(2500), 0);
     // 電気は 600 ÷ 500 日 = 28.8 時間、水道は 2,000 ÷ 500 日 = 4 日
-    expect(hintsAt(at(3000), 7200)).toEqual([
-      "電気：発電所 1 基で 約 1,500 人分。このペースだと 約 28 時間で足りなくなる",
-      "水道：浄水場 1 基で 約 1,180 人分。このペースだと 約 4 日で足りなくなる",
-    ]);
+    expect(untilAt(at(3000), 7200)).toEqual(["28 時間", "4 日"]);
     // 朝に短い間隔で見ても、1 日前の同じ時刻との差で決まるので、直前の控えとの差には引きずられない
     resetUtilityTrends();
-    hintsAt(at(2500), 0);
-    hintsAt(at(2900), 6900);
-    expect(hintsAt(at(3000), 7200)).toEqual([
-      "電気：発電所 1 基で 約 1,500 人分。このペースだと 約 28 時間で足りなくなる",
-      "水道：浄水場 1 基で 約 1,180 人分。このペースだと 約 4 日で足りなくなる",
-    ]);
+    untilAt(at(2500), 0);
+    untilAt(at(2900), 6900);
+    expect(untilAt(at(3000), 7200)).toEqual(["28 時間", "4 日"]);
     // 施設を足すと余りは増えるが、需要の伸びは変わらないので、見積もれて、尽きるまでが延びるだけ
     resetUtilityTrends();
-    hintsAt(at(2500), 0);
-    hintsAt(at(2500, 7200), 3600);
-    expect(hintsAt(at(3000, 7200), 7200)[0]).toBe(
-      "電気：発電所 1 基で 約 1,500 人分。このペースだと 約 8 日で足りなくなる",
-    );
+    untilAt(at(2500), 0);
+    untilAt(at(2500, 7200), 3600);
+    expect(untilAt(at(3000, 7200), 7200)[0]).toBe("8 日");
+    // 1 時間を切ったら、1 時間台とは別の形にする
+    resetUtilityTrends();
+    untilAt(at(2500), 0);
+    expect(untilAt(at(3590), 7200)[0]).toBe("<1 時間");
+    // 文の説明には、施設 1 基で増える人数も入れる
+    resetUtilityTrends();
+    untilAt(at(2500), 0);
+    const { power } = utilityMeters(at(3000), trackUtilityTrends(at(3000), 7200), 0);
+    expect(power.text).toContain("約 28 時間で足りなくなる。発電所 1 基で 約 1,500 人分");
   });
 
   test("伸びていない、足りない、1 日前の控えがないときは足りなくなるまでを出さない", () => {
@@ -138,34 +180,37 @@ describe("街の数字", () => {
       v.splice(21, 5, 0, 0, known, 1507, 1180);
       return parseCityStats(v);
     };
-    const hintsAt = (stats: ReturnType<typeof at>, tick: number) =>
-      utilityTrendHints(stats, trackUtilityTrends(stats, tick));
+    const untilAt = (stats: ReturnType<typeof at>, tick: number) => {
+      const { power, water } = utilityMeters(stats, trackUtilityTrends(stats, tick), 0);
+      return [power.until, water.until];
+    };
     // 需要が伸びていない
     resetUtilityTrends();
-    hintsAt(at(3000), 0);
-    expect(hintsAt(at(3000), 7200)).toEqual([]);
+    untilAt(at(3000), 0);
+    expect(untilAt(at(3000), 7200)).toEqual([null, null]);
     // 電気がすでに足りない（水道はまだ余りがあるので、水道だけ出る）
     resetUtilityTrends();
-    hintsAt(at(2500), 0);
-    expect(hintsAt(at(3700), 7200).map((h) => h.slice(0, 2))).toEqual(["水道"]);
+    untilAt(at(2500), 0);
+    expect(untilAt(at(3700), 7200).map((u) => u !== null)).toEqual([false, true]);
     // まだ 1 日たっていない
     resetUtilityTrends();
-    hintsAt(at(2500), 0);
-    expect(hintsAt(at(3000), 7199)).toEqual([]);
+    untilAt(at(2500), 0);
+    expect(untilAt(at(3000), 7199)).toEqual([null, null]);
     // 1 日前をはさむ控えがない（控えを捨てた直後。前の控えは 1 時間前だけ）
     resetUtilityTrends();
-    hintsAt(at(2900), 3600);
-    expect(hintsAt(at(3000), 7200)).toEqual([]);
+    untilAt(at(2900), 3600);
+    expect(untilAt(at(3000), 7200)).toEqual([null, null]);
     // 人数が決まらないときは出さない
     resetUtilityTrends();
-    hintsAt(at(2500, 3600, 0), 0);
-    expect(hintsAt(at(3000, 3600, 0), 7200)).toEqual([]);
+    untilAt(at(2500, 3600, 0), 0);
+    expect(untilAt(at(3000, 3600, 0), 7200)).toEqual([null, null]);
   });
 
   test("足りないときは、足りない人数で言う", () => {
     expect(formatPeople(-1234)).toBe("約 1,240 人分足りない");
     expect(formatPeople(0)).toBe("あと 約 0 人分");
     expect(formatPeople(42)).toBe("あと 約 42 人分");
+    expect([-1234, 0, 42, 1239].map(signedPeople)).toEqual(["−1,240", "+0", "+42", "+1,230"]);
   });
 
   test("届いていない建物がなければ知らせない", () => {
@@ -234,21 +279,13 @@ describe("街の数字", () => {
 
   test("棒は住宅・商業・工業・オフィスの順に並び、正は上、負は下へ伸びる", () => {
     const stats = parseCityStats([0, 0, 0, DEMAND_FULL_SCALE / 2, -DEMAND_FULL_SCALE, 0, 999]);
+    const below = BAR_MAX_PX + TILE_PX + 2 * BAR_GAP_PX;
     expect(demandBars(stats)).toEqual([
-      { value: DEMAND_FULL_SCALE / 2, top: BAR_HALF_PX / 2, height: BAR_HALF_PX / 2 },
-      { value: -DEMAND_FULL_SCALE, top: BAR_HALF_PX, height: BAR_HALF_PX },
-      { value: 0, top: BAR_HALF_PX, height: 0 },
-      { value: 999, top: 0, height: BAR_HALF_PX },
+      { value: DEMAND_FULL_SCALE / 2, top: BAR_MAX_PX / 2, height: BAR_MAX_PX / 2 },
+      { value: -DEMAND_FULL_SCALE, top: below, height: BAR_MAX_PX },
+      { value: 0, top: BAR_MAX_PX, height: 0 },
+      { value: 999, top: 0, height: BAR_MAX_PX },
     ]);
-  });
-
-  test("建物がなくなると 0 に戻り、上限だと分かる言葉で出す", () => {
-    expect(formatCityNumbers(parseCityStats([12, 1_200, 30, 0, 0, 0, 0]))).toBe(
-      "建物 12 棟・住める世帯 1,200・職場の枠 30",
-    );
-    expect(formatCityNumbers(parseCityStats([0, 0, 0, 20, 0, 10, 0]))).toBe(
-      "建物 0 棟・住める世帯 0・職場の枠 0",
-    );
   });
 
   test("需要の棒は -1 から 1 に収める", () => {
@@ -318,30 +355,6 @@ describe("需要の内訳", () => {
       0,
     ]);
     expect(demandFactorLines(bad, 0).map((l) => l.label)).toEqual(["税が高い", "幸福度が低い"]);
-  });
-
-  test("押すと固定され、もう一度押すと隠れる。指を置いているあいだは固定より優先して出る", () => {
-    let view = { pinned: null as number | null, hover: null as number | null };
-    expect(shownZone(view)).toBeNull();
-    view = togglePinned(view, 3);
-    expect(shownZone(view)).toBe(3);
-    view = { ...view, hover: 1 };
-    expect(shownZone(view)).toBe(1);
-    view = { ...view, hover: null };
-    expect(shownZone(view)).toBe(3);
-    view = togglePinned(view, 2);
-    expect(shownZone(view)).toBe(2);
-    view = togglePinned(view, 2);
-    expect(shownZone(view)).toBeNull();
-  });
-
-  test("固定を外すと、指を置いたままでも隠れる", () => {
-    let view = togglePinned({ pinned: null, hover: null }, 1);
-    view = { ...view, hover: 1 };
-    expect(shownZone(view)).toBe(1);
-    view = togglePinned(view, 1);
-    expect(view).toEqual({ pinned: null, hover: null });
-    expect(shownZone(view)).toBeNull();
   });
 
   test("職場の区画の税は、寄与の符号で言い方を変える", () => {

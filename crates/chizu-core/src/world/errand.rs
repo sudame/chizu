@@ -289,13 +289,18 @@ fn pick_any(
 }
 
 impl World {
-    /// 用で出かける住民と、向かう先か、いる所。住民の ID の順に並ぶ。
+    /// 用で出かける住民と、向かう先か、いる所。戻る途中の住民は入らない。住民の ID の順に並ぶ。
     pub fn errands(&self) -> impl Iterator<Item = (CitizenId, BuildingId)> + '_ {
-        let place = |e: &Errand| e.next.or(e.here);
         self.errands
             .by_citizen
             .iter()
-            .filter_map(move |(id, e)| Some((*id, place(e)?)))
+            .filter_map(|(id, e)| Some((*id, e.next.or_else(|| self.errand_place(*id))?)))
+    }
+
+    /// 住民 `id` が用の行き先に着いているなら、その建物。移動しているあいだは `None`。
+    pub fn errand_place(&self, id: CitizenId) -> Option<BuildingId> {
+        let row = self.population.citizen(id)?;
+        self.errands.here(id).filter(|_| row.trip.is_none())
     }
 
     /// 建物 `from` の正面のマスから `reach` マスまでの範囲にある、区画の種類が `zone` の建物。`from` は入らない。
@@ -997,7 +1002,16 @@ mod evening_tests {
                 }
                 assert!(w.tick.0 < 3 * TICKS_PER_DAY, "{name}住民がいない");
             };
-            w.vacate_errands(&[e.next.or(e.here).unwrap()]);
+            assert_eq!(w.check_refs(), Ok(()), "{name}");
+            let gone = e.next.or(e.here).unwrap();
+            let mut broken = w.clone();
+            let errand = broken.errands.by_citizen.get_mut(&id).unwrap();
+            *errand.next.as_mut().or(errand.here.as_mut()).unwrap() = BuildingId {
+                index: u32::MAX,
+                ..gone
+            };
+            assert!(broken.check_refs().is_err(), "{name}：ない建物への用");
+            w.vacate_errands(&[gone]);
             let row = w.population.citizen(id).unwrap();
             assert!(row.trip.is_none(), "{name}");
             if e.here.is_some() && e.next.is_some() {

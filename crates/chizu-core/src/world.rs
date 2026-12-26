@@ -284,7 +284,9 @@ pub use bulldoze::BulldozePreview;
 pub use catchment::Catchment;
 pub use crossing::CrossingDenial;
 pub use site::{SiteBlock, SitePreview};
-pub use traffic::{CarSample, CitizenPlaces, CommuteDistances, CommuteTimes, DayTraffic, Traffic};
+pub use traffic::{
+    CarSample, CitizenPlace, CitizenPlaces, CommuteDistances, CommuteTimes, DayTraffic, Traffic,
+};
 
 /// 網から作り直せる経路探索。状態に入れず、`World` どうしを比べるときも見ない。
 ///

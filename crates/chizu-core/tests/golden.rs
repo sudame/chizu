@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use chizu_core::movement::signal;
 
 use chizu_core::{
-    Activity, BuildingId, ChunkCoord, Command, CommandLog, DenyReason, Heading, HouseholdCar,
+    Activity, BuildingId, ChunkCoord, CitizenRow, Command, CommandLog, DenyReason, Heading, HouseholdCar,
     LaneMode, LaneOffset, LineId, Money, RecordedCommand, ReplayStats, RngPurpose, RoadKind,
     ServiceKind, SidewalkPos, SimSpeed, StateHasher, StationId, TICKS_PER_DAY, Tick, TilePos,
     TileRect, World, Zone, ZoneKind, replay, rng,
@@ -1072,18 +1072,27 @@ fn commuters_walk_and_drive_to_work_in_the_morning() {
     }
     assert!(walking > 0 && driving > 0, "歩き {walking}、車 {driving}");
     let p = world.population();
-    // 朝のあとに職場が決まり、翌朝に出発する住民は数えない。
-    let workers = p
+    // 朝のあとに職場が決まったか休みで、翌朝に出発する住民と、職場から用に出ている住民は数えない。
+    let workers: Vec<CitizenRow> = p
         .citizen_ids()
+        .filter(|id| world.errand_place(*id).is_none())
         .map(|id| p.citizen(id).unwrap())
         .filter(|r| r.workplace.is_some())
-        .filter(|r| r.schedule.next != Activity::Work || r.schedule.depart_at.is_none())
+        .filter(|r| match r.schedule.next {
+            Activity::Work => r.schedule.depart_at.is_none(),
+            Activity::Home => true,
+            Activity::Out | Activity::Resume => r.trip.is_none(),
+        })
+        .collect();
+    assert!(!workers.is_empty(), "誰も働いていない");
+    let at_work = workers
+        .iter()
+        .filter(|r| r.schedule.next != Activity::Work && r.trip.is_none())
         .count();
-    assert!(workers > 0, "誰も働いていない");
     assert!(
-        world.citizens_at_work() * 10 >= workers * 9,
-        "朝に職場へ着かない：{} / {workers}",
-        world.citizens_at_work()
+        at_work * 10 >= workers.len() * 9,
+        "朝に職場へ着かない：{at_work} / {}",
+        workers.len()
     );
 }
 

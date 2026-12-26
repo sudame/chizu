@@ -5,15 +5,17 @@ import {
   setupDemandFactors,
   utilityNotices,
 } from "./city-panel.ts";
+import { setupCoach } from "./coach.ts";
 import { DEV_TOOLS } from "./dev-tools.ts";
 import { DEV_WALK_TOOL, setupDevWalks } from "./dev-walks.ts";
-import { handlesEscape, nextEscapeStep } from "./escape.ts";
+import { closeEscapePanels, closeWithEscape, escapeStep, handlesEscape } from "./escape.ts";
 import { setupFeedback } from "./feedback.ts";
 import {
   balanceNote,
   deficitNote,
   type Finance,
   type FinancePanel,
+  formatSigned,
   parseFinance,
   setupFinance,
 } from "./finance.ts";
@@ -30,10 +32,13 @@ import {
   trackLotShortage,
 } from "./growth-notice.ts";
 import { setupHudPanel, trackHeight } from "./hud-panel.ts";
+import { inspectCard, setupInspectCard } from "./inspect-card.ts";
+import { type InspectDetail, parseInspectDetail } from "./inspect-detail.ts";
 import { applyInspectReply, type InspectView, setupInspector } from "./inspector.ts";
 import { keyAction, PanKeys } from "./keys.ts";
 import { renderLegend } from "./legend.ts";
 import { renderLines } from "./line-panel.ts";
+import { setupLoading } from "./loading.ts";
 import {
   type BulldozePreview,
   bulldozeSummary,
@@ -51,6 +56,7 @@ import {
 } from "./map/camera.ts";
 import { ChunkStore } from "./map/chunk-sync.ts";
 import { DetailCache, roofBody } from "./map/detail.ts";
+import { InspectLinks } from "./map/inspect-links.ts";
 import { LabelLayer } from "./map/label-layer.ts";
 import { landOffer } from "./map/land.ts";
 import {
@@ -195,6 +201,7 @@ import {
   parseOverview,
   renderHappinessCauses,
   renderOverview,
+  setupHappinessParts,
   watchOverview,
 } from "./overview.ts";
 import { createPopovers } from "./popover.ts";
@@ -214,7 +221,10 @@ import {
   type ServiceName,
   SIGNAL_STRIDE,
   serviceCode,
+  TILE_BUILDING,
+  TILE_ROAD,
   TILE_WATER,
+  TILE_ZONE_SHIFT,
   type ZoneName,
 } from "./protocol/messages.ts";
 import { type SnapshotHeader, SnapshotReader } from "./protocol/snapshot.ts";
@@ -222,7 +232,10 @@ import { GaveUpWindow, RecentRides, railNotices } from "./rail-notice.ts";
 import { parseRoadProbe, RoadProbeGate, roadProbeText } from "./road-probe.ts";
 import { setupSaves } from "./save/main-side.ts";
 import { setupScaleBar } from "./scale-bar.ts";
+import { SHARE_ADDRESS, type ShareImages, setupShare } from "./share.ts";
+import { cityBox, cityShot, composeImage, type Shot, viewFrame, viewShot } from "./share-image.ts";
 import { BAR_SPEEDS, describeSpeed, isCoarseSpeed, nearestSpeed } from "./speed.ts";
+import { drawToolPictures, markUnaffordable } from "./tool-pictures.ts";
 import { movedText, setupUndo } from "./undo.ts";
 import { canUpgradeAt } from "./unlocks.ts";
 import { TICKS_PER_DAY } from "./utility-trend.ts";
@@ -236,8 +249,16 @@ function element<T extends Element>(selector: string): T {
 }
 
 const status = element<HTMLElement>("#status");
+const loadingScreen = setupLoading(element<HTMLElement>("#loading"));
+/** 動かせなくなったことを示す。 */
+function fail(message: string): void {
+  status.textContent = message;
+  status.dataset.state = "error";
+  loadingScreen.fail(message);
+}
 const hud = element<HTMLElement>("#hud");
 const hudClock = element<HTMLElement>("#hud-clock");
+const financeToggle = element<HTMLButtonElement>("#finance-toggle");
 const hudMoney = element<HTMLElement>("#hud-money");
 const hudDeficit = element<HTMLElement>("#hud-deficit");
 const speedButtons = [...document.querySelectorAll<HTMLButtonElement>("button[data-speed]")];
@@ -248,6 +269,7 @@ const pauseButton = element<HTMLButtonElement>("#pause");
 const toolInfo = element<HTMLElement>("#tool-info");
 const toolMessage = element<HTMLElement>("#tool-message");
 const toolButtons = [...document.querySelectorAll<HTMLButtonElement>("button[data-tool]")];
+drawToolPictures(toolButtons, null);
 
 const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
 setupDemandFactors();
@@ -305,12 +327,17 @@ function alignSpeed(speed: number): void {
 function draw(header: SnapshotHeader): void {
   alignSpeed(header.speed);
   setText(hudClock, describeClock(header));
-  setText(hudMoney, `お金 ${header.money.toLocaleString("ja-JP")}`);
+  setText(hudMoney, header.money.toLocaleString("ja-JP"));
   // 収支が赤字のあいだは、所持金の横に知らせる
   const note = deficitNote(finance);
   const balance = balanceNote(finance);
-  setText(hudDeficit, balance);
-  hudDeficit.hidden = balance === "";
+  setText(hudDeficit, finance === null ? "" : formatSigned(finance.net));
+  const moneyLabel = `お金 ${header.money.toLocaleString("ja-JP")}${balance === "" ? "" : `、${balance}`}`;
+  if (financeToggle.title !== moneyLabel) {
+    financeToggle.title = moneyLabel;
+    financeToggle.setAttribute("aria-label", moneyLabel);
+  }
+  hudDeficit.hidden = finance === null || finance.net === 0;
   hudDeficit.dataset.deficit = String(note !== "");
   const speed = header.speed;
   setText(hudSpeed, header.paused ? "一時停止中" : describeSpeed(speed));
@@ -331,6 +358,7 @@ function draw(header: SnapshotHeader): void {
   hud.dataset.money = String(header.money);
   if (money !== header.money) {
     money = header.money;
+    markUnaffordable(toolButtons, money);
     refreshLandOffer();
   }
 }
@@ -347,16 +375,24 @@ const WHEEL_LINE_PIXELS = 16;
 
 // 開始地点の買ってあるチャンク（-1〜1）の真ん中から見始める
 const START_CENTER = { x: CHUNK_SIDE / 2, y: CHUNK_SIDE / 2 };
+// 何も建てていない街をシェアするときに写す範囲
+const START_BOX = {
+  minX: -CHUNK_SIDE,
+  minY: -CHUNK_SIDE,
+  maxX: 2 * CHUNK_SIDE,
+  maxY: 2 * CHUNK_SIDE,
+};
 const camera = new Camera(START_CENTER.x, START_CENTER.y, 4);
-// 最初の手順の案内と、高速道路の端に付ける「ここから」の印
+// 最初の手順の案内と、高速道路の端に付ける青い印
 const firstSteps = setupFirstSteps(element<HTMLElement>("#first-steps"), themeStorage());
 const firstMarker = element<HTMLElement>("#first-marker");
+const coach = setupCoach(document.querySelector<SVGSVGElement>("#coach") as SVGSVGElement);
 // 新しく始めた街では、道路網が届いたら、高速道路の端が見える所へ地図を動かす
 let frameStart = false;
 const store = new ChunkStore();
 // Worker から届いた、車を描く道筋
 const moverPaths = new MoverPaths();
-// WebGL2 を使えなくても、時計と操作は動かす
+// WebGL2 を使えないと、読み込み画面が失敗の印を出す
 let mapError: string | null = null;
 function createRenderer(): MapRenderer | null {
   try {
@@ -375,6 +411,10 @@ const labels = new LabelLayer(element<HTMLCanvasElement>("#labels"));
 let roads: RoadMeshes | null = null;
 let buildings: BuildingMeshes | null = null;
 let signals: Geometry | null = null;
+// 最後に届いた建物、施設、線路の表。シェアする画像に街全体を収めるのに使う
+let cityBuildings: ArrayLike<number> = [];
+let cityFacilities: ArrayLike<number> = [];
+let cityTracks: ArrayLike<number> = [];
 // 最後に届いた線路と駅
 let rail: RailMeshes | null = null;
 // 最後に届いた踏切。閉じている踏切は枠ごとに届くので、マスから形を引けるようにしておく
@@ -433,11 +473,10 @@ setupHudPanel(
   [element<HTMLButtonElement>("#hud-toggle"), element<HTMLButtonElement>("#hud-demand")],
   element<HTMLElement>("#hud-details"),
 );
-watchOverview(
-  element<HTMLElement>("#hud-details"),
-  element<HTMLDetailsElement>("#overview"),
-  (active) => send({ kind: "watch-happiness", active }),
+watchOverview(element<HTMLElement>("#hud-details"), (active) =>
+  send({ kind: "watch-happiness", active }),
 );
+setupHappinessParts();
 // 道具の帯と、その上の見積もりと 2 段目の高さ。狭い画面で、下の知らせをその上へ積むのに使う
 trackHeight(element<HTMLElement>("#toolstack"), "--toolbar-h");
 // 道具の帯だけの高さ。狭い画面で、左下と右下の部品を帯の上へ上げるのに使う
@@ -506,6 +545,7 @@ function applyTheme(): void {
   renderer?.layers.setActive(activeLayers);
   send({ kind: "layers", active: activeLayers });
   trafficLines.clear();
+  labels.showParking(theme === "parking");
   updateDemandTheme();
   rebuildTransit();
   updateThemeLegend();
@@ -587,7 +627,7 @@ const inRange = (r: ChunkRange, cx: number, cy: number) =>
 
 let sentRange = "";
 // 見えているチャンクの範囲が変わったときだけ、その範囲と捨てたチャンクを Worker に伝える
-function sendView(range: ChunkRange): void {
+function sendView(range: ChunkRange, camera: Camera): void {
   const movers = moverArea(range, camera.zoom);
   const key = `${range.minCx},${range.maxCx},${range.minCy},${range.maxCy},${movers !== null}`;
   if (key === sentRange) {
@@ -621,20 +661,116 @@ function rebuildClosedCrossings(closed: Int32Array): void {
 }
 let trainDrawMs = 0;
 let mapDrawMs = 0;
+
+// シェアする画像を求められているあいだの、撮りかけの画像。街全体のチャンクがそろうのを枠ごとに待つ
+type PendingShare = {
+  city: Shot;
+  view: Shot;
+  viewImage: HTMLCanvasElement | null;
+  start: number;
+  resolve: (images: ShareImages) => void;
+  reject: (error: Error) => void;
+};
+let pendingShare: PendingShare | null = null;
+/** 街全体のチャンクを待つ時間の上限と、車と人を写す倍率で移動体が届くのを待つ時間（ミリ秒）。 */
+const SHARE_WAIT_MS = 5000;
+const SHARE_MOVERS_MS = 400;
+
+/** シェアする画像を求める。signal で取り消すと、画面のチャンクを頼む形にすぐ戻る。 */
+function captureShare(signal: AbortSignal): Promise<ShareImages> {
+  const box = cityBox(cityBuildings, cityFacilities, roadSegments, cityTracks) ?? START_BOX;
+  return new Promise((resolve, reject) => {
+    const share: PendingShare = {
+      city: cityShot(box),
+      view: viewShot(camera, viewport()),
+      viewImage: null,
+      start: performance.now(),
+      resolve,
+      reject,
+    };
+    pendingShare = share;
+    const giveUp = (reason: string) => {
+      if (pendingShare === share) {
+        pendingShare = null;
+      }
+      reject(new Error(reason));
+    };
+    signal.addEventListener("abort", () => giveUp("取り消した"));
+    // 地図を描き始めていないときは、枠ごとの待ちの上限が働かない
+    setTimeout(() => giveUp("地図を描けていない"), SHARE_WAIT_MS * 2);
+  });
+}
+
+/** 地図の canvas に shot を描いて写し取る。同じ枠の中で画面を描き直すので、画面には出ない。 */
+function drawShot(shot: Shot, reader: SnapshotReader, header: SnapshotHeader | null) {
+  if (renderer === null) {
+    throw new Error(mapError ?? "地図を描けない");
+  }
+  const { camera: cam, viewport: vp, dpr } = shot;
+  rebuildTraffic(cam);
+  rebuildDetail(vp, cam);
+  rebuildParked(vp, cam);
+  renderer.draw(cam, vp, cam.visibleChunks(vp), dpr);
+  if (header !== null) {
+    const now = performance.now();
+    renderer.movers.draw(cam, vp, header, reader.movers(header.moverCount), now, moverPaths);
+    renderer.trains.draw(cam, vp, header, reader.cars(header.trainCarCount), now);
+  }
+  return composeImage(mapCanvas, labels.image(cam, vp, dpr), SHARE_ADDRESS);
+}
+
+/** 求められていれば、シェアする画像を進める。街全体のチャンクを待っているあいだは true を返す。 */
+function advanceShare(reader: SnapshotReader, header: SnapshotHeader | null): boolean {
+  const share = pendingShare;
+  if (share === null) {
+    return false;
+  }
+  try {
+    // 見えている画面は、車と人が画面のぶんだけ届いている 1 枠目で写す
+    share.viewImage ??= drawShot(share.view, reader, header);
+    const { camera: cam, viewport: vp } = share.city;
+    const range = cam.visibleChunks(vp);
+    sendView(range, cam);
+    const waited = performance.now() - share.start;
+    const ready =
+      waited > (moverArea(range, cam.zoom) === null ? 0 : SHARE_MOVERS_MS) &&
+      chunksByDistance(range, cam).every(
+        ([cx, cy]) => store.get(cx, cy) !== undefined && renderer?.layers.ready(cx, cy) !== false,
+      );
+    if (!ready && waited < SHARE_WAIT_MS) {
+      return true;
+    }
+    pendingShare = null;
+    share.resolve({
+      images: { city: drawShot(share.city, reader, header), view: share.viewImage },
+      frame: viewFrame(share.city, share.view),
+    });
+  } catch (error) {
+    pendingShare = null;
+    share.reject(error instanceof Error ? error : new Error(String(error)));
+  }
+  return false;
+}
+
 function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
+  const sharing = advanceShare(reader, header);
   const drawStart = performance.now();
   const vp = viewport();
   const range = camera.visibleChunks(vp);
-  sendView(range);
-  rebuildTraffic();
+  // 街全体のチャンクを待つあいだは、画面のぶんを頼み直さない
+  if (!sharing) {
+    sendView(range, camera);
+  }
+  rebuildTraffic(camera);
   if (header !== null) {
     rebuildClosedCrossings(reader.closedCrossings(header.closedCrossingCount));
   }
-  rebuildDetail(vp);
-  rebuildParked(vp);
+  rebuildDetail(vp, camera);
+  rebuildParked(vp, camera);
   updateThemeLegend();
   const drawn = renderer?.draw(camera, vp, range) ?? 0;
   labels.frame(camera, vp, performance.now());
+  inspectLinks.frame(camera, vp);
   const movers =
     header === null
       ? 0
@@ -685,24 +821,35 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
   mapCanvas.dataset.cameraX = String(camera.x);
   mapCanvas.dataset.cameraY = String(camera.y);
   mapCanvas.dataset.zoom = String(camera.zoom);
-  placeFirstMarker(vp);
+  drawFirstSteps(vp);
   updateScale(camera.zoom);
   zoomInButton.disabled = camera.zoom >= MAX_ZOOM;
   zoomOutButton.disabled = camera.zoom <= MIN_ZOOM;
 }
 
-/** 「ここから」の印を、高速道路の端の上に置く。 */
-function placeFirstMarker(vp: Viewport): void {
+/** 始まりの印を高速道路の端の上に置き、いまの手順の手本を動かす。 */
+function drawFirstSteps(vp: Viewport): void {
   const at = firstSteps.marker();
   firstMarker.hidden = at === null;
   if (at !== null) {
     const p = camera.worldToScreen(at.x + 0.5, at.y + 0.5, vp);
     firstMarker.style.transform = `translate(${p.x}px, ${p.y}px)`;
   }
+  coach.frame(performance.now(), {
+    step: firstSteps.coachStep(),
+    tool: mapCanvas.dataset.tool ?? "none",
+    town: {
+      end: firstSteps.highwayEnd(),
+      segments: roadSegments,
+      isFree: isFreeTile,
+      siteOf: (service) => services?.[service] ?? { width: 1, depth: 1 },
+    },
+    toScreen: (p) => camera.worldToScreen(p.x, p.y, vp),
+  });
 }
 
 /** 寄りの段に入っていて、台数か駐車場の形が変わったか、画面が前に作った範囲を出たら、停まっている車の頂点を作り直す。 */
-function rebuildParked(vp: Viewport): void {
+function rebuildParked(vp: Viewport, camera: Camera): void {
   const min = camera.screenToWorld(0, 0, vp);
   const max = camera.screenToWorld(vp.width, vp.height, vp);
   const started = performance.now();
@@ -723,7 +870,7 @@ function rebuildParked(vp: Viewport): void {
 }
 
 /** 寄りか細部の段に入っていて、画面が前に作った範囲を出たか、形が変わっていれば、描き足すものの頂点を作り直す。 */
-function rebuildDetail(vp: Viewport): void {
+function rebuildDetail(vp: Viewport, camera: Camera): void {
   const min = camera.screenToWorld(0, 0, vp);
   const max = camera.screenToWorld(vp.width, vp.height, vp);
   const view = { minX: min.x, minY: min.y, maxX: max.x, maxY: max.y };
@@ -750,7 +897,7 @@ function rebuildDetail(vp: Viewport): void {
 }
 
 /** 交通の値か道路網が変わっていれば、交通の主題図の線を作り直す。毎フレームは作らない。 */
-function rebuildTraffic(): void {
+function rebuildTraffic(camera: Camera): void {
   const meshes = trafficLines.take(showsFine(camera.zoom));
   if (meshes === undefined) {
     return;
@@ -793,6 +940,13 @@ function startDrawing(reader: SnapshotReader): void {
       draw(header);
     }
     drawMap(reader, header);
+    // 地形が届く前の枠は何も描いていない
+    if (Number(mapCanvas.dataset.drawnChunks) > 0) {
+      loadingScreen.finish();
+    } else if (mapError !== null) {
+      // 覆いを消すと、無地の画面が残る
+      loadingScreen.fail(mapError);
+    }
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
@@ -896,6 +1050,20 @@ const landAt: LandAt = ({ x, y }) => {
   const tile = chunk.tiles[(y - cy * CHUNK_SIDE) * CHUNK_SIDE + (x - cx * CHUNK_SIDE)] ?? 0;
   return { owned: chunk.owned, water: (tile & TILE_WATER) !== 0 };
 };
+/** 買ってあって、何も置かれていないマスか。最初の手順の手本を置く所に使う。 */
+function isFreeTile(x: number, y: number): boolean {
+  const cx = Math.floor(x / CHUNK_SIDE);
+  const cy = Math.floor(y / CHUNK_SIDE);
+  const chunk = store.get(cx, cy);
+  if (chunk === undefined || !chunk.owned) {
+    return false;
+  }
+  const tile = chunk.tiles[(y - cy * CHUNK_SIDE) * CHUNK_SIDE + (x - cx * CHUNK_SIDE)] ?? 0;
+  return (
+    (tile & (TILE_WATER | TILE_ROAD | TILE_BUILDING | (7 << TILE_ZONE_SHIFT))) === 0 &&
+    !facilitySites.some((s) => x >= s.min.x && x <= s.max.x && y >= s.min.y && y <= s.max.y)
+  );
+}
 // 最後に届いた道路の区間（chizu-wasm の road_segments）。種類を変える道具の見積もりに使う
 let roadSegments: ArrayLike<number> = [];
 // Alt を押しているあいだは、道路を近くの道路に吸い付けない
@@ -1482,10 +1650,38 @@ function serviceChoice(service: ServiceName, { at, rotation }: FacilitySpot) {
 const INSPECT_INTERVAL_MS = 400;
 // 最初はマスで引き、答えが届いたら押したものの識別子で引く。消えたら閉じる
 let inspected: InspectQuery | null = null;
+let inspectedDetail: InspectDetail | null = null;
+const inspectorPanel = element<HTMLElement>("#inspector");
+const inspectLinks = new InspectLinks(element<SVGSVGElement>("#inspect-links"));
+const showCard = setupInspectCard(element<HTMLElement>("#inspector [data-inspector-card]"), () => {
+  if (inspectedDetail !== null) {
+    camera.fit(inspectedDetail.bounds, viewport(), fitInset());
+  }
+});
+/** 行き先を見渡すときに空ける、画面の端の幅。広い画面では、左の欄に隠れない所に収める。 */
+function fitInset() {
+  const box = inspectorPanel.getBoundingClientRect();
+  const beside = box.right < viewport().width / 2;
+  return {
+    left: beside ? box.right + 32 : 32,
+    right: 64,
+    top: beside ? 64 : Math.min(box.bottom, viewport().height * 0.65) + 32,
+    bottom: 112,
+  };
+}
+/** 押したものの絵と、地図の線を出す。null なら消す。 */
+function showInspected(view: InspectView | null, detail: InspectDetail | null): void {
+  inspectedDetail = view === null ? null : detail;
+  showCard(view === null ? "" : inspectCard(view, detail, stationRides(view)));
+  const home =
+    view?.kind === "building" && (view.zone === "Residential" || view.zone === "ResidentialLow");
+  inspectLinks.show(inspectedDetail, home);
+}
 const inspector = setupInspector(
-  element<HTMLElement>("#inspector"),
+  inspectorPanel,
   () => {
     inspected = null;
+    showInspected(null, null);
   },
   (command) => {
     sendCommand(command);
@@ -1507,8 +1703,10 @@ function stationRides(view: InspectView | null) {
 }
 function closeInspector(): void {
   inspected = null;
+  showInspected(null, null);
   inspector.close();
 }
+closeWithEscape({ isOpen: () => inspected !== null, close: closeInspector });
 function requestInspect(): void {
   if (inspected !== null) {
     send({ kind: "inspect", query: inspected });
@@ -1701,31 +1899,25 @@ function clickTile(at: Tile): void {
   }
 }
 
-/** Esc 1 回ぶん。順は escape.ts が決める */
+/** Esc 1 回ぶん（escape.ts） */
 function escapeOnce(): void {
-  const step = nextEscapeStep({
-    drawing:
-      roadStart !== null ||
-      lineDraft.first !== null ||
-      lineDraft.extend !== null ||
-      lineDraft.insert !== null ||
-      pointer?.mode === "area" ||
-      devWalks?.pending() === true,
-    popoverOpen: popovers.anyOpen(),
-    toolSelected: mapCanvas.dataset.tool !== "none",
-    inspectorOpen: inspected !== null,
-  });
-  if (step === "cancel-drawing") {
+  const drawing =
+    roadStart !== null ||
+    lineDraft.first !== null ||
+    lineDraft.extend !== null ||
+    lineDraft.insert !== null ||
+    pointer?.mode === "area" ||
+    devWalks?.pending() === true;
+  if (escapeStep(drawing) === "cancel-drawing") {
     cancelTool();
-  } else if (step === "close-popover") {
-    popovers.closeOnEscape();
-  } else if (step === "select-view") {
-    const view = toolButtons.find((b) => b.dataset.tool === "none");
-    if (view !== undefined) {
-      selectTool({ kind: "none" }, view);
-    }
-  } else if (step === "close-inspector") {
-    closeInspector();
+    return;
+  }
+  closeEscapePanels();
+  updateLinesPanel();
+  const view = toolButtons.find((b) => b.dataset.tool === "none");
+  // 開発用の道具は tool には出ないので、選んでいるボタンの名前で見分ける
+  if (mapCanvas.dataset.tool !== "none" && view !== undefined) {
+    selectTool({ kind: "none" }, view);
   }
 }
 
@@ -1965,6 +2157,13 @@ if (DEV_TOOLS) {
   });
 }
 
+setupShare({
+  isPaused: () => paused,
+  setPaused,
+  capture: captureShare,
+  population: () => overview?.population ?? 0,
+});
+
 const devWalks = DEV_TOOLS
   ? setupDevWalks({
       button: element<HTMLButtonElement>(`button[data-tool="${DEV_WALK_TOOL}"]`),
@@ -2148,6 +2347,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "rail") {
+    cityTracks = message.tracks;
     const tracks = parseTracks(message.tracks);
     const stations = parseStations(message.stations);
     rail = railMeshes(tracks, stations);
@@ -2230,6 +2430,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   }
   if (message.kind === "buildings") {
     buildings = buildingMeshes(message.buildings, message.facilities, message.lots);
+    cityBuildings = message.buildings;
+    cityFacilities = message.facilities;
     firstSteps.facilities(message.facilities);
     facilitySites = [];
     for (let i = 0; i + FACILITY_STRIDE <= message.facilities.length; i += FACILITY_STRIDE) {
@@ -2391,6 +2593,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     if (!result.stale) {
       inspected = result.query;
       inspector.show(result.view, stationRides(result.view));
+      showInspected(result.view, parseInspectDetail(message.detail));
     }
     return;
   }
@@ -2404,19 +2607,19 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "error") {
-    status.textContent = `WASM を動かせなかった：${message.message}`;
-    status.dataset.state = "error";
+    fail(`WASM を動かせなかった：${message.message}`);
     return;
   }
   roadCosts = parseRoadCostTable(message.roadCosts);
   services = parseServiceTable(message.serviceTable);
+  drawToolPictures(toolButtons, services);
+  markUnaffordable(toolButtons, money);
   labels.setSeed(message.seed);
   let reader: SnapshotReader;
   try {
     reader = new SnapshotReader(message.memory, message.snapshotOffset);
   } catch (error) {
-    status.textContent = `三重バッファを読めない：${String(error)}`;
-    status.dataset.state = "error";
+    fail(`三重バッファを読めない：${String(error)}`);
     return;
   }
   // 遊ぶ人には、うまく動いているあいだは何も出さない
@@ -2431,6 +2634,6 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
 });
 
 worker.addEventListener("error", (event) => {
-  status.textContent = `Worker を起こせなかった：${event.message}`;
-  status.dataset.state = "error";
+  // スクリプトを取れなかったときの知らせには、message がない
+  fail(["Worker を起こせなかった", event.message].filter(Boolean).join("："));
 });

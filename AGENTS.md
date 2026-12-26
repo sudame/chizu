@@ -53,8 +53,8 @@ mise run build:web     # Vite で web/dist にビルドする
 mise run build:wasm-test  # 手元の test:wasm と lint:web が使う WASM。LTO のない wasm-dev でビルドする。CI は build の結果（wasm-release）を使う
 mise run build:web-test   # test:wasm が使う。build:wasm-test の WASM で、開発用の UI を残した e2e のモードで web/dist にビルドする
 mise run dev           # WASM をビルドしてから Vite の開発サーバーを立てる
-mise run deploy        # build:web のあと deploy:upload で本番に出す。ふだんは CI が出す
-mise run deploy:upload # ビルドずみの web/dist を wrangler deploy で出す。CI はトークンをビルドに渡さないよう、これだけを secret つきで呼ぶ
+mise run deploy        # build:web のあと deploy:upload で本番に出す。ふだんは deploy.yml が出す
+mise run deploy:upload # ビルドずみの web/dist を wrangler deploy で出す。deploy.yml はトークンをビルドに渡さないよう、これだけを secret つきで呼ぶ
 mise run test:deploy   # build:web-test の web/dist で、_headers の COOP と COEP と wrangler deploy --dry-run を確かめる
 mise run play          # 遊ぶ用の開発サーバーを立てっぱなしにし、origin の main が進んだら立て直す
 mise run test:play     # scripts/play.sh の小さな関数を確かめる
@@ -114,14 +114,16 @@ mise は `mise.toml` の `idiomatic_version_file_enable_tools` でこのファ�
 
 ## 公開
 
-main に入ったコミットは、CI の deploy ジョブが <https://chizu.sudame.net> に出す。ほかのジョブがすべて通ってから出し、Renovate が自動でマージした PR でも出る。
+main に入ったコミットは、CI（`.github/workflows/ci.yml`）がすべて通ると、公開のワークフロー（`.github/workflows/deploy.yml`）が <https://chizu.sudame.net> に出す。Renovate が自動でマージした PR でも出る。
 
 - Cloudflare Workers の静的アセットだけで配り、Worker のスクリプトは持たない。設定はルートの `wrangler.jsonc`、応答のヘッダーは `web/public/_headers` にある。ダッシュボードでは設定を変えない。
 - SharedArrayBuffer を使うので、`_headers` で全パスに COOP と COEP を付ける。値は `web/vite.config.ts` の開発サーバーとそろえる。
 - ゾーン `sudame.net` のルート `chizu.sudame.net/*` で受ける。DNS のレコードは別のリポジトリで持つので、ここでは作らない（`custom_domain` は使わない）。`workers.dev` とプレビューの URL は出さない。
-- deploy ジョブは、出すコミットから `mise run build:web` で本番の形をビルドし直す。`build` ジョブが渡す `web/dist` は e2e のモードなので使わない。`deploy:upload` は、本番のビルドでない `web/dist` を断る。
+- 公開のワークフローは、CI を通ったコミットから `mise run build:web` で本番の形をビルドし直す。CI の `build` ジョブが作る `web/dist` は e2e のモードなので使わない。`deploy:upload` は、本番のビルドでない `web/dist` を断る。
 - 応答のキャッシュは Cloudflare の既定（毎回 ETag で確かめる）に任せる。`_headers` の規則は 404 の応答にも付くので、`/assets/*` に長いキャッシュを付けると、版が入れ替わる途中の 404 をブラウザが覚えてしまう。
-- main の CI は取り消さずに 1 本ずつ走り、deploy は main の先頭のコミットのときだけ出す。
+- main の CI は取り消さずに 1 本ずつ走る。CI を通ったコミットは、公開中の版より古くなければ、main の先頭でなくても出す。マージが続いても公開が止まらず、古い CI を再実行しても新しい版を上書きしない。
+- 公開中のコミットは、`deploy:upload` が一緒に置く <https://chizu.sudame.net/version.txt> で分かる。前後の判定は `scripts/deploy-newer.sh` にある。main にないコミットを手元から出すと、次からの公開は比べられずに落ちる。main を取り出して `mise run deploy` で出し直せば直る。
+- `deploy.yml` は `workflow_run` で起きるので、PR で変えても、main に入るまで動きは変わらない。
 - GitHub の secret に `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` が要る。アカウント ID はファイルに書かない。
 
 ## クラウド環境

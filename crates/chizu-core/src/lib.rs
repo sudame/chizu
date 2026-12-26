@@ -70,6 +70,6 @@ pub use world::delivery::{Round, VanCounts};
 pub use world::freight::{Depot, Haul, TruckCounts};
 pub use world::people::{MigrationOutlook, MigrationTotals};
 pub use world::{
-    ApplyOutcome, CarSample, CitizenPlaces, CommuteDistances, CommuteTimes, DayTraffic, DenyReason,
-    SiteBlock, SitePreview, Traffic, World,
+    ApplyOutcome, CarSample, CitizenPlace, CitizenPlaces, CommuteDistances, CommuteTimes,
+    DayTraffic, DenyReason, SiteBlock, SitePreview, Traffic, World,
 };
