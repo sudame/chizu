@@ -131,6 +131,7 @@ test("人口の節目に届くと、もらえるものが絵で出て、土地�
         if (w.reached && Array.isArray(values) && values[5] === 0) {
           values[5] = 2;
           values[7] += 7;
+          values[26] += 30_000;
         }
         if (typeof listener === "function") {
           listener.call(this, event);
@@ -148,7 +149,7 @@ test("人口の節目に届くと、もらえるものが絵で出て、土地�
     (window as unknown as { reached: boolean }).reached = true;
   });
   await expect(notice).toBeVisible();
-  await expect(notice.locator(".gift use")).toHaveCount(5);
+  await expect(notice.locator(".gift use")).toHaveCount(6);
   await notice.locator(".gift-land").click();
   await expect(page.locator('#toolbar [data-tool="buy"]')).toHaveAttribute("aria-pressed", "true");
   await expect(notice).toBeHidden();
