@@ -1972,7 +1972,7 @@ function showMoved(move: HistoryMove): void {
   bulldozeAskedTick = Number.NEGATIVE_INFINITY;
   railAskedTick = Number.NEGATIVE_INFINITY;
   forgetProbes();
-  toolMessage.textContent = movedText(move, DONE[move.command]);
+  showToolMessage(movedText(move, DONE[move.command]));
   // test:wasm が読む
   toolMessage.dataset.command = move.action;
   toolMessage.dataset.outcome = "Applied";
