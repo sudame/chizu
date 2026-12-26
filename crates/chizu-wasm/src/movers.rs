@@ -521,9 +521,14 @@ mod tests {
             let now = draw(&split, &mut memory);
             let want = draw(&w, &mut control);
             if let (Some(now), Some(want)) = (now, want) {
-                let gap = (now.x - want.x).hypot(now.y - want.y);
+                // 分けてできた交差点の手前で緩めた車は、分けなかった街より少し後ろを走る。
+                // 進む向きには遅れを許し、弧から横にずれていないことを見る。
+                let (sin, cos) =
+                    (f32::from(want.heading) / 65_536.0 * std::f32::consts::TAU).sin_cos();
+                let (dx, dy) = (now.x - want.x, now.y - want.y);
+                let (along, aside) = (dx * cos + dy * sin, dy * cos - dx * sin);
                 assert!(
-                    gap < 0.2,
+                    aside.abs() < 0.2 && along.abs() < 0.5,
                     "{after}: {at:?} -> {now:?}、分けなければ {want:?}"
                 );
                 done[after] += 1;

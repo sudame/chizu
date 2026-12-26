@@ -2306,12 +2306,21 @@ fn upgrading_a_busy_street_keeps_buildings_and_moving_cars() {
             .collect()
     };
     // 通りを走る車の数は、朝のうちでも tick ごとに揺れる。決まった tick で上げると、育ち方の小さな違いで
-    // 車の少ない瞬間に当たるので、`UPGRADE_TICK` の前後で通りに `BUSY` 台以上いる最初の tick まで進めて上げる。
+    // 車の少ない瞬間に当たるので、`UPGRADE_TICK` の前後で通りに `BUSY` 台以上いて、
+    // 前後を比べる車と歩く人が `SHOWN` 以上いる最初の tick まで進めて上げる。
     const BUSY: usize = 5;
+    const SHOWN: usize = 15;
+    let view = TileRect::from_corners(TilePos::new(-64, -64), TilePos::new(127, 127));
+    let shifts = |w: &World| {
+        w.movers_in(view)
+            .into_iter()
+            .map(|m| (m.id, (m.pos, m.shift)))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
     let mut world = World::new(42);
     replay(&mut world, &commute(), UPGRADE_TICK - 300);
     for _ in 0..600 {
-        if on_street(&world).len() >= BUSY {
+        if on_street(&world).len() >= BUSY && shifts(&world).len() >= SHOWN {
             break;
         }
         replay(&mut world, &commute(), 1);
@@ -2344,13 +2353,6 @@ fn upgrading_a_busy_street_keeps_buildings_and_moving_cars() {
         from: line.start,
         to: line.end(),
         kind: RoadKind::Large,
-    };
-    let view = TileRect::from_corners(TilePos::new(-64, -64), TilePos::new(127, 127));
-    let shifts = |w: &World| {
-        w.movers_in(view)
-            .into_iter()
-            .map(|m| (m.id, (m.pos, m.shift)))
-            .collect::<std::collections::BTreeMap<_, _>>()
     };
     let shown = shifts(&world);
     assert_eq!(world.apply(&up), chizu_core::ApplyOutcome::Applied);

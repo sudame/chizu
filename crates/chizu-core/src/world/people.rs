@@ -28,7 +28,7 @@ use crate::movement::map_many;
 use crate::public_service::{PublicService, shortfall};
 use crate::rng::{Pcg32, RngPurpose, mix_words, rng};
 use crate::service::Components;
-use crate::units::Tick;
+use crate::units::{Money, Tick};
 use crate::world::economy::TICKS_PER_HOUR;
 use serde::{Deserialize, Serialize};
 
@@ -231,6 +231,8 @@ pub struct MigrationOutlook {
     pub blocked_households: u64,
     /// 越してくる人の見込みの幸福度（[`World::newcomer_happiness`]）。
     pub newcomer_happiness: u8,
+    /// 越してくる人が見込む世帯の蓄え（[`World::newcomer_savings`]）。
+    pub newcomer_savings: Money,
     /// 越してくる人が見込む通勤の点数（[`World::newcomer_commute`]）。
     pub newcomer_commute: u8,
     /// 越してくる人が見込む駐車場の点数（[`World::newcomer_parking`]）。
@@ -429,12 +431,13 @@ impl World {
     }
 
     /// 越してくる人の見込みの幸福度（[`happiness::newcomer_happiness`]）。住宅の税率と
-    /// [`Self::newcomer_commute`]、[`Self::newcomer_parking`]、[`Self::newcomer_environment`]、
+    /// [`Self::newcomer_savings`]、[`Self::newcomer_commute`]、[`Self::newcomer_parking`]、[`Self::newcomer_environment`]、
     /// [`Self::newcomer_public`] で決まる。
     pub fn newcomer_happiness(&self) -> u8 {
         let tax = self.tax_permille[ZoneKind::Residential.index()];
         happiness::newcomer_happiness(
             tax,
+            self.newcomer_savings(),
             self.newcomer_commute(),
             self.newcomer_parking(),
             self.newcomer_environment(),
@@ -474,11 +477,11 @@ impl World {
             self.drop_stale_errands();
         }
         if tick.is_multiple_of(TICKS_PER_HOUR) {
+            // 出ていくかは蓄えにもよるので、先に動かす。
+            self.update_savings();
             self.emigrate();
         }
         if tick % TICKS_PER_DAY == SHARED_LOT_REVIEW_TICK {
-            // 払える料金は蓄えで決まるので、枠を決め直す前に動かす。
-            self.update_savings();
             self.review_shared_lots();
         }
     }
@@ -787,6 +790,7 @@ impl World {
             homeless_citizens,
             blocked_households: wanting.saturating_sub(room),
             newcomer_happiness: self.newcomer_happiness(),
+            newcomer_savings: self.newcomer_savings(),
             newcomer_commute: self.newcomer_commute(),
             newcomer_parking: self.newcomer_parking(),
             newcomer_environment: self.newcomer_environment(),

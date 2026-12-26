@@ -291,7 +291,8 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  vacantHomes 外の世界と道路でつながった住宅の空き戸数、homelessHouseholds と homelessCitizens 家がなく空き家を待つ世帯と住民、
                  blockedHouseholds 来ようとしても空き家が足りず入れない世帯の数。
                  newcomerHappiness 越してくる人の見込みの幸福度。職があり、電気と水道が届く人として、
-                 住宅の税率、newcomerCommute、newcomerParking、newcomerEnvironment、newcomerPublic から決まり、出ていく境目（52）に近いほど wantingHouseholds が減る。
+                 住宅の税率、newcomerSavings、newcomerCommute、newcomerParking、newcomerEnvironment、newcomerPublic から決まり、出ていく境目（52）に近いほど wantingHouseholds が減る。
+                 newcomerSavings 見込みの世帯の蓄え。家のある世帯の蓄えを 100000 で抑えた平均で、働く人の職場の段階が高いほど上がる。
                  newcomerCommute 見込みの通勤の点。家と職のある住民の通勤の点（population.happinessParts.commute と同じ式）の平均で、
                  渋滞で通勤が長いほど下がる。職のない住民の満点を含めないので、happinessParts.commute より低く出る。
                  newcomerParking 見込みの駐車場の点。家のある世帯の駐車場の点（population.happinessParts.parking と同じ式）を
@@ -320,7 +321,7 @@ observe の population.happinessCauses（幸福度が満点から下がってい
   commute の点: longCommute 通勤が 60 分より長い。services の点: noPower 電気がない、noWater 水道がない（上限で抑えられた分を含む）。
   parking の点: carless 車を持てない、farParking 借りた共同の駐車場が遠い、parkingFee 料金が高い。
   wealth の点: jobless 働く年齢で職がない、notWorkingAge 子どもか高齢者、lowSavings 世帯の蓄えが 100000 より少ない
-    （蓄えは 1 日ごとに暮らしに見合った額へ近づく。働く人の職場の段階が高いほど増え、住宅の税率が 10% を超えると減る）、
+    （蓄えは 1 時間ごとに暮らしに見合った額へ近づく。働く人の職場の段階が高いほど増え、住宅の税率が 10% を超えると減る）、
   tax 住宅の税率が 100‰ より高い（低ければ正）。environment の点: littleGreen 公園の緑が足りない、noise 騒音、pollution 汚染。
   public の点: littleHealthcare 求められている医療が十分に届いていない、littleGarbage 求められているゴミ処理が十分に届いていない、littleEducation 求められている教育が十分に届いていない、
   littleFire 求められている消防が十分に届いていない、littlePolice 求められている警察が十分に届いていない。
@@ -2029,6 +2030,7 @@ fn migration(m: MigrationOutlook, totals: MigrationTotals) -> Value {
         homeless_citizens,
         blocked_households,
         newcomer_happiness,
+        newcomer_savings,
         newcomer_commute,
         newcomer_parking,
         newcomer_environment,
@@ -2058,6 +2060,7 @@ fn migration(m: MigrationOutlook, totals: MigrationTotals) -> Value {
         "homelessCitizens": homeless_citizens,
         "blockedHouseholds": blocked_households,
         "newcomerHappiness": newcomer_happiness,
+        "newcomerSavings": newcomer_savings.0,
         "newcomerCommute": newcomer_commute,
         "newcomerParking": newcomer_parking,
         "newcomerEnvironment": newcomer_environment,
@@ -3428,6 +3431,7 @@ const WATCHED: &[&str] = &[
     "/migration/homelessHouseholds",
     "/migration/blockedHouseholds",
     "/migration/newcomerHappiness",
+    "/migration/newcomerSavings",
     "/migration/newcomerCommute",
     "/migration/newcomerParking",
     "/migration/newcomerEnvironment",
