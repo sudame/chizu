@@ -3,6 +3,7 @@
 pub mod car_path;
 pub mod command_input;
 pub mod inspect;
+pub mod inspect_detail;
 pub mod layers;
 pub mod lots;
 pub mod movers;
@@ -252,6 +253,11 @@ impl Simulation {
     /// 消えていれば空の配列。
     pub fn inspect_target(&self, kind: f64, a: f64, b: f64) -> Vec<f64> {
         self.0.inspect_target(kind, a, b)
+    }
+
+    /// 押したものに関わる人の内訳と、地図に引く線。識別子は `inspect_target` と同じで、並びは `inspect_detail::encode` にある。
+    pub fn inspect_detail(&self, kind: f64, a: f64, b: f64) -> Vec<f64> {
+        self.0.inspect_detail(kind, a, b)
     }
 
     /// 線路と駅の版。変わったときだけ線路と駅の形を読み直す。

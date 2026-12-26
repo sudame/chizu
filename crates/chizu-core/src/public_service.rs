@@ -136,6 +136,8 @@ pub struct Allotment {
     pub homes: Vec<(BuildingId, u8)>,
     /// このサービスの施設の、`facilities` での添え字と、受け持っている住民の数。
     pub served: Vec<(usize, u64)>,
+    /// どの施設がどの住宅の住民を何人受け持つか。施設は `facilities` での添え字で、近い組から順に並ぶ。
+    pub pairs: Vec<(usize, BuildingId, u64)>,
 }
 
 /// 道路をたどって、1 つの施設から近い順にノードへ届く道のりを求める作業場。施設ごとに使い回す。
@@ -250,11 +252,15 @@ pub fn allot(
     let mut waiting: Vec<u64> = homes.iter().map(|(_, people, _)| *people).collect();
     // 受け持たれた住民の数 × 届く割合（%）を、住宅ごとに足したもの。
     let mut points = vec![0_u64; homes.len()];
+    let mut taken_by = Vec::new();
     for (d, h, k) in pairs {
         let (h, k) = (h as usize, k as usize);
         let taken = waiting[h].min(room[k]);
         waiting[h] -= taken;
         room[k] -= taken;
+        if taken > 0 {
+            taken_by.push((sites[k].0, homes[h].0, taken));
+        }
         points[h] += taken * reach_percent(d, sites[k].1.reach * tile);
     }
     Allotment {
@@ -269,6 +275,7 @@ pub fn allot(
             .zip(room)
             .map(|((i, p, _), left)| (*i, p.capacity - left))
             .collect(),
+        pairs: taken_by,
     }
 }
 

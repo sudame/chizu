@@ -64,4 +64,16 @@ describe("chunksByDistance", () => {
       [-1, 0],
     ]);
   });
+
+  test("範囲を、端を除いた所に収まるまで引いて真ん中に置き、寄ることはしない", () => {
+    const camera = new Camera(0, 0, 16);
+    const viewport = { width: 1000, height: 600 };
+    const inset = { left: 300, right: 100, top: 50, bottom: 50 };
+    camera.fit({ minX: 0, minY: 0, maxX: 100, maxY: 20 }, viewport, inset);
+    expect(camera.zoom).toBe(6);
+    expect(camera.worldToScreen(0, 10, viewport)).toEqual({ x: 300, y: 300 });
+    expect(camera.worldToScreen(100, 10, viewport)).toEqual({ x: 900, y: 300 });
+    camera.fit({ minX: 0, minY: 0, maxX: 1, maxY: 1 }, viewport, inset);
+    expect(camera.zoom).toBe(6);
+  });
 });
