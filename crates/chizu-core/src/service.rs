@@ -10,6 +10,7 @@
 //! 電気と水道で 1 回ずつ、区間の数を S、建物の数を B として O(S log S + B log B) で済む。
 //!
 //! 区画に新しい建物が建つのは、その範囲の電気と水道に余りがあるときだけである（[`Headroom`]）。
+//! 余りが供給量の 1 割を切ると、新築と段階の上昇を間引き、余りが減るほど間を空ける（[`Headroom::open`]）。
 //! 施設のない範囲にも [`UNSUPPLIED_ALLOWANCE`] までは建つので、施設を置く前に家が数軒建つ。
 
 use serde::{Deserialize, Serialize};
@@ -577,14 +578,37 @@ pub fn evaluate_supply(
     out
 }
 
-/// 供給の足りない網にも、施設を置く前に建ってよい建物の需要の合計。小さな家が数軒建つ程度にする。
+/// 施設のない網にも、施設を置く前に建ってよい建物の需要の合計。小さな家が数軒建つ程度にする。
+/// 施設のある網には足さない。足すと、成長がいつも供給量をこの分だけ超えて止まり、電気か水道の届かない建物が残る。
 pub const UNSUPPLIED_ALLOWANCE: u64 = 48;
+
+/// 余りが供給量のこの分の 1 を切ったら、成長を間引く。画面が前もって知らせる境目（1 割）と同じである。
+pub const LOW_HEADROOM_DIVISOR: u64 = 10;
+
+/// 成長を間引くあいだ、残りの余りをおよそ何回の成長で使うか。120 回はゲーム内の半日である。
+/// 残りに比例した速さで使うので、余りが減るほど遅くなり、尽きる前に知らせが何日も出る。
+const LOW_HEADROOM_STEPS: u64 = 120;
+
+/// 間を決めるときに見込む、1 棟が増やす需要。いちばん大きな敷地（4×6 マス）が建つか段階を 1 つ上げる分である。
+/// 建てる大きさによらず同じ間にするのは、小さい建物ほど通りやすくなって敷地が細切れにならないようにするためである。
+const GROWTH_UNIT: u64 = 24;
+
+/// 余りを使う成長の種類。間引くあいだは 2 つに交互に番を回し、片方だけが余りを使い切らないようにする。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GrowthTurn {
+    LevelUp = 0,
+    Build = 1,
+}
 
 /// 連結成分ごとの、新しい建物に回せる電気と水道の残り。区画に建物を建てるときに使う。
 pub(crate) struct Headroom {
     comps: Components,
     /// ノードの添え字ごとの `[電気, 水道]` の残り。負なら足りない。成分の代表の添え字のところにだけ値が入る。
     left: Vec<[i64; 2]>,
+    /// `left` と同じ並びの、成長を間引きはじめる余りの境目。施設のない網では 0 で、間引かない。
+    low: Vec<[i64; 2]>,
+    /// `left` と同じ並びの、この回に成長した数。
+    pub(crate) grown: Vec<u64>,
 }
 
 impl Headroom {
@@ -595,23 +619,72 @@ impl Headroom {
     ) -> Headroom {
         let t = tally(network, facilities, buildings);
         let allowance = i64::try_from(UNSUPPLIED_ALLOWANCE).expect("余地があふれた");
+        let to_i64 = |v: u64| i64::try_from(v).expect("供給量か需要があふれた");
         let left = t
             .balance
             .iter()
             .map(|b| {
                 b.map(|s| {
-                    let cap = i64::try_from(s.capacity).expect("供給量があふれた");
-                    let need = i64::try_from(s.demand).expect("需要があふれた");
-                    cap.checked_sub(need)
-                        .and_then(|r| r.checked_add(allowance))
-                        .expect("余地があふれた")
+                    let cap = if s.capacity == 0 {
+                        allowance
+                    } else {
+                        to_i64(s.capacity)
+                    };
+                    cap.checked_sub(to_i64(s.demand)).expect("余地があふれた")
                 })
             })
             .collect();
+        let low = t
+            .balance
+            .iter()
+            .map(|b| b.map(|s| to_i64(s.capacity / LOW_HEADROOM_DIVISOR)))
+            .collect();
         Headroom {
+            grown: vec![0; t.balance.len()],
             comps: t.comps,
             left,
+            low,
         }
+    }
+
+    /// 余りが 1 割を切って、成長を間引いている網があるか。
+    pub(crate) fn any_tight(&self) -> bool {
+        self.left
+            .iter()
+            .zip(&self.low)
+            .any(|(left, low)| left[0] < low[0] || left[1] < low[1])
+    }
+
+    /// 出入口が `link` の網で、`step` 回めの成長に `turn` の番が回っているか。
+    ///
+    /// 電気と水道の余りがどちらも供給量の 1 割以上なら、いつも真である。どちらかが 1 割を切った網では、
+    /// 余りに反比例した間を空けて 1 回に 1 つだけ通す（余りが
+    /// 大きく、毎回通しても足りないときは、1 回に通す数を増やす）。残りに比例した速さで余りを使うので、なめらかに遅くなる。
+    pub(crate) fn open(
+        &mut self,
+        network: &Network,
+        link: LinkId,
+        step: u64,
+        turn: GrowthTurn,
+    ) -> bool {
+        let Some(c) = self.comps.of_link(network, link) else {
+            return false;
+        };
+        let tight = (0..2)
+            .filter(|s| self.left[c][*s] < self.low[c][*s])
+            .map(|s| self.left[c][s])
+            .min();
+        let Some(left) = tight else {
+            return true;
+        };
+        let Some(left) = u64::try_from(left).ok().filter(|l| *l > 0) else {
+            return false;
+        };
+        let every = (GROWTH_UNIT * LOW_HEADROOM_STEPS)
+            .div_ceil(left)
+            .clamp(1, LOW_HEADROOM_STEPS);
+        let count = (left / (GROWTH_UNIT * LOW_HEADROOM_STEPS)).max(1);
+        self.grown[c] < count && step.is_multiple_of(every) && (step / every) % 2 == turn as u64
     }
 
     /// 出入口が `link` の網に建てられる建物の需要の上限。電気と水道の少ないほうで、余裕がなければ `None`。
@@ -642,6 +715,7 @@ impl Headroom {
         if self.left[c].iter().any(|r| *r < d) {
             return false;
         }
+        self.grown[c] += 1;
         for r in &mut self.left[c] {
             *r -= d;
         }

@@ -289,7 +289,8 @@ impl World {
         row: &CitizenRow,
         planned: ScheduleState,
     ) -> ScheduleState {
-        if !(EVENING_FROM..EVENING_UNTIL).contains(&(self.tick.0 % TICKS_PER_DAY)) {
+        let hour = self.tick.0 % TICKS_PER_DAY;
+        if !(EVENING_FROM..EVENING_UNTIL).contains(&hour) || super::people::daytime_only() {
             return planned;
         }
         let (Activity::Work, Some(work)) = (planned.next, planned.depart_at) else {

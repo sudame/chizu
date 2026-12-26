@@ -90,7 +90,7 @@ impl Shift {
     /// [`NIGHT_SHIFT_PERCENT`]% は夜から朝に働く。どの組で働くかは種と住民の ID だけで決まり、状態には持たない。
     pub fn of_worker(zone: ZoneKind, seed: u64, id: CitizenId) -> Shift {
         let day = Shift::of(zone);
-        if zone != ZoneKind::Industrial {
+        if zone != ZoneKind::Industrial || daytime_only() {
             return day;
         }
         let words = [u64::from(id.index), u64::from(id.generation)];
@@ -104,6 +104,33 @@ impl Shift {
         };
         Shift { leave_home, ..day }
     }
+}
+
+/// テストが、朝夕に車の集中する街を作るための口。このクレートのテストと、`test-util` を付けた他のクレートのテストだけで使える。
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing {
+    use std::cell::Cell;
+
+    thread_local! {
+        /// 立てると、工場の住民もみな昼に働き、夜の外出もない。
+        pub(crate) static DAYTIME_ONLY: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// このスレッドで、夕方と夜の組と、夜の外出をなくすかを決める。街を作る前に呼ぶ。
+    pub fn set_daytime_only(on: bool) {
+        DAYTIME_ONLY.with(|d| d.set(on));
+    }
+}
+
+/// 夕方と夜の組と、夜の外出をなくすか。テストで車の集中する街を作るのに使い、ふつうは偽である。
+#[cfg(not(any(test, feature = "test-util")))]
+pub(super) fn daytime_only() -> bool {
+    false
+}
+
+#[cfg(any(test, feature = "test-util"))]
+pub(super) fn daytime_only() -> bool {
+    testing::DAYTIME_ONLY.with(std::cell::Cell::get)
 }
 
 /// 工場の住民のうち、夕方から夜に働く割合（%）。

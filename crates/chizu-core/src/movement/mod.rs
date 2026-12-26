@@ -17,6 +17,7 @@ mod congestion;
 pub mod crossing;
 #[cfg(test)]
 mod crossing_tests;
+mod divert;
 mod junction;
 #[cfg(test)]
 mod junction_tests;
