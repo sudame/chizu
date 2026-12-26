@@ -1389,18 +1389,22 @@ pub(crate) mod tests {
                 let jobless = late.working_age - late.employed;
                 assert!(jobless * 10 <= late.working_age, "{mix:?}：{late:?}");
             }
+            // 工業に隣り合う家は人の入れ替わりが多く、空き家の数につれて需要が日ごとに上下する。
+            // 1 日の戻りを伸びと取り違えないよう、もう 1 日進めても伸びるかまで見る。
+            run_days(&mut w, 1);
+            let d6 = demand(&w.city_stats());
             // 塗っていない区画の需要は建物にならないので見ない。
-            for (i, (a, b)) in d4.iter().zip(&d5).enumerate() {
+            for (i, ((a, b), c)) in d4.iter().zip(&d5).zip(&d6).enumerate() {
                 if !late.zoned[i] {
                     continue;
                 }
                 assert!(
-                    b.abs() <= 150,
-                    "{mix:?}：需要 {i} が {b} まで振れた（{late:?}）"
+                    b.abs() <= 150 && c.abs() <= 150,
+                    "{mix:?}：需要 {i} が {b}、{c} まで振れた（{late:?}）"
                 );
                 assert!(
-                    *b <= (*a).max(0) + 30,
-                    "{mix:?}：需要 {i} が {a} から {b} に伸び続けている"
+                    *b <= (*a).max(0) + 30 || *c <= (*b).max(0) + 30,
+                    "{mix:?}：需要 {i} が {a}、{b}、{c} と伸び続けている"
                 );
             }
         }
@@ -1516,13 +1520,13 @@ pub(crate) mod tests {
         }
         let peak = counts.iter().copied().max().unwrap();
         assert!(counts[counts.len() - 1] * 4 < peak, "{counts:?}");
-        // 減り始めてからも、どの 1 段でもその時点の人口の 6 割より多くは減らず、何段にも分かれて減る。
-        // 終わりのほうの段は人口が少なく、移動の結果のわずかな違いで減る割合が半分の前後に揺れる。
+        // どの 1 段でも、いちばん多かったときの人口の 4 割より多くは減らず、何段にも分かれて減る。
+        // その時点の人口と比べると、ほとんど人の残っていない終わりの段の割合が大きく出て、段差かどうかを表さない。
         let mut falling = 0;
         for pair in counts.windows(2) {
             let drop = pair[0].saturating_sub(pair[1]);
-            assert!(drop * 5 <= pair[0] * 3, "{counts:?}");
-            falling += usize::from(drop * 10 > pair[0]);
+            assert!(drop * 5 <= peak * 2, "{counts:?}");
+            falling += usize::from(drop * 10 > peak);
         }
         assert!(falling >= 3, "{counts:?}");
     }
@@ -1925,41 +1929,59 @@ pub(crate) mod tests {
     #[test]
     fn assign_jobs_gives_nearby_jobs_to_housed_workers_only() {
         let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
-        run_days(&mut w, 3);
+        run_days(&mut w, 1);
         let tax = ZoneKind::ALL.map(|z| w.tax_permille(z));
-        let p = w.population();
-        let b = w.buildings();
-        let changes = crate::jobs::assign_jobs(p, b, tax, w.seed(), w.tick());
-        // 空いている職場の出入口。
-        let workers = crate::jobs::workers_by_building(p, b);
-        let open: Vec<TilePos> = b
-            .iter()
-            .filter(|(id, x)| x.workplaces_at(tax[x.zone.kind().index()]) > workers.get(*id))
-            .map(|(_, x)| x.front)
-            .collect();
-        assert!(!open.is_empty());
         let (mut picked, mut all, mut n) = (0_u64, 0_u64, 0_u64);
-        for (id, job) in changes {
-            let row = p.citizen(id).unwrap();
-            let Some(job) = job else { continue };
-            assert!(
-                crate::citizens::WORKING_AGES.contains(&row.age),
-                "働く年齢でない住民に職がついた"
-            );
-            let home = p
-                .home(row.household)
-                .flatten()
-                .expect("家のない住民に職がついた");
-            let at = b.get(home).unwrap().front;
-            let d = |t: TilePos| t.x.abs_diff(at.x).pow(2) + t.y.abs_diff(at.y).pow(2);
-            picked += d(b.get(job).unwrap().front);
-            all += open.iter().map(|t| d(*t)).sum::<u64>() / open.len() as u64;
-            n += 1;
+        // 1 つの時点では職を探す人が少ないので、2 日のあいだの何度かを合わせて見る。
+        for _ in 0..48 {
+            for _ in 0..TICKS_PER_DAY / 24 {
+                w.step();
+            }
+            let p = w.population();
+            let b = w.buildings();
+            let taken: Vec<(TilePos, BuildingId)> =
+                crate::jobs::assign_jobs(p, b, tax, w.seed(), w.tick())
+                    .into_iter()
+                    .filter_map(|(id, job)| {
+                        let row = p.citizen(id).unwrap();
+                        let job = job?;
+                        assert!(
+                            crate::citizens::WORKING_AGES.contains(&row.age),
+                            "働く年齢でない住民に職がついた"
+                        );
+                        let home = p
+                            .home(row.household)
+                            .flatten()
+                            .expect("家のない住民に職がついた");
+                        Some((b.get(home).unwrap().front, job))
+                    })
+                    .collect();
+            // 空いている職場の出入口と、空きの数。
+            let workers = crate::jobs::workers_by_building(p, b);
+            let open: Vec<(TilePos, u64)> = b
+                .iter()
+                .map(|(id, x)| {
+                    let slots = x.workplaces_at(tax[x.zone.kind().index()]);
+                    (x.front, slots.saturating_sub(workers.get(id)))
+                })
+                .filter(|(_, free)| *free > 0)
+                .collect();
+            let free: u64 = open.iter().map(|(_, free)| free).sum();
+            // 空きが探す人の 2 倍に満たない時点は、遠い空きまで埋まり、近さで選ぶ余地がないので外す。
+            if free < taken.len() as u64 * 2 {
+                continue;
+            }
+            for (home, job) in taken {
+                let d = |t: TilePos| t.x.abs_diff(home.x).pow(2) + t.y.abs_diff(home.y).pow(2);
+                picked += d(b.get(job).unwrap().front);
+                all += open.iter().map(|(t, free)| d(*t) * free).sum::<u64>() / free;
+                n += 1;
+            }
         }
-        assert!(n > 0, "職が割り当てられない");
+        assert!(n >= 30, "空きを選べた住民が少ない：{n} 人");
         // 空きの中から偏りなく選んだときの距離の 2 乗の平均より、はっきり近い。
         assert!(
-            picked * 2 < all,
+            picked * 3 < all,
             "近い職場を選んでいない：{picked} / {all} ({n} 人)"
         );
     }
