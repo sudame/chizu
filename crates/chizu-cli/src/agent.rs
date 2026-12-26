@@ -17,6 +17,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use cache::Cache;
+use chizu_core::building::MAX_LEVEL;
 use chizu_core::building::{
     Building, CityStats, demand, demand_factors, jobs_kept_permille, residential_tax_pull,
 };
@@ -77,6 +78,9 @@ observe の buildings.lanes: 行き止まりの私道の脇に一軒家を並べ
 observe の buildings.byZone は区画の大きな種類ごとの建物の数で、Residential は低密度と高密度の和である。
 observe の buildings.residentialByDensity: 住宅を密度で分けた数。high は高密度（PaintZone の Residential）、low は低密度（ResidentialLow）。
   buildings 建物の数、households 住める世帯の数の上限、housedHouseholds 住んでいる世帯の数。
+observe の buildings.byLevel は区画の大きな種類ごとの、段階 1〜5 の建物の数。段階が上がるほど、同じ敷地に住む世帯か働く人が増える。
+  住宅が段階 2、3、4、5 に上がるには、住む人の幸福度の平均が 52、64、68、72 以上でなければならない。一度上がった段階は下がらない。
+  heldByHappiness は、住む人がいて、まだ上の段階があるのに、幸福度が足りずに上がれない住宅の数。多ければ、幸福度の低い理由（population.happinessCauses）を直す。
 observe の zoneTiles: 塗る区画（Residential は高密度、ResidentialLow は低密度）ごとの、painted 塗ったマスの数と、
   empty そのうち建物の建っていないマスの数。低密度は間口 1 の深い敷地を作らないので、塗った間口の端数が 1 マスの列の奥は空きのまま残る。
 observe の shortages: 主の網の余りが 0 以下で、街の成長が止まっている種類（"power"、"water"）の一覧。余りがあるときは空。lowHeadroom は余りが負だと偽になるので、止まっていることはここか main.shortage で読む。
@@ -1498,6 +1502,19 @@ fn by_paint_zone<T: Into<Value>>(f: impl Fn(Zone) -> T) -> Value {
     Value::Object(map)
 }
 
+/// 住む人の幸福度が足りないために、次の段階に上がれない住宅の数。
+fn held_by_happiness(world: &World) -> usize {
+    let happiness = world.happiness_by_home(|_| true);
+    world
+        .buildings()
+        .iter()
+        .filter(|(id, b)| {
+            let now = happiness.get(id.slot()).copied().flatten();
+            matches!((now, b.next_level_happiness()), (Some(h), Some(need)) if h < need)
+        })
+        .count()
+}
+
 /// 住宅の密度ごとの、建物の数、世帯の数の上限、住んでいる世帯の数。
 fn residential_by_density(world: &World) -> Value {
     let p = world.population();
@@ -2624,6 +2641,12 @@ fn observe(world: &World, before: &CarSample) -> Value {
             "total": buildings.len(),
             "byZone": by_zone(|z| count(&|b| b.zone.kind() == z)),
             "residentialByDensity": residential_by_density(world),
+            "byLevel": by_zone(|z| {
+                (1..=MAX_LEVEL)
+                    .map(|l| count(&|b| b.zone.kind() == z && b.level == l))
+                    .collect::<Vec<_>>()
+            }),
+            "heldByHappiness": held_by_happiness(world),
             "powered": count(&|b| b.supply.power),
             "watered": count(&|b| b.supply.water),
             "lanes": {

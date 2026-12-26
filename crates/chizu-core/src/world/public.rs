@@ -190,7 +190,12 @@ mod tests {
 
     /// 医療を求める大きさまで育てた街。
     fn grown() -> World {
-        let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        // 商業も塗ると、工業のすぐ隣の家が減り、幸福度が足りて住宅が上の段階まで育つ。
+        let mut w = city(&[
+            ZoneKind::Residential,
+            ZoneKind::Commercial,
+            ZoneKind::Industrial,
+        ]);
         while w.housed_citizens() <= HEALTH.wanted_from() + 200 {
             run_days(&mut w, 1);
             assert!(w.tick().0 < 20 * crate::clock::TICKS_PER_DAY, "育たない");

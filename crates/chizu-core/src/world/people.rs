@@ -867,6 +867,30 @@ impl World {
         }
         out
     }
+
+    /// 建物ごとの、住む人の幸福度の平均。端数は切り捨てる。住む人のいない建物と、
+    /// `wanted` が偽の建物は `None` である。
+    pub fn happiness_by_home(&self, wanted: impl Fn(BuildingId) -> bool) -> Vec<Option<u8>> {
+        let mut sums: Vec<(u64, u64)> = Vec::new();
+        let p = &self.population;
+        for h in p.household_ids() {
+            let Some(home) = p.home(h).flatten().filter(|b| wanted(*b)) else {
+                continue;
+            };
+            if sums.len() <= home.slot() {
+                sums.resize(home.slot() + 1, (0, 0));
+            }
+            for id in p.members(h).unwrap_or_default() {
+                let row = p.citizen(*id).expect("いる住民の行がない");
+                let (sum, n) = &mut sums[home.slot()];
+                *sum += u64::from(happiness::total(row.happiness));
+                *n += 1;
+            }
+        }
+        sums.into_iter()
+            .map(|(sum, n)| (n > 0).then(|| (sum / n) as u8))
+            .collect()
+    }
 }
 
 #[cfg(test)]

@@ -535,7 +535,21 @@ impl World {
             return;
         }
         // 電気と水道が届き、住む世帯か働く住民で埋まり（職場は税で雇えない分も埋まる必要があるので、高い税では育たない）、その区画に需要があり、網に余りのある建物だけが、段階を上げる。
+        // 住宅は、住む人の幸福度も要る。
         let occupants = self.occupants().into_slots();
+        // 幸福度は、ほかの条件では段階を上げられる住宅の分だけ求める。大きな街で全員を足すと重い。
+        let waiting: Vec<bool> = {
+            let mut out = vec![false; occupants.len()];
+            for (id, b) in self.buildings.iter() {
+                out[id.slot()] = b.next_level_happiness().is_some()
+                    && b.supply.power
+                    && b.supply.water
+                    && occupants[id.slot()] >= b.households()
+                    && tick.since(b.leveled_at) >= MIN_LEVEL_UP_TICKS;
+            }
+            out
+        };
+        let happiness = self.happiness_by_home(|id| waiting[id.slot()]);
         let mut stats = self.city_stats();
         let ids: Vec<BuildingId> = self.buildings.iter().map(|(id, _)| id).collect();
         // 段階を上げると需要が増えるので、その網の電気と水道に増分の余りがあるときだけ上げる。
@@ -546,12 +560,14 @@ impl World {
         for id in ids {
             let b = *self.buildings.get(id).expect("建物がない");
             let supplied = b.supply.power && b.supply.water;
+            let happy = |need| happiness.get(id.slot()).is_some_and(|h| *h >= Some(need));
             let full = occupants[id.slot()] >= b.households() + b.workplaces();
             let wanted = demand(&stats)[b.zone.kind().index()];
             if supplied
                 && full
                 && wanted > 0
                 && b.level < b.zone.max_level()
+                && b.next_level_happiness().is_none_or(happy)
                 && tick.since(b.leveled_at) >= level_up_ticks(wanted)
                 && level_room.open(&self.network, b.entrance, growth_step, GrowthTurn::LevelUp)
                 && level_room.take(&self.network, b.entrance, b.tile_count())
@@ -1523,6 +1539,38 @@ mod tests {
         for (id, b) in &leveled {
             assert!(occupants.get(*id) > 0, "{b:?}");
         }
+    }
+
+    /// 住宅は、住む人の幸福度の平均が足りなければ段階が上がらない。
+    #[test]
+    fn homes_level_up_only_when_residents_are_happy() {
+        let mut w = served_street();
+        let mut checked = 0;
+        let mut levels: BTreeMap<BuildingId, u8> = BTreeMap::new();
+        for _ in 0..5 * TICKS_PER_DAY {
+            w.step();
+            let raised: Vec<(BuildingId, Building)> = w
+                .buildings
+                .iter()
+                .filter(|(id, b)| levels.insert(*id, b.level).is_some_and(|old| old < b.level))
+                .map(|(id, b)| (id, *b))
+                .collect();
+            for (id, b) in raised {
+                let was = Building {
+                    level: b.level - 1,
+                    ..b
+                };
+                if let Some(need) = was.next_level_happiness() {
+                    // 上がったのと同じ tick に、家族の増減や点の書き直しが入ることがあるので、少しの揺れを許す。
+                    assert!(
+                        w.happiness_by_home(|_| true)[id.slot()] >= Some(need - 3),
+                        "{b:?}"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 0, "段階の上がった住宅がない");
     }
 
     #[test]
