@@ -56,3 +56,29 @@ export function stepBudget(
   const ticks = Math.floor(next);
   return { ticks, budget: next - ticks };
 }
+
+/** 時間を確かめずに続けて進める tick 数。1 tick は重いときで数十ミリ秒かかる。 */
+const TICKS_PER_CHECK = 8;
+
+/**
+ * `ticks` を小分けに進め、`limitMs` を過ぎたら残りを次に回す。進めた tick 数を返す。
+ * 時計を見るのは小分けのあとなので、少なくとも 1 回は進む。
+ */
+export function advanceWithin(
+  ticks: number,
+  limitMs: number,
+  now: () => number,
+  advance: (ticks: number) => void,
+): number {
+  const start = now();
+  let done = 0;
+  while (done < ticks) {
+    const chunk = Math.min(TICKS_PER_CHECK, ticks - done);
+    advance(chunk);
+    done += chunk;
+    if (now() - start >= limitMs) {
+      break;
+    }
+  }
+  return done;
+}
