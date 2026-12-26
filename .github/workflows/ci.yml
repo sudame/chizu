@@ -107,8 +107,8 @@ jobs:
         with:
           path: target
           key: cargo-target-${{ github.job }}-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
-      # ネイティブの registry の保存は 1 つのジョブだけが行う
-      - if: github.ref == 'refs/heads/main' && matrix.part == 'unit' && steps.cargo-cache.outputs.registry-hit != 'true'
+      # ネイティブの registry の保存は、テスト用の依存まですべて取る integration だけが行う
+      - if: github.ref == 'refs/heads/main' && matrix.part == 'integration' && steps.cargo-cache.outputs.registry-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
