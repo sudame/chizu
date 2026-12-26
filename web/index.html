@@ -85,7 +85,7 @@
       :where(button, summary, a[href], select, label:has(input)) {
         cursor: pointer;
       }
-      :where(button, select, input):disabled {
+      :is(button, select, input):disabled:not(#map):not(#labels) {
         cursor: not-allowed;
       }
       @media (hover: hover) {
@@ -153,7 +153,6 @@
       .upgrade-button:disabled,
       #save-open:disabled {
         color: var(--ink-sub);
-        cursor: default;
       }
       .chip[aria-pressed="true"] {
         color: var(--accent);
@@ -411,7 +410,6 @@
       }
       #history button:disabled {
         opacity: 0.35;
-        cursor: default;
       }
       #pause svg,
       #history svg,
@@ -1854,7 +1852,6 @@
       }
       .map-button:disabled {
         color: var(--line);
-        cursor: default;
       }
       #layers-open {
         border-radius: var(--r-button);
@@ -2119,7 +2116,6 @@
       }
       #finance .finance-policy button:disabled {
         color: var(--ink-sub);
-        cursor: default;
       }
       #finance .finance-policy.off .finance-amount {
         color: var(--ink-sub);

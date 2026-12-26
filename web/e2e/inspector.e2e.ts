@@ -120,6 +120,12 @@ test("「見る」では、押せるものの上だけ指のカーソルにな�
   await pickTool(page, "bulldoze");
   await game.hoverTile(54, 34);
   await expect.poll(cursor).toBe("crosshair");
+  // 地図から出たあとに地図が動いても、押せる印は戻らない
+  await page.keyboard.press("Escape");
+  await game.hoverTile(54, 34);
+  await expect(game.map).toHaveAttribute("data-pressable");
+  await page.locator("#zoom-out").click();
+  await expect(game.map).not.toHaveAttribute("data-pressable");
 });
 
 test("ボタンは、どれも指のカーソルになり、乗せると地の色が変わる", async ({ page, game }) => {
@@ -130,7 +136,7 @@ test("ボタンは、どれも指のカーソルになり、乗せると地の�
       .filter((el) => {
         const { cursor } = getComputedStyle(el);
         const off = el instanceof HTMLButtonElement && el.disabled;
-        return off ? cursor === "pointer" : cursor !== "pointer";
+        return cursor !== (off ? "not-allowed" : "pointer");
       })
       .map((el) => el.id || el.className || el.textContent),
   );

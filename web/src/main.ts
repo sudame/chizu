@@ -2102,6 +2102,10 @@ mapCanvas.addEventListener("pointerdown", (event) => {
   const mode = event.button === 1 ? "pan" : area ? "area" : "click";
   pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, mode, start: tileAt(event) };
   cursorTag.move(fingerAt(event));
+  if (tool.kind === "none") {
+    // 指で触ると、動かさないかぎり pointermove が来ない
+    cursor = tileAt(event);
+  }
   cursorPoint = pointAt(event);
   mapCanvas.setPointerCapture(event.pointerId);
   updatePreview();
@@ -2168,6 +2172,7 @@ mapCanvas.addEventListener("pointerleave", (event) => {
   // 押せるものの縁取りは、指しているあいだだけ出す
   if (tool.kind === "none") {
     cursor = null;
+    hover = null;
     updatePreview();
   }
 });
@@ -2442,6 +2447,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     rail = railMeshes(tracks, stations);
     renderer?.roads.setRail(rail);
     railStations = stations;
+    if (tool.kind === "none" && cursor !== null) {
+      updatePreview();
+    }
     const crossings = parseCrossings(message.crossings);
     crossingBase = crossingMeshes(crossings);
     detail.setCrossings(crossings.map((c) => c.at));
