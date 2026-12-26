@@ -227,3 +227,24 @@ test("引いた画面で高速道路の途中を押しても、つなげる端�
   await game.clickTile(40, 100);
   await expect(page.locator("#first-steps")).toHaveAttribute("data-step", "utilities");
 });
+
+test("種類を変える道具は、道路の途中を押すと、その区間の種類を変える", async ({ page, game }) => {
+  await game.open(T_JUNCTION, 1);
+  await pickTool(page, "upgrade-Medium");
+  const money = await game.money();
+  const result = await game.outcomeOf(() => game.clickTile(24, 32));
+  expect(result).toMatchObject({ command: "UpgradeRoad", outcome: "Applied" });
+  await expect.poll(() => game.money()).toBeLessThan(money);
+  // もう変わっているので、同じ区間は断る
+  expect((await game.outcomeOf(() => game.clickTile(24, 32))).outcome).toBe("Denied");
+  // なぞると、続く区間も変わる
+  const from = await game.screenOf(24.5, 32.5);
+  const to = await game.screenOf(40.5, 32.5);
+  const dragged = await game.outcomeOf(async () => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 4 });
+    await page.mouse.up();
+  });
+  expect(dragged.outcome).toBe("Applied");
+});

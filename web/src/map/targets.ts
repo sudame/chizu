@@ -1,9 +1,10 @@
 // 押せる場所が決まっている道具（信号、路線）の、押せる場所の候補と、押した位置に近い候補の選び方。
 // 候補には地図で印を付け、引いて見ても狙えるよう、印のそばを押せば選ぶ。
 
-import { NODE_STRIDE, SIGNAL_STRIDE } from "../protocol/messages.ts";
+import { NODE_STRIDE, SEGMENT_STRIDE, SIGNAL_STRIDE } from "../protocol/messages.ts";
 import type { Point } from "./camera.ts";
 import type { TileBox } from "./pressable.ts";
+import type { Tile } from "./roads.ts";
 
 /** 候補から離れていても選ぶ、画面での距離（ピクセル）。指はマウスより広くとる。 */
 const REACH_PX = 12;
@@ -59,6 +60,39 @@ export function nearestTarget<T extends TileBox>(
       best = t;
       bestGap = gap;
       bestCenter = center;
+    }
+  }
+  return best;
+}
+
+// chizu-wasm の segment_kind_code の高速道路。種類を変えられない
+const HIGHWAY = 4;
+
+/**
+ * 点（マスの座標）にいちばん近い、種類を変えられる道路の区間の両端。reach マスより離れたものは選ばず、
+ * なければ null。segments は chizu-wasm の road_segments の並びである。
+ */
+export function segmentAt(
+  segments: ArrayLike<number>,
+  at: Point,
+  reach: number,
+): { from: Tile; to: Tile } | null {
+  let best: { from: Tile; to: Tile } | null = null;
+  // 道路はマスの中心を通るので、マスの半分までは道路の上に数える
+  let bestGap = reach + 0.5;
+  for (let i = 0; i + SEGMENT_STRIDE <= segments.length; i += SEGMENT_STRIDE) {
+    if (segments[i + 4] === HIGHWAY) {
+      continue;
+    }
+    const from = { x: segments[i] ?? 0, y: segments[i + 1] ?? 0 };
+    const to = { x: segments[i + 2] ?? 0, y: segments[i + 3] ?? 0 };
+    const [dx, dy] = [to.x - from.x, to.y - from.y];
+    const [px, py] = [at.x - 0.5 - from.x, at.y - 0.5 - from.y];
+    const t = Math.min(1, Math.max(0, (px * dx + py * dy) / Math.max(1, dx * dx + dy * dy)));
+    const gap = Math.hypot(px - t * dx, py - t * dy);
+    if (gap < bestGap) {
+      best = { from, to };
+      bestGap = gap;
     }
   }
   return best;
