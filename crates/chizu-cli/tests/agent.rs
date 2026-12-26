@@ -2578,6 +2578,43 @@ fn low_density_homes_show_in_observe_and_map() {
     assert!(!body.contains('R') && !body.contains('r'), "{map}");
 }
 
+/// 駐車場ごとの料金は observe の sharedLots に出て、街の料金を変えても変わらず、null で街の料金に戻る。
+#[test]
+fn act_sets_the_fee_of_one_lot() {
+    let dir = small_town("agent-lot-fee");
+    let d = dir.to_str().unwrap();
+    let act = |commands: &str| {
+        let file = write(&dir.join("c.json"), commands);
+        let acted = json(&cli(&["agent", "act", d, &file]));
+        let outcomes = acted["results"].as_array().unwrap().iter();
+        outcomes
+            .map(|r| r["outcome"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    let fees = || {
+        let o = json(&cli(&["agent", "observe", d]));
+        let lot = &o["parking"]["sharedLots"][0];
+        (lot["fee"].clone(), lot["ownFee"].clone())
+    };
+    let outcomes = act(
+        r#"[{"type":"PlaceBuilding","kind":"ParkingLot","at":[17,1],"rotation":0},
+            {"type":"SetLotFee","at":[18,2],"fee":25},
+            {"type":"SetLotFee","at":[0,0],"fee":25},
+            {"type":"SetLotFee","at":[17,1]},
+            {"type":"SetParkingFee","fee":5}]"#,
+    );
+    assert_eq!(
+        outcomes,
+        ["Applied", "Applied", "Denied", "Invalid", "Applied"]
+    );
+    assert_eq!(fees(), (25.into(), 25.into()));
+    assert_eq!(
+        act(r#"[{"type":"SetLotFee","at":[17,1],"fee":null}]"#),
+        ["Applied"]
+    );
+    assert_eq!(fees(), (5.into(), serde_json::Value::Null));
+}
+
 /// act で駐車場の料金を決めると、observe の parking.fee に出て、範囲の外の料金は断られる。
 #[test]
 fn act_sets_the_parking_fee() {

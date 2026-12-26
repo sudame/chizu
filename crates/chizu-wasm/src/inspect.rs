@@ -117,6 +117,10 @@ pub struct ParkingInfo {
     pub parked: u64,
     /// 外来の車が停まっているか、向かっていて押さえている台数。
     pub visitors: u64,
+    /// 借りた枠 1 つあたりの 1 日の料金。
+    pub fee: u16,
+    /// 街の料金でなく、自分の料金を決めているか。
+    pub own_fee: bool,
 }
 
 /// 押された駅の様子。
@@ -176,6 +180,8 @@ fn facility_info(world: &World, f: &chizu_core::service::Facility) -> Found {
             rented: u64::from(lot.rented),
             parked: lot.parked(),
             visitors: u64::from(lot.visitors.parked) + u64::from(lot.visitors.reserved),
+            fee: world.lot_fees().of(f.area.min),
+            own_fee: world.lot_fees().own(f.area.min).is_some(),
         }
     });
     Found {
@@ -398,8 +404,9 @@ const STATION_WALK_AT: usize = 8 + STATION_LINES;
 /// 住宅だけで、ほかは -1 である。駐車場の点数は、住民のいる住宅だけで、ほかは -1 である。
 /// 環境の点数からあとの 4 つ（22〜25 番目）は、その建物の場所のいまの値（どれも 0〜100）で、住民がいなくても、住宅でなくても入る。
 /// 施設：`[2, 施設の種類, 供給量, 1 日の維持費, 台数, 貸した枠, 停まっている台数, 外来の車,
-/// 段, 次の段に上げる費用, その供給量, その維持費, その騒音と汚染の割合（%）, 上げられるようになる人口（もう上げられるなら 0）, -1, ...]`。
-/// 台数からの 4 つは共同の駐車場だけ、段からの 6 つは改良できる施設だけで、ほかの施設は -1 である。上げきった施設は段だけを持つ。
+/// 段, 次の段に上げる費用, その供給量, その維持費, その騒音と汚染の割合（%）, 上げられるようになる人口（もう上げられるなら 0）,
+/// 料金（借りた枠 1 つの 1 日の額）, 自分の料金を決めているか（0 か 1）, 料金の上限, -1, ...]`。
+/// 台数からの 4 つと料金からの 3 つは共同の駐車場だけ、段からの 6 つは改良できる施設だけで、ほかの施設は -1 である。上げきった施設は段だけを持つ。
 /// 駅：`[3, 待っている人, 乗った人（積み上げ）, 降りた人（積み上げ）, 徒歩圏の世帯（出入口がなければ -1）, そのうち車を持てない世帯,
 /// 乗りきれず人が残ったか（0 か 1）, 止まる路線の数 n（最大 [`STATION_LINES`]）, 路線の添え字 × n, -1, ...,
 /// 歩いて着いた人（18 番目）, 駅まで歩いた時間の平均（時計の秒。着いた人がいなければ -1）, 見積もりとのずれ（時計の秒。
@@ -451,6 +458,11 @@ pub fn encode(found: Option<Found>) -> Vec<f64> {
                     p.rented as f64,
                     p.parked as f64,
                     p.visitors as f64,
+                ]);
+                out[14..17].copy_from_slice(&[
+                    f64::from(p.fee),
+                    f64::from(u8::from(p.own_fee)),
+                    f64::from(chizu_core::command::MAX_PARKING_FEE),
                 ]);
             }
             if let Some(u) = f.upgrade {
@@ -952,6 +964,13 @@ pub(crate) mod tests {
                 visitors
             ]
         );
+        assert_eq!(found[14..17], [10.0, 0.0, 50.0]);
+        sim.submit(Command::SetLotFee {
+            at: TilePos::new(24, 9),
+            fee: Some(0),
+        })
+        .unwrap();
+        assert_eq!(sim.inspect(TilePos::new(24, 9))[14..17], [0.0, 1.0, 50.0]);
         // 発電所は、供給量を出し、台数の欄は空
         let plant = sim.inspect(TilePos::new(16, 8));
         assert_eq!(plant[2], ServiceKind::PowerPlant.capacity() as f64);

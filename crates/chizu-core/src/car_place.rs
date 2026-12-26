@@ -32,6 +32,56 @@ pub fn owns_car(seed: u64, h: HouseholdId) -> bool {
     mix_words(seed, RngPurpose::CarOwnership, &words) % 100 < CAR_OWNERSHIP_PERCENT
 }
 
+/// 共同の駐車場の、借りた枠 1 つあたりの 1 日の料金。街の料金と、駐車場ごとに決めた料金を持つ。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LotFees {
+    /// 街の料金。自分の料金を決めていない駐車場は、この料金を取る。
+    city: u16,
+    /// 自分の料金を決めた駐車場の、角のマスごとの料金。
+    by_lot: BTreeMap<TilePos, u16>,
+}
+
+impl LotFees {
+    pub(crate) fn new(city: u16) -> LotFees {
+        LotFees {
+            city,
+            by_lot: BTreeMap::new(),
+        }
+    }
+
+    /// 街の料金。
+    pub fn city(&self) -> u16 {
+        self.city
+    }
+
+    /// 角のマスが `corner` の駐車場の料金。
+    pub fn of(&self, corner: TilePos) -> u16 {
+        self.own(corner).unwrap_or(self.city)
+    }
+
+    /// 角のマスが `corner` の駐車場が決めた自分の料金。街の料金に従うなら `None`。
+    pub fn own(&self, corner: TilePos) -> Option<u16> {
+        self.by_lot.get(&corner).copied()
+    }
+
+    /// 自分の料金を決めた駐車場の、角のマスと料金。角のマスの順に並ぶ。
+    pub(crate) fn overrides(&self) -> &BTreeMap<TilePos, u16> {
+        &self.by_lot
+    }
+
+    pub(crate) fn set_city(&mut self, fee: u16) {
+        self.city = fee;
+    }
+
+    /// 駐車場 `corner` の料金を決める。`None` なら街の料金に従わせる。
+    pub(crate) fn set(&mut self, corner: TilePos, fee: Option<u16>) {
+        match fee {
+            Some(fee) => self.by_lot.insert(corner, fee),
+            None => self.by_lot.remove(&corner),
+        };
+    }
+}
+
 /// 自宅の枠のない世帯が共同の駐車場を探す範囲。家の出入口のマスから、駐車場の正面のマスまでの直線の距離（マス）である。
 pub const SHARED_LOT_RADIUS: u64 = 32;
 

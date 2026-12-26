@@ -173,6 +173,23 @@ pub fn parse(
                 .and_then(|v| u16::try_from(v).map_err(|_| InputError::BadInteger("fee")))?;
             Ok(Command::SetParkingFee { fee })
         }
+        "SetLotFee" => {
+            let own = match field("own") {
+                Field::Bool(b) => b,
+                _ => return Err(InputError::BadBool("own")),
+            };
+            // 上限の検査は Command::validate に任せる
+            let fee = own
+                .then(|| {
+                    integer(&field, "fee")
+                        .and_then(|v| u16::try_from(v).map_err(|_| InputError::BadInteger("fee")))
+                })
+                .transpose()?;
+            Ok(Command::SetLotFee {
+                at: tile(&field, "x", "y")?,
+                fee,
+            })
+        }
         "SetFare" => {
             // 上限の検査は Command::validate に任せる
             let fare = integer(&field, "fare")
@@ -788,6 +805,34 @@ mod tests {
         ] {
             assert_eq!(fee(bad), Err(InputError::BadInteger("fee")));
         }
+    }
+
+    #[test]
+    fn accepts_set_lot_fee() {
+        let set = |own: Field, fee: Field| {
+            object(&[
+                ("kind", Field::Text("SetLotFee".into())),
+                ("x", Field::Number(-3.0)),
+                ("y", Field::Number(8.0)),
+                ("own", own),
+                ("fee", fee),
+            ])
+        };
+        let at = TilePos::new(-3, 8);
+        let command = |fee| Ok(Command::SetLotFee { at, fee });
+        assert_eq!(
+            set(Field::Bool(true), Field::Number(30.0)),
+            command(Some(30))
+        );
+        assert_eq!(set(Field::Bool(false), Field::Missing), command(None));
+        assert_eq!(
+            set(Field::Bool(true), Field::Missing),
+            Err(InputError::BadInteger("fee"))
+        );
+        assert_eq!(
+            set(Field::Missing, Field::Number(30.0)),
+            Err(InputError::BadBool("own"))
+        );
     }
 
     #[test]

@@ -1782,6 +1782,7 @@ const DONE: Record<CommandMessage["kind"], string> = {
   SetSimSpeed: "速度を変えた",
   SetTaxRate: "税率を変えた",
   SetParkingFee: "駐車場の料金を変えた",
+  SetLotFee: "この駐車場の料金を変えた",
   SetFare: "運賃を変えた",
   UpgradeFacility: "施設を改良した",
   SetPolicy: "政策を変えた",
