@@ -32,7 +32,7 @@ export function snapRadius(zoom: number, touch: boolean): number {
  * 高速道路の途中と、外の世界につながる外側の端は、中核が道路をつなぐことを断るので、
  * 吸い付き先にもつながりにも数えない。
  */
-type RoadTileKind = "node" | "road" | "highway" | "outside";
+export type RoadTileKind = "node" | "road" | "highway" | "outside";
 
 const RANK: Record<RoadTileKind, number> = { highway: 1, road: 1, node: 2, outside: 3 };
 
