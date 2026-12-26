@@ -407,16 +407,16 @@ pub(super) fn keep_lane(
 
 /// 車線の上の車の、車線のリンクの始まりからの位置（mm）と速さ（mm/tick）。後ろから順に並ぶ。通り抜けの区間に
 /// 入ってこの車線へ向かう車も含め、その位置はノードの手前にいるので 0 か負になる。
-#[derive(Clone, Default)]
-pub(super) struct Tail(Vec<(i64, i64)>);
+#[derive(Clone, Copy)]
+pub(super) struct Tail<'a>(&'a [(i64, i64)]);
 
-impl Tail {
-    fn add(tails: &mut BTreeMap<LaneId, Tail>, lane: LaneId, at: i64, v: MmPerTick) {
-        let cars = &mut tails.entry(lane).or_default().0;
-        let k = cars.partition_point(|c| c.0 <= at);
-        cars.insert(k, (at, i64::from(v.0)));
-    }
+/// 位置の順に並んだ `cars` に、位置 `at` の車を足す。同じ位置の車の後に入れる。
+fn insert_car(cars: &mut Vec<(i64, i64)>, at: i64, v: i64) {
+    let k = cars.partition_point(|c| c.0 <= at);
+    cars.insert(k, (at, v));
+}
 
+impl Tail<'_> {
     /// 最後尾。
     fn last(&self) -> (i64, i64) {
         self.0[0]
@@ -455,47 +455,89 @@ impl Tail {
     }
 }
 
-/// 車線ごとの、いまの車の数と最後尾（位置と速さ）。
+/// 車線の上の車を、車線ごとに位置の順に並べたもの。
 #[derive(Default)]
 pub(super) struct LaneState {
-    count: BTreeMap<LaneId, u32>,
-    rear: BTreeMap<LaneId, (LaneOffset, MmPerTick)>,
-    /// 車線ごとの車。通り抜けの区間に入ってこの車線へ向かう車も含める。
-    tails: BTreeMap<LaneId, Tail>,
+    /// 車線の上の車の行。番号の順に並ぶ。
+    rows: Vec<usize>,
+    /// 車の位置と速さ。車線の順に並べ、車線の中では [`Tail`] の順に並べる。
+    cars: Vec<(i64, i64)>,
+    /// 車のいる車線。ID の順に並ぶ。
+    lanes: Vec<LaneCars>,
+}
+
+/// 1 本の車線の車。
+struct LaneCars {
+    lane: LaneId,
+    /// `LaneState::cars` の中の範囲。通り抜けの区間に入ってこの車線へ向かう車も含める。
+    cars: core::ops::Range<usize>,
+    /// この車線の上にいる車の最後尾の、位置と速さ。向かっている車は含めない。
+    rear: Option<(LaneOffset, MmPerTick)>,
 }
 
 impl LaneState {
     pub(super) fn of(rows: &[Option<Trip>], net: &Network) -> LaneState {
         let mut st = LaneState::default();
-        for t in rows.iter().flatten().filter(|t| on_road(t)) {
-            *st.count.entry(t.lane).or_insert(0) += 1;
-            let r = st.rear.entry(t.lane).or_insert((t.offset, t.speed));
-            if t.offset < r.0 {
-                *r = (t.offset, t.speed);
-            }
-            Tail::add(&mut st.tails, t.lane, i64::from(t.offset.0), t.speed);
+        // 車線、位置、同じ位置の中の順、行、この車線の上にいるか。
+        let mut all: Vec<(LaneId, i64, usize, usize, bool)> = Vec::new();
+        for (i, t) in rows.iter().enumerate() {
+            let Some(t) = t.as_ref().filter(|t| on_road(t)) else {
+                continue;
+            };
+            st.rows.push(i);
+            all.push((t.lane, i64::from(t.offset.0), all.len(), i, true));
             if let Some(l) = bound_lane(net, t) {
-                // 車線を選ぶときは、その車線へ向かう車も数える。
-                *st.count.entry(l).or_insert(0) += 1;
                 let at = i64::from(t.offset.0) - i64::from(t.link_len.0);
-                Tail::add(&mut st.tails, l, at, t.speed);
+                all.push((l, at, all.len(), i, false));
+            }
+        }
+        all.sort_unstable();
+        st.cars.reserve(all.len());
+        for (lane, at, _, i, on) in all {
+            let t = rows[i].as_ref().expect("車の主体がない");
+            let k = st.cars.len();
+            st.cars.push((at, i64::from(t.speed.0)));
+            if st.lanes.last().is_none_or(|l| l.lane != lane) {
+                st.lanes.push(LaneCars {
+                    lane,
+                    cars: k..k,
+                    rear: None,
+                });
+            }
+            let l = st.lanes.last_mut().expect("足した車線がない");
+            l.cars.end = k + 1;
+            if on && l.rear.is_none() {
+                l.rear = Some((t.offset, t.speed));
             }
         }
         st
     }
 
-    /// 車線 `lane` の最後尾。通り抜けの区間に入ってこの車線へ向かう車も含める。
-    fn last(&self, lane: LaneId) -> Option<(i64, MmPerTick)> {
-        self.tails.get(&lane).map(|t| {
-            (
-                t.last().0,
-                MmPerTick(i32::try_from(t.last().1).expect("速さが i32 に収まらない")),
-            )
-        })
+    fn get(&self, lane: LaneId) -> Option<&LaneCars> {
+        let k = self.lanes.binary_search_by_key(&lane, |l| l.lane).ok()?;
+        Some(&self.lanes[k])
     }
 
-    pub(super) fn count(&self, lane: LaneId) -> u32 {
-        self.count.get(&lane).copied().unwrap_or(0)
+    /// 車線 `lane` の車。通り抜けの区間に入ってこの車線へ向かう車も含める。
+    fn tail(&self, lane: LaneId) -> Option<Tail<'_>> {
+        Some(Tail(&self.cars[self.get(lane)?.cars.clone()]))
+    }
+
+    /// 車線 `lane` の上にいる車の最後尾。
+    fn rear(&self, lane: LaneId) -> Option<(LaneOffset, MmPerTick)> {
+        self.get(lane)?.rear
+    }
+
+    /// 車線 `lane` の最後尾。通り抜けの区間に入ってこの車線へ向かう車も含める。
+    fn last(&self, lane: LaneId) -> Option<(i64, MmPerTick)> {
+        let (at, v) = self.tail(lane)?.last();
+        let v = i32::try_from(v).expect("速さが i32 に収まらない");
+        Some((at, MmPerTick(v)))
+    }
+
+    /// 車線 `lane` の車の数。車線を選ぶときに比べるので、その車線へ向かう車も数える。
+    pub(super) fn count(&self, lane: LaneId) -> usize {
+        self.get(lane).map_or(0, |l| l.cars.len())
     }
 }
 
@@ -982,13 +1024,7 @@ pub(super) fn gate(
             after,
             &RailCrossings::default(),
         );
-        if light.is_some()
-            && !room
-            && st
-                .rear
-                .get(&to_lane)
-                .is_some_and(|r| r.1 == MmPerTick::ZERO)
-        {
+        if light.is_some() && !room && st.rear(to_lane).is_some_and(|r| r.1 == MmPerTick::ZERO) {
             continue;
         }
         let stopped = t.speed == MmPerTick::ZERO;
@@ -1097,7 +1133,7 @@ fn clear_run(
     if let Some(to_lane) = bound_lane(net, t) {
         let next = t.next_link().expect("次のリンクがない");
         let at = p - base;
-        if let Some((a, w)) = st.tails.get(&to_lane).and_then(|tl| tl.ahead_of(at)) {
+        if let Some((a, w)) = st.tail(to_lane).and_then(|tl| tl.ahead_of(at)) {
             run = run.min(base + a + braking_distance(w.max(0)) - spacing - p);
         }
         if t.leg as usize + 2 == t.route.links.len() {
@@ -1308,7 +1344,7 @@ fn exit_lane(
             stop,
             need,
         };
-        fit.has_room(net, rail, next, st.tails.get(l))
+        fit.has_room(net, rail, next, st.tail(*l))
     };
     let to_lane = junction_lane(net, conn, st, t, node, next, after, room);
     (to_lane, room(&to_lane))
@@ -1365,8 +1401,8 @@ fn follower_fits(
             (at, i64::from(a.speed.0))
         })
         .collect();
-    if let Some(tail) = st.tails.get(&to_lane) {
-        cars.extend(&tail.0);
+    if let Some(tail) = st.tail(to_lane) {
+        cars.extend(tail.0);
     }
     let clear = i64::from(clear_line(net, next).0);
     let fit = LaneFit {
@@ -1377,7 +1413,7 @@ fn follower_fits(
         stop: i64::from(stop_line(net, next).0),
         need: clear,
     };
-    fit.lines_fit(net, rail, next, Some(&Tail(cars)))
+    fit.lines_fit(net, rail, next, Some(Tail(&cars)))
 }
 
 /// 交差点の先のリンク `next` の、踏切の手前で止まった車とみなす位置（[`RailCrossings::closing_wall`]）。
@@ -1389,7 +1425,7 @@ fn crossing_wall(
     net: &Network,
     rail: &RailCrossings,
     next: LinkId,
-    tail: Option<&Tail>,
+    tail: Option<Tail>,
     stop: i64,
 ) -> Option<i64> {
     if rail.is_empty() {
@@ -1439,7 +1475,7 @@ impl LaneFit {
         net: &Network,
         rail: &RailCrossings,
         next: LinkId,
-        tail: Option<&Tail>,
+        tail: Option<Tail>,
     ) -> bool {
         self.queue_fits(tail, i64::MAX, self.stop)
             && crossing_line(net, rail, next)
@@ -1452,7 +1488,7 @@ impl LaneFit {
         net: &Network,
         rail: &RailCrossings,
         next: LinkId,
-        tail: Option<&Tail>,
+        tail: Option<Tail>,
     ) -> bool {
         self.lines_fit(net, rail, next, tail)
             && self.roomy(tail, crossing_wall(net, rail, next, tail, self.stop))
@@ -1464,7 +1500,7 @@ impl LaneFit {
     /// [`LaneFit::roomy`] の見込みは車がいまの速さで進む前提なので、入ったあとに前の車が止まると、入った車が四角の
     /// 中に残る。信号や踏切の先が詰まると前の車はいつでも止まりうるので、並べる台数を超えては入れない。リンクが短く、
     /// `line` が抜けきる所より手前なら、前に車がいないときだけ入れる。
-    fn queue_fits(&self, tail: Option<&Tail>, near: i64, line: i64) -> bool {
+    fn queue_fits(&self, tail: Option<Tail>, near: i64, line: i64) -> bool {
         let cars = tail.map_or(&[][..], |t| &t.0[..t.0.partition_point(|c| c.0 <= near)]);
         let spacing = i64::from(SPACING);
         // 列の次の車が止まれる位置。`line` をもう越えた車は、いまの位置でふさぐ。
@@ -1478,16 +1514,15 @@ impl LaneFit {
     /// 車線の車 `tail` に、出ていく腕の先の閉じたかもうすぐ閉じる踏切の手前で止まった車 `wall` を足して、入る車が
     /// 交差点を抜けきる空きがありそうか。踏切の手前で止まる車の後ろに並ぶ車が、交差点の四角の中に残らないように
     /// するためである。
-    fn roomy(&self, tail: Option<&Tail>, wall: Option<i64>) -> bool {
+    fn roomy(&self, tail: Option<Tail>, wall: Option<i64>) -> bool {
         let walled;
         let tail = match wall {
             None => tail,
             Some(w) => {
-                let mut cars = tail.map_or_else(Vec::new, |t| t.0.clone());
-                let k = cars.partition_point(|c| c.0 <= w);
-                cars.insert(k, (w, 0));
-                walled = Tail(cars);
-                Some(&walled)
+                let mut cars = tail.map_or_else(Vec::new, |t| t.0.to_vec());
+                insert_car(&mut cars, w, 0);
+                walled = cars;
+                Some(Tail(&walled))
             }
         };
         tail.is_none_or(|t| {
@@ -1648,12 +1683,12 @@ pub(super) fn step(
         st = LaneState::of(rows, net);
     }
     // 車線ごとに、前の車から順に並べる。
-    let mut order: Vec<(LaneId, core::cmp::Reverse<LaneOffset>, usize)> = rows
+    let mut order: Vec<(LaneId, core::cmp::Reverse<LaneOffset>, usize)> = st
+        .rows
         .iter()
-        .enumerate()
-        .filter_map(|(i, t)| {
-            let t = t.as_ref().filter(|t| on_road(t))?;
-            Some((t.lane, core::cmp::Reverse(t.offset), i))
+        .map(|i| {
+            let t = rows[*i].as_ref().expect("車の主体がない");
+            (t.lane, core::cmp::Reverse(t.offset), *i)
         })
         .collect();
     order.sort_unstable();
@@ -1702,7 +1737,7 @@ pub(super) fn step(
         let leader = ahead.or_else(|| {
             let lane = next_lane?;
             let (at, v) = if t.bound.is_some() {
-                st.rear.get(&lane).map(|(a, v)| (i64::from(a.0), *v))?
+                st.rear(lane).map(|(a, v)| (i64::from(a.0), v))?
             } else {
                 st.last(lane)?
             };
@@ -1802,18 +1837,26 @@ pub(super) fn step(
     // （通り抜けの区間に入ってその車線へ向かう車を含む）が同じ速さで進むとして、交差点を抜けきる所に着くまでに
     // 空きができそうになければ停止線で止める（[`exit_lane`] と同じ見込み）。ここで止めると減速の上限を破る車は、
     // 空きを見ずに入れる。同じ空きを何台もが取らないよう、入れた車をノードの順にその車線の最後尾に足していく。
-    let mut last = BTreeMap::<LaneId, Tail>::new();
-    for t in rows.iter().flatten().filter(|t| on_road(t)) {
-        let at = i64::from(t.offset.min(t.link_len).0);
-        Tail::add(&mut last, t.lane, at, t.speed);
-        if let Some(l) = bound_lane(net, t) {
-            let at = i64::from(t.offset.0) - i64::from(t.link_len.0);
-            Tail::add(&mut last, l, at, t.speed);
+    // 引くのは入ろうとする車線だけなので、ほかの車線の車は集めない。
+    let mut last: BTreeMap<LaneId, Vec<(i64, i64)>> =
+        entering.iter().map(|e| (e.2, Vec::new())).collect();
+    if !last.is_empty() {
+        for i in &st.rows {
+            let t = rows[*i].as_ref().expect("車の主体がない");
+            let v = i64::from(t.speed.0);
+            if let Some(cars) = last.get_mut(&t.lane) {
+                insert_car(cars, i64::from(t.offset.min(t.link_len).0), v);
+            }
+            if let Some(cars) = bound_lane(net, t).and_then(|l| last.get_mut(&l)) {
+                let at = i64::from(t.offset.0) - i64::from(t.link_len.0);
+                insert_car(cars, at, v);
+            }
         }
     }
     entering.sort_unstable();
     for (node, i, lane, before, line) in entering {
         let t = rows[i].as_mut().expect("車の主体がない");
+        let cars = last.get_mut(&lane).expect("入る車線を集めていない");
         let next = t.next_link().expect("次のリンクがない");
         if before.0 <= CAR_DECEL {
             let need = i64::from(room_needed(net, node, next));
@@ -1831,7 +1874,8 @@ pub(super) fn step(
                 stop,
                 need,
             };
-            if !fit.has_room(net, rail, next, last.get(&lane)) {
+            let tail = (!cars.is_empty()).then_some(Tail(cars));
+            if !fit.has_room(net, rail, next, tail) {
                 (t.offset, t.speed) = (LaneOffset(line), MmPerTick::ZERO);
                 continue;
             }
@@ -1842,18 +1886,24 @@ pub(super) fn step(
             .expect("決めた車線が次のリンクにない");
         t.bound = Some(u8::try_from(index).expect("車線の番号が u8 に収まらない"));
         let at = i64::from(t.offset.0) - i64::from(t.link_len.0);
-        Tail::add(&mut last, lane, at, t.speed);
+        insert_car(cars, at, i64::from(t.speed.0));
         if t.offset >= t.link_len {
             crossing.push((node, i, lane));
         }
     }
     // 車線ごとの最後尾。リンクの終わりを越えた車は、移れずに終わりで止まるものとして数える。
     // こうしておくと、どの順に移しても、移った先の車間が保たれる。
-    let mut rear = BTreeMap::<LaneId, LaneOffset>::new();
-    for t in rows.iter().flatten().filter(|t| on_road(t)) {
-        let at = t.offset.min(t.link_len);
-        let r = rear.entry(t.lane).or_insert(at);
-        *r = (*r).min(at);
+    // 引くのは移る先の車線だけなので、ほかの車線の車は集めない。
+    let mut rear: BTreeMap<LaneId, Option<LaneOffset>> =
+        crossing.iter().map(|c| (c.2, None)).collect();
+    if !rear.is_empty() {
+        for i in &st.rows {
+            let t = rows[*i].as_ref().expect("車の主体がない");
+            if let Some(r) = rear.get_mut(&t.lane) {
+                let at = t.offset.min(t.link_len);
+                *r = Some(r.map_or(at, |r| r.min(at)));
+            }
+        }
     }
     crossing.sort_unstable();
     for (_, i, lane) in crossing {
@@ -1866,9 +1916,8 @@ pub(super) fn step(
             .expect("経路のリンクがない")
             .2;
         let mut place = LaneOffset::START.advance(over).min(next_len);
-        let room = rear
-            .get(&lane)
-            .map(|r| (r.0 >= need).then(|| r.0 - SPACING));
+        let rear = rear.get_mut(&lane).expect("移る先の車線を集めていない");
+        let room = rear.map(|r| (r.0 >= need).then(|| r.0 - SPACING));
         // 置き先までに、区間の途中を横切る人の衝突区間があれば、ノードを越えずにリンクの終わりで止まる。
         // 止まりきれない車の来る所では人は横切り始めないので（`gate`）、ここで止まるのは稀である。
         let jay_ahead = occupied
@@ -1901,8 +1950,7 @@ pub(super) fn step(
         if let Some(b) = t.blend.as_mut() {
             (b.from, b.start) = (shown, 0);
         }
-        let r = rear.entry(lane).or_insert(place);
-        *r = (*r).min(place);
+        *rear = Some(rear.map_or(place, |r| r.min(place)));
         if t.last_leg() && t.offset >= t.dest_offset {
             arrived.push(i);
         }
