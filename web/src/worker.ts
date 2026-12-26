@@ -8,6 +8,7 @@ import init, {
   thread_count,
   ticks_per_second,
 } from "../wasm/chizu_wasm.js";
+import { DEV_TOOLS } from "./dev-tools.ts";
 import { ChunkSync } from "./map/chunk-sync.ts";
 import { LayerSender, TrafficSender } from "./map/layer-sync.ts";
 import { hasMoverPaths } from "./map/mover-interpolation.ts";
@@ -347,11 +348,13 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
         setMoverView(sim, message.movers);
         break;
       case "dev-spawn-walks": {
-        const { from, to, count } = message;
-        reply({
-          kind: "dev-spawned",
-          count: sim.spawn_dev_walks(from.x, from.y, to.x, to.y, count),
-        });
+        if (DEV_TOOLS) {
+          const { from, to, count } = message;
+          reply({
+            kind: "dev-spawned",
+            count: sim.spawn_dev_walks(from.x, from.y, to.x, to.y, count),
+          });
+        }
         break;
       }
     }

@@ -49,7 +49,7 @@ mise run build         # build:wasm と build:web をまとめて回す
 mise run build:wasm    # chizu-wasm をスレッドつきでビルドし、wasm-bindgen で web/wasm につなぎのコードを作る
 mise run build:web     # Vite で web/dist にビルドする
 mise run build:wasm-test  # test:wasm と lint:web が使う WASM。手元では LTO のない wasm-dev、CI では wasm-release でビルドする
-mise run build:web-test   # test:wasm が使う。build:wasm-test の WASM で、build:web と同じく Vite で web/dist にビルドする
+mise run build:web-test   # test:wasm が使う。build:wasm-test の WASM で、開発用の UI を残した e2e のモードで web/dist にビルドする
 mise run dev           # WASM をビルドしてから Vite の開発サーバーを立てる
 mise run play          # 遊ぶ用の開発サーバーを立てっぱなしにし、origin の main が進んだら立て直す
 mise run test:play     # scripts/play.sh の小さな関数を確かめる
@@ -61,6 +61,10 @@ mise run bench:wasm    # スレッドつきの WASM をヘッドレスの Chrome
 `mise run play` は `~/.cache/chizu-play` に origin を clone し、60 秒ごとに main を見て、進んでいたらビルドし直して立て直す。開いているページは自動で読み直され、右下に配信している版が出る。
 ビルドに失敗した版は飛ばし、前の版を配信し続ける。ポートは既定で 5173 で、`mise run play -- --port 5180` か `CHIZU_PLAY_PORT` で変える。フィードバックはリポジトリ本体の `feedback/` に書く。
 1 つの置き場所で動かせるのは 1 つだけで、2 つ動かすときは `CHIZU_PLAY_DIR` とポートを変える。
+
+フィードバックと「歩く人を出す」道具は開発用の UI で、開発サーバー（`mise run dev` と `mise run play`）と e2e のモードのビルドにだけ出す。
+`mise run build:web` の本番のビルドでは、`web/dev-tools.ts` の決まりで部品とコードを外し、代わりに開発中であることの断りを左下に出す。
+`index.html` の開発用の部品は `<!-- dev-only -->` で、本番だけの部品は `<!-- prod-only -->` で囲む。本番のビルドの形は test:wasm の `scripts/test-prod-build.ts` で確かめる。
 
 `test` と `lint` は、`test:*` と `lint:*` のタスクを束ねたものである。CI はそれぞれを別のジョブで呼ぶ。
 

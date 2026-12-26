@@ -5,6 +5,7 @@ import {
   setupDemandFactors,
   utilityNotices,
 } from "./city-panel.ts";
+import { DEV_TOOLS } from "./dev-tools.ts";
 import { DEV_WALK_TOOL, setupDevWalks } from "./dev-walks.ts";
 import { handlesEscape, nextEscapeStep } from "./escape.ts";
 import { setupFeedback } from "./feedback.ts";
@@ -846,7 +847,7 @@ function cancelTool(): void {
   if (pointer?.mode === "area") {
     pointer = null;
   }
-  devWalks.cancel();
+  devWalks?.cancel();
   updatePreview();
 }
 
@@ -891,7 +892,7 @@ function clickTile(at: Tile): void {
     if (arm !== null) {
       sendCommand(crosswalkCommand(arm, tool.on));
     }
-  } else if (mapCanvas.dataset.tool === DEV_WALK_TOOL) {
+  } else if (devWalks !== null && mapCanvas.dataset.tool === DEV_WALK_TOOL) {
     devWalks.click(at);
   } else if (tool.kind === "service") {
     // 答えの届いていないマスでも送り、置けるかは中核に決めさせる
@@ -906,7 +907,7 @@ function clickTile(at: Tile): void {
 /** Esc 1 回ぶん。順は escape.ts が決める */
 function escapeOnce(): void {
   const step = nextEscapeStep({
-    drawing: roadStart !== null || pointer?.mode === "area" || devWalks.pending(),
+    drawing: roadStart !== null || pointer?.mode === "area" || devWalks?.pending() === true,
     popoverOpen: popovers.anyOpen(),
     toolSelected: mapCanvas.dataset.tool !== "none",
     inspectorOpen: inspected !== null,
@@ -1058,26 +1059,31 @@ pauseButton.addEventListener("click", () => setPaused(!paused));
 type FeedbackState = { state: string; commands: ArrayBuffer };
 let feedbackWaiter: { resolve: (v: FeedbackState) => void; reject: (e: Error) => void } | null =
   null;
-setupFeedback({
-  isPaused: () => paused,
-  setPaused,
-  requestState: () =>
-    new Promise((resolve, reject) => {
-      feedbackWaiter = { resolve, reject };
-      send({ kind: "feedback" });
-    }),
-  map: mapCanvas,
-  overlays: [labels.canvas],
-  camera: () => ({ x: camera.x, y: camera.y, zoom: camera.zoom }),
-});
+// 開発用の UI は、本番のビルドでは index.html から外してある
+if (DEV_TOOLS) {
+  setupFeedback({
+    isPaused: () => paused,
+    setPaused,
+    requestState: () =>
+      new Promise((resolve, reject) => {
+        feedbackWaiter = { resolve, reject };
+        send({ kind: "feedback" });
+      }),
+    map: mapCanvas,
+    overlays: [labels.canvas],
+    camera: () => ({ x: camera.x, y: camera.y, zoom: camera.zoom }),
+  });
+}
 
-const devWalks = setupDevWalks({
-  button: element<HTMLButtonElement>(`button[data-tool="${DEV_WALK_TOOL}"]`),
-  info: element<HTMLElement>("#dev-info"),
-  flag: element<HTMLElement>("#dev-flag"),
-  map: mapCanvas,
-  send,
-});
+const devWalks = DEV_TOOLS
+  ? setupDevWalks({
+      button: element<HTMLButtonElement>(`button[data-tool="${DEV_WALK_TOOL}"]`),
+      info: element<HTMLElement>("#dev-info"),
+      flag: element<HTMLElement>("#dev-flag"),
+      map: mapCanvas,
+      send,
+    })
+  : null;
 
 for (const button of toolButtons) {
   button.addEventListener("click", () => {
@@ -1305,7 +1311,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "dev-spawned") {
-    devWalks.spawned(message.count);
+    devWalks?.spawned(message.count);
     return;
   }
   if (message.kind === "error") {
