@@ -1,6 +1,6 @@
 import { pickNext, pickStall } from "./growth-notice.ts";
 import { fixTarget, type NoticeLook, noticeLook } from "./notice-look.ts";
-import { toolPictureOf } from "./tool-pictures.ts";
+import { toolName, toolPictureOf } from "./tool-pictures.ts";
 
 // 通知センター。警告の知らせを、画面の隅の鐘の印と数の印、押すと開く一覧にまとめる。
 // 新しい知らせは、小さな札で 1 回だけ数秒知らせる。解けた知らせは一覧から消え、閉じた知らせは状態が変わるまで出し直さない。
@@ -166,13 +166,6 @@ function tiles(icons: string[], level: NoticeLook["level"]): HTMLElement {
     }),
   );
   return row;
-}
-
-/** 道具の帯に書いてある、道具の名前。 */
-function toolName(tool: string): string {
-  const button = document.querySelector(`#toolstack button[data-tool="${tool}"]`);
-  const text = [...(button?.childNodes ?? [])].find((node) => node instanceof Text);
-  return button?.getAttribute("aria-label") ?? text?.textContent ?? "";
 }
 
 type Item = {

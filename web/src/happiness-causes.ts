@@ -99,6 +99,43 @@ function causeLabel(name: HappinessCauseName, c: HappinessCauses): string {
   }
 }
 
+/**
+ * 理由を和らげる手立て。tool は持つ道具（data-tool の名前）、finance は料金と税率を変える収支の欄、
+ * jobs は道具のない手立てで、職場の段階が上がること。すぐに打てる手のない理由は null。
+ */
+export type CauseFix = { kind: "tool"; tool: string } | { kind: "finance" } | { kind: "jobs" };
+
+const FIXES: Partial<Record<HappinessCauseName, CauseFix>> = {
+  noPower: { kind: "tool", tool: "service-PowerPlant" },
+  noWater: { kind: "tool", tool: "service-WaterPump" },
+  carless: { kind: "tool", tool: "service-ParkingLot" },
+  farParking: { kind: "tool", tool: "service-ParkingLot" },
+  parkingFee: { kind: "finance" },
+  lowSavings: { kind: "jobs" },
+  tax: { kind: "finance" },
+  littleGreen: { kind: "tool", tool: "service-SmallPark" },
+  littleHealthcare: { kind: "tool", tool: "service-Clinic" },
+  littleGarbage: { kind: "tool", tool: "service-Landfill" },
+  littleEducation: { kind: "tool", tool: "service-SmallSchool" },
+  littleFire: { kind: "tool", tool: "service-FireHouse" },
+  littlePolice: { kind: "tool", tool: "service-PoliceBox" },
+};
+
+/**
+ * 幸福度を下げている理由の手立て。上げている理由と、もう下げていない理由には出さない。
+ * feeTooHigh は、車を持てない世帯の多くが料金のせいで借りられないとき。駐車場を足しても同じ料金なので、収支へ移す。
+ */
+export function causeFix(
+  name: HappinessCauseName,
+  effect: number,
+  feeTooHigh = false,
+): CauseFix | null {
+  if (effect > -SHOWN) {
+    return null;
+  }
+  return name === "carless" && feeTooHigh ? { kind: "finance" } : (FIXES[name] ?? null);
+}
+
 /** ある時点の理由の控え。 */
 export type CauseSample = { tick: number; value: HappinessCauses };
 

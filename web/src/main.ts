@@ -24,6 +24,7 @@ import {
 } from "./finance.ts";
 import { highwayEnd, setupFirstSteps, startView } from "./first-steps.ts";
 import {
+  carlessByFee,
   growthNotices,
   type LotShortageSince,
   parseCarless,
@@ -218,6 +219,7 @@ import {
   parseOverview,
   renderHappinessCauses,
   renderOverview,
+  setCarlessByFee,
   setupHappinessParts,
   watchOverview,
 } from "./overview.ts";
@@ -546,7 +548,26 @@ setupHudPanel(
 watchOverview(element<HTMLElement>("#hud-details"), (active) =>
   send({ kind: "watch-happiness", active }),
 );
-setupHappinessParts();
+/** 2 段目の札を開かずに道具を持つ。 */
+const pickToolByName = (name: string) => {
+  document.querySelector<HTMLElement>(`#toolstack button[data-tool="${name}"]`)?.click();
+};
+setupHappinessParts((fix) => {
+  const byKeyboard = document.activeElement?.matches(":focus-visible") === true;
+  if (narrowScreen.matches) {
+    // 詳細の欄は狭い画面で地図を覆うので、道具や収支に移ったら閉じる
+    element<HTMLElement>("#hud-toggle").click();
+  }
+  if (fix.kind === "tool") {
+    pickToolByName(fix.tool);
+    if (narrowScreen.matches && byKeyboard) {
+      // 閉じた欄の中にあったフォーカスを、道具の帯へ移す
+      element<HTMLElement>('button[data-menu="service"]').focus();
+    }
+  } else if (fix.kind === "finance" && element<HTMLElement>("#finance").hidden) {
+    element<HTMLElement>("#finance-toggle").click();
+  }
+});
 // 道具の帯と、その上の見積もりと 2 段目の高さ。狭い画面で、下の知らせをその上へ積むのに使う
 trackHeight(element<HTMLElement>("#toolstack"), "--toolbar-h");
 // 道具の帯だけの高さ。狭い画面で、左下と右下の部品を帯の上へ上げるのに使う
@@ -583,7 +604,7 @@ const noticeCenter = setupNoticeCenter(
   (name) => {
     // 一覧は狭い画面で置く所を覆うので、道具を持ったら閉じる
     noticePopover.close();
-    document.querySelector<HTMLElement>(`#toolstack button[data-tool="${name}"]`)?.click();
+    pickToolByName(name);
   },
 );
 const toolGroups = [...document.querySelectorAll<HTMLButtonElement>("button[data-menu]")].map(
@@ -2851,6 +2872,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     lotShortageSince = trackLotShortage(lotShortageSince, message.lotShortage, message.tick);
     latestTick = message.tick;
     refreshProbe(message.tick);
+    const carless = parseCarless(message.carless);
+    setCarlessByFee(carlessByFee(carless));
     noticeCenter.set(
       "growth",
       growthNotices(
@@ -2859,7 +2882,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
         parseIsolated(message.isolated),
         persistedLotShortage(lotShortageSince, message.tick),
         parseParkingShortage(message.parkingShortage),
-        parseCarless(message.carless),
+        carless,
       ),
     );
     return;

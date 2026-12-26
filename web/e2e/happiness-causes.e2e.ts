@@ -14,6 +14,11 @@ test("時間を止めていても、詳細の欄を開くと、幸福度を下�
   const wealth = page.locator('#overview-parts [data-part="wealth"]');
   await wealth.click();
   await expect(wealth).toHaveAttribute("aria-pressed", "true");
-  await expect(causes.filter({ hasText: "世帯の蓄えが少ない" })).toHaveText(/[\d,]+.*−\d+\.\d$/);
+  await expect(causes.filter({ hasText: "世帯の蓄えが少ない" })).toHaveText(/[\d,]+.*−\d+\.\d▲$/);
   await expect(causes.filter({ hasText: "騒音" })).toHaveCount(0);
+  await expect(causes.locator('button[data-fix="lowSavings"]')).toHaveCount(0);
+  // 手立ての絵を押すと、その道具を持つ
+  await page.locator('#overview-parts [data-part="environment"]').click();
+  await page.locator('#overview-causes [data-fix="littleGreen"]').click();
+  await expect(game.map).toHaveAttribute("data-tool", "service-SmallPark");
 });
