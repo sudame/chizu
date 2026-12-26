@@ -31,7 +31,7 @@ done
 # プロキシの環境変数があるという知らせは、設定の誤りではないので除く
 output=$(WRANGLER_HIDE_BANNER=true wrangler deploy --dry-run 2>&1)
 echo "$output"
-if grep 'WARNING' <<<"$output" | grep -qv 'Proxy environment variables detected'; then
+if grep 'WARNING' <<<"$output" | grep -v 'Proxy environment variables detected' >/dev/null; then
   echo "wrangler deploy --dry-run が警告を出した" >&2
   exit 1
 fi
