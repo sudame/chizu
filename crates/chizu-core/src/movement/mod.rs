@@ -63,6 +63,7 @@ pub use commute::{CommuteRequest, Commuter, DRIVE_MIN_MM, HouseholdCar, OWNER_DR
 pub use congestion::{Congestion, classify as classify_congestion};
 pub use crowds::{CROWD_LEVELS, crowd_level};
 pub use junction::Rescues;
+pub use link_stats::RoadHours;
 pub use parking::{
     CurbWait, DailyLotMisses, Lot, LotEnd, LotId, LotMisses, PARK_RADIUS, ParkingTally,
     SHORTAGE_LOTS_FULL, SharedLot, building_spot, facility_end, facility_spot, lane_tiles, lot_end,
@@ -208,6 +209,11 @@ impl Trip {
         self.mode
     }
 
+    /// いまの経路の終わりの位置。
+    pub fn destination(&self) -> SidewalkPos {
+        self.dest
+    }
+
     pub fn lane(&self) -> LaneId {
         self.lane
     }
@@ -254,7 +260,9 @@ impl Trip {
             | parking::Then::Ride(_)
             | parking::Then::Unload
             | parking::Then::Curb
-            | parking::Then::Base => None,
+            | parking::Then::Base
+            | parking::Then::SchoolCurb
+            | parking::Then::SchoolHome => None,
             parking::Then::Drive { lot, to, .. } | parking::Then::Walk { lot, to } => {
                 lot.map(|lot| (lot, to))
             }
@@ -342,6 +350,14 @@ impl Trip {
     /// 宅配の車か。
     pub fn is_van(&self) -> bool {
         matches!(self.then, parking::Then::Curb | parking::Then::Base)
+    }
+
+    /// 子どもの送り迎えの車か。
+    pub fn is_school_car(&self) -> bool {
+        matches!(
+            self.then,
+            parking::Then::SchoolCurb | parking::Then::SchoolHome
+        )
     }
 
     /// 描くときの車の形。
@@ -1431,6 +1447,11 @@ impl Trips {
             .flatten()
     }
 
+    /// 区間 `segment` の、直近 24 時間の車の交通量。状態は変えない。
+    pub fn road_hours(&self, segment: SegmentId) -> RoadHours {
+        self.stats.road_hours(segment)
+    }
+
     /// 移動の主体を ID の順に返す。
     pub fn iter(&self) -> impl Iterator<Item = (TripId, &Trip)> {
         self.rows.iter().enumerate().filter_map(|(i, t)| {
@@ -1508,6 +1529,17 @@ impl Trips {
         now: Tick,
     ) -> Vec<Option<TripId>> {
         self.spawn_vehicles(net, router, drives, parking::Then::Curb, now)
+    }
+
+    /// 送り迎えの車をまとめて作る。宅配の車と同じく、行き先に着くと路肩に停まる。
+    pub fn spawn_school_cars(
+        &mut self,
+        net: &Network,
+        router: &mut AstarRouter,
+        drives: &[(SidewalkPos, SidewalkPos)],
+        now: Tick,
+    ) -> Vec<Option<TripId>> {
+        self.spawn_vehicles(net, router, drives, parking::Then::SchoolCurb, now)
     }
 
     fn spawn_vehicles(
@@ -1600,12 +1632,34 @@ impl Trips {
         } else {
             self.advance(net, router.connectors(), now, rail)
         };
+        self.count_partial_links(&done);
         let mut ended = self.next_legs(net, router, done, (rail, now));
         if !self.is_coarse() {
             self.stop_waiting(net, router, &mut ended);
         }
         ended.sort_unstable();
         self.finish(ended)
+    }
+
+    /// 区切りの終わりに着いた車を、走り始めたリンクと着いたリンクの交通量に数える。どちらも途中までしか走らないので、
+    /// 所要時間の表が抜けた車として数えていない。宅配の車と、送り迎えから家へ帰る車は、前に停まったリンクから
+    /// 続けて走るので、走り始めたリンクは数えない。
+    fn count_partial_links(&mut self, done: &[usize]) {
+        for i in done {
+            let Some(t) = self.rows[*i].as_ref().filter(|t| t.mode == LaneMode::Car) else {
+                continue;
+            };
+            let links = &t.route.links;
+            let (Some(first), Some(last)) = (links.first(), links.last()) else {
+                continue;
+            };
+            if links.len() > 1 {
+                self.stats.passed_partly(*last);
+            }
+            if !t.is_van() && t.then != parking::Then::SchoolHome {
+                self.stats.passed_partly(*first);
+            }
+        }
     }
 
     /// 車線に出られないまま待ち続けた車を、歩きに切り替える。
@@ -1629,7 +1683,9 @@ impl Trips {
                 // トラックは車のまま着く。車線に出られずにやめたトラックは着いていない。
                 let reached = match t.then {
                     parking::Then::Arrive => t.mode == LaneMode::Sidewalk,
-                    parking::Then::Unload | parking::Then::Base => !t.waiting,
+                    parking::Then::Unload | parking::Then::Base | parking::Then::SchoolHome => {
+                        !t.waiting
+                    }
                     _ => false,
                 };
                 self.finished.insert(

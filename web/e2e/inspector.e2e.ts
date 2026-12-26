@@ -101,6 +101,20 @@ test("時間が進んで数が変わっても、通勤の帯のボタンは同�
   expect(await fit?.evaluate((el) => el.isConnected)).toBe(true);
 });
 
+test("道路を押すと、時間帯ごとの車の数と、通る人の行き先が出る", async ({ page, game }) => {
+  await game.open(CONNECTED, 8, 3 * 7200 + 2400);
+  await game.panTo(-44, 25);
+  await game.clickTile(-44, 25);
+  const inspector = page.locator("#inspector");
+  await expect(inspector.locator(".hour")).toHaveCount(24);
+  await expect(inspector.locator(".hour.now")).toHaveCount(1);
+  // 走り始めか行き先がこの道路の車しか通らない街でも、通った車に数える
+  await expect(inspector).toContainText("/24h");
+  await expect(page.locator("#inspect-links path.picked")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#inspect-links path")).toHaveCount(0);
+});
+
 test("「見る」では、押せるものの上だけ指のカーソルになり、道具を持つと道具のカーソルのまま", async ({
   page,
   game,
