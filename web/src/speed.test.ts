@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { TICKS_PER_SECOND } from "./map/mover-interpolation.ts";
 import {
+  advanceWithin,
   BAR_SPEEDS,
   describeSpeed,
   EXTRA_SPEEDS,
@@ -117,6 +118,55 @@ describe("stepBudget", () => {
   it("遅れが上限を超えたぶんは捨てる", () => {
     const step = stepBudget(0, 10_000, tickRate(TICKS_PER_SECOND, 6), false, 0.25);
     expect(step.ticks).toBe(7);
+  });
+});
+
+describe("advanceWithin", () => {
+  // 1 tick に `ms` かかる街を進める
+  function advance(ticks: number, limitMs: number, ms: number) {
+    let clock = 0;
+    let advanced = 0;
+    const done = advanceWithin(
+      ticks,
+      limitMs,
+      () => clock,
+      (n) => {
+        advanced += n;
+        clock += n * ms;
+      },
+    );
+    expect(done).toBe(advanced);
+    return { done, clock };
+  }
+
+  it("時間の中に収まれば、すべて進める", () => {
+    expect(advance(24, 100, 1).done).toBe(24);
+    expect(advance(3, 100, 1).done).toBe(3);
+    expect(advance(0, 100, 1).done).toBe(0);
+  });
+
+  it("時間を過ぎたら、残りを次に回す", () => {
+    const { done, clock } = advance(360, 100, 1);
+    expect(done).toBeLessThan(360);
+    expect(clock).toBeGreaterThanOrEqual(100);
+    expect(clock).toBeLessThan(110);
+  });
+
+  it("1 tick がどれだけ重くても、少しは進む", () => {
+    expect(advance(360, 100, 1_000).done).toBe(2);
+  });
+
+  it("残りを次に回しても、遅れは上限より溜まらず、止めたり遅くしたりすれば捨てる", () => {
+    const rate = tickRate(TICKS_PER_SECOND, 288);
+    let budget = 0;
+    for (let i = 0; i < 20; i++) {
+      const step = stepBudget(budget, 100, rate, false, 0.25);
+      expect(step.ticks).toBeLessThanOrEqual(rate * 0.25);
+      budget = step.budget + step.ticks - advance(step.ticks, 100, 5).done;
+    }
+    expect(budget).toBeGreaterThan(100);
+    expect(stepBudget(budget, 0, rate, true, 0.25).ticks).toBe(0);
+    expect(stepBudget(budget, 0, TICKS_PER_SECOND, false, 0.25).ticks).toBe(1);
   });
 });
 
