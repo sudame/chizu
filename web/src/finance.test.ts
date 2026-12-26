@@ -1,7 +1,10 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   balanceNote,
+  barShare,
   deficitNote,
+  EXPENSE_ICONS,
   fareCommand,
   financeRows,
   formatFare,
@@ -12,6 +15,7 @@ import {
   isDeficit,
   PendingFee,
   PendingRates,
+  POLICY_ICONS,
   parkingFeeCommand,
   parseFinance,
   policyCommand,
@@ -20,6 +24,7 @@ import {
   steppedFee,
   steppedRate,
   summaryText,
+  TAX_ICONS,
   taxCommand,
 } from "./finance.ts";
 import { FINANCE_LENGTH, isWorkerToMain } from "./protocol/messages.ts";
@@ -329,6 +334,24 @@ describe("PendingRates", () => {
   });
 });
 
+describe("絵と棒", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+
+  it("棒は、いちばん大きい額をいっぱいにする", () => {
+    expect(barShare(-600, 1_200)).toBe(0.5);
+    expect(barShare(1_200, 1_200)).toBe(1);
+    expect(barShare(0, 0)).toBe(0);
+  });
+
+  it("どの行にも絵があり、index.html に描いてある", () => {
+    const finance = parseFinance(SAMPLE) as NonNullable<ReturnType<typeof parseFinance>>;
+    expect(EXPENSE_ICONS).toHaveLength(financeRows(finance).expenses.length);
+    for (const id of [...TAX_ICONS, ...EXPENSE_ICONS, ...Object.values(POLICY_ICONS)]) {
+      expect(html).toContain(`<symbol id="${id}"`);
+    }
+  });
+});
+
 describe("政策のボタン", () => {
   /** 収支のパネルが使う分だけの要素。 */
   class FakeElement {
@@ -345,11 +368,14 @@ describe("政策のボタン", () => {
       toggle: (name: string, on: boolean) =>
         on ? this.classes.add(name) : this.classes.delete(name),
     };
+    style = { setProperty: () => {} };
     press = () => {};
     previousElementSibling: FakeElement | null = null;
     append(...children: FakeElement[]) {
       this.children.push(...children);
     }
+    replaceChildren() {}
+    removeAttribute() {}
     setAttribute(name: string, value: string) {
       this.attributes[name] = value;
     }
@@ -369,7 +395,10 @@ describe("政策のボタン", () => {
   });
 
   it("押すと送って返事まで押せなくなり、反映されるか断られると戻る", () => {
-    (globalThis as { document?: unknown }).document = { createElement: () => new FakeElement() };
+    (globalThis as { document?: unknown }).document = {
+      createElement: () => new FakeElement(),
+      createElementNS: () => new FakeElement(),
+    };
     const root = new FakeElement();
     const body = new FakeElement();
     const parts: Record<string, FakeElement> = {
@@ -380,7 +409,7 @@ describe("政策のボタン", () => {
     const sent: unknown[] = [];
     const panel = setupFinance(root as unknown as HTMLElement, (c) => sent.push(c));
     const row = body.all().find((e) => e.dataset.policy === "QuietRoads");
-    const button = row?.children[1];
+    const button = row?.children.at(-1);
     if (row === undefined || button === undefined) {
       throw new Error("政策の行がない");
     }
