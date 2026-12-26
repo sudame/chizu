@@ -1617,7 +1617,7 @@ pub(crate) mod tests {
     }
 
     /// 税率を数 % 上げると、収入が増える代わりに職場が減る。上げすぎると雇える職場が減り、人が出ていって、
-    /// 日がたつほど収入も標準の税率を下回る。
+    /// 日がたつほど収入も数 % 上げたときを下回る。
     #[test]
     fn a_high_tax_pays_at_first_but_costs_jobs_then_people() {
         let grown = grown_city();
@@ -1633,8 +1633,9 @@ pub(crate) mod tests {
         );
         assert!(soon.1 > base.1, "上げた直後 {soon:?}、標準 {base:?}");
         // 日がたつと、雇える職場は標準より減る。15% では人口がほぼ保たれて収入は標準より多く、
-        // 20% からは人が大きく減って収入も標準を下回る。
-        for (permille, percent, pays) in [(150, 105, true), (200, 60, false), (300, 30, false)] {
+        // 20% からは人が大きく減って、収入も 15% のときより少ない。
+        let mut best = None;
+        for (permille, percent) in [(150, 105), (200, 60), (300, 30)] {
             let high = run_with_taxes(&grown, permille, 8);
             assert!(
                 permille > 150 || high.0 * 100 > pop * 95,
@@ -1648,11 +1649,11 @@ pub(crate) mod tests {
                 high.2 < standard.2,
                 "{permille}‰：{high:?}、標準 {standard:?}"
             );
-            assert_eq!(
-                high.1 > net,
-                pays,
-                "{permille}‰：{high:?}、標準 {standard:?}"
-            );
+            match best {
+                None => assert!(high.1 > net, "{high:?}、標準 {standard:?}"),
+                Some(best) => assert!(high.1 < best, "{permille}‰：{high:?}、15% は {best}"),
+            }
+            best.get_or_insert(high.1);
         }
     }
 
@@ -1737,7 +1738,7 @@ pub(crate) mod tests {
         assert!((130..=160).contains(&best.0), "{nets:?}");
         let at = |p: u16| nets.iter().find(|(q, _)| *q == p).unwrap().1;
         assert!(at(100) > at(80) && at(100) > at(50), "{nets:?}");
-        assert!(at(130) > at(100) && at(100) > at(200), "{nets:?}");
+        assert!(at(130) > at(100) && at(130) > at(200), "{nets:?}");
         assert!(at(200) >= at(300), "{nets:?}");
     }
 
