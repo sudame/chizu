@@ -1503,6 +1503,67 @@
         font-size: 13px;
         font-variant-numeric: tabular-nums;
       }
+      /* カーソルのそばの札。置けるか、値段、消えるものを絵と数で見せる */
+      #cursor-tag {
+        position: absolute;
+        top: 0;
+        left: 0;
+        z-index: 1;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        padding: 4px 10px;
+        font-size: 13px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        pointer-events: none;
+        background: var(--panel);
+        border-radius: 16px;
+        box-shadow: var(--shadow);
+      }
+      #cursor-tag[hidden] {
+        display: none;
+      }
+      #cursor-tag:not([data-refused=""]) {
+        padding-left: 4px;
+      }
+      #cursor-tag .tag-item {
+        display: flex;
+        gap: 3px;
+        align-items: center;
+      }
+      #cursor-tag .tag-item[data-tone="bad"] {
+        color: var(--bad);
+      }
+      #cursor-tag .tag-item[data-tone="soft"] {
+        color: var(--ink-sub);
+      }
+      /* 置けない理由の絵に、禁止の印の輪と斜めの線を重ねる */
+      #cursor-tag .no {
+        position: relative;
+        display: grid;
+        place-items: center;
+        box-sizing: border-box;
+        width: 32px;
+        height: 32px;
+        color: var(--ink);
+        border: 3px solid var(--bad);
+        border-radius: 50%;
+      }
+      #cursor-tag .no::after {
+        position: absolute;
+        width: 100%;
+        height: 3px;
+        background: var(--bad);
+        rotate: 45deg;
+        content: "";
+      }
+      /* 判断はカーソルのそばの札でできるので、文は控えめに添える */
+      #tool-info {
+        font-size: 12px;
+        color: var(--ink-sub);
+      }
       #tool-info:empty {
         display: none;
       }
@@ -2902,6 +2963,9 @@
         <symbol id="i-coin" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.5" /><path d="M7 6l3 4 3-4M10 10v4.5M7.5 10.5h5M7.5 12.7h5" /></symbol>
         <symbol id="i-leaf" viewBox="0 0 20 20"><path d="M4 16.5C4 7.5 9 4 16.5 3.5 16.5 11 13 15.5 6 14.5M4 16.5c1.5-4 4-6.5 7.5-8" /></symbol>
         <symbol id="i-health" viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="14" rx="3" /><path d="M10 6.5v7M6.5 10h7" /></symbol>
+        <symbol id="i-wave" viewBox="0 0 20 20"><path d="M2.5 7.5q2.5-3 5 0t5 0 5 0M2.5 13q2.5-3 5 0t5 0 5 0" /></symbol>
+        <symbol id="i-overlap" viewBox="0 0 20 20"><path d="M3 3h9v9H3zM8 8h9v9H8z" /></symbol>
+        <symbol id="i-rotate" viewBox="0 0 20 20"><path d="M16 10a6 6 0 11-2-4.5M16.5 2.5v4h-4" /></symbol>
         <symbol id="i-walk" viewBox="0 0 20 20"><circle cx="11" cy="3.8" r="1.6" /><path d="M10.5 7L9 12l3 2.2.8 3.8M9 12l-1.2 2.8L5.5 17M10.5 7L7 8.8 6.2 11.5M10.5 7l2 2.8 2.7.7" /></symbol>
         <symbol id="i-bag" viewBox="0 0 20 20"><path d="M4.5 7h11l1 10h-13zM7.2 9V6a2.8 2.8 0 015.6 0v3" /></symbol>
         <symbol id="i-key" viewBox="0 0 20 20"><circle cx="6.5" cy="10" r="3.5" /><path d="M10 10h7.5M14 10v3M17 10v2.5" /></symbol>
@@ -3059,6 +3123,7 @@
       <div id="notice-live" role="status"><button type="button" id="notice-toast" data-map-panel hidden></button></div>
       <div id="milestone-notice" data-map-panel role="status" hidden></div>
     </div>
+    <div id="cursor-tag" aria-hidden="true" data-refused="" hidden></div>
     <div id="toolstack" data-map-panel>
       <div id="tool-status" class="panel">
         <span id="tool-info"></span>
