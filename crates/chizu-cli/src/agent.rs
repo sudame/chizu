@@ -134,7 +134,7 @@ observe の growth（新築が電気か水道の余裕で止まっている間�
   画面の知らせを押したときに映る場所と同じ。止まっている網がなければ空の配列。at を map で見れば、どの網かが分かる。
 
 observe の人と車の欄（原因が交通にあるかを見分けるためのもの）:
-  citizenPlaces  住民のいまの居場所ごとの人数。atHome 家、atWork 職場か学校、atShop 仕事の帰りか家から出かけた店、
+  citizenPlaces  住民のいまの居場所ごとの人数。atHome 家、atWork 職場か学校、atErrand 店、用事先、仕事の相手の所、会う人の家など、通勤でない用の行き先、
                  walking 歩いて移動中（車を降りて歩く区切りと、駅まで歩く区切り、駅から歩く区切りを含む）、driving 車で移動中、
                  riding 駅で待っているか列車に乗っている、homeless 家のない世帯の住民。
   traffic.cars   車の台数。total は moving、stopped、waitingAtCurb の和で、この 3 つは重ならない。queued だけは別の物差しで、
@@ -1663,6 +1663,8 @@ fn day_traffic(d: Option<DayTraffic>) -> Value {
         walked,
         drove,
         rode,
+        to_work,
+        to_errand,
     } = d;
     let avg = (arrived > 0).then_some(travel_ticks as f64 / arrived as f64);
     json!({
@@ -1671,6 +1673,11 @@ fn day_traffic(d: Option<DayTraffic>) -> Value {
         "abandoned": abandoned,
         "noRoute": no_route,
         "byMode": {"walk": walked, "car": drove, "rail": rode},
+        "byPurpose": {
+            "toWork": to_work,
+            "errand": to_errand,
+            "back": arrived.saturating_sub(to_work + to_errand),
+        },
         "avgTravelTicks": avg.map(|t| (t * 10.0).round() / 10.0),
         // 1 tick は 12 秒である。
         "avgTravelMinutes": avg.map(|t| (t * 12.0 / 60.0 * 10.0).round() / 10.0),
@@ -1737,7 +1744,7 @@ fn citizen_places(p: CitizenPlaces) -> Value {
     let CitizenPlaces {
         at_home,
         at_work,
-        at_shop,
+        at_errand,
         walking,
         driving,
         riding,
@@ -1746,7 +1753,7 @@ fn citizen_places(p: CitizenPlaces) -> Value {
     json!({
         "atHome": at_home,
         "atWork": at_work,
-        "atShop": at_shop,
+        "atErrand": at_errand,
         "walking": walking,
         "driving": driving,
         "riding": riding,

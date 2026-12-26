@@ -35,6 +35,10 @@ pub struct DayTraffic {
     pub drove: u64,
     /// 着いた移動のうち、鉄道に乗ったものの数。
     pub rode: u64,
+    /// 着いた移動のうち、家から職場へ向かったものの数。
+    pub to_work: u64,
+    /// 着いた移動のうち、店や用事先や会う人の家など、通勤でない用の行き先へ向かったものの数。
+    pub to_errand: u64,
 }
 
 /// 通勤の移動の結果の集計。今日と前の日だけを持つ。状態ハッシュには入れない。
@@ -182,8 +186,8 @@ pub struct CitizenPlaces {
     pub at_home: u64,
     /// 職場または学校にいる。
     pub at_work: u64,
-    /// 店にいる。
-    pub at_shop: u64,
+    /// 店や用事先など、通勤でない用の行き先にいる。
+    pub at_errand: u64,
     /// 歩いて移動している。車を降りて歩く区切りも含む。
     pub walking: u64,
     /// 車に乗って移動している。
@@ -216,7 +220,7 @@ impl World {
     }
 
     /// 消えた通勤の移動の結果を集計に足す。
-    pub(super) fn tally_finished(&mut self, f: Finished) {
+    pub(super) fn tally_finished(&mut self, f: Finished, to: Activity) {
         let now = self.tick;
         let day = self.traffic.day_mut(now.0 / TICKS_PER_DAY);
         if f.reached {
@@ -226,6 +230,11 @@ impl World {
                 Via::Walk => day.walked += 1,
                 Via::Car => day.drove += 1,
                 Via::Rail => day.rode += 1,
+            }
+            match to {
+                Activity::Work => day.to_work += 1,
+                Activity::Out => day.to_errand += 1,
+                Activity::Home | Activity::Resume => {}
             }
         } else {
             day.abandoned += 1;
@@ -349,15 +358,15 @@ impl World {
                 out.homeless += 1;
                 continue;
             }
-            let at_shop = self.errands.at_shop(id).is_some();
+            let out_now = self.errands.here(id).is_some();
             let at_work = row.workplace.is_some();
             let going_out = self.errands.leaves_home(id);
             match row.schedule.next {
+                _ if out_now => out.at_errand += 1,
                 Activity::Work => out.at_home += 1,
-                Activity::Home if at_shop => out.at_shop += 1,
-                Activity::Shop if going_out => out.at_home += 1,
-                Activity::Home | Activity::Shop if at_work => out.at_work += 1,
-                Activity::Home | Activity::Shop => out.at_home += 1,
+                Activity::Out if going_out => out.at_home += 1,
+                Activity::Home | Activity::Out | Activity::Resume if at_work => out.at_work += 1,
+                Activity::Home | Activity::Out | Activity::Resume => out.at_home += 1,
             }
         }
         out
@@ -384,7 +393,8 @@ mod tests {
             w.step();
         }
         let p = w.citizen_places();
-        let sum = p.at_home + p.at_work + p.at_shop + p.walking + p.driving + p.riding + p.homeless;
+        let sum =
+            p.at_home + p.at_work + p.at_errand + p.walking + p.driving + p.riding + p.homeless;
         assert_eq!(sum, w.population().citizen_count() as u64);
         assert!(p.walking + p.driving > 0, "朝の通勤で誰も移動していない");
         assert!(p.at_home > 0 && p.at_work > 0);

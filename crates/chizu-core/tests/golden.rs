@@ -1122,8 +1122,8 @@ fn citizens_go_shopping_by_day_and_after_work() {
         }
         for (id, _) in trips.iter() {
             match trips.commuter(id).map(|c| c.to) {
-                Some(Activity::Shop) if (hour(9)..hour(16)).contains(&t) => daytime += 1,
-                Some(Activity::Shop) if t >= hour(17) => evening += 1,
+                Some(Activity::Out) if (hour(9)..hour(16)).contains(&t) => daytime += 1,
+                Some(Activity::Out) if t >= hour(17) => evening += 1,
                 Some(Activity::Home) if (hour(10)..hour(16)).contains(&t) => home_by_day += 1,
                 _ => {}
             }
@@ -1135,7 +1135,7 @@ fn citizens_go_shopping_by_day_and_after_work() {
     assert!(noon_movers > 0, "正午からの 1 時間に街を誰も動いていない");
 }
 
-/// 住民の表、移動、出発の待ち行列、買い物の行き先が互いに食い違わないことを確かめる。
+/// 住民の表、移動、出発の待ち行列、用の行き先が互いに食い違わないことを確かめる。
 fn assert_errands_consistent(world: &World, when: &str) {
     let p = world.population();
     let trips = world.trips();
@@ -1148,10 +1148,10 @@ fn assert_errands_consistent(world: &World, when: &str) {
         if row.schedule.depart_at.is_some() {
             scheduled += 1;
         }
-        if row.schedule.next == Activity::Shop {
+        if row.schedule.next == Activity::Out {
             assert!(
                 world.errands().any(|(c, _)| c == id),
-                "{when}：店の予定に店がない"
+                "{when}：出かける予定に行き先がない"
             );
         }
     }
@@ -1169,20 +1169,30 @@ fn assert_errands_consistent(world: &World, when: &str) {
     }
     assert_eq!(p.departures().len(), scheduled, "{when}");
     for (id, shop) in world.errands() {
-        assert!(p.citizen(id).is_some(), "{when}：いない住民の買い物");
+        assert!(p.citizen(id).is_some(), "{when}：いない住民の用");
         assert!(
             world.buildings().get(shop).is_some(),
-            "{when}：消えた店への買い物"
+            "{when}：消えた建物への用"
         );
     }
 }
 
-/// 店へ向かう移動の数。
-fn shop_trips(world: &World) -> usize {
+/// 店か、もうない建物への用で出かける住民の数。`moving` なら、いま向かっている人だけを数える。
+fn shop_errands(world: &World, moving: bool) -> usize {
     let trips = world.trips();
-    trips
-        .iter()
-        .filter(|(id, _)| trips.commuter(*id).is_some_and(|c| c.to == Activity::Shop))
+    world
+        .errands()
+        .filter(|(id, to)| {
+            let shop = world
+                .buildings()
+                .get(*to)
+                .is_none_or(|b| b.zone.kind() == ZoneKind::Commercial);
+            let trip = world.population().citizen(*id).and_then(|r| r.trip);
+            let going = trip
+                .and_then(|t| trips.commuter(t))
+                .is_some_and(|c| c.to == Activity::Out);
+            shop && (going || !moving)
+        })
         .count()
 }
 
@@ -1195,7 +1205,7 @@ fn removing_shops_mid_errand_keeps_tables_consistent() {
     let base = errand();
     replay(&mut probe, &base, noon);
     let mut at = noon;
-    while shop_trips(&probe) == 0 {
+    while shop_errands(&probe, true) == 0 {
         replay(&mut probe, &base, 1);
         at += 1;
         assert!(at < noon + TICKS_PER_DAY / 6, "昼に店へ向かう住民がいない");
@@ -1207,8 +1217,8 @@ fn removing_shops_mid_errand_keeps_tables_consistent() {
     let mut world = World::new(42);
     replay(&mut world, &log, at);
     replay(&mut world, &log, 1);
-    assert_eq!(shop_trips(&world), 0, "消えた店へ向かい続ける");
-    assert_eq!(world.errands().count(), 0, "消えた店への買い物が残る");
+    assert_eq!(shop_errands(&world, true), 0, "消えた店へ向かい続ける");
+    assert_eq!(shop_errands(&world, false), 0, "消えた店への買い物が残る");
     for _ in 0..TICKS_PER_DAY / 3 {
         replay(&mut world, &log, 1);
         assert_errands_consistent(&world, "店を壊したあと");

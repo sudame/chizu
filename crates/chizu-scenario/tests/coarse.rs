@@ -79,12 +79,18 @@ fn the_coarse_calculations_stay_close_to_the_fine_one() {
         let whole = third_day(city.clone(), SimSpeed::MAX);
         (fine.join().unwrap(), links.join().unwrap(), whole)
     });
-    let mut busiest: Vec<(&LinkId, &u64)> = fine.links.iter().collect();
-    busiest.sort_by_key(|(link, n)| (std::cmp::Reverse(**n), **link));
-    let busiest = &busiest[..50];
-    let there: u64 = busiest.iter().map(|(_, n)| **n).sum();
     for (name, day) in [("区間", links), ("一括", whole)] {
-        let here: u64 = busiest.iter().filter_map(|(l, _)| day.links.get(l)).sum();
+        // 混むリンクは 2 つの計算の和で選ぶ。片方だけで選ぶと、その計算でたまたま多かったリンクに寄り、
+        // もう片方がいつも少なく出る。
+        let both = |l: &LinkId| [&fine, &day].map(|d| d.links.get(l).copied().unwrap_or(0));
+        let mut busiest: Vec<LinkId> = fine.links.keys().chain(day.links.keys()).copied().collect();
+        busiest.sort_unstable();
+        busiest.dedup();
+        busiest.sort_by_key(|l| (std::cmp::Reverse(both(l).iter().sum::<u64>()), *l));
+        let [there, here] = busiest[..50]
+            .iter()
+            .map(both)
+            .fold([0; 2], |a, b| [a[0] + b[0], a[1] + b[1]]);
         for (what, a, b) in [
             ("通勤の時間の中央値", fine.commute, day.commute),
             ("移動の時間の平均", fine.travel, day.travel),

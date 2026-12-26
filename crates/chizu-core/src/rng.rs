@@ -43,6 +43,8 @@ pub enum RngPurpose {
     Freight = 13,
     /// 宅配の車の、回る家と時刻。
     Delivery = 14,
+    /// 働く住民の休みの日。
+    DayOff = 16,
 }
 
 pub(crate) const GOLDEN_GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;

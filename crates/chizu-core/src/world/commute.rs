@@ -52,16 +52,18 @@ impl World {
     fn commute_request(&self, id: CitizenId) -> Option<CommuteRequest> {
         let row = self.population.citizen(id)?;
         let home = self.population.home(row.household).flatten();
+        let here = self.errands.here(id);
         let (from, to) = match row.schedule.next {
             Activity::Work => home.zip(row.workplace),
-            Activity::Home => self.errands.at_shop(id).or(row.workplace).zip(home),
-            Activity::Shop => {
-                let from = if self.errands.leaves_home(id) {
+            Activity::Home => here.or(row.workplace).zip(home),
+            Activity::Resume => here.zip(row.workplace),
+            Activity::Out => {
+                let base = if self.errands.leaves_home(id) {
                     home
                 } else {
                     row.workplace.or(home)
                 };
-                from.zip(self.errands.shop(id))
+                here.or(base).zip(self.errands.next(id))
             }
         }?;
         let place = self.car_places.get(row.household);
@@ -76,6 +78,7 @@ impl World {
             home,
             place,
             owns_car: self.owns_car(row.household),
+            leaves_errand: here.is_some(),
             savings: self
                 .population
                 .household_money(row.household)
@@ -121,7 +124,7 @@ impl World {
                 None => {
                     no_route += 1;
                     stuck.push(r.who.citizen);
-                    if r.who.to == Activity::Home {
+                    if matches!(r.who.to, Activity::Home | Activity::Resume) {
                         stranded.push(r.who.citizen);
                     }
                 }
@@ -386,7 +389,7 @@ impl World {
             };
             let finished = self.trips.finished(trip);
             if let Some(f) = finished {
-                self.tally_finished(f);
+                self.tally_finished(f, c.to);
             }
             let Some(row) = self.population.citizen(c.citizen) else {
                 continue;

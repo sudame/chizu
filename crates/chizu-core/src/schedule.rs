@@ -345,7 +345,7 @@ mod tests {
         w.population_mut().set_schedule(
             id,
             ScheduleState {
-                next: Activity::Shop,
+                next: Activity::Out,
                 depart_at: None,
             },
         );

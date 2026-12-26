@@ -1,22 +1,23 @@
-//! 買い物の外出。
+//! 通勤でない用の外出。
 //!
-//! CS2 にならい、住民はときどき家の近くの商業の建物へ買い物に行き、短くいて帰る。
+//! 住民は、買い物や食事、通院などの用事、近所の人に会う、仕事の相手を訪ねるなど、いろいろな用で出かける。
+//! 行き先はどれも建物で、短くいて、ときどき近くの次の用に回ってから、出てきた所へ戻る。
 //!
-//! - 働く住民：職場に着いたとき、[`WORKER_SHOP_CHANCE`] の確率で、夕方の帰りに店へ寄る予定にする（職場 → 店 → 家）。
+//! - 仕事中の住民：昼に、職場の近くの店へ昼食に出るか（[`LUNCH_CHANCE`]）、ほかの職場を訪ねて回り（外回り、[`call_percent`]）、
+//!   職場へ戻る。勤めが終わったら、[`WORKER_SHOP_CHANCE`] の確率で帰りに店へ寄る。
 //! - 昼の勤めを終えて家に帰った住民：[`EVENING_FROM`] から [`EVENING_UNTIL`] のあいだに家に着き、帰りに店へ
-//!   寄っていなければ、[`EVENING_CHANCE`] の確率で、少し休んでから食事や買い物に出かける予定にする（家 → 店 → 家）。
-//! - 働いていない住民：毎朝 [`PLAN_AT`] から [`PLAN_SPREAD`] のあいだに、住民の添え字で散らして 1 人ずつ見る。
-//!   家にいて予定のない住民は [`IDLE_SHOP_CHANCE`] の確率で、昼のあいだに店へ出かける予定にする（家 → 店 → 家）。
+//!   寄っていなければ、[`EVENING_CHANCE`] の確率で、少し休んでから食事や買い物に出かける予定にする。
+//! - その日に仕事のない住民（働いていない人と、休みの人）：毎朝 [`PLAN_AT`] から [`PLAN_SPREAD`] のあいだに、
+//!   住民の添え字で散らして 1 人ずつ見る。家にいる住民は [`IDLE_CHANCE`] の確率で出かける予定にする。
+//!   帰ったあとも、昼のうちなら [`AGAIN_CHANCE`] の確率でもう一度出かける。
+//!   学校に通う年の子どもは放課後にだけ出かけ、それより小さい子どもは 1 人では出かけない。
 //!
-//! 店は家のまわり [`SHOP_SEARCH_TILES`] の範囲にある商業の建物のうち、近い [`SHOP_CANDIDATES`] 件から選び、
-//! 近いほど選ばれやすくする。店には [`STAY_MIN`] から [`STAY_MIN`] ＋ [`STAY_SPREAD`] のあいだいる。
-//! 移動は通勤と同じもの（`world::commute`）を使う。仕事のある住民が店へ出るのは、店が開いているあいだ
-//! （[`SHOP_OPENS`] から [`SHOP_CLOSES`]）だけである。
+//! その日に仕事のない住民の行き先は、近い店、遠めの店、オフィス（通院や役所などの用事）、近所の家（人に会う）から選ぶ（[`Aim`]）。
+//! 遠くへ行くのは、使える車が手もとにある住民だけである。移動は通勤と同じもの（`world::commute`）を使う。
+//! 仕事のある住民が家や職場から店へ出るのは、店が開いているあいだ（[`SHOP_OPENS`] から [`SHOP_CLOSES`]）だけである。
 //!
-//! 買い物の途中で店が消えて家に着いた住民は、買い物をしていないので、夜の外出の予定になりうる。
-//!
-//! 行く先の店が消えたら、店へ向かう移動をやめさせて家に着いたものとし、店へ出るのを待っている住民は寄らずに帰る。
-//! 職場の割り当てや建物の消滅で予定が立て直され、買い物の予定と合わなくなった住民の買い物は消す。
+//! 行く先の建物が消えたら、そこへ向かう移動をやめさせて、出てきた所（家か職場）に着いたものとする。
+//! 職場の割り当てや建物の消滅で予定が立て直され、用の予定と合わなくなった住民の用は消す。
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,7 +25,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::World;
 use crate::citizens::{Activity, CitizenRow, ScheduleState};
 use crate::clock::TICKS_PER_DAY;
+use crate::command::ZoneKind;
 use crate::id::{BuildingId, CitizenId};
+use crate::movement::HouseholdCar;
 use crate::rng::{Pcg32, RngPurpose, rng};
 use crate::state_hash::{StateHash, StateHasher};
 use crate::tile::{TilePos, TileRect};
@@ -57,20 +60,63 @@ pub const EVENING_REST_SPREAD: u32 = (TICKS_PER_DAY / 16) as u32;
 /// 夜の外出に出てから、次に仕事へ出るまでに空ける時間の下限（tick）。8 時間である。
 pub const EVENING_BEFORE_WORK: u64 = TICKS_PER_DAY / 3;
 
-/// 働いていない住民が、その日の昼に買い物へ出る確率（分子, 分母）。
-pub const IDLE_SHOP_CHANCE: (u32, u32) = (1, 2);
+/// その日に仕事のない住民が、昼に出かける確率（分子, 分母）。
+pub const IDLE_CHANCE: (u32, u32) = (3, 5);
 
-/// 働いていない住民の買い物の予定を立て始める時刻（1 日の中の tick）。6 時である。
+/// 用を済ませて昼のうちに家に帰った、その日に仕事のない住民が、もう一度出かける確率（分子, 分母）。
+pub const AGAIN_CHANCE: (u32, u32) = (1, 4);
+
+/// 仕事中の住民が、職場の近くへ昼食に出る確率（分子, 分母）。
+pub const LUNCH_CHANCE: (u32, u32) = (1, 5);
+
+/// 昼食に出る時刻の早いほうの端（1 日の中の tick）。11 時半である。
+pub const LUNCH_FROM: u64 = TICKS_PER_DAY * 23 / 48;
+
+/// 昼食に出る時刻の幅（tick）。1 時間半で、13 時までに出る。
+pub const LUNCH_SPREAD: u32 = (TICKS_PER_DAY / 16) as u32;
+
+/// 外回りに出てよい時間帯（1 日の中の tick）。9 時から 15 時である。
+/// 遅く出ると、夕方の帰りの混む時間に重なるためである。
+pub const CALLS: std::ops::Range<u64> = TICKS_PER_DAY * 9 / 24..TICKS_PER_DAY * 15 / 24;
+
+/// 外回りや昼食に出てから、勤めの終わりまでに空ける時間の下限（tick）。2 時間である。
+pub const OUT_BEFORE_LEAVING: u64 = TICKS_PER_DAY / 12;
+
+/// 職場に着いてから、外回りに出るまでの時間の下限（tick）。20 分である。
+pub const CALL_AFTER: u64 = TICKS_PER_DAY / 72;
+
+/// 用を済ませた住民が、戻らずに次の用に回る確率（分子, 分母）。
+pub const NEXT_CHANCE: (u32, u32) = (1, 4);
+
+/// 車で外回りをしている住民が、戻らずに次の相手へ回る確率（分子, 分母）。
+pub const NEXT_CALL_CHANCE: (u32, u32) = (3, 5);
+
+/// 仕事中の用の行き先にいる時間の下限（tick）。20 分である。
+pub const CALL_STAY_MIN: u64 = TICKS_PER_DAY / 72;
+
+/// 仕事中の用の行き先にいる時間の幅（tick）。30 分で、長くても 50 分でたつ。
+pub const CALL_STAY_SPREAD: u32 = (TICKS_PER_DAY / 48) as u32;
+
+/// 学校に通う年の子ども。学校のある時間には、ここの外出では出かけない。
+pub const SCHOOL_AGES: std::ops::RangeInclusive<u8> = 6..=17;
+
+/// 学校に通う年の子どもが出かける時刻の早いほうの端（1 日の中の tick）。16 時である。
+pub const AFTER_SCHOOL: u64 = TICKS_PER_DAY * 16 / 24;
+
+/// 学校に通う年の子どもが出かける時刻の幅（tick）。2 時間である。
+pub const AFTER_SCHOOL_SPREAD: u32 = (TICKS_PER_DAY / 12) as u32;
+
+/// その日に仕事のない住民の外出の予定を立て始める時刻（1 日の中の tick）。6 時である。
 pub const PLAN_AT: u64 = TICKS_PER_DAY / 4;
 
 /// 予定を立てる住民を散らす幅（tick）。3 時間で、添え字をこの数で割った余りの tick にその住民を見る。
 pub const PLAN_SPREAD: u64 = TICKS_PER_DAY / 8;
 
-/// 働いていない住民が買い物へ出る時刻の早いほうの端（1 日の中の tick）。9 時で、予定を立て終えたあとである。
+/// その日に仕事のない住民が出かける時刻の早いほうの端（1 日の中の tick）。9 時で、予定を立て終えたあとである。
 pub const IDLE_LEAVE_FROM: u64 = TICKS_PER_DAY * 9 / 24;
 
-/// 働いていない住民が買い物へ出る時刻の幅（tick）。8 時間で、17 時までに出る。
-pub const IDLE_LEAVE_SPREAD: u32 = (TICKS_PER_DAY * 8 / 24) as u32;
+/// その日に仕事のない住民が出かける時刻の幅（tick）。5 時間で、14 時までに出る。
+pub const IDLE_LEAVE_SPREAD: u32 = (TICKS_PER_DAY * 5 / 24) as u32;
 
 /// 店にいる時間の下限（tick）。30 分である。
 pub const STAY_MIN: u64 = TICKS_PER_DAY / 48;
@@ -81,28 +127,66 @@ pub const STAY_SPREAD: u32 = (TICKS_PER_DAY / 48) as u32;
 /// 行き先の店を選ぶ候補の数。家から近い順にこの数だけ取り、近いほど重くする。
 pub const SHOP_CANDIDATES: usize = 8;
 
-/// 店を探す、家の正面のマスからの範囲（マス）。狭いほうで見つからなければ広いほうで探す。
+/// 行き先を探す、家か職場の正面のマスからの範囲（マス）。近い店は、狭いほうで見つからなければ広いほうで探す。
 pub const SHOP_SEARCH_TILES: [i64; 2] = [32, 128];
 
-/// 買い物に出る住民の行き先。
+/// 仕事中の住民が外回りに出る確率（%）。職場の区画の種類と、車が職場に停めてあるか（`drives`）で違う。
+/// 外回りの多い人ほど車で通うので、車のある人を多くする。
+pub const fn call_percent(zone: ZoneKind, drives: bool) -> u32 {
+    match (zone, drives) {
+        (ZoneKind::Office | ZoneKind::Residential, true) => 80,
+        (ZoneKind::Office | ZoneKind::Residential, false) => 25,
+        (ZoneKind::Commercial | ZoneKind::Industrial, true) => 50,
+        (ZoneKind::Commercial | ZoneKind::Industrial, false) => 10,
+    }
+}
+
+/// 用のために選ぶ行き先。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Aim {
+    /// 近くの店。
+    NearShop,
+    /// 広い範囲の店のどれか。車のない住民は近くの店にする。
+    FarShop,
+    /// 通院や役所などの用事のあるオフィス。
+    Office,
+    /// 近所の人の家。
+    Neighbor,
+    /// 仕事の相手のいる、ほかの職場。
+    Client,
+}
+
+/// 用を済ませたあとに戻る所。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum Base {
+    /// 家から出た。
+    Home,
+    /// 職場から出た。`until` は勤めの終わる tick で、過ぎていれば職場に戻らずに家へ帰る。
+    Work { until: Tick },
+}
+
+/// 用で出かける住民の行き先。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Errand {
-    shop: BuildingId,
-    /// 家から店へ出るか。偽なら職場から寄る。
-    from_home: bool,
-    /// 店に着いて、家へ帰るのを待っているか。
-    at_shop: bool,
+    base: Base,
+    /// 用の行き先に着いているなら、その建物。そこを出て移動しているあいだは、出てきた建物である。
+    here: Option<BuildingId>,
+    /// 次に向かう行き先。戻るところなら `None`。
+    next: Option<BuildingId>,
 }
 
 impl StateHash for Errand {
     fn write_state(&self, h: &mut StateHasher) {
-        h.write(&self.shop);
-        h.write(&self.from_home);
-        h.write(&self.at_shop);
+        h.write(&match self.base {
+            Base::Home => None,
+            Base::Work { until } => Some(until),
+        });
+        h.write(&self.here);
+        h.write(&self.next);
     }
 }
 
-/// 買い物に出る住民ごとの行き先。
+/// 用で出かける住民ごとの行き先。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Errands {
     by_citizen: BTreeMap<CitizenId, Errand>,
@@ -115,25 +199,32 @@ impl StateHash for Errands {
 }
 
 impl Errands {
-    /// 住民 `id` が向かう店。
-    pub(super) fn shop(&self, id: CitizenId) -> Option<BuildingId> {
-        self.by_citizen.get(&id).map(|e| e.shop)
+    /// 住民 `id` が次に向かう行き先。
+    pub(super) fn next(&self, id: CitizenId) -> Option<BuildingId> {
+        self.by_citizen.get(&id)?.next
     }
 
-    /// 住民 `id` が、家から店へ出る買い物をしているか。
+    /// 住民 `id` の用が、家から出る外出か。
     pub(super) fn leaves_home(&self, id: CitizenId) -> bool {
-        self.by_citizen.get(&id).is_some_and(|e| e.from_home)
-    }
-
-    /// 住民 `id` が店にいるなら、その店。
-    pub(super) fn at_shop(&self, id: CitizenId) -> Option<BuildingId> {
         self.by_citizen
             .get(&id)
-            .filter(|e| e.at_shop)
-            .map(|e| e.shop)
+            .is_some_and(|e| e.base == Base::Home)
     }
 
-    /// 住民 `id` の買い物を消す。買い物をしていたら `true`。
+    /// 住民 `id` がいる用の行き先。移動しているあいだは、出てきた行き先である。
+    pub(super) fn here(&self, id: CitizenId) -> Option<BuildingId> {
+        self.by_citizen.get(&id)?.here
+    }
+
+    /// 住民 `id` が職場から出ているなら、勤めの終わる tick。
+    pub(super) fn work_until(&self, id: CitizenId) -> Option<Tick> {
+        match self.by_citizen.get(&id)?.base {
+            Base::Work { until } => Some(until),
+            Base::Home => None,
+        }
+    }
+
+    /// 住民 `id` の用を消す。用があれば `true`。
     pub(super) fn forget(&mut self, id: CitizenId) -> bool {
         self.by_citizen.remove(&id).is_some()
     }
@@ -186,29 +277,100 @@ fn pick_shop(
     None
 }
 
+/// `places` から同じ確率で 1 件を選ぶ。
+fn pick_any(
+    places: impl IntoIterator<Item = (BuildingId, TilePos)>,
+    r: &mut Pcg32,
+) -> Option<BuildingId> {
+    let ids: Vec<BuildingId> = places.into_iter().map(|(id, _)| id).collect();
+    let n = u32::try_from(ids.len()).expect("候補の数があふれた");
+    let at = usize::try_from(r.below(n.max(1))).expect("候補の数があふれた");
+    ids.get(at).copied()
+}
+
 impl World {
-    /// 住民と、向かう店か、いる店。住民の ID の順に並ぶ。
+    /// 用で出かける住民と、向かう先か、いる所。住民の ID の順に並ぶ。
     pub fn errands(&self) -> impl Iterator<Item = (CitizenId, BuildingId)> + '_ {
-        self.errands.by_citizen.iter().map(|(id, e)| (*id, e.shop))
+        let place = |e: &Errand| e.next.or(e.here);
+        self.errands
+            .by_citizen
+            .iter()
+            .filter_map(move |(id, e)| Some((*id, place(e)?)))
     }
 
-    /// 住民 `row` の家のまわりの店から 1 件を選ぶ。
-    fn shop_near_home(&self, row: &CitizenRow, r: &mut Pcg32) -> Option<BuildingId> {
-        let home = self.population.home(row.household).flatten()?;
-        let at = self.buildings.get(home)?.front;
-        for reach in SHOP_SEARCH_TILES {
-            let corner = |s: i64| {
-                let x = at.x.checked_add(s.checked_mul(reach)?)?;
-                let y = at.y.checked_add(s.checked_mul(reach)?)?;
-                Some(TilePos::new(x, y))
-            };
-            let area = TileRect::from_corners(corner(-1)?, corner(1)?);
-            let mut shops = self.buildings.shops_in(area).peekable();
-            if shops.peek().is_some() {
-                return pick_shop(shops, at, r);
+    /// 建物 `from` の正面のマスから `reach` マスまでの範囲にある、区画の種類が `zone` の建物。`from` は入らない。
+    fn places_near(
+        &self,
+        from: BuildingId,
+        zone: ZoneKind,
+        reach: i64,
+    ) -> Option<impl Iterator<Item = (BuildingId, TilePos)> + '_> {
+        let at = self.buildings.get(from)?.front;
+        let corner = |s: i64| {
+            let x = at.x.checked_add(s.checked_mul(reach)?)?;
+            let y = at.y.checked_add(s.checked_mul(reach)?)?;
+            Some(TilePos::new(x, y))
+        };
+        let area = TileRect::from_corners(corner(-1)?, corner(1)?);
+        Some(
+            self.buildings
+                .zone_in(zone, area)
+                .filter(move |(id, _)| *id != from),
+        )
+    }
+
+    /// 建物 `from` のまわりの店から、近いほど選ばれやすく 1 件を選ぶ。
+    fn near_shop(&self, from: BuildingId, reaches: &[i64], r: &mut Pcg32) -> Option<BuildingId> {
+        let at = self.buildings.get(from)?.front;
+        reaches.iter().find_map(|reach| {
+            let shops = self.places_near(from, ZoneKind::Commercial, *reach)?;
+            pick_shop(shops, at, r)
+        })
+    }
+
+    /// 建物 `from` から、用 `aim` の行き先を選ぶ。`far` なら車で行く遠さまで探す。
+    fn pick_place(
+        &self,
+        from: BuildingId,
+        aim: Aim,
+        far: bool,
+        r: &mut Pcg32,
+    ) -> Option<BuildingId> {
+        let [near, wide] = SHOP_SEARCH_TILES;
+        let reach = if far { wide } else { near };
+        match aim {
+            Aim::NearShop => None,
+            Aim::FarShop if !far => None,
+            Aim::FarShop => pick_any(self.places_near(from, ZoneKind::Commercial, reach)?, r),
+            Aim::Office => pick_any(self.places_near(from, ZoneKind::Office, reach)?, r),
+            Aim::Neighbor => pick_any(self.places_near(from, ZoneKind::Residential, near)?, r),
+            Aim::Client => {
+                let zones = [ZoneKind::Commercial, ZoneKind::Industrial, ZoneKind::Office];
+                let all = zones
+                    .into_iter()
+                    .filter_map(|z| self.places_near(from, z, reach))
+                    .flatten();
+                return pick_any(all, r);
             }
         }
-        None
+        .or_else(|| self.near_shop(from, &SHOP_SEARCH_TILES, r))
+    }
+
+    /// 住民 `row` の家。
+    fn home_of(&self, row: &CitizenRow) -> Option<BuildingId> {
+        self.population.home(row.household).flatten()
+    }
+
+    /// 世帯の車を持ち、その車が手もとにあるか。`by` があれば、その住民が停めた車だけを手もとにあるとみなす。
+    fn has_car(&self, row: &CitizenRow, by: Option<CitizenId>) -> bool {
+        self.owns_car(row.household)
+            && match self.trips.household_car(row.household) {
+                Some(HouseholdCar::Parked { lot, by: who }) => match by {
+                    Some(id) => who == id && Some(lot) != self.own_lot(row.household),
+                    None => Some(lot) == self.own_lot(row.household),
+                },
+                _ => false,
+            }
     }
 
     fn errand_rng(&self, id: CitizenId) -> Pcg32 {
@@ -220,9 +382,26 @@ impl World {
         )
     }
 
+    /// 住民 `id` が `at` に `base` を出て `to` へ向かう予定。行き先を覚える。
+    fn set_out(&mut self, id: CitizenId, base: Base, to: BuildingId, at: Tick) -> ScheduleState {
+        self.errands.by_citizen.insert(
+            id,
+            Errand {
+                base,
+                here: None,
+                next: Some(to),
+            },
+        );
+        ScheduleState {
+            next: Activity::Out,
+            depart_at: Some(at),
+        }
+    }
+
     /// 行き先に着いた住民 `id` の次の予定。`planned` は通勤だけを見て立てた予定である。
-    /// 店に着いたら、しばらくして家へ向かう。家に着いたら買い物を終え、仕事から帰った人はときどき夜の外出の予定にする。
-    /// 職場に着いたら、ときどき帰りに店へ寄る予定にする。
+    /// 用の行き先に着いたら、しばらくして次の用へ回るか、出てきた所へ戻る。家に着いたら用を終え、
+    /// 仕事から帰った人はときどき夜の外出の、その日に仕事のない人はときどきもう一度の外出の予定にする。
+    /// 職場に着いたら、ときどき外回りや昼食に出るか、帰りに店へ寄る予定にする。
     pub(super) fn plan_errand(
         &mut self,
         id: CitizenId,
@@ -230,53 +409,135 @@ impl World {
         planned: ScheduleState,
     ) -> ScheduleState {
         match row.schedule.next {
-            Activity::Shop => {
-                let stay = u64::from(self.errand_rng(id).below(STAY_SPREAD));
-                let Some(e) = self.errands.by_citizen.get_mut(&id) else {
-                    return planned;
-                };
-                e.at_shop = true;
-                let at = self
-                    .tick
-                    .0
-                    .checked_add(STAY_MIN)
-                    .and_then(|t| t.checked_add(stay))
-                    .expect("tick があふれた");
-                ScheduleState {
-                    next: Activity::Home,
-                    depart_at: Some(Tick(at)),
-                }
-            }
+            Activity::Out => self.plan_stay(id, row).unwrap_or(planned),
             Activity::Home => {
                 if self.errands.forget(id) {
-                    return planned;
+                    self.plan_again(id, row, planned)
+                } else {
+                    self.plan_evening_errand(id, row, planned)
                 }
-                self.plan_evening_errand(id, row, planned)
             }
-            Activity::Work => {
-                let mut r = self.errand_rng(id);
-                let (num, den) = WORKER_SHOP_CHANCE;
-                let open = planned.depart_at.is_some_and(shops_open);
-                if planned.next != Activity::Home || !r.chance(num, den) || !open {
-                    return planned;
-                }
-                let Some(shop) = self.shop_near_home(row, &mut r) else {
-                    return planned;
-                };
-                self.errands.by_citizen.insert(
-                    id,
-                    Errand {
-                        shop,
-                        from_home: false,
-                        at_shop: false,
-                    },
-                );
-                ScheduleState {
-                    next: Activity::Shop,
-                    ..planned
-                }
+            Activity::Work | Activity::Resume => {
+                self.errands.forget(id);
+                self.plan_work_errand(id, row, planned)
             }
         }
+    }
+
+    /// 用の行き先に着いた住民 `id` が、そこを出る時刻と、次に向かう所を決める。用を覚えていなければ `None`。
+    fn plan_stay(&mut self, id: CitizenId, row: &CitizenRow) -> Option<ScheduleState> {
+        let e = *self.errands.by_citizen.get(&id)?;
+        let place = e.next?;
+        let mut r = self.errand_rng(id);
+        let working = matches!(e.base, Base::Work { until } if self.tick < until);
+        let stay = if working {
+            CALL_STAY_MIN + u64::from(r.below(CALL_STAY_SPREAD))
+        } else {
+            STAY_MIN + u64::from(r.below(STAY_SPREAD))
+        };
+        let at = self.tick + stay;
+        let drives = working && self.has_car(row, Some(id));
+        let (num, den) = if drives {
+            NEXT_CALL_CHANCE
+        } else {
+            NEXT_CHANCE
+        };
+        let fits = match e.base {
+            Base::Work { until } if working => at + OUT_BEFORE_LEAVING <= until,
+            Base::Work { .. } => false,
+            Base::Home => shops_open(at) && at.0 % TICKS_PER_DAY < EVENING_FROM,
+        };
+        let next = if r.chance(num, den) && fits && !super::people::daytime_only() {
+            let aim = if working { Aim::Client } else { Aim::NearShop };
+            self.pick_place(place, aim, drives, &mut r)
+        } else {
+            None
+        };
+        let back = match e.base {
+            Base::Work { until } if at < until => Activity::Resume,
+            _ => Activity::Home,
+        };
+        self.errands.by_citizen.insert(
+            id,
+            Errand {
+                here: Some(place),
+                next,
+                ..e
+            },
+        );
+        Some(ScheduleState {
+            next: if next.is_some() { Activity::Out } else { back },
+            depart_at: Some(at),
+        })
+    }
+
+    /// 職場に着いた住民 `id` の、仕事中の用か、帰りの買い物を決める。`planned` は勤めの終わりに家へ帰る予定である。
+    fn plan_work_errand(
+        &mut self,
+        id: CitizenId,
+        row: &CitizenRow,
+        planned: ScheduleState,
+    ) -> ScheduleState {
+        let (Activity::Home, Some(until), Some(work)) =
+            (planned.next, planned.depart_at, row.workplace)
+        else {
+            return planned;
+        };
+        let mut r = self.errand_rng(id);
+        if !super::people::daytime_only()
+            && let Some((to, at)) = self.pick_work_outing(id, row, (work, until), &mut r)
+        {
+            return self.set_out(id, Base::Work { until }, to, at);
+        }
+        let (num, den) = WORKER_SHOP_CHANCE;
+        if !r.chance(num, den) || !shops_open(until) {
+            return planned;
+        }
+        let shop = self
+            .home_of(row)
+            .and_then(|home| self.near_shop(home, &SHOP_SEARCH_TILES, &mut r));
+        match shop {
+            Some(shop) => self.set_out(id, Base::Work { until }, shop, until),
+            None => planned,
+        }
+    }
+
+    /// 仕事中の住民 `id` が職場 `work` から次に出る用の行き先と時刻。昼食と外回りのうち、早いほうにする。
+    /// 勤めの終わる `until` の近くには出ない。
+    fn pick_work_outing(
+        &self,
+        id: CitizenId,
+        row: &CitizenRow,
+        (work, until): (BuildingId, Tick),
+        r: &mut Pcg32,
+    ) -> Option<(BuildingId, Tick)> {
+        let now = self.tick;
+        let day = Tick(now.0 - now.0 % TICKS_PER_DAY);
+        let last = until.0.checked_sub(OUT_BEFORE_LEAVING)?;
+        let (num, den) = LUNCH_CHANCE;
+        let lunch = r.chance(num, den).then(|| {
+            let at = day + LUNCH_FROM + u64::from(r.below(LUNCH_SPREAD));
+            (at, true)
+        });
+        let drives = self.has_car(row, Some(id));
+        let percent = call_percent(self.buildings.get(work)?.zone.kind(), drives);
+        let from = (day + CALLS.start).max(now + CALL_AFTER);
+        let span = (day + CALLS.end).0.min(last).checked_sub(from.0);
+        let call = r.chance(percent, 100).then_some(()).and(span).map(|span| {
+            let span = u32::try_from(span.max(1)).expect("時間の幅があふれた");
+            (from + u64::from(r.below(span)), false)
+        });
+        let (at, eats) = lunch
+            .into_iter()
+            .chain(call)
+            .filter(|(at, _)| *at > now && at.0 <= last)
+            .min()?;
+        let to = if eats {
+            self.near_shop(work, &SHOP_SEARCH_TILES[..1], r)
+        } else {
+            self.pick_place(work, Aim::Client, drives, r)
+        };
+        Some((to?, at))
     }
 
     /// 仕事から家に着いた住民 `id` の夜の外出を決める。出かけるなら、店へ出る予定を返して店を覚える。
@@ -288,41 +549,77 @@ impl World {
         planned: ScheduleState,
     ) -> ScheduleState {
         let hour = self.tick.0 % TICKS_PER_DAY;
-        if !(EVENING_FROM..EVENING_UNTIL).contains(&hour) || super::people::daytime_only() {
+        if !(EVENING_FROM..EVENING_UNTIL).contains(&hour)
+            || planned.next != Activity::Work
+            || super::people::daytime_only()
+        {
             return planned;
         }
-        let (Activity::Work, Some(work)) = (planned.next, planned.depart_at) else {
+        self.plan_from_home(id, row, planned, (EVENING_CHANCE, Aim::NearShop))
+    }
+
+    /// 用を済ませて家に着いた住民 `id` が、もう一度出かけるかを決める。昼のうちで、その日に仕事がないときだけ出かける。
+    fn plan_again(
+        &mut self,
+        id: CitizenId,
+        row: &CitizenRow,
+        planned: ScheduleState,
+    ) -> ScheduleState {
+        let hour = self.tick.0 % TICKS_PER_DAY;
+        if hour >= EVENING_FROM || self.works_today(planned) || super::people::daytime_only() {
             return planned;
-        };
+        }
+        let aim = Self::draw_aim(&mut self.errand_rng(id));
+        self.plan_from_home(id, row, planned, (AGAIN_CHANCE, aim))
+    }
+
+    /// 家にいる住民 `id` が、確率 `chance` で、少し休んでから用 `aim` に出かける予定。出かけなければ `planned` のままにする。
+    fn plan_from_home(
+        &mut self,
+        id: CitizenId,
+        row: &CitizenRow,
+        planned: ScheduleState,
+        ((num, den), aim): ((u32, u32), Aim),
+    ) -> ScheduleState {
         let mut r = self.errand_rng(id);
-        let (num, den) = EVENING_CHANCE;
         if !r.chance(num, den) {
             return planned;
         }
-        let rest = EVENING_REST_MIN + u64::from(r.below(EVENING_REST_SPREAD));
-        let at = self.tick + rest;
-        if !shops_open(at) || work < at + EVENING_BEFORE_WORK {
+        let at = self.tick + EVENING_REST_MIN + u64::from(r.below(EVENING_REST_SPREAD));
+        let soon = planned
+            .depart_at
+            .is_some_and(|work| work < at + EVENING_BEFORE_WORK);
+        if !shops_open(at) || soon {
             return planned;
         }
-        let Some(shop) = self.shop_near_home(row, &mut r) else {
-            return planned;
-        };
-        self.errands.by_citizen.insert(
-            id,
-            Errand {
-                shop,
-                from_home: true,
-                at_shop: false,
-            },
-        );
-        ScheduleState {
-            next: Activity::Shop,
-            depart_at: Some(at),
+        let far = self.has_car(row, None);
+        let to = self
+            .home_of(row)
+            .and_then(|home| self.pick_place(home, aim, far, &mut r));
+        match to {
+            Some(to) => self.set_out(id, Base::Home, to, at),
+            None => planned,
+        }
+    }
+
+    /// 次の予定 `s` が、今日のうちに仕事へ出るものか。
+    fn works_today(&self, s: ScheduleState) -> bool {
+        let day = |t: Tick| t.0 / TICKS_PER_DAY;
+        s.next == Activity::Work && s.depart_at.is_some_and(|t| day(t) == day(self.tick))
+    }
+
+    /// その日に仕事のない住民の用を引く。
+    fn draw_aim(r: &mut Pcg32) -> Aim {
+        match r.below(100) {
+            0..35 => Aim::NearShop,
+            35..60 => Aim::FarShop,
+            60..80 => Aim::Office,
+            _ => Aim::Neighbor,
         }
     }
 
     /// 朝の [`PLAN_AT`] から [`PLAN_SPREAD`] のあいだ、添え字をその幅で割った余りがいまの tick に当たる住民のうち、
-    /// 家にいて予定のない、働いていない住民の買い物の予定を立てる。
+    /// 家にいて、今日は仕事のない住民の外出の予定を立てる。
     pub(super) fn plan_daytime_errands(&mut self) {
         let Some(offset) = (self.tick.0 % TICKS_PER_DAY).checked_sub(PLAN_AT) else {
             return;
@@ -330,7 +627,7 @@ impl World {
         if offset >= PLAN_SPREAD {
             return;
         }
-        let day_start = self.tick.0 - self.tick.0 % TICKS_PER_DAY;
+        let day = Tick(self.tick.0 - self.tick.0 % TICKS_PER_DAY);
         let slots = &self.population.citizens.slots;
         let stride = usize::try_from(PLAN_SPREAD).expect("幅があふれた");
         let first = usize::try_from(offset).expect("添え字があふれた");
@@ -343,117 +640,130 @@ impl World {
             let Some(row) = self.population.citizen(id) else {
                 continue;
             };
-            if row.workplace.is_some()
-                || row.trip.is_some()
-                || row.schedule != ScheduleState::default()
-            {
+            let free = row.schedule == ScheduleState::default()
+                || row.schedule.next == Activity::Work && !self.works_today(row.schedule);
+            if row.trip.is_some() || !free || row.age < *SCHOOL_AGES.start() {
                 continue;
             }
             let mut r = self.errand_rng(id);
-            let (num, den) = IDLE_SHOP_CHANCE;
+            let (num, den) = IDLE_CHANCE;
             if !r.chance(num, den) {
                 continue;
             }
-            let Some(shop) = self.shop_near_home(&row, &mut r) else {
-                continue;
+            let (from, spread) = if SCHOOL_AGES.contains(&row.age) {
+                (AFTER_SCHOOL, AFTER_SCHOOL_SPREAD)
+            } else {
+                (IDLE_LEAVE_FROM, IDLE_LEAVE_SPREAD)
             };
-            let at = day_start
-                .checked_add(IDLE_LEAVE_FROM)
-                .and_then(|t| t.checked_add(u64::from(r.below(IDLE_LEAVE_SPREAD))))
-                .expect("tick があふれた");
-            plans.push((id, shop, Tick(at)));
+            let at = day + from + u64::from(r.below(spread));
+            let aim = Self::draw_aim(&mut r);
+            let adult = !SCHOOL_AGES.contains(&row.age);
+            let far = adult && self.has_car(&row, None);
+            let to = self
+                .home_of(&row)
+                .and_then(|home| self.pick_place(home, aim, far, &mut r));
+            if let Some(to) = to {
+                plans.push((id, to, at));
+            }
         }
-        for (id, shop, at) in plans {
-            self.population.set_schedule(
-                id,
-                ScheduleState {
-                    next: Activity::Shop,
-                    depart_at: Some(at),
-                },
-            );
-            self.errands.by_citizen.insert(
-                id,
-                Errand {
-                    shop,
-                    from_home: true,
-                    at_shop: false,
-                },
-            );
+        for (id, to, at) in plans {
+            let schedule = self.set_out(id, Base::Home, to, at);
+            self.population.set_schedule(id, schedule);
         }
     }
 
-    /// 消えた建物 `removed` を行き先にしていた住民の買い物をやめさせ、予定と合わなくなった買い物を消す。
+    /// 消えた建物 `removed` を行き先にしていた住民の用をやめさせ、予定と合わなくなった用を消す。
     ///
-    /// 店へ向かって移動している住民は、移動をやめさせて家に着いたものとする。店へ出るのを待っている住民は、
-    /// 寄らずに帰る（職場から寄る住民は同じ時刻に家へ、夜の外出を待つ住民は次の仕事へ出るのを待ち、
-    /// 働いていない住民は家にいるまま）。店で帰りを待っている
-    /// 住民は家に着いたものとし、店から家へ向かっている住民はそのまま帰らせる。
+    /// 消えた建物へ向かって移動している住民と、消えた建物にいる住民は、出てきた所（家か職場）に着いたものとする。
+    /// 勤めが終わっていれば家とする。消えた建物へ出るのを待っている住民は、寄らずに戻る（職場から出る住民は
+    /// 勤めの終わりに家へ帰り、家から出る住民は次の仕事へ出るのを待つか、家にいるままにする。ほかの行き先に
+    /// いる住民は、同じ時刻に戻る）。消えた建物から移動しているだけの住民は、そのまま行かせる。
     /// 判定は住民の予定と移動の向かう先だけで決めるので、同じ tick に家や職場が消えて予定が立て直されていても食い違わない。
-    pub(super) fn vacate_shops(&mut self, removed: &[BuildingId]) {
+    pub(super) fn vacate_errands(&mut self, removed: &[BuildingId]) {
+        self.drop_stale_errands();
         let removed: BTreeSet<BuildingId> = removed.iter().copied().collect();
+        let gone = |b: Option<BuildingId>| b.is_some_and(|b| removed.contains(&b));
         let lost: Vec<(CitizenId, Errand)> = self
             .errands
             .by_citizen
             .iter()
-            .filter(|(_, e)| removed.contains(&e.shop))
+            .filter(|(_, e)| gone(e.here) || gone(e.next))
             .map(|(id, e)| (*id, *e))
             .collect();
         let mut arrived = Vec::new();
         for (id, e) in lost {
-            self.errands.forget(id);
-            let Some(row) = self.population.citizen(id) else {
-                continue;
+            let row = self.population.citizen(id).expect("用のある住民がいない");
+            let moving = row.trip.is_some();
+            let back = match e.base {
+                Base::Work { until } if self.tick < until => Activity::Resume,
+                _ => Activity::Home,
             };
-            let heading = row.trip.and_then(|t| self.trips.commuter(t)).map(|c| c.to);
-            if heading == Some(Activity::Shop)
-                && let Some(t) = row.trip
-            {
-                self.cancel_trip(t);
-                self.population.set_trip(id, None);
-            }
-            let next = row.schedule.next;
-            if next == Activity::Shop && heading.is_none() {
-                let schedule = match row.workplace {
-                    Some(w) if e.from_home => ScheduleState {
-                        next: Activity::Work,
-                        depart_at: Some(self.next_leave_home(id, w)),
-                    },
-                    Some(_) => ScheduleState {
-                        next: Activity::Home,
-                        ..row.schedule
-                    },
-                    None => ScheduleState::default(),
-                };
-                self.population.set_schedule(id, schedule);
-            } else if (next == Activity::Shop && heading == Some(Activity::Shop))
-                || (next == Activity::Home && e.at_shop && heading.is_none())
-            {
+            if moving && gone(e.next) || !moving && gone(e.here) {
+                if let Some(t) = row.trip {
+                    self.cancel_trip(t);
+                    self.population.set_trip(id, None);
+                }
                 self.population.set_schedule(
                     id,
                     ScheduleState {
-                        next: Activity::Home,
+                        next: back,
                         depart_at: None,
                     },
                 );
                 arrived.push(id);
+            } else if !moving && gone(e.next) {
+                let schedule = match (e.here, e.base) {
+                    (Some(_), _) => {
+                        let at = row.schedule.depart_at;
+                        self.errands
+                            .by_citizen
+                            .insert(id, Errand { next: None, ..e });
+                        ScheduleState {
+                            next: match e.base {
+                                Base::Work { until } if at.is_some_and(|t| t < until) => {
+                                    Activity::Resume
+                                }
+                                _ => Activity::Home,
+                            },
+                            depart_at: at,
+                        }
+                    }
+                    (None, Base::Work { until }) => {
+                        self.errands.forget(id);
+                        ScheduleState {
+                            next: Activity::Home,
+                            depart_at: Some(until),
+                        }
+                    }
+                    (None, Base::Home) => {
+                        self.errands.forget(id);
+                        match row.workplace {
+                            Some(w) => ScheduleState {
+                                next: Activity::Work,
+                                depart_at: Some(self.next_leave_home(id, w)),
+                            },
+                            None => ScheduleState::default(),
+                        }
+                    }
+                };
+                self.population.set_schedule(id, schedule);
             }
         }
         for id in &arrived {
             self.return_stranded_car(*id);
         }
         self.switch_places(arrived);
-        self.drop_stale_errands();
     }
 
-    /// 予定と合わなくなった買い物を消す。店へ向かう買い物は、予定の次の行き先が店のときだけ残す。
-    /// 店にいる買い物は、次の行き先が家で、帰りの出発を待っているか移動しているときだけ残す。
+    /// 予定と合わなくなった用を消す。次の行き先のある用は、予定がそこへ向かうものであるときだけ残す。
+    /// 戻るところの用は、次の行き先が家か職場で、帰りの出発を待っているか移動しているときだけ残す。
     pub(super) fn drop_stale_errands(&mut self) {
         let p = &self.population;
         self.errands.by_citizen.retain(|id, e| {
             p.citizen(*id)
-                .is_some_and(|row| match (row.schedule.next, e.at_shop) {
-                    (Activity::Shop, false) => true,
-                    (Activity::Home, true) => {
+                .is_some_and(|row| match (row.schedule.next, e.next) {
+                    (Activity::Out, Some(_)) => true,
+                    (Activity::Home | Activity::Resume, None) => {
                         row.schedule.depart_at.is_some() || row.trip.is_some()
                     }
                     _ => false,
@@ -539,7 +849,7 @@ mod evening_tests {
             w.step();
             for id in going_out(&w) {
                 let row = w.population.citizen(id).unwrap();
-                if let (Activity::Shop, Some(at)) = (row.schedule.next, row.schedule.depart_at) {
+                if let (Activity::Out, Some(at)) = (row.schedule.next, row.schedule.depart_at) {
                     assert!(shops_open(at), "店の閉まった {at:?} に出かける");
                 }
                 seen.insert(id);
@@ -559,7 +869,150 @@ mod evening_tests {
         }
     }
 
-    /// 商業の建物の索引は、建物が増えても減っても、保存から読み戻しても、全部の建物から選び出したものと同じである。
+    /// 家、店、工場、オフィスのある街を 2 日回し、働く住民の休みと外出の落ち着いた 3 日目の始まりにする。
+    fn town() -> World {
+        let mut w = city(&[
+            ZoneKind::Residential,
+            ZoneKind::Commercial,
+            ZoneKind::Office,
+        ]);
+        run_days(&mut w, 2);
+        w
+    }
+
+    /// 仕事中の住民が職場から用に出て、勤めの終わる前に職場へ戻る。戻った住民の帰りの時刻は、出る前と変わらない。
+    /// 用のある住民の予定と行き先は、いつも食い違わない。
+    #[test]
+    fn workers_go_out_at_noon_and_return_to_work() {
+        let mut w = town();
+        let mut leaving: BTreeMap<CitizenId, Tick> = BTreeMap::new();
+        let (mut returned, mut chained) = (0, 0);
+        for _ in 0..TICKS_PER_DAY {
+            let mut returning = Vec::new();
+            for (id, e) in &w.errands.by_citizen {
+                let row = w.population.citizen(*id).unwrap();
+                if let Base::Work { until } = e.base {
+                    leaving.insert(*id, until);
+                    chained += u32::from(e.here.is_some() && e.next.is_some());
+                }
+                if row.schedule.next == Activity::Resume && row.trip.is_some() {
+                    returning.push(*id);
+                }
+            }
+            w.step();
+            let kept = w.errands.clone();
+            w.drop_stale_errands();
+            assert_eq!(w.errands, kept, "予定と合わない用が残っている");
+            for id in returning {
+                let row = w.population.citizen(id).unwrap();
+                if row.trip.is_some() || w.errands.next(id).is_some() {
+                    continue;
+                }
+                assert_eq!(row.schedule.next, Activity::Home, "職場に戻った住民の予定");
+                let until = leaving[&id].max(w.tick);
+                assert_eq!(row.schedule.depart_at, Some(until), "帰りの時刻が変わった");
+                returned += 1;
+            }
+        }
+        assert!(returned > 20, "職場へ戻った回数 {returned}");
+        assert!(chained > 0, "続けて次の相手へ回る人がいない");
+    }
+
+    /// 休みの日の住民は仕事へ出ず、1 週間で決めた日数だけ休む。休む日は人によって違う。
+    #[test]
+    fn workers_take_days_off_in_turn() {
+        use crate::world::people::{DAYS_OFF, WEEK_DAYS, day_off};
+        let w = town();
+        let mut resting = BTreeSet::new();
+        for id in w.population.citizen_ids().take(200) {
+            let days: Vec<u64> = (0..WEEK_DAYS)
+                .filter(|d| day_off(w.seed, id, Tick(d * TICKS_PER_DAY)))
+                .collect();
+            assert_eq!(days.len() as u64, DAYS_OFF);
+            resting.extend(days);
+            let row = w.population.citizen(id).unwrap();
+            if let (Activity::Work, Some(at)) = (row.schedule.next, row.schedule.depart_at) {
+                assert!(!day_off(w.seed, id, at), "休みの日に仕事へ出る");
+            }
+        }
+        assert_eq!(resting.len() as u64, WEEK_DAYS);
+    }
+
+    /// 学校に通う年の子どもは放課後にだけ出かけ、それより小さい子どもは出かけない。
+    #[test]
+    fn children_go_out_only_after_school() {
+        let mut w = town();
+        let mut seen = 0;
+        for _ in 0..TICKS_PER_DAY {
+            w.step();
+            for id in w.errands.by_citizen.keys() {
+                let row = w.population.citizen(*id).unwrap();
+                assert!(row.age >= *SCHOOL_AGES.start(), "小さい子どもが出かける");
+                if let (true, Activity::Out, Some(at)) = (
+                    SCHOOL_AGES.contains(&row.age),
+                    row.schedule.next,
+                    row.schedule.depart_at,
+                ) {
+                    assert!(
+                        at.0 % TICKS_PER_DAY >= AFTER_SCHOOL,
+                        "学校のある時間に出かける"
+                    );
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 0, "出かける子どもがいない");
+    }
+
+    /// 用の行き先が消えたら、仕事中の住民は、向かっている人も着いている人も職場に戻ったものとし、
+    /// 出るのを待っている人は勤めの終わりまで働く。
+    #[test]
+    fn workers_whose_destination_is_gone_go_back_to_work() {
+        type Case = (&'static str, fn(&Errand, bool) -> bool);
+        let cases: [Case; 4] = [
+            ("出るのを待つ", |e, moving| {
+                !moving && e.here.is_none()
+            }),
+            ("向かっている", |e, moving| moving && e.next.is_some()),
+            ("着いている", |e, moving| {
+                !moving && e.here.is_some() && e.next.is_none()
+            }),
+            ("次を待つ", |e, moving| {
+                !moving && e.here.is_some() && e.next.is_some()
+            }),
+        ];
+        for (name, wanted) in cases {
+            let mut w = town();
+            let (id, e, until) = loop {
+                w.step();
+                let found = w.errands.by_citizen.iter().find_map(|(id, e)| {
+                    let Base::Work { until } = e.base else {
+                        return None;
+                    };
+                    let moving = w.population.citizen(*id)?.trip.is_some();
+                    (w.tick + 600 < until && wanted(e, moving)).then_some((*id, *e, until))
+                });
+                if let Some(found) = found {
+                    break found;
+                }
+                assert!(w.tick.0 < 3 * TICKS_PER_DAY, "{name}住民がいない");
+            };
+            w.vacate_errands(&[e.next.or(e.here).unwrap()]);
+            let row = w.population.citizen(id).unwrap();
+            assert!(row.trip.is_none(), "{name}");
+            if e.here.is_some() && e.next.is_some() {
+                assert_eq!(row.schedule.next, Activity::Resume, "{name}");
+                continue;
+            }
+            // 職場に着いたとみなした住民は、また次の用に出ることがある。
+            let at = row.schedule.depart_at.unwrap();
+            assert!(at > w.tick && at <= until, "{name}");
+            assert!(w.errands.here(id).is_none(), "{name}");
+            assert!(w.population.citizen(id).unwrap().schedule.next != Activity::Work);
+        }
+    }
+
+    /// 区画の種類ごとの建物の索引は、建物が増えても減っても、保存から読み戻しても、全部の建物から選び出したものと同じである。
     #[test]
     fn the_shop_index_matches_the_buildings() {
         let mut w = city(&[ZoneKind::Residential, ZoneKind::Commercial]);
@@ -569,7 +1022,7 @@ mod evening_tests {
                     TilePos::new(at.x - reach, at.y - reach),
                     TilePos::new(at.x + reach, at.y + reach),
                 );
-                let mut shops: Vec<_> = w.buildings.shops_in(area).collect();
+                let mut shops: Vec<_> = w.buildings.zone_in(ZoneKind::Commercial, area).collect();
                 shops.sort_unstable();
                 let mut all: Vec<_> = w
                     .buildings
@@ -609,7 +1062,7 @@ mod evening_tests {
                 w.errands.leaves_home(*id)
                     && row.workplace.is_some()
                     && row.trip.is_none()
-                    && row.schedule.next == Activity::Shop
+                    && row.schedule.next == Activity::Out
             })
         };
         let (id, shop) = loop {
@@ -619,11 +1072,11 @@ mod evening_tests {
             }
             assert!(w.tick.0 < 3 * TICKS_PER_DAY, "夜に出かける住民がいない");
         };
-        w.vacate_shops(&[shop]);
+        w.vacate_errands(&[shop]);
         let row = w.population.citizen(id).unwrap();
         assert_eq!(row.schedule.next, Activity::Work);
         assert!(row.schedule.depart_at.is_some_and(|t| t > w.tick));
-        assert!(w.errands.shop(id).is_none());
+        assert!(w.errands.next(id).is_none());
     }
 }
 
@@ -654,7 +1107,7 @@ mod thread_tests {
                 let trips = w.trips();
                 shopping += trips
                     .iter()
-                    .filter(|(id, _)| trips.commuter(*id).is_some_and(|c| c.to == Activity::Shop))
+                    .filter(|(id, _)| trips.commuter(*id).is_some_and(|c| c.to == Activity::Out))
                     .count();
             }
             (w.state_hash(), shopping)
