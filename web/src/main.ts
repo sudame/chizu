@@ -195,6 +195,8 @@ import {
   signalCommand,
   snapToEightDirections,
   type Tile,
+  TOWER_NOTE,
+  TOWER_SALES,
   type Tool,
   toolHint,
   upgradePlan,
@@ -250,7 +252,7 @@ import { setupScaleBar } from "./scale-bar.ts";
 import { SHARE_ADDRESS, type ShareImages, setupShare } from "./share.ts";
 import { cityBox, cityShot, composeImage, type Shot, viewFrame, viewShot } from "./share-image.ts";
 import { BAR_SPEEDS, describeSpeed, isCoarseSpeed, nearestSpeed } from "./speed.ts";
-import { drawToolPictures, markUnaffordable, toolPictureOf } from "./tool-pictures.ts";
+import { drawToolPictures, markLocked, markUnaffordable, toolPictureOf } from "./tool-pictures.ts";
 import { movedText, setupUndo } from "./undo.ts";
 import { canUpgradeAt } from "./unlocks.ts";
 
@@ -1587,6 +1589,10 @@ function updatePreview(): void {
       cost = `${parkRangeNote(tool.service)}・${cost}`;
       chips.push({ icon: "i-face-good" });
     }
+    if (tool.service === "ObservationTower") {
+      cost = `${TOWER_NOTE}・${cost}`;
+      chips.push({ icon: "i-shop", text: `×${TOWER_SALES}` });
+    }
     if (info.people > 0) {
       cost = `${publicReachNote(info)}・${cost}`;
       chips.push({ icon: "i-people", text: info.people.toLocaleString("ja-JP") });
@@ -2836,6 +2842,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   if (message.kind === "overview") {
     overview = parseOverview(message.overview);
     milestone = overview.milestone;
+    markLocked(toolButtons, milestone);
     renderOverview(overview);
     refreshLandOffer();
     firstSteps.population(overview.population);
@@ -2950,6 +2957,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   services = parseServiceTable(message.serviceTable);
   drawToolPictures(toolButtons, services);
   markUnaffordable(toolButtons, money);
+  markLocked(toolButtons, milestone);
   labels.setSeed(message.seed);
   let reader: SnapshotReader;
   try {

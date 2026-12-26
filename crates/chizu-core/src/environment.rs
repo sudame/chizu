@@ -89,7 +89,9 @@ fn facility_emission(kind: ServiceKind) -> Option<[u32; 2]> {
         | ServiceKind::FireHouse
         | ServiceKind::FireStation
         | ServiceKind::PoliceBox
-        | ServiceKind::PoliceStation => None,
+        | ServiceKind::PoliceStation
+        | ServiceKind::BotanicalGarden
+        | ServiceKind::ObservationTower => None,
     }
 }
 

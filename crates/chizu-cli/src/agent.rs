@@ -92,7 +92,7 @@ observe の facilityLevels: 発電所と浄水場の 1 つずつの、kind、at�
   milestone（要る人口の段階）、unlocked（もう上げられるか。所持金は見ない）。上げきっていれば null）。
 observe の land.nextMilestone: 次の人口のマイルストーンの population（届く人口）と reward（届いたときに 1 度だけ所持金に入る祝い金）。
 observe の unlocks: 人口のマイルストーンで使えるようになるものの一覧。milestone（段階）、population（その段階の人口）、what、unlocked。
-  what の FacilityLevel は、発電所と浄水場をその level に上げられることを、Policy は、政策 policy を入れられることを表す。いまの段階は land.milestone にある。
+  what の FacilityLevel は、発電所と浄水場をその level に上げられることを、Policy は、政策 policy を入れられることを、Landmark は、名所 kind を建てられることを表す。いまの段階は land.milestone にある。
 observe の policies: 街の政策（SetPolicy）ごとの、policy、on（入れているか）、unlocked（入れられるか）、milestone（要る人口の段階）、
   costPerDay（入れたときの、いまの街での 1 日の費用。切っていても出す）。入れている政策の費用の合計は financesPerDay.policies にある。
 observe の utilities（power と water）:
@@ -336,7 +336,7 @@ observe の environment（環境。騒音、汚染、公園）:
   score は 60 ＋ 緑 × 0.4 − 騒音 × 0.35 − 汚染 × 0.5 を 0〜100 に収めた点で、騒音、汚染、緑はどれも 0〜100 である。
   騒音は、工業の建物と発電所と、車の多く通る道路から出て、12 マス先でなくなる。道路の分は 1 日に通る車の数で決まる。
   汚染は、工業の建物と発電所から出て、24 マス先でなくなる。どちらも、近くにいくつもあると重なって強くなる。
-  緑は公園から出て、小さな公園は 16 マス、大きな公園は 32 マス先でなくなる。300 tick ごとと、施設を置くか、施設か建物を壊すか、土地を買ったときに求め直す。
+  緑は公園から出て、小さな公園は 16 マス、大きな公園は 32 マス、植物園は 80 マス先でなくなる。300 tick ごとと、施設を置くか、施設か建物を壊すか、土地を買ったときに求め直す。
   average は家のある世帯ごとの平均、worstHomes は score の低い住宅の上位 10 件（at 建物が占めるマスの最小の座標、households 世帯の数）。
   上げるには、工業や発電所を住宅から離す、車の多い道路から住宅を離すか車を減らす、住宅の近くに公園を置く。
   どこがうるさいかは map の --layer noise、--layer pollution、公園の届く範囲は --layer park で見る。
@@ -549,7 +549,7 @@ observe の removedCrosswalks:
       そうでなければ NoZonableTile である。すでに同じ区画が載っているマスは、空きでも建物が建っていても、塗れたものとして数える。
       新しく塗れたマスがなく、塗れなかったマス（道路を除く）もないときは Denied（ZoneUnchanged）である。
       AppliedPartly と、この 2 つの理由と ZoneUnchanged の Denied には、結果に paint が付く（下の「act の結果」）。1 辺は 256 マスまで。
-  {"type":"PlaceBuilding","kind":"PowerPlant"|"WaterPump"|"ParkingLot"|"ParkingGarage"|"Station"|"SmallPark"|"LargePark"|"Clinic"|"Hospital"|"Landfill"|"Incinerator"|"SmallSchool"|"LargeSchool"|"FireHouse"|"FireStation"|"PoliceBox"|"PoliceStation","at":[x,y],"rotation":0..3}
+  {"type":"PlaceBuilding","kind":"PowerPlant"|"WaterPump"|"ParkingLot"|"ParkingGarage"|"Station"|"SmallPark"|"LargePark"|"Clinic"|"Hospital"|"Landfill"|"Incinerator"|"SmallSchool"|"LargeSchool"|"FireHouse"|"FireStation"|"PoliceBox"|"PoliceStation"|"BotanicalGarden"|"ObservationTower","at":[x,y],"rotation":0..3}
       施設を置く。発電所は 4×4 で 60000、浄水場は 2×2 で 25000。
       ParkingLot は平面の共同の駐車場で 2×2、12 台、3000（維持費 1 日 96）。ParkingGarage は駐車場ビルで 4×4、240 台、
       72000（維持費 1 日 2400。料金 10 で満車なら収支が合う）。共同の駐車場は電気も水道も供給しない。車を持つ世帯のうち自宅の枠のない世帯が枠を借り（月極）、
@@ -574,6 +574,9 @@ observe の removedCrosswalks:
       FireStation は消防署で幅 6×奥行き 5、240000（維持費 1 日 9000）、住民 12000 人を受け持ち、224 マスまで届く。
       PoliceBox は交番で 2×2、15000（維持費 1 日 1300）、住民 1500 人を受け持ち、道のりで 48 マスまで届く。
       PoliceStation は警察署で幅 6×奥行き 5、260000（維持費 1 日 9800）、住民 14000 人を受け持ち、256 マスまで届く。
+      名所は、人口のマイルストーンに届くと街に 1 つだけ建てられる。届いていなければ Denied（NotUnlocked）、もう建っていれば Denied（AlreadyBuilt）。
+      BotanicalGarden は植物園で幅 10×奥行き 8、600000（維持費 1 日 10000）、人口 1 万人から。緑が 80 マス先まで届く。
+      ObservationTower は展望タワーで 4×4、1000000（維持費 1 日 10000）、人口 2 万人から。街にあるあいだ、見物の客で店の売り上げが 2 倍になり、商業の税収が 2 倍になる。
       Station は鉄道の駅で、間口 10 × 奥行き 3、25000（維持費 1 日 400）。道路の側から、駅舎とホーム、複線の線路、
       ホームの 3 列で、真ん中の列に駅の線路が道路と平行に通る。駅の線路の両端のマス（observe の rail.stations の ends）
       から BuildRail で外へ線路を引いてつなぐ。線路の上には置けない（Occupied）ので、駅を先に置いてから線路をつなぐ。
@@ -2411,6 +2414,7 @@ fn unlocks_json(world: &World) -> Vec<Value> {
             let what = match unlock {
                 Unlock::FacilityLevel(level) => json!({"type": "FacilityLevel", "level": level}),
                 Unlock::Policy(p) => json!({"type": "Policy", "policy": format!("{p:?}")}),
+                Unlock::Landmark(k) => json!({"type": "Landmark", "kind": format!("{k:?}")}),
             };
             json!({
                 "milestone": milestone,
@@ -4619,7 +4623,11 @@ mod tests {
     /// ヘルプの図と NotOwned のマスに使う敷地の求め方が、中核が置いた施設の範囲と同じになる。
     #[test]
     fn facility_tiles_match_the_core_site() {
-        for kind in ServiceKind::ALL {
+        // 名所は始まりの街では建てられないので除く。
+        for kind in ServiceKind::ALL
+            .into_iter()
+            .filter(|k| k.landmark().is_none())
+        {
             for rotation in 0..4_u8 {
                 let mut world = World::new(1);
                 let mut log = CommandLog::new();

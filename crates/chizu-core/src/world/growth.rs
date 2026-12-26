@@ -715,6 +715,14 @@ impl World {
         at: TilePos,
         rotation: u8,
     ) -> Result<LinkId, DenyReason> {
+        if let Some(landmark) = kind.landmark() {
+            if self.milestone < landmark.milestone {
+                return Err(DenyReason::NotUnlocked);
+            }
+            if self.facilities.iter().any(|f| f.kind == kind) {
+                return Err(DenyReason::AlreadyBuilt);
+            }
+        }
         let toward_road = DIRS[usize::from(rotation)];
         let (w, k) = kind.size();
         for (_, _, t) in lot_tiles(at, toward_road, w, k) {

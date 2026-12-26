@@ -169,7 +169,7 @@ describe("文言と数字の整形", () => {
       { label: "浄水場の維持費", value: "0" },
       { label: "駐車場の維持費", value: "-96" },
       { label: "鉄道の維持費", value: "-24" },
-      { label: "公園の維持費", value: "-150" },
+      { label: "公園と名所の維持費", value: "-150" },
       { label: "医療の維持費", value: "-70" },
       { label: "ゴミ処理の維持費", value: "-20" },
       { label: "教育の維持費", value: "-5" },

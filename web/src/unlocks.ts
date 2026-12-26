@@ -1,8 +1,15 @@
 // 人口のマイルストーンで使えるようになるもの。一覧は unlocks.json にあり、Rust 側のテストが中核の表と突き合わせる。
-import type { PolicyName } from "./protocol/messages.ts";
+import type { PolicyName, ServiceName } from "./protocol/messages.ts";
 import table from "./protocol/unlocks.json" with { type: "json" };
 
-export type Unlock = { milestone: number; kind: string; level?: number; policy?: string };
+export type Unlock = {
+  milestone: number;
+  kind: string;
+  level?: number;
+  policy?: string;
+  service?: string;
+  population?: number;
+};
 
 const UNLOCKS: readonly Unlock[] = table;
 
@@ -24,11 +31,27 @@ export const POLICY_ICONS: Readonly<Record<PolicyName, string>> = {
   CleanIndustry: "i-factory",
 };
 
+/** 名所の名前と絵。1 つの街に 1 つずつ建てられる。 */
+export const LANDMARKS: Partial<Record<ServiceName, { label: string; icon: string }>> = {
+  BotanicalGarden: { label: "植物園", icon: "i-flower" },
+  ObservationTower: { label: "展望タワー", icon: "i-tower" },
+};
+
+/** 段階 milestone の街で、名所 service を建てるのに要る人口。もう建てられるか、名所でなければ null。 */
+export function lockedUntil(service: ServiceName, milestone: number): number | null {
+  const unlock = UNLOCKS.find((u) => u.kind === "landmark" && u.service === service);
+  return unlock !== undefined && unlock.milestone > milestone ? (unlock.population ?? null) : null;
+}
+
 /** 使えるようになるものの言い方。「〜できる」の形で終える。 */
 export function unlockText(unlock: Unlock): string {
   if (unlock.kind === "policy") {
     const label = POLICIES.find((p) => p.policy === unlock.policy)?.label ?? "新しい政策";
     return `政策「${label}」を収支のパネルで入れられる`;
+  }
+  if (unlock.kind === "landmark") {
+    const label = LANDMARKS[unlock.service as ServiceName]?.label ?? "新しい名所";
+    return `名所「${label}」を建てられる`;
   }
   return `発電所と浄水場を段 ${unlock.level} に改良できる`;
 }
@@ -51,13 +74,14 @@ export type Gift = { icons: string[]; note: string; text: string };
 
 /** 段階 after より後、through までのあいだに使えるようになるものの絵。 */
 export function unlockGifts(after: number, through: number): Gift[] {
-  return between(after, through).map((u) =>
-    u.kind === "policy"
-      ? {
-          icons: [POLICY_ICONS[u.policy as PolicyName] ?? "i-coin"],
-          note: "",
-          text: unlockText(u),
-        }
-      : { icons: ["i-bolt", "i-drop"], note: `段 ${u.level}`, text: unlockText(u) },
-  );
+  return between(after, through).map((u) => {
+    const text = unlockText(u);
+    if (u.kind === "policy") {
+      return { icons: [POLICY_ICONS[u.policy as PolicyName] ?? "i-coin"], note: "", text };
+    }
+    if (u.kind === "landmark") {
+      return { icons: [LANDMARKS[u.service as ServiceName]?.icon ?? "i-flag"], note: "", text };
+    }
+    return { icons: ["i-bolt", "i-drop"], note: `段 ${u.level}`, text };
+  });
 }

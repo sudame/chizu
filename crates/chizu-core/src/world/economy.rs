@@ -116,11 +116,13 @@ pub enum Unlock {
     FacilityLevel(u8),
     /// 街の政策を入れられる。
     Policy(Policy),
+    /// 名所を建てられる。
+    Landmark(ServiceKind),
 }
 
 /// 使えるようになるものと、そのマイルストーンの段階。段階の小さい順に並ぶ。
 ///
-/// 段階そのものは、使えるものの側の表（[`ServiceKind::level`]、[`Policy::milestone`]）に書いてある。ここは一覧にするだけである。
+/// 段階そのものは、使えるものの側の表（[`ServiceKind::level`]、[`Policy::milestone`]、[`ServiceKind::landmark`]）に書いてある。ここは一覧にするだけである。
 pub fn unlocks() -> Vec<(u32, Unlock)> {
     let mut out: Vec<(u32, Unlock)> = (2..=MAX_FACILITY_LEVEL)
         .filter_map(|l| {
@@ -128,6 +130,11 @@ pub fn unlocks() -> Vec<(u32, Unlock)> {
             Some((stats.milestone, Unlock::FacilityLevel(l)))
         })
         .chain(Policy::ALL.map(|p| (p.milestone(), Unlock::Policy(p))))
+        .chain(
+            ServiceKind::ALL
+                .into_iter()
+                .filter_map(|k| Some((k.landmark()?.milestone, Unlock::Landmark(k)))),
+        )
         .collect();
     out.sort_by_key(|(milestone, _)| *milestone);
     out
@@ -154,7 +161,7 @@ pub struct Finances {
     pub facility_upkeep: [Money; 2],
     /// 共同の駐車場の維持費。
     pub parking_upkeep: Money,
-    /// 公園の維持費。
+    /// 公園と名所の維持費。
     pub park_upkeep: Money,
     /// 公共サービスの施設の維持費。添え字は [`PublicService::index`]。
     pub public_upkeep: [Money; PublicService::ALL.len()],
@@ -215,6 +222,11 @@ impl World {
             base[r] = add(base[r], mul(hired, wage_per_day(b.level)));
             base[z] = add(base[z], mul(hired, PROFIT_PER_WORKER_PER_DAY[z]));
         }
+        // 名所を見に来る客が、店の売り上げを増やす。
+        let shops = &mut base[ZoneKind::Commercial.index()];
+        for l in self.facilities.iter().filter_map(|f| f.kind.landmark()) {
+            *shops = round::div_floor(mul(*shops, l.shop_sales_percent), 100);
+        }
         let mut f = Finances::default();
         for zone in ZoneKind::ALL {
             let i = zone.index();
@@ -266,7 +278,7 @@ impl World {
                     let i = p.service.index();
                     f.public_upkeep[i] = f.public_upkeep[i] + upkeep;
                 }
-                None if facility.kind.park().is_some() => {
+                None if facility.kind.park().is_some() || facility.kind.landmark().is_some() => {
                     f.park_upkeep = f.park_upkeep + upkeep;
                 }
                 None => f.parking_upkeep = f.parking_upkeep + upkeep,
@@ -359,7 +371,8 @@ impl World {
 mod tests {
     use super::*;
     use crate::command::{Command, RoadKind, ServiceKind};
-    use crate::tile::{ChunkCoord, TilePos};
+    use crate::tile::{ChunkCoord, TilePos, TileRect};
+    use crate::world::people::tests::grown_city;
     use crate::world::people::tests::{city, run_days};
 
     #[test]
@@ -388,6 +401,60 @@ mod tests {
                 assert_eq!(kind.level(l).map(|s| s.milestone), Some(m), "{kind:?}");
             }
         }
+    }
+
+    /// 名所は、人口のマイルストーンに届くと街に 1 つだけ建てられ、壊せば建て直せる。展望タワーは商業の税収を 2 倍にする。
+    #[test]
+    fn landmarks_are_unlocked_unique_and_draw_shoppers() {
+        let mut w = grown_city();
+        w.money = Money(10_000_000);
+        w.milestone = 0;
+        let spot = (-60..60)
+            .flat_map(|x| (-60..60).map(move |y| TilePos::new(x, y)))
+            .flat_map(|at| [0, 1, 2, 3].map(|rotation| (at, rotation)));
+        let tower = ServiceKind::ObservationTower;
+        let build = |w: &mut World, at, rotation| {
+            w.apply(&Command::PlaceBuilding {
+                kind: tower,
+                at,
+                rotation,
+            })
+        };
+        let first = TilePos::new(0, 0);
+        assert_eq!(
+            build(&mut w, first, 0),
+            ApplyOutcome::Denied(DenyReason::NotUnlocked)
+        );
+        w.milestone = tower.landmark().unwrap().milestone;
+        let shops = |w: &World| {
+            let f = w.finances();
+            (f.taxes[ZoneKind::Commercial.index()].0, f.park_upkeep.0)
+        };
+        // 店を潰さない場所を選ぶ。
+        let (at, rotation, before) = spot
+            .filter(|(at, r)| w.check_service(tower, *at, *r).is_ok())
+            .find_map(|(at, r)| {
+                let before = shops(&w);
+                let mut trial = w.clone();
+                assert_eq!(build(&mut trial, at, r), ApplyOutcome::Applied);
+                let kept = trial.buildings().len() == w.buildings().len();
+                kept.then_some((at, r, before))
+            })
+            .expect("建てる場所がない");
+        assert!(before.0 > 0);
+        assert_eq!(build(&mut w, at, rotation), ApplyOutcome::Applied);
+        let after = shops(&w);
+        assert!((2 * before.0..=2 * before.0 + 1).contains(&after.0));
+        assert_eq!(after.1 - before.1, tower.upkeep_per_day().0);
+        assert_eq!(
+            build(&mut w, first, 0),
+            ApplyOutcome::Denied(DenyReason::AlreadyBuilt)
+        );
+        let bulldoze = Command::Bulldoze {
+            area: TileRect::from_corners(at, at),
+        };
+        assert_eq!(w.apply(&bulldoze), ApplyOutcome::Applied);
+        assert_eq!(build(&mut w, at, rotation), ApplyOutcome::Applied);
     }
 
     /// 発電所と浄水場は、マイルストーンに届いて所持金があれば、同じ敷地のまま 1 段ずつ上げられる。

@@ -252,7 +252,8 @@ describe("施設", () => {
       40000, 10, 3, 0, 0, 0, 6000, 2, 2, 0, 0, 0, 80000, 6, 6, 0, 0, 0, 25000, 3, 3, 0, 1500, 64,
       250000, 6, 6, 0, 8000, 192, 40000, 8, 8, 0, 4000, 320, 300000, 5, 5, 0, 14000, 320, 45000, 4,
       4, 0, 4000, 96, 280000, 8, 6, 0, 16000, 256, 35000, 3, 3, 0, 3000, 96, 240000, 6, 5, 0, 12000,
-      224, 15000, 2, 2, 0, 1500, 48, 260000, 6, 5, 0, 14000, 256,
+      224, 15000, 2, 2, 0, 1500, 48, 260000, 6, 5, 0, 14000, 256, 600000, 10, 8, 0, 0, 0, 1000000,
+      4, 4, 0, 0, 0,
     ]);
     const none = { people: 0, reach: 0 };
     expect(table.WaterPump).toEqual({ cost: 25000, width: 2, depth: 2, spaces: 0, ...none });
@@ -265,6 +266,8 @@ describe("施設", () => {
     expect(table.Hospital).toMatchObject({ width: 6, people: 8000, reach: 192 });
     expect(table.LargeSchool).toMatchObject({ width: 8, depth: 6, people: 16000, reach: 256 });
     expect(table.PoliceStation).toMatchObject({ width: 6, depth: 5, people: 14000, reach: 256 });
+    expect(table.BotanicalGarden).toMatchObject({ cost: 600000, width: 10, depth: 8 });
+    expect(table.ObservationTower).toMatchObject({ cost: 1000000, width: 4, depth: 4 });
     expect(publicReachNote(table.Clinic)).toBe("1,500 人を受け持つ・道のり 64 マスまで届く");
     expect(() => parseServiceTable([1, 2])).toThrow();
     expect(placeServiceCommand("PowerPlant", { x: -3, y: 4 }, 2)).toEqual({

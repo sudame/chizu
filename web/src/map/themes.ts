@@ -156,8 +156,8 @@ export function demandShare(level: number): number {
   return DEMAND_MIN_SHARE + (1 - DEMAND_MIN_SHARE) * l;
 }
 
-/** 施設ごとの、置く場所を決めるのに見る主題図。 */
-const SERVICE_THEMES: Readonly<Record<ServiceName, ThemeId>> = {
+/** 施設ごとの、置く場所を決めるのに見る主題図。どこに置いても効き目が同じものは null にする。 */
+const SERVICE_THEMES: Readonly<Record<ServiceName, ThemeId | null>> = {
   PowerPlant: "power",
   WaterPump: "water",
   ParkingLot: "parking",
@@ -175,6 +175,8 @@ const SERVICE_THEMES: Readonly<Record<ServiceName, ThemeId>> = {
   FireStation: "fire",
   PoliceBox: "police",
   PoliceStation: "police",
+  BotanicalGarden: "park",
+  ObservationTower: null,
 };
 
 /** 道具を持っているあいだだけ出す主題図。施設なら、足りない家が地図に浮かぶものにする。なければ null。 */

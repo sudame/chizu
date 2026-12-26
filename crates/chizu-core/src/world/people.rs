@@ -1597,7 +1597,7 @@ pub(crate) mod tests {
     }
 
     /// 標準の税率で 6 日育てた街。
-    fn grown_city() -> World {
+    pub(crate) fn grown_city() -> World {
         use ZoneKind::*;
         let mut w = served_city(&[Residential, Commercial, Industrial, Office]);
         run_days(&mut w, 6);
