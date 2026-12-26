@@ -341,6 +341,14 @@ impl Population {
         });
     }
 
+    /// 測った通勤の時間を捨てる。住民がいなければ何もしない。
+    #[cfg(test)]
+    pub(crate) fn forget_commute(&mut self, id: CitizenId) {
+        if self.contains_citizen(id) {
+            self.citizens.commute[id.slot()] = None;
+        }
+    }
+
     /// 住民がいま乗っている移動を決める。住民がいなければ何もしない。
     pub(crate) fn set_trip(&mut self, id: CitizenId, trip: Option<TripId>) {
         if self.contains_citizen(id) {

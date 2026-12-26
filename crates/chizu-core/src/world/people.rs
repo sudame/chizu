@@ -45,7 +45,7 @@ pub const MIGRANTS_PER_DEMAND: u64 = 4;
 pub const MIGRANTS_PER_VACANCY: u64 = 8;
 
 /// 世帯の住民の幸福度の平均がこれより低いと、世帯は街を出ていくことがある。
-/// 標準の税率（10%）で暮らす住民の幸福度の平均（75〜85 ほど）より十分低い値にしてあり、標準の街の住民はほとんど出ていかない。
+/// 標準の税率（10%）で暮らす住民の幸福度の平均（65〜85 ほど）より十分低い値にしてあり、標準の街の住民はほとんど出ていかない。
 /// 税率を上げて幸福度が下がるか、職を失って暮らし向きが下がると、下がったぶんに応じて出ていく世帯が増える。
 pub const LEAVE_BELOW: u8 = 52;
 
@@ -54,7 +54,8 @@ pub const LEAVE_PERMILLE_PER_POINT: u32 = 2;
 
 /// 越してきた人の見込みの幸福度が [`LEAVE_BELOW`] をこの点数だけ上回れば、移住の数を減らさない。
 /// 上回る点数がこれより少なければ、その割合まで減らす。
-/// 標準の税率で、車を持てない世帯も騒音も汚染も公園もない街の見込み（85）では 1 割ほど減り、公園を置くと減らなくなる。
+/// 標準の税率で、通勤が満点で、車を持てない世帯も騒音も汚染も公園もない街の見込み（86）では わずかに減り、
+/// 公園を置くと減らなくなる。
 pub const APPEAL_FULL_MARGIN: u64 = 36;
 
 /// 家のない世帯が街を出ていくまでの時間（tick）。ゲーム内の 1 日である。
@@ -195,6 +196,8 @@ pub struct MigrationOutlook {
     pub blocked_households: u64,
     /// 越してくる人の見込みの幸福度（[`World::newcomer_happiness`]）。
     pub newcomer_happiness: u8,
+    /// 越してくる人が見込む通勤の点数（[`World::newcomer_commute`]）。
+    pub newcomer_commute: u8,
     /// 越してくる人が見込む駐車場の点数（[`World::newcomer_parking`]）。
     pub newcomer_parking: u8,
     /// 越してくる人が見込む環境の点数（[`World::newcomer_environment`]）。
@@ -320,6 +323,30 @@ impl World {
         )
     }
 
+    /// 越してくる人が見込む通勤の点数。家と職のある住民の通勤の点数（[`happiness::commute_score`]）を平均して端数を
+    /// 切り捨てる。[`Self::newcomer_parking`] と同じく、いまの状態から求める。そうした住民がいなければ満点にする。
+    pub fn newcomer_commute(&self) -> u8 {
+        let p = &self.population;
+        let (mut sum, mut commuters) = (0_u64, 0_u64);
+        for id in p.citizen_ids() {
+            let row = p.citizen(id).expect("いる住民の行がない");
+            let home = p.home(row.household).flatten();
+            let Some(home) = home.and_then(|b| self.buildings.get(b)) else {
+                continue;
+            };
+            let Some(work) = row.workplace.and_then(|b| self.buildings.get(b)) else {
+                continue;
+            };
+            let seconds = happiness::commute_time(&row, home, work);
+            sum += u64::from(happiness::commute_score(seconds));
+            commuters += 1;
+        }
+        match commuters {
+            0 => HAPPINESS_MAX,
+            n => (sum / n) as u8,
+        }
+    }
+
     /// 越してくる人が見込む駐車場の点数。街の住宅に住む世帯の駐車場の点数（[`happiness::household_parking`]）を、
     /// 世帯ごとに平均して端数を切り捨てる。自宅の枠がある、共同の駐車場を借りている、車を持てない、の分かれ方が
     /// そのまま出る。点数は組ごとの更新で書いた値ではなく、いまの状態から求める。越してきたばかりの世帯は、まだ
@@ -369,10 +396,15 @@ impl World {
     }
 
     /// 越してくる人の見込みの幸福度（[`happiness::newcomer_happiness`]）。住宅の税率と
-    /// [`Self::newcomer_parking`]、[`Self::newcomer_environment`] で決まる。
+    /// [`Self::newcomer_commute`]、[`Self::newcomer_parking`]、[`Self::newcomer_environment`] で決まる。
     pub fn newcomer_happiness(&self) -> u8 {
         let tax = self.tax_permille[ZoneKind::Residential.index()];
-        happiness::newcomer_happiness(tax, self.newcomer_parking(), self.newcomer_environment())
+        happiness::newcomer_happiness(
+            tax,
+            self.newcomer_commute(),
+            self.newcomer_parking(),
+            self.newcomer_environment(),
+        )
     }
 
     /// いま職場にいる住民の数。移動している住民と、店にいる住民は数えない。
@@ -698,6 +730,7 @@ impl World {
             homeless_citizens,
             blocked_households: wanting.saturating_sub(room),
             newcomer_happiness: self.newcomer_happiness(),
+            newcomer_commute: self.newcomer_commute(),
             newcomer_parking: self.newcomer_parking(),
             newcomer_environment: self.newcomer_environment(),
         }
@@ -1633,6 +1666,83 @@ pub(crate) mod tests {
             w.population().household_count() as u64,
             households as u64 - left
         );
+    }
+
+    /// 通勤が長くなると、幸福度が下がって世帯が出ていき、越してこようとする世帯も減る。短く戻せば戻る。
+    #[test]
+    fn long_commutes_drive_households_away_and_keep_newcomers_out() {
+        let mut w = served_city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        run_days(&mut w, 2);
+        // どの住民の通勤も `seconds` だったことにして、幸福度の組をひと回りさせる。
+        let mut with_commute = |seconds: u64| {
+            let ids: Vec<_> = w.population().citizen_ids().collect();
+            let from = w.migration_totals().left_unhappy_households;
+            for t in 0..TICKS_PER_DAY {
+                if t % MIGRATION_INTERVAL == 0 {
+                    for id in &ids {
+                        w.population.forget_commute(*id);
+                        w.population.record_commute(*id, seconds);
+                    }
+                }
+                w.step();
+            }
+            let left = w.migration_totals().left_unhappy_households - from;
+            (
+                w.newcomer_commute(),
+                w.newcomer_happiness(),
+                w.arrivals_per_interval(100),
+                left,
+            )
+        };
+        let short = with_commute(happiness::COMMUTE_FULL_SECONDS);
+        let long = with_commute(happiness::COMMUTE_ZERO_SECONDS);
+        let back = with_commute(happiness::COMMUTE_FULL_SECONDS);
+        assert!(
+            long.0 < 20 && short.0 > 90 && back.0 > 80,
+            "{short:?} {long:?} {back:?}"
+        );
+        assert!(long.1 + 15 < short.1, "{short:?} {long:?}");
+        assert!(long.2 < short.2, "{short:?} {long:?}");
+        assert!(long.3 > short.3 * 2 && long.3 > 0, "{short:?} {long:?}");
+        assert!(back.1 > long.1 + 10 && back.3 < long.3, "{long:?} {back:?}");
+    }
+
+    /// 越してくる人が見込む通勤の点は、家と職のある住民だけの平均である。まだ測っていない人は直線距離の見積もりを
+    /// 使い、職のない人は数えず、通勤する人がいなければ満点になる。
+    #[test]
+    fn newcomers_expect_the_commute_of_the_workers_in_town() {
+        let mut w = served_city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        assert_eq!(
+            w.newcomer_commute(),
+            HAPPINESS_MAX,
+            "住民のいない街で満点でない"
+        );
+        run_days(&mut w, 1);
+        let ids: Vec<_> = w.population().citizen_ids().collect();
+        let employed = |w: &World, id| w.population().citizen(id).unwrap().workplace.is_some();
+        assert!(ids.iter().any(|id| employed(&w, *id)));
+        assert!(ids.iter().any(|id| !employed(&w, *id)));
+        for id in &ids {
+            w.population.forget_commute(*id);
+        }
+        let scores: Vec<u64> = ids
+            .iter()
+            .filter_map(|id| {
+                let row = w.population().citizen(*id).unwrap();
+                let home = w.population().home(row.household).flatten()?;
+                let (home, work) = (w.buildings().get(home)?, w.buildings().get(row.workplace?)?);
+                let seconds = happiness::commute_seconds(home, work);
+                Some(u64::from(happiness::commute_score(seconds)))
+            })
+            .collect();
+        let want = scores.iter().sum::<u64>() / scores.len() as u64;
+        assert_eq!(u64::from(w.newcomer_commute()), want);
+        // 測った値があればそれを使う。職のない人は満点に数えない。
+        for id in &ids {
+            w.population
+                .record_commute(*id, happiness::COMMUTE_ZERO_SECONDS);
+        }
+        assert_eq!(w.newcomer_commute(), 0);
     }
 
     /// 画面に出す幸福度は、要素の平均を通すのでなく、住民ごとの幸福度の平均で、中核の値と一致する。
