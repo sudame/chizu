@@ -44,7 +44,8 @@ mirror_enum!(
     Policy {
         ParkCare,
         QuietRoads,
-        CleanIndustry
+        CleanIndustry,
+        BuyPower
     }
 );
 

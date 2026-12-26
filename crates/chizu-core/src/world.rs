@@ -1358,8 +1358,11 @@ impl StateHash for World {
         // 政策を入れていない街も同じである。
         if self.policies.any() {
             h.write(&3_u8);
+            // 電気の買い足しは後から足したので、入れている街でだけ書く。前からある街のハッシュを変えない。
             for p in Policy::ALL {
-                h.write(&self.policies.is_on(p));
+                if p != Policy::BuyPower || self.policies.is_on(p) {
+                    h.write(&self.policies.is_on(p));
+                }
             }
         }
         // 自分の料金を決めた駐車場のない街も同じである。

@@ -39,6 +39,12 @@ pub const PROFIT_PER_WORKER_PER_DAY: [i64; 4] = [0, 90, 105, 135];
 /// 道路の 1 日の維持費の、建設費に対する割合（‰）。
 pub const ROAD_UPKEEP_PERMILLE_PER_DAY: i64 = 10;
 
+/// 街の外から買う電気の、供給量 1 あたりの 1 日の値段。
+///
+/// 発電所の維持費（0.3 ほど）よりずっと高く、買い続ければ 4 日ほどで、同じ量の発電所を建てる費用を超える。
+/// 急いで育てたいときや、発電所のお金が貯まるまでのつなぎに向く。
+pub const BOUGHT_POWER_PRICE: i64 = 4;
+
 /// 始めたときに買えるチャンクの数。最初から買ってあるチャンクは数えない。
 pub const INITIAL_CHUNK_SLOTS: u32 = 6;
 
@@ -294,10 +300,24 @@ impl World {
         f
     }
 
+    /// 街の外から買う電気の量。買っていないときは、いま買い始めたときの量である。
+    pub fn bought_power(&self) -> i64 {
+        let bought = crate::service::bought_power(&self.network, &self.facilities, &self.buildings);
+        i64::try_from(bought).expect("買う電気の量があふれた")
+    }
+
+    /// 街の外から電気を買っているか。
+    pub fn buys_power(&self) -> bool {
+        self.policies.is_on(Policy::BuyPower)
+    }
+
     /// 政策ごとの、入れたときの、いまの街での 1 日の費用。入れていなくても答える。添え字は [`Policy::index`]。
     pub fn policy_costs(&self) -> [Money; Policy::ALL.len()] {
         let people = i64::try_from(self.housed_citizens()).expect("住民の数があふれた");
-        Policy::ALL.map(|p| Money(mul(people, p.cost_per_citizen().0)))
+        Policy::ALL.map(|p| match p.cost_per_citizen() {
+            Some(cost) => Money(mul(people, cost.0)),
+            None => Money(mul(self.bought_power(), BOUGHT_POWER_PRICE)),
+        })
     }
 
     /// 政策を入れるか切る。環境はすぐに求め直す。切るのはいつでもできる。
@@ -307,7 +327,11 @@ impl World {
         }
         if self.policies.is_on(policy) != on {
             self.policies.set(policy, on);
-            self.refresh_environment();
+            if policy == Policy::BuyPower {
+                self.update_supply();
+            } else {
+                self.refresh_environment();
+            }
         }
         ApplyOutcome::Applied
     }
@@ -372,6 +396,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::command::{Command, RoadKind, ServiceKind};
+    use crate::service::building_demand;
     use crate::tile::{ChunkCoord, TilePos, TileRect};
     use crate::world::people::tests::grown_city;
     use crate::world::people::tests::{city, run_days};
@@ -577,9 +602,9 @@ mod tests {
         assert!(w.environment.version() > version);
         let people = w.housed_citizens() as i64;
         assert!(people > 0);
-        let cost = Money(people * clean.cost_per_citizen().0);
+        let cost = Money(people * clean.cost_per_citizen().unwrap().0);
         let now = w.finances();
-        assert_eq!(now.policies, [Money::ZERO, Money::ZERO, cost]);
+        assert_eq!(now.policies, [Money::ZERO, Money::ZERO, cost, Money::ZERO]);
         assert_eq!(now.net(), base.net() - cost);
         // もう 1 度届いても変わらない。
         let once = w.clone();
@@ -592,6 +617,60 @@ mod tests {
 
         // 切れば費用は止まる。
         assert_eq!(set(&mut w, clean, false), ApplyOutcome::Applied);
+        assert_eq!(w.finances(), base);
+    }
+
+    /// 街の外から電気を買うと、発電所の量まで足りない分が届き、買った量だけ費用がかかる。
+    #[test]
+    fn bought_power_fills_the_shortage_at_a_price() {
+        let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        run_days(&mut w, 3);
+        let demand: u64 = w.buildings().iter().map(|(_, b)| building_demand(b)).sum();
+        let own: u64 = w
+            .facilities
+            .iter()
+            .filter(|f| f.kind == ServiceKind::PowerPlant)
+            .map(|f| f.stats().capacity)
+            .sum();
+        assert!(demand < own, "足りているうちは買わない");
+        w.milestone = Policy::BuyPower.milestone();
+        let set = |w: &mut World, on| {
+            let policy = Policy::BuyPower;
+            assert_eq!(
+                w.apply(&Command::SetPolicy { policy, on }),
+                ApplyOutcome::Applied
+            );
+        };
+        let dark = |w: &World| {
+            w.buildings()
+                .iter()
+                .filter(|(_, b)| !b.supply.power)
+                .count()
+        };
+        let base = w.finances();
+        set(&mut w, true);
+        assert_eq!(w.finances(), base);
+        set(&mut w, false);
+
+        // 発電所を減らし、供給量を需要より少し小さくする。
+        let one = ServiceKind::PowerPlant.capacity();
+        let mut keep = demand / one;
+        let own = keep * one;
+        assert!(own > 0 && demand > own, "{demand} {own}");
+        w.facilities.retain(|f| {
+            let stays = f.kind != ServiceKind::PowerPlant || keep > 0;
+            keep -= u64::from(stays && f.kind == ServiceKind::PowerPlant);
+            stays
+        });
+        w.update_supply();
+        assert!(dark(&w) > 0);
+        let base = w.finances();
+        set(&mut w, true);
+        assert_eq!(dark(&w), 0);
+        let cost = Money((demand - own) as i64 * BOUGHT_POWER_PRICE);
+        assert_eq!(w.finances().net(), base.net() - cost);
+        set(&mut w, false);
+        assert!(dark(&w) > 0);
         assert_eq!(w.finances(), base);
     }
 

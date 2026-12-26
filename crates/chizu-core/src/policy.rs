@@ -1,7 +1,8 @@
 //! 街の政策。街で 1 つずつ、入れるか切るかを決める。
 //!
 //! 入れているあいだ、家のある住民 1 人あたりの費用が毎日かかる。街が大きいほど費用も増えるので、貯まったお金の
-//! 使い道が街の大きさについてくる。効き目はどれも街の環境（[`crate::environment`]）に出る。
+//! 使い道が街の大きさについてくる。効き目は街の環境（[`crate::environment`]）に出る。電気の買い足しだけは、
+//! 買った量に費用がかかり、電気の供給（[`crate::service`]）に効く。
 //! 人口のマイルストーンに届くと入れられるようになる。
 
 use serde::{Deserialize, Serialize};
@@ -18,10 +19,17 @@ pub enum Policy {
     QuietRoads = 1,
     /// 工場の公害対策。工業の建物と発電所の騒音と汚染が減る。
     CleanIndustry = 2,
+    /// 電気の買い足し。街の発電所で足りない電気を、街の外から割高に買う。
+    BuyPower = 3,
 }
 
 impl Policy {
-    pub const ALL: [Policy; 3] = [Policy::ParkCare, Policy::QuietRoads, Policy::CleanIndustry];
+    pub const ALL: [Policy; 4] = [
+        Policy::ParkCare,
+        Policy::QuietRoads,
+        Policy::CleanIndustry,
+        Policy::BuyPower,
+    ];
 
     pub const fn index(self) -> usize {
         self as usize
@@ -31,11 +39,12 @@ impl Policy {
         Policy::ALL.get(usize::from(code)).copied()
     }
 
-    /// 家のある住民 1 人あたりの 1 日の費用。
-    pub const fn cost_per_citizen(self) -> Money {
+    /// 家のある住民 1 人あたりの 1 日の費用。住民の数でなく、買った電気の量で払うものは `None` である。
+    pub const fn cost_per_citizen(self) -> Option<Money> {
         match self {
-            Policy::QuietRoads => Money(2),
-            Policy::ParkCare | Policy::CleanIndustry => Money(1),
+            Policy::QuietRoads => Some(Money(2)),
+            Policy::ParkCare | Policy::CleanIndustry => Some(Money(1)),
+            Policy::BuyPower => None,
         }
     }
 
@@ -45,6 +54,7 @@ impl Policy {
             Policy::ParkCare => 1,
             Policy::QuietRoads => 3,
             Policy::CleanIndustry => 6,
+            Policy::BuyPower => 4,
         }
     }
 
@@ -54,6 +64,7 @@ impl Policy {
             Policy::ParkCare => 150,
             Policy::QuietRoads => 40,
             Policy::CleanIndustry => 50,
+            Policy::BuyPower => 100,
         }
     }
 }
@@ -96,6 +107,6 @@ mod tests {
             assert_eq!(Policy::from_code(i as u8), Some(p));
             assert!(p.milestone() > 0);
         }
-        assert_eq!(Policy::from_code(3), None);
+        assert_eq!(Policy::from_code(4), None);
     }
 }

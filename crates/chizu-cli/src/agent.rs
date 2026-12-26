@@ -96,6 +96,7 @@ observe の unlocks: 人口のマイルストーンで使えるようになる�
 observe の policies: 街の政策（SetPolicy）ごとの、policy、on（入れているか）、unlocked（入れられるか）、milestone（要る人口の段階）、
   costPerDay（入れたときの、いまの街での 1 日の費用。切っていても出す）。入れている政策の費用の合計は financesPerDay.policies にある。
 observe の utilities（power と water）:
+  bought 街の外から買っている量（BuyPower。買っていなければ 0 で、水道はいつも 0）。capacity には、買える量も入る。
   capacity と demand 道路網をまたいだ供給量と需要の合計。この合計から余りは出さない。つながっていない施設の分まで足されて、
   主の網が足りないのに余っているように見えるからである。余りは次の 2 つに分けて読む。
   main 主の網（需要がいちばん大きい網。どの網にも需要がなければ null）の capacity、demand、headroom（その差。負なら足りない）、
@@ -698,10 +699,12 @@ observe の removedCrosswalks:
       供給量あたりの費用は高くならず（段 3 では少し安い）、土地も汚染の出どころも増えない。
       段ごとの値と、いま上げられるかは observe の facilityLevels の next にある。人口のマイルストーンに届いていなければ Denied（NotUnlocked）、
       改良できる施設がないか段が 1 つ上でなければ Denied（NoFacilityToUpgrade）。
-  {"type":"SetPolicy","policy":"ParkCare"|"QuietRoads"|"CleanIndustry","on":true|false}
+  {"type":"SetPolicy","policy":"ParkCare"|"QuietRoads"|"CleanIndustry"|"BuyPower","on":true|false}
       街の政策を入れるか切る。入れているあいだ、家のある住民 1 人あたり 1 日に、順に 1、2、1 の費用がかかる。
       ParkCare（公園の手入れ）は公園から届く緑を 1.5 倍に、QuietRoads（静かな舗装）は道路の騒音を 4 割に、
       CleanIndustry（工場の公害対策）は工業の建物と発電所の騒音と汚染を半分にする。環境はすぐに変わる。
+      BuyPower（電気の買い足し）は、街の外につながった道路網で、発電所の供給量と同じ量まで、足りない電気を外から買う。
+      費用は住民の数でなく買った量で決まり、供給量 1 あたり 1 日に 4 である。足りていれば 0 で、発電所のない網には届かない。
       人口のマイルストーンに届いていなければ、入れるのは Denied（NotUnlocked）。切るのはいつでもできる。
   {"type":"SetSimSpeed","speed":1..288}
       画面での速さの倍率。1 倍は実時間の 1 秒に 5 tick で、288 倍は 1 日を 5 秒で回す。advance の進み方は変わらない。
@@ -2460,7 +2463,12 @@ fn observe(world: &World, before: &CarSample) -> Value {
     } = stats;
     let buildings = world.buildings();
     let count = |f: &dyn Fn(&Building) -> bool| buildings.iter().filter(|(_, b)| f(b)).count();
-    let balance = supply_balance(world.network(), world.facilities(), buildings);
+    let balance = supply_balance(
+        world.network(),
+        world.facilities(),
+        buildings,
+        world.buys_power(),
+    );
     let isolated = world.isolated_facilities();
     let housed = world.housed_citizens();
     let utility = |slot: usize| {
@@ -2530,6 +2538,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
             .map(|f| json!({"at": [f.front.x, f.front.y]}))
             .collect();
         json!({
+            "bought": if slot == 0 && world.buys_power() { world.bought_power() } else { 0 },
             "capacity": capacity,
             "demand": need,
             "main": main,

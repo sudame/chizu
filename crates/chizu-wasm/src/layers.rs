@@ -182,11 +182,12 @@ impl LayerGrid {
     }
 }
 
-/// 建物の表（供給の有無を含む）か道路網が変わると変わる。HUD の街の数字も、この版が変わったときに送り直す。
+/// 建物の表（供給の有無を含む）か道路網か、街の外から電気を買うかが変わると変わる。HUD の街の数字も、この版が変わったときに送り直す。
 pub fn supply_version(sim: &Sim) -> u64 {
     let mut h = StateHasher::new();
     h.write(&sim.buildings_version().to_bits());
     h.write(&sim.network_version());
+    h.write(&sim.world().buys_power());
     h.finish()
 }
 
@@ -196,7 +197,12 @@ fn supply_values(world: &World, kind: ServiceKind) -> LayerGrid {
     let slot = kind.utility_slot().expect("電気か水道の施設でない");
     let mut grid = LayerGrid::default();
     let network = world.network();
-    let balance = supply_balance(network, world.facilities(), world.buildings());
+    let balance = supply_balance(
+        network,
+        world.facilities(),
+        world.buildings(),
+        world.buys_power(),
+    );
     for (id, comp) in &balance.segments {
         // 高速道路は買った範囲の外へ長く続くので塗らない
         if network
@@ -463,6 +469,7 @@ pub fn utility_totals(world: &World) -> [u64; 4] {
         world.network(),
         world.facilities(),
         world.buildings(),
+        world.buys_power(),
     ))
 }
 
@@ -485,6 +492,7 @@ pub fn utility_main(world: &World) -> [u64; 5] {
         world.network(),
         world.facilities(),
         world.buildings(),
+        world.buys_power(),
     ))
 }
 
@@ -509,7 +517,12 @@ fn main_of(balance: &SupplyBalance) -> [u64; 5] {
 /// 施設のない網は、建物があるのに供給量が 0 の網の数である。
 /// 不足量は、施設のある網で需要が供給量を上回った分の合計である。
 pub fn utility_gaps(world: &World) -> [u64; 4] {
-    let balance = supply_balance(world.network(), world.facilities(), world.buildings());
+    let balance = supply_balance(
+        world.network(),
+        world.facilities(),
+        world.buildings(),
+        world.buys_power(),
+    );
     gaps_of(&balance.components)
 }
 
@@ -518,7 +531,12 @@ pub fn utility_gaps(world: &World) -> [u64; 4] {
 /// 4 つ目は、主の網（電気の側）を見分ける印（[`SupplyBalance::network_mark`]）。主の網がないときは 0。
 /// 5 つ目は、主の網以外で、余りが少ないか尽きて成長が鈍っている施設のある網の数（電気、水道）。
 pub fn utility_summary(world: &World) -> ([u64; 4], [u64; 5], [u64; 4], u64, [u64; 2]) {
-    let balance = supply_balance(world.network(), world.facilities(), world.buildings());
+    let balance = supply_balance(
+        world.network(),
+        world.facilities(),
+        world.buildings(),
+        world.buys_power(),
+    );
     let mark = balance
         .main_network(0)
         .and_then(|i| balance.network_mark(i))
