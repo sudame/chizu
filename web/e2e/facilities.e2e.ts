@@ -101,6 +101,16 @@ test("道路に面していない場所には、置けないと示す", async ({
   await expect(tag).toBeHidden();
 });
 
+test("押して断られた印は、別の所を指すと消える", async ({ page, game }) => {
+  await game.open(WITH_ROAD, 1);
+  await pickTool(page, "bulldoze");
+  expect((await game.outcomeOf(() => game.clickTile(45, 45))).outcome).toBe("Denied");
+  const tag = page.locator("#cursor-tag");
+  await expect(tag).toHaveAttribute("data-refused", "i-close");
+  await game.hoverTile(48, 48);
+  await expect(tag).toBeHidden();
+});
+
 test("道路から離れた所を押しても、施設は道路沿いに寄って置かれる", async ({ page, game }) => {
   await game.open(WITH_ROAD, 1);
   await hoverService(page, game, "PowerPlant", [54, 35], true);

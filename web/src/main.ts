@@ -1157,10 +1157,13 @@ function updatePreview(): void {
           : plan.segments.length === 0
             ? "道路はもうその種類になっている"
             : `区間 ${plan.segments.length} 本・費用 ${plan.cost.toLocaleString("ja-JP")}`;
-      tag =
-        plan.segments.length === 0
-          ? { refused: info, chips: [] }
-          : { refused: null, chips: [costChip(plan.cost, money)] };
+      // 始点を押した直後は、まだ何も断らない
+      if (from.x !== to.x || from.y !== to.y) {
+        tag =
+          plan.segments.length === 0
+            ? { refused: info, chips: [] }
+            : { refused: short ? "所持金が足りない" : null, chips: [costChip(plan.cost, money)] };
+      }
       mapCanvas.dataset.previewCost = String(plan.cost);
       if (plan.segments.length > 0) {
         info += roadProbeSuffix(upgradeRoadCommand(tool.road, from, to));
@@ -1255,11 +1258,15 @@ function updatePreview(): void {
       info = `${refused === null ? "" : `引けない：${refused}・`}長さ ${length} マス・費用 ${cost.toLocaleString("ja-JP")}`;
       // test:wasm が読む
       mapCanvas.dataset.roadPlaceable = String(refused === null);
-      tag = { refused, chips: [costChip(cost, money)] };
+      if (length > 0) {
+        tag = { refused, chips: [costChip(cost, money)] };
+      }
       if (refused === null && isDisconnected(roadIndex, from, to)) {
         info += `・${DISCONNECTED_NOTICE}`;
         // 引けるが、電気も水道も届かない
-        tag.chips.push({ icon: "i-bolt", text: "×", tone: "bad" });
+        if (length > 0) {
+          tag.chips.push({ icon: "i-bolt", text: "×", tone: "bad" });
+        }
       }
       info += roadProbeSuffix(buildRoadCommand(tool.road, from, to));
       mapCanvas.dataset.previewCost = String(cost);
@@ -1451,7 +1458,8 @@ function updatePreview(): void {
       ]),
       { icon: "i-rotate", text: "R", tone: "soft" },
     );
-    tag = { refused: choice.placeable ? null : choice.reason, chips };
+    // 答えが届くまでは、断らない
+    tag = { refused: siteFresh && !choice.placeable ? choice.reason : null, chips };
     infoText = choice.placeable ? cost : `置けない：${choice.reason}・${cost}`;
     // test:wasm が読む
     mapCanvas.dataset.serviceRotation = String(choice.rotation);
@@ -1792,6 +1800,7 @@ function showToolMessage(text: string): void {
 }
 
 function cancelTool(): void {
+  cursorTag.clear();
   roadStart = null;
   chained.clear();
   lineDraft = EMPTY_DRAFT;
@@ -1826,7 +1835,6 @@ function selectTool(next: Tool, button: HTMLButtonElement): void {
   closeInspector();
   // 前の道具の結果を、次の道具の結果と取り違えないようにする
   clearToolMessage();
-  cursorTag.clear();
   cancelTool();
 }
 
@@ -2054,6 +2062,7 @@ mapCanvas.addEventListener("pointerdown", (event) => {
   const area = tool.kind === "bulldoze" || tool.kind === "zone";
   const mode = event.button === 1 ? "pan" : area ? "area" : "click";
   pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, mode, start: tileAt(event) };
+  cursorTag.move(fingerAt(event));
   cursorPoint = pointAt(event);
   mapCanvas.setPointerCapture(event.pointerId);
   updatePreview();
@@ -2111,7 +2120,12 @@ mapCanvas.addEventListener("pointerup", (event) => {
   }
   updatePreview();
 });
-mapCanvas.addEventListener("pointerleave", () => cursorTag.move(null));
+mapCanvas.addEventListener("pointerleave", (event) => {
+  // 指は離すと地図から出る。仮の表示と同じく、触った所に残す
+  if (event.pointerType !== "touch") {
+    cursorTag.move(null);
+  }
+});
 mapCanvas.addEventListener("pointercancel", (event) => {
   liftFinger(event.pointerId);
   if (pointer?.id === event.pointerId) {
@@ -2240,6 +2254,21 @@ const DONE: Record<CommandMessage["kind"], string> = {
   UpgradeFacility: "施設を改良した",
   SetPolicy: "政策を変えた",
 };
+/** 地図を押して送るコマンド。断られたら、カーソルのそばで知らせる。 */
+const MAP_COMMANDS: ReadonlySet<CommandMessage["kind"]> = new Set([
+  "BuildRoad",
+  "BuildRail",
+  "CreateLine",
+  "ExtendLine",
+  "InsertLineStation",
+  "UpgradeRoad",
+  "Bulldoze",
+  "BuyChunk",
+  "PaintZone",
+  "PlaceBuilding",
+  "SetSignal",
+  "SetCrosswalk",
+]);
 function showOutcome(command: CommandMessage["kind"], outcome: Outcome, reason?: string): void {
   const text: Record<Outcome, string> = {
     Applied: reason === undefined ? DONE[command] : `${DONE[command]}（${reason}）`,
@@ -2249,8 +2278,8 @@ function showOutcome(command: CommandMessage["kind"], outcome: Outcome, reason?:
     NotImplemented: "まだ使えない",
   };
   showToolMessage(text[outcome]);
-  if ((outcome === "Denied" || outcome === "Rejected") && tool.kind !== "none") {
-    cursorTag.refuse(reason ?? "");
+  if (MAP_COMMANDS.has(command)) {
+    cursorTag.settle(outcome === "Denied" || outcome === "Rejected" ? (reason ?? "") : null);
   }
   // test:wasm が読む
   toolMessage.dataset.command = command;

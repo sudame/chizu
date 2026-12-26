@@ -90,12 +90,16 @@ function iconOf(id: string): SVGSVGElement {
 /** 断られた知らせを札に出しておく長さ（ミリ秒）。 */
 const REFUSE_MS = 2500;
 
+/** 断られた所からこれだけ離れたら、断りを消す（px）。 */
+const FORGET_PX = 12;
+
 /** 札を動かす。`el` の中身は、見せるものが変わったときだけ作り直す。 */
 export function setupCursorTag(el: HTMLElement) {
   let tag = EMPTY_TAG;
   let at: { x: number; y: number } | null = null;
   let shown = "";
   let denied: string | null = null;
+  let deniedAt: { x: number; y: number } | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const place = () => {
@@ -138,6 +142,7 @@ export function setupCursorTag(el: HTMLElement) {
   const forget = () => {
     clearTimeout(timer);
     denied = null;
+    deniedAt = null;
   };
 
   return {
@@ -149,11 +154,22 @@ export function setupCursorTag(el: HTMLElement) {
     /** カーソルに付いて動く。地図の外なら null。 */
     move(to: { x: number; y: number } | null): void {
       at = to;
+      // 断られた所から離れたら、次に指す所の話ではないので消す
+      if (to !== null && deniedAt !== null) {
+        if (Math.hypot(to.x - deniedAt.x, to.y - deniedAt.y) > FORGET_PX) {
+          forget();
+        }
+      }
       render();
     },
-    /** 押したが断られたので、理由の絵を出して札を揺らす。 */
-    refuse(reason: string): void {
+    /** 押した結果。断られたら、理由の絵を出して札を揺らす。通ったら null で、前の断りを消す。 */
+    settle(reason: string | null): void {
       forget();
+      if (reason === null) {
+        render();
+        return;
+      }
+      deniedAt = at;
       denied = reason;
       timer = setTimeout(() => {
         denied = null;
