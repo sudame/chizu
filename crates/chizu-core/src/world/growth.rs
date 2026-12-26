@@ -114,7 +114,7 @@ fn step(t: TilePos, d: (i64, i64), k: i64) -> TilePos {
 
 /// 間口 `w`、奥行き `k` の敷地のマス。`(i, j)` は間口に沿って `i`、奥へ `j` 進んだマスである。
 /// 斜めの道路に向くときは、x の向きに道路から `i`、y の向きに道路から `j` 離れたマスである。
-fn lot_tiles(
+pub(super) fn lot_tiles(
     front: TilePos,
     toward_road: (i64, i64),
     w: u64,
@@ -874,7 +874,7 @@ mod tests {
     use crate::movement::SidewalkPos;
     use crate::service::{UNSUPPLIED_ALLOWANCE, building_demand};
     use crate::units::{Mm, Money, Tick, WorldPos};
-    use crate::world::ApplyOutcome;
+    use crate::world::{ApplyOutcome, SiteBlock};
 
     fn rect(a: (i64, i64), b: (i64, i64)) -> TileRect {
         TileRect::from_corners(TilePos::new(a.0, a.1), TilePos::new(b.0, b.1))
@@ -1667,6 +1667,69 @@ mod tests {
             w.apply(&empty),
             ApplyOutcome::Denied(DenyReason::NothingToBulldoze)
         );
+    }
+
+    /// 敷地の見積もりの消える建物と家をなくす世帯は、実際に置いた前後の差と同じになる。見積もりで街は変わらない。
+    #[test]
+    fn site_preview_matches_what_placing_removes() {
+        let mut w = served_street();
+        run(&mut w, 30 * 60);
+        let pump = ServiceKind::WaterPump;
+        let (mut placed, mut displaced) = (0, 0);
+        for x in 11..=39 {
+            for (y, rotation) in [(9, 2), (11, 0)] {
+                let at = TilePos::new(x, y);
+                let before = w.clone();
+                let preview = w.site_preview(pump, at, rotation);
+                assert_eq!(w, before);
+                let mut after = w.clone();
+                let outcome = place(&mut after, pump, (x, y), rotation);
+                if outcome != ApplyOutcome::Applied {
+                    continue;
+                }
+                assert!(preview.blocked.is_empty(), "{preview:?}");
+                let gone: Vec<(BuildingId, TileRect)> = w
+                    .buildings()
+                    .iter()
+                    .filter(|(id, _)| after.buildings().get(*id).is_none())
+                    .map(|(id, b)| (id, b.area))
+                    .collect();
+                assert_eq!(
+                    preview.buildings,
+                    gone.iter().map(|g| g.1).collect::<Vec<_>>()
+                );
+                let p = w.population();
+                let homeless = p
+                    .household_ids()
+                    .filter_map(|h| p.home(h).flatten())
+                    .filter(|home| gone.iter().any(|g| g.0 == *home))
+                    .count() as u64;
+                assert_eq!(preview.displaced_households, homeless);
+                placed += usize::from(!gone.is_empty());
+                displaced += homeless;
+            }
+        }
+        assert!(placed > 0 && displaced > 0, "{placed} {displaced}");
+    }
+
+    /// 置けないマスは、使っているものの種類ごとに分かる。
+    #[test]
+    fn site_preview_tells_what_is_in_the_way() {
+        let w = served_street();
+        let blocks = |at: (i64, i64), rotation| {
+            let mut v: Vec<SiteBlock> = w
+                .site_preview(ServiceKind::WaterPump, TilePos::new(at.0, at.1), rotation)
+                .blocked
+                .into_iter()
+                .map(|b| b.1)
+                .collect();
+            v.dedup();
+            v
+        };
+        assert_eq!(blocks((5, 10), 2), [SiteBlock::Road]);
+        assert_eq!(blocks((7, 9), 2), [SiteBlock::Facility]);
+        assert_eq!(blocks((200, 9), 2), [SiteBlock::NotOwned]);
+        assert!(blocks((12, 9), 2).is_empty());
     }
 
     /// 取り壊しの見積もりは、実際に取り壊した前後の差と同じになり、見積もりで街は変わらない。

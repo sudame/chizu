@@ -1619,6 +1619,43 @@ fn act_is_short_unless_verbose() {
     cli_fails(&["agent", "act", d, &cmds, "--loud"]);
 }
 
+/// 施設を Occupied で断ったときは当たったものとマスを、置いて建物が消えたときは棟の数を返す。
+#[test]
+fn placing_a_facility_names_what_is_in_the_way_and_what_it_demolished() {
+    let (dir, x, y) = supplied_town("agent-facility-site");
+    let d = dir.to_str().unwrap();
+    // 1 つ目は道路の上から北の浄水場にかかる。2 つ目は道路の南の、住宅の並ぶ所に置く。
+    let cmds = write(
+        &dir.join("site.json"),
+        &serde_json::json!([
+            {"type":"PlaceBuilding","kind":"WaterPump","at":[x+36,y],"rotation":2},
+            {"type":"PlaceBuilding","kind":"PowerPlant","at":[x+4,y+1],"rotation":0},
+        ])
+        .to_string(),
+    );
+    let before = json(&cli(&["agent", "observe", d]))["buildings"]["total"].clone();
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    let denied = &acted["results"][0];
+    assert_eq!(denied["reason"], "Occupied", "{acted}");
+    let kinds: Vec<_> = denied["blockedBy"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["road", "facility"], "{acted}");
+    assert_eq!(
+        denied["blockedBy"][0]["tiles"][0],
+        serde_json::json!([x + 36, y])
+    );
+    let placed = &acted["results"][1];
+    assert_eq!(placed["outcome"], "Applied", "{acted}");
+    let gone = placed["demolished"]["buildings"].as_u64().unwrap();
+    assert!(gone > 0, "{acted}");
+    let after = json(&cli(&["agent", "observe", d]))["buildings"]["total"].clone();
+    assert_eq!(before.as_u64().unwrap() - after.as_u64().unwrap(), gone);
+}
+
 /// NotOwned で断ったときは、買っていないマスとそのチャンクを返す。
 #[test]
 fn not_owned_names_the_tiles_and_chunks() {
