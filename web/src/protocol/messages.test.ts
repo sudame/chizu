@@ -32,14 +32,20 @@ describe("isWorkerToMain", () => {
     expect(isWorkerToMain({ kind: "chunks", chunks: [] })).toBe(true);
     expect(isWorkerToMain(roads)).toBe(true);
     const probe = { kind: "service-probe", service: "WaterPump", x: 3, y: -4 };
-    const answer = { ...probe, carless: 0, doors: [] };
+    const answer = { ...probe, sites: [[], [0, 0, 0], [], []], carless: 0, doors: [] };
     expect(isWorkerToMain({ ...answer, results: [null, "道路に面していない", null, null] })).toBe(
       true,
     );
     expect(isWorkerToMain({ ...answer, results: [null, null, null] })).toBe(false);
     expect(isWorkerToMain({ ...answer, results: [null, 1, null, null] })).toBe(false);
+    // 敷地の様子は 4 つの向きの数の並びで届く
+    expect(isWorkerToMain({ ...answer, results: [null, null, null, null], sites: [[]] })).toBe(
+      false,
+    );
     // 共同の駐車場の届く範囲の世帯の数が、数でなければ受け取らない
-    expect(isWorkerToMain({ ...probe, results: [null, null, null, null] })).toBe(false);
+    expect(
+      isWorkerToMain({ ...answer, results: [null, null, null, null], carless: undefined }),
+    ).toBe(false);
     // 駅の向きごとの出入口は配列で届く
     expect(isWorkerToMain({ ...answer, results: [null, null, null, null], doors: 3 })).toBe(false);
     const stats = { kind: "rail-stats", tick: 10, stats: new Float64Array(4) };
