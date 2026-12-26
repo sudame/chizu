@@ -217,7 +217,10 @@ import {
   type ServiceName,
   SIGNAL_STRIDE,
   serviceCode,
+  TILE_BUILDING,
+  TILE_ROAD,
   TILE_WATER,
+  TILE_ZONE_SHIFT,
   type ZoneName,
 } from "./protocol/messages.ts";
 import { type SnapshotHeader, SnapshotReader } from "./protocol/snapshot.ts";
@@ -716,8 +719,12 @@ function drawFirstSteps(vp: Viewport): void {
   coach.frame(performance.now(), {
     step: firstSteps.coachStep(),
     tool: mapCanvas.dataset.tool ?? "none",
-    end: firstSteps.highwayEnd(),
-    segments: roadSegments,
+    town: {
+      end: firstSteps.highwayEnd(),
+      segments: roadSegments,
+      isFree: isFreeTile,
+      siteOf: (service) => services?.[service] ?? { width: 1, depth: 1 },
+    },
     toScreen: (p) => camera.worldToScreen(p.x, p.y, vp),
   });
 }
@@ -924,6 +931,20 @@ const landAt: LandAt = ({ x, y }) => {
   const tile = chunk.tiles[(y - cy * CHUNK_SIDE) * CHUNK_SIDE + (x - cx * CHUNK_SIDE)] ?? 0;
   return { owned: chunk.owned, water: (tile & TILE_WATER) !== 0 };
 };
+/** 買ってあって、何も置かれていないマスか。最初の手順の手本を置く所に使う。 */
+function isFreeTile(x: number, y: number): boolean {
+  const cx = Math.floor(x / CHUNK_SIDE);
+  const cy = Math.floor(y / CHUNK_SIDE);
+  const chunk = store.get(cx, cy);
+  if (chunk === undefined || !chunk.owned) {
+    return false;
+  }
+  const tile = chunk.tiles[(y - cy * CHUNK_SIDE) * CHUNK_SIDE + (x - cx * CHUNK_SIDE)] ?? 0;
+  return (
+    (tile & (TILE_WATER | TILE_ROAD | TILE_BUILDING | (7 << TILE_ZONE_SHIFT))) === 0 &&
+    !facilitySites.some((s) => x >= s.min.x && x <= s.max.x && y >= s.min.y && y <= s.max.y)
+  );
+}
 // 最後に届いた道路の区間（chizu-wasm の road_segments）。種類を変える道具の見積もりに使う
 let roadSegments: ArrayLike<number> = [];
 // Alt を押しているあいだは、道路を近くの道路に吸い付けない

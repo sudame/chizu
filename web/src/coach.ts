@@ -78,8 +78,6 @@ const ROAD_HALF = 0.5;
 /** 塗る区画の手本の、道路に沿った長さと奥行き。 */
 const ZONE_LENGTH = 10;
 const ZONE_DEPTH = 4;
-/** 施設の手本の、敷地の 1 辺。 */
-const SITE = 3;
 
 const add = (p: Point, u: Point, k: number): Point => ({ x: p.x + u.x * k, y: p.y + u.y * k });
 const center = (t: Tile): Point => ({ x: t.x + 0.5, y: t.y + 0.5 });
@@ -119,69 +117,105 @@ function linesOf(segments: ArrayLike<number>, highway: boolean): Line[] {
   return lines;
 }
 
-/** 地図での手本を作る。もとになる道路がなければ null。 */
-export function demoOf(
-  step: CoachStep,
-  end: Tile | null,
-  segments: ArrayLike<number>,
-): Demo | null {
-  if (step.id === "road") {
-    if (end === null) {
-      return null;
+/** 角が囲む長方形の、すべてのマスが条件に合うか。 */
+function everyTile(corners: readonly Point[], ok: (x: number, y: number) => boolean): boolean {
+  const xs = corners.map((p) => p.x);
+  const ys = corners.map((p) => p.y);
+  for (let y = Math.round(Math.min(...ys)); y < Math.round(Math.max(...ys)); y++) {
+    for (let x = Math.round(Math.min(...xs)); x < Math.round(Math.max(...xs)); x++) {
+      if (!ok(x, y)) {
+        return false;
+      }
     }
-    const from = center(end);
-    // 高速道路の向きのまま、街の側へ延ばす
-    const near = (p: Point) => Math.hypot(p.x - from.x, p.y - from.y);
-    const highway = linesOf(segments, true).find((l) => near(l.a) === 0 || near(l.b) === 0);
-    const u =
-      highway === undefined
-        ? { x: 0, y: -1 }
-        : near(highway.b) === 0
-          ? highway.u
-          : { x: -highway.u.x, y: -highway.u.y };
-    const to = add(from, u, ROAD_LENGTH);
-    const n = { x: -u.y, y: u.x };
-    return {
-      from,
-      to,
-      shape: (t) => band(from, add(from, u, ROAD_LENGTH * t), n, -ROAD_HALF, 2 * ROAD_HALF),
-      service: null,
-      kind: "road",
-    };
   }
-  const longest = linesOf(segments, false).sort((p, q) => q.length - p.length)[0];
-  if (longest === undefined) {
+  return true;
+}
+
+/** 手本を置く街の様子。 */
+export type CoachTown = {
+  end: Tile | null;
+  segments: ArrayLike<number>;
+  /** 買ってあって、水でも道路でもなく、区画も建物も施設もないマスか。 */
+  isFree(x: number, y: number): boolean;
+  /** 施設の敷地の、間口と奥行き。 */
+  siteOf(service: ServiceName): { width: number; depth: number };
+};
+
+/** 高速道路の端から、その向きのまま街の側へ延びる道路の手本。 */
+function roadDemo({ end, segments }: CoachTown): Demo | null {
+  if (end === null) {
     return null;
   }
-  // 高速道路から遠い端から始める。近い端は、開いた道具の 2 段目に隠れやすい
-  const far = (p: Point) => (end === null ? 0 : Math.hypot(p.x - end.x, p.y - end.y));
-  const line = far(longest.b) > far(longest.a) ? lineOf(longest.b, longest.a) : longest;
-  const { a, u, n, length } = line ?? longest;
-  if (step.id === "utilities") {
-    const along = Math.max(0, Math.min(length - SITE, step.service === "WaterPump" ? 7 : 3));
-    const start = add(a, u, along);
-    const at = add(add(start, u, SITE / 2), n, ROAD_HALF + SITE / 2);
-    return {
-      from: at,
-      to: at,
-      shape: () => band(start, add(start, u, SITE), n, ROAD_HALF, SITE),
-      service: step.service,
-      kind: "service",
-    };
+  const from = center(end);
+  const near = (p: Point) => Math.hypot(p.x - from.x, p.y - from.y);
+  const highway = linesOf(segments, true).find((l) => near(l.a) === 0 || near(l.b) === 0);
+  const u =
+    highway === undefined
+      ? { x: 0, y: -1 }
+      : near(highway.b) === 0
+        ? highway.u
+        : { x: -highway.u.x, y: -highway.u.y };
+  const n = { x: -u.y, y: u.x };
+  return {
+    from,
+    to: add(from, u, ROAD_LENGTH),
+    shape: (t) => band(from, add(from, u, ROAD_LENGTH * t), n, -ROAD_HALF, 2 * ROAD_HALF),
+    service: null,
+    kind: "road",
+  };
+}
+
+/**
+ * 地図での手本を作る。そのまままねれば置ける所だけで見せるので、縦横の道路の脇で、空いている所を探す。
+ * 見つからなければ null。
+ */
+export function demoOf(step: CoachStep, town: CoachTown): Demo | null {
+  if (step.id === "road") {
+    return roadDemo(town);
   }
-  if (step.id === "zones") {
-    // 施設の手本と反対の側に、住む所と働く所を道路に沿って並べる
-    const side = { x: -n.x, y: -n.y };
-    const size = Math.min(ZONE_LENGTH, length / 2);
-    const start = add(a, u, step.homes ? size : 0);
-    const stop = add(start, u, size);
-    return {
-      from: add(start, side, ROAD_HALF + 0.5),
-      to: add(stop, side, ROAD_HALF + ZONE_DEPTH - 0.5),
-      shape: (t) => band(start, add(start, u, size * t), side, ROAD_HALF, ZONE_DEPTH * t),
-      service: null,
-      kind: step.homes ? "jobs" : "homes",
-    };
+  const { service } = step;
+  if (step.id !== "zones" && service === null) {
+    return null;
+  }
+  const { end, segments, isFree } = town;
+  const far = (p: Point) => (end === null ? 0 : Math.hypot(p.x - end.x, p.y - end.y));
+  // 施設も区画も縦横にしか置けない
+  const lines = linesOf(segments, false)
+    .filter((l) => l.u.x === 0 || l.u.y === 0)
+    .sort((p, q) => q.length - p.length);
+  const site = service === null ? null : town.siteOf(service);
+  for (const line of lines) {
+    // 高速道路から遠い端から探す。近い端は、開いた道具の 2 段目に隠れやすい
+    const back = far(line.b) > far(line.a);
+    const start = back ? line.b : line.a;
+    const u = back ? { x: -line.u.x, y: -line.u.y } : line.u;
+    const width = site?.width ?? Math.min(ZONE_LENGTH, Math.floor(line.length));
+    const depth = site?.depth ?? ZONE_DEPTH;
+    // 線の端はマスの真ん中なので、マスの縁にそろえる
+    const edge = add(start, u, -ROAD_HALF);
+    for (let along = 0; along + width <= line.length + 1; along++) {
+      for (const n of [
+        { x: -u.y, y: u.x },
+        { x: u.y, y: -u.x },
+      ]) {
+        const at = add(edge, u, along);
+        const shape = (t: number) => band(at, add(at, u, width * t), n, ROAD_HALF, depth * t);
+        if (!everyTile(shape(1), isFree)) {
+          continue;
+        }
+        if (site !== null) {
+          const middle = add(add(at, u, width / 2), n, ROAD_HALF + depth / 2);
+          return { from: middle, to: middle, shape: () => shape(1), service, kind: "service" };
+        }
+        return {
+          from: add(add(at, u, 0.5), n, ROAD_HALF + 0.5),
+          to: add(add(at, u, width - 0.5), n, ROAD_HALF + depth - 0.5),
+          shape,
+          service: null,
+          kind: step.homes ? "jobs" : "homes",
+        };
+      }
+    }
   }
   return null;
 }
@@ -191,6 +225,8 @@ const PERIOD_MS = 2600;
 const PRESS = 0.15;
 const MOVE = 0.65;
 const FADE = 0.9;
+/** 手本の場所を選び直す間隔（ミリ秒）。 */
+const REFRESH_MS = 1000;
 
 /** 時刻 now での、動かす割合、手を押し込む割合、濃さ。 */
 export function coachPhase(now: number): { move: number; press: number; alpha: number } {
@@ -215,8 +251,7 @@ export type Coach = {
     view: {
       step: CoachStep | null;
       tool: string;
-      end: Tile | null;
-      segments: ArrayLike<number> | null;
+      town: CoachTown;
       toScreen: (p: Point) => Point;
     },
   ): void;
@@ -234,11 +269,20 @@ export function setupCoach(root: SVGSVGElement): Coach {
   root.append(shape, mark, hand);
   const still = window.matchMedia("(prefers-reduced-motion: reduce)");
   let marked: ServiceName | null = null;
+  let cached: { key: string; at: number; demo: Demo | null } | null = null;
+  /** 空いている所を探すのは重いので、手順が変わったときと、しばらくたったときだけ作り直す。 */
+  const demoFor = (now: number, step: CoachStep, town: CoachTown): Demo | null => {
+    const key = `${step.id}|${step.service}|${step.homes}|${town.segments.length}`;
+    if (cached === null || cached.key !== key || now - cached.at > REFRESH_MS) {
+      cached = { key, at: now, demo: demoOf(step, town) };
+    }
+    return cached.demo;
+  };
   const place = (el: SVGElement, p: Point) =>
     el.setAttribute("transform", `translate(${p.x} ${p.y})`);
 
   return {
-    frame(now, { step, tool, end, segments, toScreen }) {
+    frame(now, { step, tool, town, toScreen }) {
       const isMenuOpen = (menu: string) =>
         document.querySelector<HTMLElement>(`#menu-${menu}`)?.hidden === false;
       const target = step === null ? null : coachTarget(step, tool, isMenuOpen);
@@ -247,8 +291,7 @@ export function setupCoach(root: SVGSVGElement): Coach {
         root.dataset.target = target ?? "";
       }
       const button = target === null || target === "map" ? null : document.querySelector(target);
-      const demo =
-        target === "map" && step !== null && segments !== null ? demoOf(step, end, segments) : null;
+      const demo = target === "map" && step !== null ? demoFor(now, step, town) : null;
       const shown = demo !== null || button !== null;
       root.classList.toggle("shown", shown);
       if (!shown) {

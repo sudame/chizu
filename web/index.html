@@ -1604,7 +1604,7 @@
         padding: 0;
         list-style: none;
       }
-      .step-icons li {
+      .step-icon {
         display: flex;
         align-items: center;
         justify-content: center;
@@ -1613,12 +1613,12 @@
         color: #9aa0a6;
         border-radius: 14px;
       }
-      .step-icons li[data-state="now"] {
+      .step-icon[data-state="now"] {
         padding: 0 8px;
         color: #fff;
         background: var(--accent);
       }
-      .step-icons li[data-state="done"] {
+      .step-icon[data-state="done"] {
         color: var(--good);
         background: #e6f4ea;
       }
@@ -1634,6 +1634,10 @@
       }
       #coach.shown {
         display: block;
+      }
+      /* 欄を開いているあいだは、案内の帯と一緒に譲る */
+      body:has(#finance:not([hidden]), #hud-details:not([hidden]), #inspector:not([hidden])) #coach {
+        display: none;
       }
       .coach-ring {
         fill: none;

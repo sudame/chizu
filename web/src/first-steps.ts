@@ -275,6 +275,7 @@ export function setupFirstSteps(card: HTMLElement, storage: Storage | null): Fir
   progressList.setAttribute("aria-hidden", "true");
   const icons = STEP_ICONS.map((names) => {
     const item = document.createElement("li");
+    item.className = "step-icon";
     item.innerHTML = names
       .map((name) => `<svg class="icon"><use href="#i-${name}" /></svg>`)
       .join("");
