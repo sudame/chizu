@@ -654,7 +654,8 @@ observe の removedCrosswalks:
       6〜24 秒にあたる（蓄えの少ない世帯ほど重い）。いまの運賃は observe の rail.fare にある。
   {"type":"UpgradeFacility","at":[x,y],"level":2|3}
       マス at を敷地に含む発電所か浄水場を、同じ敷地のまま段 level に上げる。level はいまの段の 1 つ上で書く。
-      供給量が増え、維持費も上がる。発電所の段 3 は騒音と汚染も減る。施設を足すより供給量あたりの費用は高いが、土地も汚染の出どころも増えない。
+      供給量が増え、維持費も上がる。発電所の段 3 は騒音と汚染も減る。1 回に要るお金は足すより大きいが、
+      供給量あたりの費用は高くならず（段 3 では少し安い）、土地も汚染の出どころも増えない。
       段ごとの値と、いま上げられるかは observe の facilityLevels の next にある。人口のマイルストーンに届いていなければ Denied（NotUnlocked）、
       改良できる施設がないか段が 1 つ上でなければ Denied（NoFacilityToUpgrade）。
   {"type":"SetPolicy","policy":"ParkCare"|"QuietRoads"|"CleanIndustry","on":true|false}
