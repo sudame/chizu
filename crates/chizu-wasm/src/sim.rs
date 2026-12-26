@@ -584,9 +584,11 @@ impl Sim {
         [0, 1, 2, 3].map(|r| {
             let reason = self.world.check_service(kind, at, r).err()?;
             // 何と重なるかを書くときだけ、敷地を調べる。
-            let site = (reason == DenyReason::Occupied)
-                .then(|| self.world.site_preview(kind, at, r))
-                .unwrap_or_default();
+            let site = if reason == DenyReason::Occupied {
+                self.world.site_preview(kind, at, r)
+            } else {
+                SitePreview::default()
+            };
             Some(deny_text_on(reason, &site))
         })
     }

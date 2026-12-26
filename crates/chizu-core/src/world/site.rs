@@ -69,7 +69,9 @@ impl World {
             };
         }
         // 敷地も建物も長方形なので、重なれば必ず共通のマスがある。
-        let far = lot_tiles(at, toward_road, w, k).last().map_or(at, |(_, _, t)| t);
+        let far = lot_tiles(at, toward_road, w, k)
+            .last()
+            .map_or(at, |(_, _, t)| t);
         let site = TileRect::from_corners(at, far);
         let (gone, buildings): (BTreeSet<_>, Vec<_>) = self
             .buildings()
