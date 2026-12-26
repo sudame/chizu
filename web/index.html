@@ -956,6 +956,8 @@
       /* 知らせ。上の帯の下に置き、狭い画面では下の道具の上へ積む */
       #notices {
         position: fixed;
+        /* 札の横の空きでは、下の地図を触れるようにする */
+        pointer-events: none;
         top: calc(var(--hudbar-h, 40px) + 24px);
         left: 440px;
         display: flex;
@@ -965,9 +967,9 @@
         max-width: min(28em, calc(100vw - 520px));
       }
       #notice-toast,
-      #save-notice,
       #milestone-notice,
       .save-alert {
+        pointer-events: auto;
         margin: 0;
         padding: 8px 16px;
         font-size: 13px;
@@ -976,9 +978,34 @@
         border-radius: var(--r-top);
         box-shadow: var(--shadow);
       }
+      /* 人口の節目。届いた人口の旗に、もらえるものの絵を続ける */
       #milestone-notice {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        width: fit-content;
         color: #0d652d;
         background: #e6f4ea;
+      }
+      .gift {
+        display: flex;
+        gap: 4px;
+        align-items: center;
+        height: 28px;
+      }
+      .gift-land {
+        padding: 0 10px;
+        font: inherit;
+        font-weight: 600;
+        color: #fff;
+        background: var(--good);
+        border: 0;
+        border-radius: 14px;
+        cursor: pointer;
+      }
+      .gift-land:hover {
+        background: #0d652d;
       }
       /* 新しい知らせの札。数秒で消え、押すと一覧が開く */
       #notice-live {
@@ -2432,6 +2459,7 @@
       .tool-menu[hidden],
       #feedback-open[hidden],
       #notice-toast[hidden],
+      #milestone-notice[hidden],
       #notice-count[hidden],
       #notice-empty[hidden] {
         display: none;
@@ -2824,6 +2852,15 @@
           line-height: 1.25;
           white-space: normal;
           word-break: auto-phrase;
+        }
+        /* 新しい知らせは絵だけにし、地図を隠さない。文は鐘の一覧で読める */
+        #notice-toast {
+          width: fit-content;
+          padding: 6px;
+        }
+        #notice-toast > span:last-child {
+          position: absolute;
+          clip-path: inset(50%);
         }
         /* 取り消しとやり直しは、右上の丸いボタンの下に縦に並べる */
         #history {
