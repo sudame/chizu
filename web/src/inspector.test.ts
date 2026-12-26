@@ -4,13 +4,15 @@ import {
   describeInspect,
   formatDuration,
   INSPECT_LENGTH,
+  lotFeeCommand,
+  lotFeeText,
   parseInspect,
   sameQuery,
   setupInspector,
   UPGRADE_REST_MS,
   upgradeOffer,
 } from "./inspector.ts";
-import type { InspectQuery } from "./protocol/messages.ts";
+import type { InspectQuery, InspectTarget } from "./protocol/messages.ts";
 
 const pad = (head: number[]) => [...head, ...Array(INSPECT_LENGTH - head.length).fill(-1)];
 
@@ -146,13 +148,31 @@ describe("describeInspect", () => {
     ]);
   });
 
+  it("駐車場の料金は、街の料金に従うときだけそう添え、コマンドは押した駐車場を指す", () => {
+    expect(lotFeeText(10, false)).toBe("10 / 台（街の料金）");
+    expect(lotFeeText(10, true)).toBe("10 / 台");
+    const target: InspectTarget = [2, 16, -8];
+    const at = { kind: "SetLotFee", x: 16, y: -8 };
+    expect(lotFeeCommand(target, 0)).toEqual({ ...at, own: true, fee: 0 });
+    expect(lotFeeCommand(target, null)).toEqual({ ...at, own: false, fee: 0 });
+  });
+
   it("共同の駐車場は、供給量でなく、台数と貸した枠、停まっている台数、外来の車を出す", () => {
-    const view = parseInspect(pad([2, 3, 0, 96, 12, 5, 4, 2]));
+    const none = Array<number>(6).fill(-1);
+    const view = parseInspect(pad([2, 3, 0, 96, 12, 5, 4, 2, ...none, 15, 1, 50]));
     expect(view).toMatchObject({
       kind: "facility",
       service: "ParkingLot",
       capacity: 0,
-      parking: { spaces: 12, rented: 5, parked: 4, visitors: 2 },
+      parking: {
+        spaces: 12,
+        rented: 5,
+        parked: 4,
+        visitors: 2,
+        fee: 15,
+        ownFee: true,
+        maxFee: 50,
+      },
     });
     expect(describeInspect(view as NonNullable<typeof view>)).toEqual({
       title: "平面の駐車場",
@@ -356,6 +376,25 @@ describe("setupInspector", () => {
       querySelector: (s: string) => (s === "p" ? note : button),
     });
     parts["[data-inspector-upgrade]"] = upgrade;
+    // 料金の − と ＋、街の料金に戻すボタン
+    const pressFee: Record<string, () => void> = {};
+    const feeButton = (step: string) =>
+      Object.assign(make(), {
+        dataset: { lotFee: step },
+        disabled: false,
+        addEventListener: (_: string, f: () => void) => {
+          pressFee[step] = f;
+        },
+      });
+    const feeBox = Object.assign(make(), {
+      hidden: true,
+      querySelectorAll: () => [feeButton("-1"), feeButton("1")],
+    });
+    const feeValue = make();
+    const feeReset = feeButton("reset");
+    parts["[data-inspector-fee]"] = feeBox;
+    parts["[data-lot-fee-value]"] = feeValue;
+    parts["[data-lot-fee-reset]"] = feeReset;
     (globalThis as { document?: unknown }).document = { createElement: make };
     const sent: unknown[] = [];
     const inspector = setupInspector(
@@ -403,6 +442,34 @@ describe("setupInspector", () => {
     vi.useRealTimers();
     inspector.show(null);
     expect(upgrade.hidden).toBe(true);
+
+    // 駐車場を見ているあいだだけ料金が出る。答えが届く前に続けて押しても、押した先から数える
+    expect(feeBox.hidden).toBe(true);
+    sent.length = 0;
+    const lot = (fee: number, own: 0 | 1, x = 5) => {
+      const numbers = [2, 3, 0, 96, 12, 0, 0, 0, ...Array(6).fill(-1), fee, own, 50];
+      const rest = Array(INSPECT_LENGTH - numbers.length - 2).fill(-1);
+      return parseInspect([...numbers, ...rest, x, 7]);
+    };
+    inspector.show(lot(10, 0));
+    expect([feeBox.hidden, feeReset.disabled]).toEqual([false, true]);
+    pressFee["1"]?.();
+    pressFee["1"]?.();
+    inspector.show(lot(11, 1));
+    expect(feeValue.textContent).toBe("12 / 台");
+    const at57 = { kind: "SetLotFee", x: 5, y: 7 };
+    expect(sent).toEqual([
+      { ...at57, own: true, fee: 11 },
+      { ...at57, own: true, fee: 12 },
+    ]);
+    inspector.show(lot(12, 1));
+    pressFee.reset?.();
+    expect(sent.at(-1)).toEqual({ ...at57, own: false, fee: 0 });
+    // 反映を待っているうちに別の駐車場を開いたら、そちらの料金を出す
+    inspector.show(lot(12, 1));
+    pressFee["1"]?.();
+    inspector.show(lot(30, 1, 40));
+    expect(feeValue.textContent).toBe("30 / 台");
   });
 });
 

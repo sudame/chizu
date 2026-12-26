@@ -1,6 +1,7 @@
 // 「見る」の道具で押した建物や施設の様子を出す小さなパネル。DOM に触るのは setupInspector だけで、
 // 数の読み方と文言は Vitest で確かめられる。
 
+import { formatFee, PendingFee } from "./finance.ts";
 import { lineName } from "./map/lines.ts";
 import { PARK_RADIUS } from "./map/tools.ts";
 import {
@@ -94,6 +95,11 @@ export type ParkingView = {
   parked: number;
   /** 外来の車が停まっているか、向かっていて押さえている台数。 */
   visitors: number;
+  /** 借りた枠 1 つあたりの 1 日の料金。 */
+  fee: number;
+  /** 街の料金でなく、自分の料金を決めているか。 */
+  ownFee: boolean;
+  maxFee: number;
 };
 
 export type FacilityView = {
@@ -205,7 +211,18 @@ export function parseInspect(numbers: ArrayLike<number>): InspectView | null {
       service,
       capacity: at(2),
       upkeepPerDay: at(3),
-      parking: at(4) >= 0 ? { spaces: at(4), rented: at(5), parked: at(6), visitors: at(7) } : null,
+      parking:
+        at(4) >= 0
+          ? {
+              spaces: at(4),
+              rented: at(5),
+              parked: at(6),
+              visitors: at(7),
+              fee: at(14),
+              ownFee: at(15) === 1,
+              maxFee: at(16),
+            }
+          : null,
       upgrade:
         at(8) >= 1
           ? {
@@ -479,6 +496,21 @@ export function upgradeOffer(view: InspectView | null): UpgradeOffer | null {
   };
 }
 
+/** 駐車場 1 つの料金を変えるコマンド。fee が null なら街の料金に従わせる。 */
+export function lotFeeCommand(target: InspectTarget, fee: number | null) {
+  return {
+    kind: "SetLotFee" as const,
+    x: target[1],
+    y: target[2],
+    own: fee !== null,
+    fee: fee ?? 0,
+  };
+}
+
+/** 駐車場の欄に出す料金。 */
+export const lotFeeText = (fee: number, own: boolean) =>
+  `${formatFee(fee)}${own ? "" : "（街の料金）"}`;
+
 /**
  * 改良のボタンを押したあと、次に押せるまで休ませる時間（ミリ秒）。改良するとボタンはすぐ次の段のものに替わるので、
  * 続けて押した 2 回目が、費用の高い次の段まで進めてしまわないようにする。
@@ -528,14 +560,16 @@ export type Inspector = {
 };
 
 /**
- * パネルの中身を作る。閉じるボタンを押したら onClose を、改良のボタンを押したら onUpgrade を呼ぶ。
+ * パネルの中身を作る。閉じるボタンを押したら onClose を、改良か料金のボタンを押したら、そのコマンドで onCommand を呼ぶ。
  * 行の要素は題が変わるか行の並びが変わるときだけ作り直し、そのほかは値が変わった文だけ書き換える。
  * 読み上げ（aria-live）は題に付け、パネルを開いたときと題が変わったときだけ読まれるようにする。
  */
 export function setupInspector(
   panel: HTMLElement,
   onClose: () => void,
-  onUpgrade: (command: NonNullable<UpgradeOffer["command"]>) => void,
+  onCommand: (
+    command: NonNullable<UpgradeOffer["command"]> | ReturnType<typeof lotFeeCommand>,
+  ) => void,
 ): Inspector {
   const title = panel.querySelector<HTMLElement>("[data-inspector-title]");
   const list = panel.querySelector<HTMLElement>("[data-inspector-rows]");
@@ -543,13 +577,19 @@ export function setupInspector(
   const upgrade = panel.querySelector<HTMLElement>("[data-inspector-upgrade]");
   const upgradeNote = upgrade?.querySelector<HTMLElement>("p") ?? null;
   const upgradeButton = upgrade?.querySelector<HTMLButtonElement>("button") ?? null;
+  const feeBox = panel.querySelector<HTMLElement>("[data-inspector-fee]");
+  const feeValue = panel.querySelector<HTMLElement>("[data-lot-fee-value]");
+  const feeReset = panel.querySelector<HTMLButtonElement>("[data-lot-fee-reset]");
   if (
     title === null ||
     list === null ||
     closeButton === null ||
     upgrade === null ||
     upgradeNote === null ||
-    upgradeButton === null
+    upgradeButton === null ||
+    feeBox === null ||
+    feeValue === null ||
+    feeReset === null
   ) {
     throw new Error("建物のパネルの要素が足りない");
   }
@@ -572,11 +612,59 @@ export function setupInspector(
     if (offer !== null && offer.command !== null && Date.now() >= restUntil) {
       restUntil = Date.now() + UPGRADE_REST_MS;
       upgradeButton.disabled = true;
-      onUpgrade(offer.command);
+      onCommand(offer.command);
+    }
+  });
+  // 押した先の料金は、中核が反映した答えが届くまで覚えておく。別の駐車場を開いたら忘れる
+  const pendingFee = new PendingFee();
+  let lot: { target: InspectTarget; parking: ParkingView } | null = null;
+  const showFee = (view: InspectView | null) => {
+    const next =
+      view?.kind === "facility" && view.parking !== null
+        ? { target: view.target, parking: view.parking }
+        : null;
+    if (next === null || lot === null || next.target.some((v, i) => v !== lot?.target[i])) {
+      pendingFee.reject();
+    }
+    lot = next;
+    feeBox.hidden = next === null;
+    if (next === null) {
+      return;
+    }
+    const { fee, ownFee } = next.parking;
+    // 街の料金と同じ額を自分の料金に決めたときも、反映されるまで待つ
+    if (ownFee) {
+      pendingFee.receive(fee);
+    }
+    const shown = pendingFee.shown(fee);
+    const text = lotFeeText(shown, ownFee || shown !== fee);
+    if (feeValue.textContent !== text) {
+      feeValue.textContent = text;
+    }
+    feeReset.disabled = !ownFee;
+  };
+  for (const button of feeBox.querySelectorAll<HTMLButtonElement>("[data-lot-fee]")) {
+    button.addEventListener("click", () => {
+      if (lot === null) {
+        return;
+      }
+      const direction = button.dataset.lotFee === "1" ? 1 : -1;
+      const next = pendingFee.press(direction, lot.parking.fee, lot.parking.maxFee);
+      if (next !== null) {
+        feeValue.textContent = lotFeeText(next, true);
+        onCommand(lotFeeCommand(lot.target, next));
+      }
+    });
+  }
+  feeReset.addEventListener("click", () => {
+    if (lot !== null) {
+      pendingFee.reject();
+      onCommand(lotFeeCommand(lot.target, null));
     }
   });
   const close = () => {
     showOffer(null);
+    showFee(null);
     panel.hidden = true;
     title.textContent = "";
     list.replaceChildren();
@@ -619,6 +707,7 @@ export function setupInspector(
         }
       });
       showOffer(upgradeOffer(view));
+      showFee(view);
       panel.hidden = false;
       // test:wasm が読む
       panel.dataset.title = text.title;
