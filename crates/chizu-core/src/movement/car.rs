@@ -1217,10 +1217,11 @@ fn exit_lane(
             stop,
             need,
         };
-        fit.roomy(
-            st.tails.get(l),
-            crossing_wall(net, rail, next, st.tails.get(l), stop),
-        )
+        let tail = st.tails.get(l);
+        fit.queue_fits(tail, i64::MAX, stop)
+            && crossing_line(net, rail, next)
+                .is_none_or(|(near, line)| fit.queue_fits(tail, near, line))
+            && fit.roomy(tail, crossing_wall(net, rail, next, tail, stop))
     };
     let to_lane = junction_lane(net, conn, st, t, node, next, after, room);
     (to_lane, room(&to_lane))
@@ -1256,6 +1257,17 @@ fn crossing_wall(
     })
 }
 
+/// 交差点の先のリンク `next` のいちばん手前の踏切の、手前の端と、その踏切で待つ先頭の車が止まる位置。
+fn crossing_line(net: &Network, rail: &RailCrossings, next: LinkId) -> Option<(i64, i64)> {
+    if rail.is_empty() {
+        return None;
+    }
+    let len = super::pos::link_geometry(net, next)?.2.0;
+    let near = rail.on_link(next, len).iter().map(|c| c.near).min()?;
+    let line = jay_line(rail_crossing::zone_of(near));
+    Some((i64::from(near), i64::from(line)))
+}
+
 /// 交差点を抜けきる空きの見込み方（[`Tail::roomy`]）。`back` は、最後尾が交差点を抜けていく車かを、何 tick 分
 /// 戻した位置で決めるか。
 struct LaneFit {
@@ -1268,6 +1280,18 @@ struct LaneFit {
 }
 
 impl LaneFit {
+    /// 車線の車 `tail` のうち `near` までにいる車がみな、先頭が `line` で止まる列に並んでも、入る車がその後ろで
+    /// 交差点を抜けきれるか。
+    ///
+    /// [`LaneFit::roomy`] の見込みは車がいまの速さで進む前提なので、入ったあとに前の車が止まると、入った車が四角の
+    /// 中に残る。信号や踏切の先が詰まると前の車はいつでも止まりうるので、並べる台数を超えては入れない。リンクが短く、
+    /// `line` が抜けきる所より手前なら、前に車がいないときだけ入れる。
+    fn queue_fits(&self, tail: Option<&Tail>, near: i64, line: i64) -> bool {
+        let n = tail.map_or(0, |t| t.0.partition_point(|c| c.0 <= near));
+        let queue = i64::try_from(n).expect("車が多すぎる") * i64::from(SPACING);
+        line - queue >= self.clear.min(line)
+    }
+
     /// 車線の車 `tail` に、出ていく腕の先の閉じたかもうすぐ閉じる踏切の手前で止まった車 `wall` を足して、入る車が
     /// 交差点を抜けきる空きがありそうか。踏切の手前で止まる車の後ろに並ぶ車が、交差点の四角の中に残らないように
     /// するためである。

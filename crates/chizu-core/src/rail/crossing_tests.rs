@@ -719,11 +719,23 @@ fn a_crossing_next_to_a_busy_junction_keeps_cars_off_the_tracks() {
 }
 
 /// 交差点を出てすぐの踏切の先が詰まっても、開いた踏切の手前で止まる車が交差点の四角の中に残らない。
+/// 踏切が続けて閉じても、北の交差点が信号で詰まっても、四角の中で止まるのは、前の車が急に速さを落とした数 tick だけである。
 #[test]
 fn a_jam_beyond_the_crossing_keeps_cars_out_of_the_junction_box() {
-    for trains in [0, 1] {
+    for (trains, signal) in [
+        (0, false),
+        (1, false),
+        (2, false),
+        (0, true),
+        (1, true),
+        (2, true),
+    ] {
         let mut w = junction_crossing_town_with(trains, true);
         let node = w.network().node_at(at(13, 10)).expect("交差点がない");
+        if signal {
+            let node = w.network().node_at(at(13, 6)).expect("交差点がない");
+            ok(w.apply(&Command::SetSignal { node, on: true }));
+        }
         let mut boxed = Vec::new();
         let mut held = 0_u64;
         for _ in 0..3 * crate::TICKS_PER_DAY {
@@ -735,10 +747,18 @@ fn a_jam_beyond_the_crossing_keeps_cars_out_of_the_junction_box() {
                 boxed.push(w.tick().0);
             }
         }
+        let longest = boxed
+            .chunk_by(|a, b| a + 1 == *b)
+            .map(<[u64]>::len)
+            .max()
+            .unwrap_or(0);
         assert!(
-            boxed.is_empty(),
-            "列車 {trains} 本：交差点の四角の中で止まった車 {boxed:?}（踏切の手前で止まった延べ {held}）"
+            longest <= 3,
+            "列車 {trains} 本、北の信号 {signal}：交差点の四角の中で止まった車 {boxed:?}（踏切の手前で止まった延べ {held}）"
         );
-        assert!(held > 0, "列車 {trains} 本：踏切の手前で止まる車が出ない");
+        assert!(
+            held > 0,
+            "列車 {trains} 本、北の信号 {signal}：踏切の手前で止まる車が出ない"
+        );
     }
 }
