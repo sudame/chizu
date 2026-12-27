@@ -622,16 +622,22 @@ export function setupSaves(
       case "save:hello":
         formatVersion = message.formatVersion;
         loadingScreen.advance((p) => p.started());
+        loadingScreen.explain(null);
         void hello();
         break;
       case "save:progress":
         loadingScreen.advance((p) => p.restore(message.tick / Math.max(message.target, 1)));
+        // 街の状態から開けたときは、はじめから終わりまで進んでいる。開けないのは、ふつう版が変わったからである
+        if (message.tick < message.target) {
+          loadingScreen.explain("adjust");
+        }
         // test:wasm が読む
         saveButton.dataset.restoreReports = String(
           Number(saveButton.dataset.restoreReports ?? 0) + 1,
         );
         break;
       case "save:load-error":
+        loadingScreen.explain(null);
         startMessage.textContent = `読み込めなかった：${message.message}`;
         setStartBusy(false);
         // 保存が 1 つもなければ、選ぶ画面を開かずに始めている。開いて、やり直せるようにする

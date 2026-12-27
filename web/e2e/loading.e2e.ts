@@ -21,6 +21,9 @@ test("WASM が届くまで読み込み画面が全体を覆い、地図が描け
   await expect(bar).toBeVisible();
   // WASM が 1 バイトも届いていないので、スクリプトが動いた分だけ伸びている
   await expect(bar).toHaveAttribute("aria-valuenow", "8");
+  await expect(page.locator("#loading-reason")).toHaveText(
+    "ゲームのデータをダウンロードしています",
+  );
   // 押しても、まだ動かない道具に届かない
   const covered = await page.locator("#toolbar").evaluate((el) => {
     const r = el.getBoundingClientRect();

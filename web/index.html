@@ -4965,6 +4965,32 @@
       body:has(#save-start[open]) #loading-bar > span::before {
         transition: none;
       }
+      /* 待たせている理由。すぐ終わるときに読ませないよう、遅れて現れる */
+      #loading-reason {
+        position: absolute;
+        top: calc(50% + 88px);
+        left: 50%;
+        width: max-content;
+        max-width: calc(100vw - 2 * var(--edge));
+        box-sizing: border-box;
+        margin: 0;
+        padding: 6px 12px;
+        font-size: 13px;
+        color: var(--ink);
+        text-align: center;
+        background: var(--panel);
+        border-radius: var(--r-bar);
+        box-shadow: var(--shadow);
+        transform: translateX(-50%);
+      }
+      #loading-reason[data-reason="download"] {
+        animation: loading-explain 200ms 3s backwards;
+      }
+      #loading-reason[data-reason="adjust"] {
+        animation: loading-explain-again 200ms 500ms backwards;
+      }
+      #loading-reason:empty,
+      #loading[data-state="error"] #loading-reason,
       #loading[data-state="error"] #loading-bar,
       #loading-badge .failed,
       #loading-error {
@@ -5025,8 +5051,19 @@
         overflow-wrap: anywhere;
       }
       /* 街を選んでいるあいだは、読み込みではなく人を待っている */
-      body:has(#save-start[open]) :is(#loading-badge, #loading-bar) {
+      body:has(#save-start[open]) :is(#loading-badge, #loading-bar, #loading-reason) {
         visibility: hidden;
+      }
+      @keyframes loading-explain {
+        from {
+          opacity: 0;
+        }
+      }
+      /* 名前を分けないと、理由が替わったときに遅れが数え直されない */
+      @keyframes loading-explain-again {
+        from {
+          opacity: 0;
+        }
       }
       @keyframes loading-draw {
         from {
@@ -5175,6 +5212,7 @@
         <svg class="icon failed" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v7.5M10 15.5v.1" /></svg>
       </div>
       <div id="loading-bar" role="progressbar" aria-label="読み込みの進み具合" aria-valuemin="0" aria-valuemax="100" aria-valuenow="4"><span></span></div>
+      <p id="loading-reason" data-reason="download" aria-live="polite">ゲームのデータをダウンロードしています</p>
       <div id="loading-error" role="alert">
         <button type="button" id="loading-retry" aria-label="もう一度読み込む" title="もう一度読み込む" onclick="location.reload()"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10a6 6 0 11-2-4.5M16.5 3v4h-4" /></svg></button>
         <p id="loading-error-detail">始められなかった</p>
