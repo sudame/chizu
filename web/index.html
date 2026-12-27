@@ -2841,6 +2841,16 @@
         gap: 0;
         width: max-content;
       }
+      /* 同じ名前の札が並ぶので、何をする並びかを、1 字ずつ縦に積んで頭に添える */
+      #menu-road .row-name {
+        flex: none;
+        width: 12px;
+        font-size: 11px;
+        line-height: 13px;
+        color: var(--ink-sub);
+        text-align: center;
+        word-break: break-all;
+      }
       /* 公共サービスは 1 種類を 1 列にし、上に小さい施設、下に大きい施設を置く */
       #menu-service {
         flex-direction: row;
@@ -4409,7 +4419,7 @@
       /* いちばん狭い画面でも、道路とサービスの 5 列が画面からはみ出さないように詰める */
       @media (max-width: 350px) {
         #menu-road .row:not(:nth-child(3)) .tool-card {
-          width: 50px;
+          width: 46px;
         }
         #menu-road .row .tool-card,
         #menu-service .tool-card {
@@ -5336,12 +5346,14 @@
       </div>
       <div id="menu-road" class="tool-menu panel" hidden>
         <div class="row">
+          <span class="row-name" aria-hidden="true">引く</span>
           <button type="button" class="tool-card" data-tool="road-Small" aria-pressed="false" aria-label="道路 小">小</button>
           <button type="button" class="tool-card" data-tool="road-Medium" aria-pressed="false" aria-label="道路 中">中</button>
           <button type="button" class="tool-card" data-tool="road-Large" aria-pressed="false" aria-label="道路 大">大</button>
           <button type="button" class="tool-card" data-tool="road-Bus" aria-pressed="false" aria-label="道路 バス通り">バス通り</button>
         </div>
         <div class="row">
+          <span class="row-name" aria-hidden="true">変える</span>
           <button type="button" class="tool-card" data-tool="upgrade-Small" aria-pressed="false" aria-label="小に変える">小</button>
           <button type="button" class="tool-card" data-tool="upgrade-Medium" aria-pressed="false" aria-label="中に変える">中</button>
           <button type="button" class="tool-card" data-tool="upgrade-Large" aria-pressed="false" aria-label="大に変える">大</button>
