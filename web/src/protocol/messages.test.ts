@@ -102,6 +102,7 @@ describe("isWorkerToMain", () => {
       parkingShortage: [12, 30, 1, 5],
       carless: [3, 2, 1, 0, 0, 0, 12, 20, 3],
       fires: [1, 10.5, 12, 300, 80, 900, 30, 40, 0],
+      land: [0, 0, -1, 0],
       tick: 3600,
     };
     expect(isWorkerToMain(overview)).toBe(true);
@@ -126,6 +127,8 @@ describe("isWorkerToMain", () => {
     expect(isWorkerToMain({ ...overview, fires: [1, 10, 12] })).toBe(false);
     expect(isWorkerToMain({ ...overview, fires: [0, 1] })).toBe(false);
     expect(isWorkerToMain({ ...overview, fires: undefined })).toBe(false);
+    expect(isWorkerToMain({ ...overview, land: [1] })).toBe(false);
+    expect(isWorkerToMain({ ...overview, land: undefined })).toBe(false);
     expect(isWorkerToMain({ ...overview, tick: undefined })).toBe(false);
     expect(isWorkerToMain({ ...overview, overview: [1, 2] })).toBe(false);
     expect(

@@ -40,8 +40,9 @@ test("引いた道路を、キーで取り消してお金を戻し、やり直�
   await game.clickTile(30, 40);
   await game.outcomeOf(() => game.clickTile(40, 40));
   await expect.poll(segments).not.toBe(before);
+  // 所持金は、道路網とは別に次の描画で書き直される
+  await expect.poll(() => game.money()).toBeLessThan(money);
   const [after, paid] = [await segments(), await game.money()];
-  expect(paid).toBeLessThan(money);
 
   await game.outcomeOf(() => page.keyboard.press("Control+z"));
   await expect.poll(segments).toBe(before);

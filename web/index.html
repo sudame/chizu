@@ -2166,9 +2166,15 @@
         margin-right: 1px;
       }
       .tool-picture {
+        flex: none;
         width: 56px;
         height: 40px;
         border-radius: 6px;
+      }
+      .tool-card[data-idle] > .tool-picture,
+      .tool-card[data-locked] .tool-picture {
+        filter: grayscale(1);
+        opacity: 0.45;
       }
       #toolbar .tool-picture {
         width: 34px;
@@ -2212,9 +2218,23 @@
         margin-right: 2px;
         vertical-align: -2px;
       }
-      .tool-card[data-locked] .tool-picture {
-        filter: grayscale(1);
-        opacity: 0.45;
+      .tool-card[data-idle] {
+        position: relative;
+      }
+      /* 先に置く施設の絵 */
+      .tool-needs {
+        position: absolute;
+        top: -4px;
+        right: -4px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        overflow: hidden;
+        background: #fff;
+        border-radius: 50%;
+        box-shadow: var(--shadow);
       }
       .tool-card[data-poor]:not([data-locked]) .tool-price {
         font-weight: 600;
@@ -2816,6 +2836,50 @@
         #first-marker::before {
           animation: none;
         }
+      }
+
+      /* 買える土地の値札 */
+      .land-mark {
+        position: fixed;
+        top: 0;
+        left: 0;
+        display: flex;
+        gap: 4px;
+        align-items: center;
+        padding: 4px 10px;
+        font-size: 14px;
+        font-weight: 700;
+        color: #fff;
+        white-space: nowrap;
+        pointer-events: none;
+        background: var(--accent);
+        border-radius: 999px;
+        box-shadow: var(--shadow);
+      }
+      .land-mark[data-tone="short"] {
+        color: var(--bad);
+        background: #fff;
+      }
+      .land-mark[data-tone="wait"] {
+        color: var(--ink-sub);
+        background: #fff;
+      }
+
+      #land-marks[data-size="brief"] .land-mark {
+        gap: 2px;
+        padding: 3px 4px;
+        font-size: 12px;
+      }
+      #land-marks[data-size="brief"] .icon {
+        width: 14px;
+        height: 14px;
+      }
+      #land-marks[data-size="icon"] .land-mark {
+        padding: 4px;
+      }
+      #land-marks:not([data-size="full"]) .full,
+      #land-marks:not([data-size="brief"]) .brief {
+        display: none;
       }
 
       /* 火事の印。点の真ん中が建物の真ん中に来る */
@@ -4040,6 +4104,7 @@
     <canvas id="labels" aria-hidden="true"></canvas>
     <svg id="inspect-links" aria-hidden="true"></svg>
     <div id="fire-marks" aria-hidden="true"></div>
+    <div id="land-marks" aria-hidden="true"></div>
     <div id="first-marker" aria-hidden="true" hidden></div>
     <div id="overlay">
       <div id="hudbar" data-map-panel>

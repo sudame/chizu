@@ -1,15 +1,47 @@
-// 土地を買う道具で、指した土地が買えるかと値段を、押す前に見せる。
+// 土地を買う道具で、買える土地を挙げ、指した土地が買えるかと値段を、押す前に見せる。
 
 import type { Overview } from "../overview.ts";
 
 /** 押す前に見せる文と、買ってあるか、買えないか、買えるか。 */
 export type LandOffer = { state: "owned" | "denied" | "ok"; text: string };
 
+/** 買った土地のチャンク。`parseLand` が作る。 */
+export type Land = { cx: number; cy: number }[];
+
+/** chizu-wasm の owned_chunks の並びを読む。 */
+export function parseLand(values: readonly number[]): Land {
+  return Array.from({ length: Math.floor(values.length / 2) }, (_, i) => ({
+    cx: values[i * 2] ?? 0,
+    cy: values[i * 2 + 1] ?? 0,
+  }));
+}
+
+/** 買った土地に辺で接していて、まだ買っていない土地。 */
+export function landBeside(land: Land): Land {
+  const key = (cx: number, cy: number) => `${cx},${cy}`;
+  const seen = new Set(land.map((c) => key(c.cx, c.cy)));
+  const out: Land = [];
+  for (const { cx, cy } of land) {
+    for (const [x, y] of [
+      [cx + 1, cy],
+      [cx - 1, cy],
+      [cx, cy + 1],
+      [cx, cy - 1],
+    ] as const) {
+      if (!seen.has(key(x, y))) {
+        seen.add(key(x, y));
+        out.push({ cx: x, cy: y });
+      }
+    }
+  }
+  return out;
+}
+
 const n = (v: number) => v.toLocaleString("ja-JP");
 
 /**
  * 指したチャンクを買えるか。順は中核の `World::check_buy_chunk` と同じで、最後に所持金を見る。
- * `owned` は、手元にないチャンクなら null を返す。分からないときは断らず、値段だけを見せる。
+ * `owned` は、買った土地がまだ届いていなければ null を返す。分からないときは断らず、値段だけを見せる。
  */
 export function landOffer(
   owned: (cx: number, cy: number) => boolean | null,

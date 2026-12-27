@@ -24,6 +24,16 @@ test("土地を買う道具を選んだままでも、引きずると地図が�
   await expect.poll(async () => (await game.camera()).x).toBeCloseTo(before.x + 400 / before.zoom);
 });
 
+test("土地を買う道具を持つと、買える土地に値札が付き、置くと消える", async ({ page, game }) => {
+  await game.open([], 1);
+  await pickTool(page, "buy");
+  const marks = page.locator("#land-marks");
+  await expect(marks).toHaveAttribute("data-marks", /^ok,[1-9]/);
+  await expect(marks.locator(".land-mark .full").first()).toHaveText("50,000");
+  await page.keyboard.press("Escape");
+  await expect(marks.locator(".land-mark")).toHaveCount(0);
+});
+
 test("隣のチャンクを買うと、値段の分だけ所持金が減り、買った土地の色になる", async ({
   page,
   game,
