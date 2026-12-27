@@ -357,6 +357,15 @@ impl Sim {
         self.world.is_owned(coord)
     }
 
+    /// 買った土地のチャンクの `[cx, cy]` の並び。画面は見えたことのあるチャンクしか持たないので、これで買える土地を挙げる。
+    pub fn owned_chunks(&self) -> Vec<i32> {
+        self.world
+            .chunks()
+            .filter(|c| c.owned())
+            .flat_map(|c| [c.coord().cx, c.coord().cy])
+            .collect()
+    }
+
     /// チャンクのマスを 1 マス 1 バイトで、行ごとに並べて返す。ビットの意味は [`TILE_WATER`] などにある。
     /// メモリに置いていないチャンクは、種から地形を作って返す。中核の状態は変えない。
     ///

@@ -285,6 +285,7 @@ function sendOverview(sim: Simulation, now: number, paused: boolean, force = fal
     parkingShortage: [...sim.parking_shortage()],
     carless: [...sim.carless()],
     fires: [...sim.fires()],
+    land: [...sim.owned_chunks()],
     tick: sim.current_tick(),
   });
 }
