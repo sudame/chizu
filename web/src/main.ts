@@ -1051,6 +1051,7 @@ function drawShot(shot: Shot, reader: SnapshotReader, header: SnapshotHeader | n
     renderer.movers.drawCrowd(cam, vp);
     renderer.trains.draw(cam, vp, header, reader.cars(header.trainCarCount), now, trainPaths);
   }
+  renderer.drawAbove(cam, vp, true);
   return composeImage(mapCanvas, labels.image(cam, vp, dpr), SHARE_ADDRESS);
 }
 
@@ -1135,6 +1136,7 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
         ) ?? 0);
   // test:wasm が読む。列車を描くのにかかった時間（ミリ秒）と、地図を描くのにかかった時間を、指数移動平均で均す
   trainDrawMs += (performance.now() - trainStart - trainDrawMs) * 0.1;
+  renderer?.drawAbove(camera, vp);
   mapDrawMs += (performance.now() - drawStart - mapDrawMs) * 0.1;
   mapCanvas.dataset.trainDrawMs = trainDrawMs.toFixed(3);
   mapCanvas.dataset.mapDrawMs = mapDrawMs.toFixed(3);

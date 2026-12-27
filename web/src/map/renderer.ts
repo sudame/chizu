@@ -597,8 +597,6 @@ export class MapRenderer {
     // 停まっている車は、走る車と違って主題図の下に描く
     this.movers.drawParked(camera, viewport);
     this.layers.draw(camera, viewport, range);
-    // 駅の線路をまたぐ通路は、列車と人の上に描く
-    this.roads.draw(camera, viewport, "over");
     if (this.demand !== null) {
       this.#drawDemand(camera, viewport, range, this.demand);
     }
@@ -606,11 +604,19 @@ export class MapRenderer {
       this.#drawWash();
       this.roads.draw(camera, viewport, "theme");
     }
-    // 道具の仮の表示は、主題図に隠れないよう最後に描く
+    return drawn;
+  }
+
+  /**
+   * 車と人と列車のあとに呼び、その上をまたぐ駅の通路と、道具の仮の表示を描く。
+   * 主題図が地図を薄めているときは、通路の色も同じ割合で薄める。画像には仮の表示を入れない。
+   */
+  drawAbove(camera: Camera, viewport: Viewport, forImage = false): void {
+    const washed = this.transit || this.demand !== null;
+    this.roads.draw(camera, viewport, "over", washed ? 1 - WASH : 1);
     if (!forImage) {
       this.roads.draw(camera, viewport, "preview");
     }
-    return drawn;
   }
 
   #useGround(ground: Ground, camera: Camera, viewport: Viewport): void {

@@ -57,3 +57,9 @@ export const CROSSING_WITHOUT_TRAIN: Command[] = [
   ...STATIONS_AND_TRACK,
   CROSSING_ROAD,
 ];
+
+/** TRAIN_RUNNING の駅の裏（y = 28）にも道路を引き、線路をまたぐ通路が付くようにした街。 */
+export const TRAIN_UNDER_PASSAGE: Command[] = [
+  ...TRAIN_RUNNING,
+  { type: "BuildRoad", from: [8, 28], to: [56, 28], kind: "Small" },
+];
