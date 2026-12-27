@@ -2401,6 +2401,44 @@ pub(crate) mod tests {
         }
     }
 
+    /// 空きのない職場にも、入れ替わりで人が移る。職場ごとの人数は、雇える数を超えない。
+    #[test]
+    fn workers_swap_into_full_workplaces() {
+        let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        run_days(&mut w, 3);
+        let tax = ZoneKind::ALL.map(|z| w.tax_permille(z));
+        let mut swapped = 0;
+        for _ in 0..48 {
+            for _ in 0..JOB_INTERVAL {
+                w.step();
+            }
+            let (p, b) = (w.population(), w.buildings());
+            let before = p.workers_by_building(b);
+            let slots = |id| {
+                b.get(id)
+                    .unwrap()
+                    .workplaces_at(tax[ZoneKind::Industrial.index()])
+            };
+            let changes = crate::jobs::assign_jobs(p, b, tax, w.seed(), w.tick());
+            let mut after: BTreeMap<BuildingId, i64> = BTreeMap::new();
+            for (id, job) in &changes {
+                if let Some(old) = p.workplace(*id) {
+                    *after.entry(old).or_default() -= 1;
+                }
+                if let Some(new) = job {
+                    *after.entry(*new).or_default() += 1;
+                    let moved = p.workplace(*id).is_some_and(|old| old != *new);
+                    swapped += u64::from(moved && before.get(*new) >= slots(*new));
+                }
+            }
+            for (id, delta) in after {
+                let now = before.get(id) as i64 + delta;
+                assert!(now >= 0 && now as u64 <= slots(id), "{now} / {}", slots(id));
+            }
+        }
+        assert!(swapped > 0, "埋まった職場に誰も移らない");
+    }
+
     /// 通勤の途中の住民、職場にいる住民、店にいる住民は、近くに職場ができても乗り換えない。
     /// 乗り換えるのは、家で出発を待っている住民だけである。
     #[test]
