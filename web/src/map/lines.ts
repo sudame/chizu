@@ -1,6 +1,7 @@
 // 路線の色、一覧の読み方、地図に路線を重ねる描き方（docs/map-style.md の「鉄道」の路線）。
 // 路線は中核の `RailLine` で、駅の並びと、通る線路を持つ。色は路線の添え字の順に 8 色を回して当てる。
 
+import { trackLanes } from "./line-lanes.ts";
 import { hex } from "./palette.ts";
 import {
   coursePieces,
@@ -265,38 +266,14 @@ export function lineMeshes(lines: readonly RailLineInfo[], cuts: NodeCuts = new 
     highFar: new Geometry(origin),
     highNear: new Geometry(origin),
   };
-  // 線路ごとに通る路線の添え字を集める。向きによらず同じ線路として数える
-  const key = (a: Tile, b: Tile) => {
-    const first = a.x < b.x || (a.x === b.x && a.y <= b.y);
-    const [p, q] = first ? [a, b] : [b, a];
-    return `${p.x},${p.y},${q.x},${q.y}`;
-  };
-  const users = new Map<string, number[]>();
-  for (const line of live) {
-    for (const { a, b } of line.tracks) {
-      const k = key(a, b);
-      const list = users.get(k);
-      if (list === undefined) {
-        users.set(k, [line.index]);
-      } else {
-        list.push(line.index);
-      }
-    }
-  }
-  for (const list of users.values()) {
-    list.sort((x, y) => x - y);
-  }
-  for (const line of live) {
+  const laid = trackLanes(live);
+  live.forEach((line, i) => {
     const color = hex(lineColorCode(line.index));
-    const lanes = line.tracks.map(({ a, b }) => {
-      const list = users.get(key(a, b)) ?? [line.index];
-      const { lanes, half, pitch } = laneLayout(list.length);
-      // 並べきれない路線は最後の位置に束ねる
-      const slot = Math.min(list.indexOf(line.index), lanes - 1);
-      // a から b への右が正。線路の中心線を中心に、lanes 本を等しい幅で並べる
-      const offset = (slot - (lanes - 1) / 2) * pitch;
-      const forward = a.x < b.x || (a.x === b.x && a.y <= b.y);
-      return { shift: forward ? offset : -offset, half };
+    const lanes = (laid[i] ?? []).map(({ count, slot, side }) => {
+      const { lanes, half, pitch } = laneLayout(count);
+      // 道なりの右が正。線路の中心線を中心に、lanes 本を等しい幅で並べる。並べきれない路線は最後の位置に束ねる
+      const offset = (Math.min(slot, lanes - 1) - (lanes - 1) / 2) * pitch;
+      return { shift: side * offset, half };
     });
     for (const piece of coursePieces(line.tracks, cuts)) {
       const [from, to] = pieceOffsets(piece, (t) => lanes[t]?.shift ?? 0);
@@ -309,7 +286,7 @@ export function lineMeshes(lines: readonly RailLineInfo[], cuts: NodeCuts = new 
       ribbon(far, piece, from, to, half, color, LINE_MIN_PX);
       ribbon(near, piece, from * k, to * k, nearHalf, color, LINE_NEAR_MIN_PX);
     }
-  }
+  });
   return meshes;
 }
 

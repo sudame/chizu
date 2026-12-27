@@ -67,7 +67,7 @@ import {
 } from "./inspect-road.ts";
 import { parseStationDetail, type StationSide, stationCard } from "./inspect-station.ts";
 import { applyInspectReply, type InspectView, setupInspector } from "./inspector.ts";
-import { keyAction, PanKeys } from "./keys.ts";
+import { isSaveKey, keyAction, PanKeys, shortcutText } from "./keys.ts";
 import { setupLandMarks } from "./land-marks.ts";
 import { renderLegend } from "./legend.ts";
 import { LineMoney } from "./line-money.ts";
@@ -663,20 +663,26 @@ function currentLook(): SaveLook {
     population: overview?.population ?? 0,
   };
 }
-setupSaves(worker, element<HTMLElement>("#controls"), loadingScreen, currentLook, (isNew, view) => {
-  firstSteps.begin(isNew);
-  frameStart = isNew;
-  frameCityAfter = new Set(isNew || view !== null ? [] : (["roads", "buildings"] as const));
-  if (view !== null) {
-    camera.x = view.x;
-    camera.y = view.y;
-    camera.zoom = Math.min(Math.max(view.zoom, MIN_ZOOM), MAX_ZOOM);
-  }
-  gaveUpWindow.reset();
-  recentRides.reset();
-  railStats = null;
-  lineMoney.forgetPresses();
-});
+const saves = setupSaves(
+  worker,
+  element<HTMLElement>("#controls"),
+  loadingScreen,
+  currentLook,
+  (isNew, view) => {
+    firstSteps.begin(isNew);
+    frameStart = isNew;
+    frameCityAfter = new Set(isNew || view !== null ? [] : (["roads", "buildings"] as const));
+    if (view !== null) {
+      camera.x = view.x;
+      camera.y = view.y;
+      camera.zoom = Math.min(Math.max(view.zoom, MIN_ZOOM), MAX_ZOOM);
+    }
+    gaveUpWindow.reset();
+    recentRides.reset();
+    railStats = null;
+    lineMoney.forgetPresses();
+  },
+);
 // 路線の道具の途中の状態。路線を作るコマンドを送った時点で知っていた路線を覚え、できた路線を見分ける
 let lineDraft: LineDraft = EMPTY_DRAFT;
 let busNetwork: BusNetwork = { stops: [], lines: [] };
@@ -3398,7 +3404,20 @@ function setNoSnap(on: boolean): void {
     updatePreview();
   }
 }
+element<HTMLElement>("#save-key").textContent = shortcutText("S");
 window.addEventListener("keydown", (event) => {
+  // 開けないときも、ブラウザの「ページを保存」は出さない
+  if (isSaveKey(event)) {
+    event.preventDefault();
+    if (
+      !event.repeat &&
+      !loadingScreen.covering() &&
+      document.querySelector("dialog[open]") === null
+    ) {
+      saves.openDialog();
+    }
+    return;
+  }
   // 覆いの裏の街を、見えないまま止めたり動かしたりさせない
   if (loadingScreen.covering()) {
     return;

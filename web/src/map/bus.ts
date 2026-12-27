@@ -83,7 +83,7 @@ export function parseBusNetwork(data: ArrayLike<number>): BusNetwork {
 /** 歩いて乗り換えられる 2 か所。 */
 export type ChangeWalk = { a: Tile; b: Tile };
 
-/** 歩いて乗り換えられるバス停と駅の組の並びを読む。 */
+/** 地図に出す、歩いて乗り換えられるバス停と駅の組の並びを読む。どの組を出すかは chizu-wasm の buses が絞る。 */
 export function parseChanges(data: ArrayLike<number>): ChangeWalk[] {
   const at = (i: number) => data[i] ?? 0;
   return Array.from({ length: Math.floor(data.length / 4) }, (_, k) => ({

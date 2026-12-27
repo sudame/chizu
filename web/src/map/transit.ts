@@ -9,18 +9,12 @@ import {
   type ChangeWalk,
   changeSteps,
 } from "./bus.ts";
-import { laneLayout, lineColorCode, MAX_LANES, type RailLineInfo } from "./lines.ts";
+import { miterCorners, trackLanes } from "./line-lanes.ts";
+import { lineColorCode, MAX_LANES, type RailLineInfo } from "./lines.ts";
 import { type Color, hex } from "./palette.ts";
 import { parseDoors } from "./rail.ts";
-import {
-  type CoursePiece,
-  coursePieces,
-  isHigh,
-  type NodeCuts,
-  pieceOffsets,
-  ribbon,
-} from "./rail-course.ts";
-import { Geometry, type Tile } from "./roads.ts";
+import { type CoursePiece, coursePieces, isHigh, type NodeCuts } from "./rail-course.ts";
+import { type BandEdge, type BandEdges, Geometry, type Tile } from "./roads.ts";
 import type { RailStation } from "./station.ts";
 import { STATION_WALK_RADIUS } from "./tools.ts";
 
@@ -175,8 +169,13 @@ const CATCHMENT_EDGE_PX = 1.5;
 /** 路線の色の線の半分の太さ（マス）と、画面での下限（ピクセル）。 */
 export const LINE_HALF = 0.3;
 export const LINE_PX = 1.2;
-/** 路線を横に並べる幅を、ふだんの地図の並べ方（`laneLayout`）の何倍にするか。 */
-const LANE_SPREAD = 5.4;
+/**
+ * 横に並べた路線の束の、中心線から外の縁まで（空いているとき）の幅の上限（マス）。束を線路（中心線から片側 0.4 マス）の
+ * 上に載せ、線路から離れて見えないようにする。本数が増えたら、1 本ずつを細くして収める。
+ */
+export const BUNDLE_HALF = 0.8;
+/** 並べる路線が 1 本増えるごとに、画面での太さの下限を細くする割合。引いたときも束が線路から広がりすぎない。 */
+const BUNDLE_PX_SHRINK = 0.25;
 /** 混み具合の縁取りの幅（マス）の、空いている段と、いちばん混んだ段での値。線の片側に足す。 */
 export const CROWD_BAND_MIN = 0.25;
 export const CROWD_BAND_MAX = 0.75;
@@ -306,92 +305,115 @@ export function transitMeshes(
   return meshes;
 }
 
+/** 空いている路線 1 本の、縁取りまで入れた半分の幅。並べる間隔は、この幅どうしが隙間なく接する値にする。 */
+const LANE: BandEdge = {
+  at: LINE_HALF + GAP + CROWD_BAND_MIN,
+  px: LINE_PX + GAP_PX + CROWD_PX_MIN,
+};
+
+/**
+ * 並べた路線 1 本の、中心の位置（線路の中心線から、片を進む向きの右が正）と、太さの倍率。`outer` は、左と右の側が
+ * 束の外に面しているかである。
+ */
+type Lane = { center: BandEdge; scale: BandEdge; outer: readonly [boolean, boolean] };
+
+/** `count` 本の路線が通る線路での、`slot` 番めの路線の置き方。`side` は道なりの右を正にする向きである。 */
+function placeLane(count: number, slot: number, side: number): Lane {
+  const lanes = Math.min(count, MAX_LANES);
+  const scale = {
+    at: Math.min(1, BUNDLE_HALF / (lanes * LANE.at)),
+    px: 1 / (1 + BUNDLE_PX_SHRINK * (lanes - 1)),
+  };
+  // 並べきれない路線は最後の位置に束ねる
+  const steps = side * (2 * Math.min(slot, lanes - 1) - (lanes - 1));
+  return {
+    center: { at: steps * LANE.at * scale.at, px: steps * LANE.px * scale.px },
+    scale,
+    outer: [steps === 1 - lanes, steps === lanes - 1],
+  };
+}
+
+const ONE_LANE = placeLane(1, 0, 1);
+
+const NO_EXTRA: BandEdge = { at: 0, px: 0 };
+
+/** 路線の中心から両側に `half` の太さの帯の縁。束の外に面した側だけ、`extra` を足す。 */
+function laneEdges({ center, scale, outer }: Lane, half: BandEdge, extra: BandEdge): BandEdges {
+  const edge = (side: 0 | 1): BandEdge => {
+    const sign = side === 0 ? -1 : 1;
+    const more = outer[side] ? extra : NO_EXTRA;
+    return {
+      at: center.at + sign * (half.at + more.at) * scale.at,
+      px: center.px + sign * (half.px + more.px) * scale.px,
+    };
+  };
+  return [edge(0), edge(1)];
+}
+
+/** 片に沿って、路線の帯を引く。片の始まりと終わりで置き方が違えば、なめらかに移る。 */
+function laneBand(
+  g: Geometry,
+  course: CoursePiece,
+  [from, to]: readonly [Lane, Lane],
+  half: BandEdge,
+  color: Color,
+  extra = NO_EXTRA,
+): void {
+  const [start, end] = [laneEdges(from, half, extra), laneEdges(to, half, extra)];
+  g.band(course.points, course.length, start, end, color);
+}
+
 function addLines(
   meshes: Pick<TransitMeshes, "lines" | "highLines">,
   lines: readonly RailLineInfo[],
   stats: ReadonlyMap<string, LineStat>,
   cuts: NodeCuts,
 ): void {
-  const key = (a: Tile, b: Tile) => {
-    const first = a.x < b.x || (a.x === b.x && a.y <= b.y);
-    const [p, q] = first ? [a, b] : [b, a];
-    return `${p.x},${p.y},${q.x},${q.y}`;
-  };
   const live = lines.filter((l) => l.tracks.length > 0);
-  const users = new Map<string, number[]>();
-  for (const line of live) {
-    for (const { a, b } of line.tracks) {
-      const list = users.get(key(a, b)) ?? [];
-      list.push(line.index);
-      users.set(key(a, b), list);
-    }
-  }
-  for (const list of users.values()) {
-    list.sort((x, y) => x - y);
-  }
+  const laid = trackLanes(live);
   type Piece = {
     course: CoursePiece;
-    offsets: [number, number];
-    scale: number;
+    ends: [Lane, Lane];
     line: RailLineInfo;
-    load: number;
+    level: number;
   };
   const pieces: Piece[] = [];
-  for (const line of live) {
+  live.forEach((line, i) => {
     const stat = stats.get(`${line.index}.${line.generation}`);
-    const laid = line.tracks.map(({ a, b }, t) => {
-      const list = users.get(key(a, b)) ?? [line.index];
-      const lanes = Math.min(list.length, MAX_LANES);
-      // 並べる路線の数が多いときは、縁取りまで入れて線路の幅に収まるよう細くする
-      const full = LINE_HALF + GAP + CROWD_BAND_MAX;
-      const scale = Math.min(1, (laneLayout(list.length).half * LANE_SPREAD) / full);
-      const pitch = 2 * full * scale * 1.05;
-      const slot = Math.min(list.indexOf(line.index), lanes - 1);
-      const offset = (slot - (lanes - 1) / 2) * pitch;
-      const forward = a.x < b.x || (a.x === b.x && a.y <= b.y);
-      const load = stat?.trackPermille[t] ?? 0;
-      return { offset: forward ? offset : -offset, scale, load };
-    });
-    for (const course of coursePieces(line.tracks, cuts)) {
-      const on = course.tracks.map((t) => laid[t.track]);
-      pieces.push({
-        course,
-        offsets: pieceOffsets(course, (t) => laid[t]?.offset ?? 0),
-        scale: Math.min(...on.map((t) => t?.scale ?? 1)),
-        line,
-        // つなぎは、前後の線路の混んだほうの色にする
-        load: Math.max(...on.map((t) => t?.load ?? 0)),
+    for (const course of miterCorners(coursePieces(line.tracks, cuts), line.tracks)) {
+      const [first = ONE_LANE, last = first] = course.tracks.map(({ track, forward }) => {
+        const lane = laid[i]?.[track];
+        return lane && placeLane(lane.count, lane.slot, forward ? lane.side : -lane.side);
       });
+      // つなぎは、前後の線路の混んだほうの色にする
+      const load = Math.max(...course.tracks.map((t) => stat?.trackPermille[t.track] ?? 0));
+      pieces.push({ course, ends: [first, last], line, level: crowdLevel(load) });
     }
-  }
+  });
   const meshOf = (p: Piece) => (isHigh(p.course) ? meshes.highLines : meshes.lines);
-  // 縁取りをすべて引いてから線を重ねる。折れ目で、隣の線路の縁取りが線にかからない
+  // 縁取りをすべて引いてから線を重ねる。折れ目で、隣の線路の縁取りが線にかからない。
+  // 混んで太くなる分は束の外の側にだけ足し、並んだ路線の縁取りの色を隠さない
   const running = pieces.filter((p) => !p.line.stopped && p.line.allowed > 0);
   for (const p of running) {
-    const level = crowdLevel(p.load);
-    const t = level / (CROWD_LEVELS.length - 1);
-    const half = LINE_HALF + GAP + CROWD_BAND_MIN + (CROWD_BAND_MAX - CROWD_BAND_MIN) * t;
-    const px = LINE_PX + GAP_PX + CROWD_PX_MIN + (CROWD_PX_MAX - CROWD_PX_MIN) * t;
-    const color = CROWD_LEVELS[level]?.color ?? hex("#63d668");
-    ribbon(meshOf(p), p.course, ...p.offsets, half * p.scale, color, px);
+    const t = p.level / (CROWD_LEVELS.length - 1);
+    const extra = {
+      at: (CROWD_BAND_MAX - CROWD_BAND_MIN) * t,
+      px: (CROWD_PX_MAX - CROWD_PX_MIN) * t,
+    };
+    const color = CROWD_LEVELS[p.level]?.color ?? hex("#63d668");
+    laneBand(meshOf(p), p.course, p.ends, LANE, color, extra);
   }
+  const gap = { at: LINE_HALF + GAP, px: LINE_PX + GAP_PX };
   for (const p of running) {
-    ribbon(
-      meshOf(p),
-      p.course,
-      ...p.offsets,
-      (LINE_HALF + GAP) * p.scale,
-      GAP_COLOR,
-      LINE_PX + GAP_PX,
-    );
+    laneBand(meshOf(p), p.course, p.ends, gap, GAP_COLOR);
   }
   for (const p of pieces) {
     const dim = p.line.stopped;
     const base = dim ? STOPPED_LINE_COLOR : hex(lineColorCode(p.line.index));
     // 走らせる列車が 0 本の路線は薄く描く
     const color: Color = p.line.allowed === 0 && !dim ? [base[0], base[1], base[2], 0.5] : base;
-    const half = LINE_HALF * p.scale * (dim ? 0.6 : 1);
-    ribbon(meshOf(p), p.course, ...p.offsets, half, color, LINE_PX);
+    const half = { at: LINE_HALF * (dim ? 0.6 : 1), px: LINE_PX };
+    laneBand(meshOf(p), p.course, p.ends, half, color);
   }
 }
 
