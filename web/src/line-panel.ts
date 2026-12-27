@@ -280,14 +280,9 @@ export function renderLines(
     }
     const chevron = icon("i-next");
     chevron.classList.add("line-chevron");
-    head.append(
-      badge,
-      element("span", "line-name", row.name),
-      lineShape(line, row.stops),
-      running,
-      net,
-      chevron,
-    );
+    const name = element("span", "line-name", row.name);
+    name.title = row.name;
+    head.append(badge, name, lineShape(line, row.stops), running, net, chevron);
 
     const body = element("div", "line-body");
     const ends = lineEnds(line, nameOf);
