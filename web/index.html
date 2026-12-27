@@ -3948,7 +3948,7 @@
         body[data-menu-open] #map-meta {
           visibility: hidden;
         }
-        /* 上の帯が右の端まで届くので、通知センターの一覧は帯の下に開く */
+        /* 上の帯と横に重なるので、通知センターの一覧は帯の下に開く */
         body #notice-panel {
           --notice-top: max(
             calc(var(--hudbar-h, 40px) + 2 * var(--edge) + var(--gap)),
@@ -3971,6 +3971,11 @@
           left: var(--edge);
           width: auto;
           max-width: none;
+        }
+        /* 札は文の長さにとどめ、長い文は折り返して、横の地図を触れるようにする */
+        #notice-toast {
+          width: fit-content;
+          max-width: min(100%, 340px);
         }
         /* 通知センターの一覧を開いているあいだも、隅の部品と知らせが一覧に重なるので隠す */
         body[data-notices-open] #map-controls,
@@ -4017,6 +4022,18 @@
         body[data-lines-open] #inspector,
         body[data-lines-open] #hud-details {
           visibility: hidden;
+        }
+      }
+      /* 上の帯がいつも 2 行になる幅では、中身の幅に寄せ、右の地図を空ける。
+         桁の多い街で止めても 3 行にならないよう、
+         速度の文字は見せず、押した状態のボタンで示す */
+      @media (min-width: 561px) and (max-width: 850px) and (min-height: 501px) {
+        #hudbar {
+          max-width: 640px;
+        }
+        #hud-speed {
+          position: absolute;
+          clip-path: inset(50%);
         }
       }
       /* 名前を添えた 10 個の道具が 1 段に収まらない幅では、帯を絵だけにする */

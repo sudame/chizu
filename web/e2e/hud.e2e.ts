@@ -194,6 +194,40 @@ test("狭い幅で一時停止しても、上の帯の行が増えない", async
   }
 });
 
+test("タブレットの幅では、桁の多い街で一時停止しても、上の帯は 2 行のまま", async ({
+  page,
+  game,
+}) => {
+  await game.start();
+  await page.locator("#pause").click();
+  await expect(page.locator("#hud-speed")).toHaveText("一時停止中");
+  for (const width of [720, 760, 820, 850]) {
+    await page.setViewportSize({ width, height: 1100 });
+    // 画面が数字を書き戻す前に、文字を入れてそのまま測る
+    const [before, after] = await page.evaluate(() => {
+      const box = () => document.querySelector("#hudbar")?.getBoundingClientRect();
+      const before = box();
+      const text: Record<string, string> = {
+        "#hud-day": "365 日目",
+        "#hud-money": "12,345,678",
+        "#hud-deficit": "-123,456",
+        "#hud-population": "123,456",
+        "#hud-target": "200,000",
+      };
+      document.querySelector("#hud-balance")?.removeAttribute("hidden");
+      for (const [selector, value] of Object.entries(text)) {
+        const el = document.querySelector<HTMLElement>(selector);
+        if (el === null) throw new Error(`${selector} がない`);
+        el.textContent = value;
+        el.hidden = false;
+      }
+      return [before, box()];
+    });
+    expect.soft(after?.height, `幅 ${width}`).toBe(before?.height);
+    expect.soft(after?.width, `幅 ${width}`).toBeLessThanOrEqual(640);
+  }
+});
+
 test("スマホの幅では、桁の多い街でも上の帯は 2 行で、中身がはみ出さない", async ({
   page,
   game,
