@@ -54,6 +54,12 @@ describe("幸福度が下がる理由", () => {
     expect(partCauses("services", now, null)).toEqual([]);
   });
 
+  test("手狭な家は暮らし向きの理由に出し、低密度の住宅の道具で直す", () => {
+    const now = causes({ crampedHome: [2, 400] });
+    expect(partCauses("wealth", now, null).map((r) => r.name)).toEqual(["crampedHome"]);
+    expect(causeFix("crampedHome", -2)).toEqual({ kind: "tool", tool: "zone-ResidentialLow" });
+  });
+
   test("街全体では、下げている理由だけを点をまたいで大きい順に出す", () => {
     const now = causes({ jobless: [1, 30], tax: [-9, 900], noise: [4, 80], noWater: [6, 50] });
     expect(worstCauses(now, null, 2).map((r) => r.name)).toEqual(["noWater", "noise"]);

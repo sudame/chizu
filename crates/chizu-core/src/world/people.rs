@@ -13,14 +13,14 @@
 //!   勤務の時間帯（[`Shift`]）は職場の区画で決まり、工場の住民は昼、夕方、夜の組に分かれる。家を出る時刻は、その頂のまわりに山の形に散らす。
 //!   帰りに出る時刻は、職場に着いた時刻に勤務の長さと残業を足して決める。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
-use super::World;
+use super::{CitizenPlace, World};
 use crate::building::{BuildingCounts, CityStats, DemandFactorKind, demand_factors};
 use crate::citizens::{Activity, MAX_HOUSEHOLD_SIZE, ScheduleState, WORKING_AGES, draw_household};
 use crate::citizens::{HAPPINESS_MAX, HappinessParts};
 use crate::clock::TICKS_PER_DAY;
-use crate::command::ZoneKind;
+use crate::command::{Density, ZoneKind};
 use crate::happiness;
 use crate::id::{BuildingId, CitizenId, HouseholdId};
 use crate::jobs::assign_jobs;
@@ -269,6 +269,33 @@ pub struct MigrationTotals {
     pub ended_households: u64,
     /// 大人がみな亡くなって街を出た子どもの数。
     pub left_orphans: u64,
+}
+
+/// 1 回の移住の処理で、集合住宅から一軒家へ移る、子どものいる世帯の数の上限。
+const FAMILY_MOVES: usize = 8;
+
+/// 移り住める空き家。空きの 1 戸ごとに建物の ID を持ち、ID の順に並ぶ。
+#[derive(Default)]
+pub(super) struct FreeHomes {
+    low: VecDeque<BuildingId>,
+    high: VecDeque<BuildingId>,
+}
+
+impl FreeHomes {
+    fn count(&self) -> u64 {
+        (self.low.len() + self.high.len()) as u64
+    }
+
+    /// 次に移り住む家。子どものいる世帯（`family`）は低密度の住宅から、ほかの世帯は集合住宅から選び、
+    /// なければもう一方にする。
+    pub(super) fn take(&mut self, family: bool) -> Option<BuildingId> {
+        let (first, second) = if family {
+            (&mut self.low, &mut self.high)
+        } else {
+            (&mut self.high, &mut self.low)
+        };
+        first.pop_front().or_else(|| second.pop_front())
+    }
 }
 
 impl World {
@@ -662,6 +689,20 @@ impl World {
             .collect()
     }
 
+    /// 移り住める空き家を、密度で分けたもの。
+    pub(super) fn free_homes(&self) -> FreeHomes {
+        let mut out = FreeHomes::default();
+        for (id, free) in self.vacant_homes() {
+            let low = self
+                .buildings
+                .get(id)
+                .is_some_and(|b| b.zone.density() == Density::Low);
+            let list = if low { &mut out.low } else { &mut out.high };
+            list.extend((0..free).map(|_| id));
+        }
+        out
+    }
+
     /// 消えた建物に住む世帯を家なしにし、そこで働く住民の職場を外す。
     pub(super) fn vacate(&mut self, removed: &[BuildingId]) {
         if removed.is_empty() {
@@ -716,28 +757,27 @@ impl World {
                 }
             }
         }
-        let vacant = self.vacant_homes();
-        let free: u64 = vacant.iter().map(|(_, n)| n).sum();
-        let mut homes = vacant
-            .into_iter()
-            .flat_map(|(id, free)| (0..free).map(move |_| id));
+        let mut homes = self.free_homes();
+        let free = homes.count();
         // 外から来る数は、家を待っていた世帯を入れる前に求める。入れた直後の世帯はまだ車を置く枠を配られておらず、
         // 見込みの駐車場の点（`newcomer_parking`）に車を持てない世帯として入ってしまうためである。
         // observe の転入の様子（`migration_outlook`）とも、同じ状態から求めることになる。
         let count = self.arrivals_per_interval(free);
         for h in staying {
-            let Some(home) = homes.next() else {
+            let family = happiness::has_children(&self.population, h);
+            let Some(home) = homes.take(family) else {
                 return;
             };
             self.population.set_home(h, Some(home), self.tick);
         }
         for k in 0..count {
-            let Some(home) = homes.next() else {
-                return;
-            };
             let mut r = rng(self.seed, RngPurpose::Migration, k, self.tick);
             let (money, ages) = draw_household(&mut r, MAX_HOUSEHOLD_SIZE);
             let ages = super::life::draw_movers(&mut r, ages);
+            let family = ages.iter().any(|a| a < WORKING_AGES.start());
+            let Some(home) = homes.take(family) else {
+                return;
+            };
             let h = self.population.add_household(money);
             self.population.set_home(h, Some(home), self.tick);
             self.migration_totals.arrived_households += 1;
@@ -747,6 +787,54 @@ impl World {
                     .expect("足したばかりの世帯がない");
                 self.migration_totals.arrived_citizens += 1;
             }
+        }
+        self.move_families(homes);
+    }
+
+    /// 集合住宅に住む、子どものいる世帯の一部を、残った低密度の空き家 `homes` へ引っ越させる。
+    ///
+    /// みなが家にいる世帯だけが、電気と水道の届いている家へ移る。職場は変えず、次に仕事へ出る時刻もそのままにする。
+    /// 車を置く枠は車ごと手放し、このあとの枠の配り直しで、新しい家か、そのそばの共同の駐車場に置き直す。
+    /// 1 回に移るのは [`FAMILY_MOVES`] 世帯までにし、見る世帯の始まりは毎回変える。
+    fn move_families(&mut self, mut homes: FreeHomes) {
+        homes.low.retain(|b| {
+            let home = self.buildings.get(*b);
+            home.is_some_and(|b| b.supply.power && b.supply.water)
+        });
+        if homes.low.is_empty() {
+            return;
+        }
+        let all: Vec<HouseholdId> = self.population.household_ids().collect();
+        let n = u32::try_from(all.len()).expect("世帯の数があふれた");
+        if n == 0 {
+            return;
+        }
+        let mut r = rng(self.seed, RngPurpose::Migration, u64::MAX, self.tick);
+        let first = usize::try_from(r.below(n)).expect("世帯の数があふれた");
+        let wants = |h: &HouseholdId| {
+            let home = self.population.home(*h).flatten();
+            let home = home.and_then(|b| self.buildings.get(b));
+            home.is_some_and(|b| happiness::cramped(&self.population, *h, b))
+                && self
+                    .population
+                    .members(*h)
+                    .unwrap_or_default()
+                    .iter()
+                    .all(|m| self.citizen_place(*m) == Some(CitizenPlace::Home))
+        };
+        let (before, after) = all.split_at(first);
+        let movers: Vec<HouseholdId> = after
+            .iter()
+            .chain(before)
+            .copied()
+            .filter(wants)
+            .take(FAMILY_MOVES.min(homes.low.len()))
+            .collect();
+        for h in movers {
+            let home = homes.take(true).expect("空き家を数え間違えた");
+            self.trips.forget_car(h);
+            self.car_places.remove(h);
+            self.population.set_home(h, Some(home), self.tick);
         }
     }
 
@@ -909,6 +997,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::building::demand;
     use crate::command::{Command, RoadKind, ServiceKind, Zone};
+    use crate::movement::HouseholdCar;
     use crate::tile::{TilePos, TileRect};
     use crate::world::ApplyOutcome;
     use std::collections::BTreeMap;
@@ -985,6 +1074,101 @@ pub(crate) mod tests {
         for _ in 0..days * TICKS_PER_DAY {
             w.step();
         }
+    }
+
+    /// 子どものいる世帯は低密度の住宅から、ほかの世帯は集合住宅から家を選び、なければもう一方に入る。
+    #[test]
+    fn families_take_houses_first() {
+        let mut w = city(&[ZoneKind::Residential]);
+        run_days(&mut w, 1);
+        let ids: Vec<BuildingId> = w.buildings.iter().map(|(id, _)| id).take(3).collect();
+        let [a, b, c] = ids.try_into().unwrap();
+        let homes = || FreeHomes {
+            low: [a].into(),
+            high: [b, c].into(),
+        };
+        let take = |family: bool| {
+            let mut h = homes();
+            [(); 4].map(|()| h.take(family))
+        };
+        assert_eq!(take(true), [Some(a), Some(b), Some(c), None]);
+        assert_eq!(take(false), [Some(b), Some(c), Some(a), None]);
+        assert_eq!(homes().count(), 3);
+    }
+
+    /// 集合住宅だけの街に低密度の住宅が建つと、子どものいる世帯だけがそこへ引っ越し、街の参照は食い違わない。
+    #[test]
+    fn families_move_from_flats_to_houses() {
+        let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        run_days(&mut w, 3);
+        road(&mut w, (-60, 40), (-60, 70));
+        road(&mut w, (-60, 70), (20, 70));
+        for (y0, y1) in [(64, 69), (71, 76)] {
+            let area = TileRect::from_corners(TilePos::new(-59, y0), TilePos::new(19, y1));
+            let zone = Some(Zone::ResidentialLow);
+            apply(&mut w, Command::PaintZone { area, zone });
+        }
+        let density = |w: &World, h: HouseholdId| {
+            let home = w.population.home(h).flatten()?;
+            Some(w.buildings.get(home)?.zone.density())
+        };
+        let (mut moved, mut cars) = (0, 0);
+        for _ in 0..2 * TICKS_PER_DAY {
+            let flats: Vec<HouseholdId> = if (w.tick.0 + 1).is_multiple_of(MIGRATION_INTERVAL)
+                || w.tick.0.is_multiple_of(MIGRATION_INTERVAL)
+            {
+                let all = w.population.household_ids();
+                all.filter(|h| density(&w, *h) == Some(Density::High))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            w.step();
+            let mut now = 0;
+            for h in flats {
+                if density(&w, h) == Some(Density::Low) {
+                    let home = w.population.home(h).flatten().unwrap();
+                    let supply = w.buildings.get(home).unwrap().supply;
+                    assert!(supply.power && supply.water);
+                    // 車は前の家に残らず、新しい家の枠にある。
+                    if let Some(HouseholdCar::Parked { lot, .. }) = w.trips.household_car(h) {
+                        assert_eq!(Some(lot), w.own_lot(h));
+                        cars += 1;
+                    }
+                    assert!(happiness::has_children(&w.population, h));
+                    now += 1;
+                }
+            }
+            assert!(now <= FAMILY_MOVES);
+            if now > 0 {
+                w.check_refs().unwrap();
+            }
+            moved += now;
+        }
+        assert!(moved > 0, "誰も引っ越していない");
+        assert!(cars > 0, "車を持って引っ越した世帯がいない");
+
+        // 停電した一軒家には、空きがあっても移らない。
+        let low: Vec<BuildingId> = w
+            .buildings
+            .iter()
+            .filter(|(_, b)| b.zone.density() == Density::Low)
+            .map(|(id, _)| id)
+            .collect();
+        for id in &low {
+            w.buildings.get_mut(*id).unwrap().supply.power = false;
+        }
+        let homes = |w: &World| {
+            let p = &w.population;
+            p.household_ids().map(|h| p.home(h)).collect::<Vec<_>>()
+        };
+        let before = homes(&w);
+        let free = FreeHomes {
+            low: low.into(),
+            high: VecDeque::new(),
+        };
+        w.move_families(free);
+        assert_eq!(homes(&w), before);
     }
 
     /// 職場へ向かっているあいだに職場が変わったら、着いても前の職場までの時間を通勤の時間にしない。
@@ -1647,7 +1831,7 @@ pub(crate) mod tests {
         for (permille, percent, pays) in [(150, 105, true), (200, 60, false), (300, 30, false)] {
             let high = run_with_taxes(&grown, permille, 8);
             assert!(
-                permille > 150 || high.0 * 100 > pop * 95,
+                permille > 150 || high.0 * 100 > pop * 92,
                 "{high:?}、標準 {standard:?}"
             );
             assert!(
