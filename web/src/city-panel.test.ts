@@ -10,6 +10,7 @@ import {
   demandFactorLines,
   factorLabel,
   formatPeople,
+  paintButtons,
   parseCityStats,
   resetUtilityTrends,
   signedPeople,
@@ -56,6 +57,7 @@ describe("街の数字", () => {
       mainNetwork: 0,
       powerTightOthers: 0,
       waterTightOthers: 0,
+      homeDemand: { low: 0, high: 0 },
       demandFactors: [[], [], [], []],
     });
   });
@@ -433,5 +435,34 @@ describe("utilityKey", () => {
     expect(utilityKey([power], true)).toBe(utilityKey([power.replace("3", "40")], true));
     expect(utilityKey([power], true)).not.toBe(utilityKey([power, water], true));
     expect(utilityKey([power], true)).not.toBe(utilityKey([power], false));
+  });
+});
+
+describe("塗るボタン", () => {
+  const stats = (low: number, high: number) => {
+    const v = new Array(CITY_STATS_LENGTH).fill(0);
+    v[29] = low;
+    v[30] = high;
+    return parseCityStats(v);
+  };
+
+  test("住宅は低密度と高密度に分け、需要の大きいほうを先に出す", () => {
+    const tools = (low: number, high: number) =>
+      paintButtons(stats(low, high), 0).map((b) => [b.tool, b.value]);
+    const [house, flat] = ["zone-ResidentialLow", "zone-Residential"];
+    expect(tools(130, 60)).toEqual([
+      [house, 130],
+      [flat, 60],
+    ]);
+    expect(tools(-20, 60)).toEqual([
+      [flat, 60],
+      [house, -20],
+    ]);
+  });
+
+  test("ほかの区画は 1 つだけ出す", () => {
+    expect(paintButtons(stats(1, 2), 2)).toEqual([
+      { tool: "zone-Industrial", name: "工業の区画を塗る", text: "塗る", value: null },
+    ]);
   });
 });

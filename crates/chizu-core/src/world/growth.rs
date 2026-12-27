@@ -1308,6 +1308,60 @@ mod tests {
         );
     }
 
+    /// 需要の大きい区画ほどよく引き、候補が 1 つなら乱数を使わない。
+    #[test]
+    fn zones_are_drawn_by_their_demand() {
+        let mut r = rng(0, RngPurpose::BuildingGrowth, 0, Tick(0));
+        let start = r.clone();
+        let one = [(Zone::Residential, 5)];
+        assert_eq!(draw_zone(&mut r, &one), Some(Zone::Residential));
+        assert_eq!(draw_zone(&mut r, &[]), None);
+        assert_eq!(r, start);
+        let two = [(Zone::Residential, 25), (Zone::ResidentialLow, 75)];
+        let low = (0..1_000)
+            .filter(|_| draw_zone(&mut r, &two) == Some(Zone::ResidentialLow))
+            .count();
+        assert!((700..800).contains(&low), "{low}");
+    }
+
+    /// 同じ長さの低密度と高密度の間口があるとき、一軒家のない街では低密度の家のほうが多く建つ。
+    #[test]
+    fn houses_fill_first_in_a_city_of_flats() {
+        use crate::world::people::tests::{city, run_days};
+        let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        run_days(&mut w, 3);
+        for (from, to) in [((-60, 40), (-60, 70)), ((-60, 70), (20, 70))] {
+            let road = Command::BuildRoad {
+                from: TilePos::new(from.0, from.1),
+                to: TilePos::new(to.0, to.1),
+                kind: RoadKind::Small,
+            };
+            assert_eq!(w.apply(&road), ApplyOutcome::Applied);
+        }
+        for (y, zone) in [(69, Zone::Residential), (71, Zone::ResidentialLow)] {
+            let area = TileRect::from_corners(TilePos::new(-59, y), TilePos::new(19, y));
+            let paint = Command::PaintZone {
+                area,
+                zone: Some(zone),
+            };
+            assert_eq!(w.apply(&paint), ApplyOutcome::Applied);
+        }
+        assert!(crate::building::house_shift(&w.city_stats()) > 0);
+        let built = |w: &World| {
+            let count = |z: Zone| {
+                let new = |b: &Building| b.area.min.y >= 69 && b.zone == z;
+                w.buildings().iter().filter(|(_, b)| new(b)).count()
+            };
+            [count(Zone::ResidentialLow), count(Zone::Residential)]
+        };
+        while built(&w)[0] < 8 {
+            assert!(w.tick().0 < 5 * TICKS_PER_DAY, "{:?}", built(&w));
+            w.step();
+        }
+        let [low, high] = built(&w);
+        assert!(low > high, "{low} {high}");
+    }
+
     /// 低密度の住宅は、一軒家の並ぶ形だけが建つ。縦横の道路沿いでは、間口 2、奥行き 3 以上はいつも私道の敷地で、
     /// それ以外は奥行き 2 までの通りに面した家である。どの建物も段階 2 で止まる。
     #[test]

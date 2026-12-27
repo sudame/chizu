@@ -376,6 +376,9 @@ observe の demandFactors（demand の内訳）:
   Commercial   shoppers 住民の買い物に要る職場、tax 税率で必要な職場が変わる分（基準より高いと負、低いと正）、existing いまの商業の職場の数（負）。
   Industrial   base いつもある需要、workers 商業で働かない働き手のうち工業に回る分に要る職場、tax 税率で変わる分（高いと負、低いと正）、existing いまの工業の職場の数（負）。
   Office       workers 同じくオフィスに回る分に要る職場（学校が足りている街の値）、schooling 学校が足りないためにオフィスに勤められない分（負）、tax 税率で変わる分（高いと負、低いと正）、existing いまのオフィスの職場の数（負）。
+  demand には、住宅を低密度と高密度に分けた ResidentialLow と ResidentialHigh も出る。Residential に、子どものいる世帯（population.families）の割合と、
+               低密度の家（population.lowDensityHomes）の割合の差 × 80 を、低密度には足し、高密度からは引いたものである（引くのは Residential の半分まで）。
+               住宅を塗るときは大きいほうを選ぶ。正の側の区画にだけ建物が建ち、段階が上がる。
   職場の区画の demand は「要る職場 − いまの職場」なので、existing が要る職場（shoppers か workers）を上回ると負になる。失業者の数では決まらない。
   負のときの案内（種類ごと）:
   Residential  vacantHomes が大きく負なら、空き家が埋まるのを待つ（住宅を塗り足さない）。jobless が負なら職場を増やす。

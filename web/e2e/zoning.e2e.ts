@@ -137,8 +137,23 @@ test("需要の絵を押すと内訳と塗るボタンが出て、塗るを押�
   await expect(factory).toHaveAttribute("aria-expanded", "true");
   await page.locator("#demand-paint").click();
   await expect(game.map).toHaveAttribute("data-tool", "zone-Industrial");
+  await expect(page.locator("#demand-paint-more")).toBeHidden();
   await factory.click();
   await expect(factors).toBeHidden();
+});
+
+test("住宅の需要は、低密度と高密度に分けて出し、どちらの道具も持てる", async ({ page, game }) => {
+  await game.open([ROAD], 1);
+  await openHudDetails(page);
+  await page.locator("#demand button").first().click();
+  const factors = page.locator("#demand-factors");
+  for (const [name, tool] of [
+    ["低密度の住宅", "zone-ResidentialLow"],
+    ["高密度の住宅", "zone-Residential"],
+  ] as const) {
+    await factors.getByRole("button", { name }).click();
+    await expect(game.map).toHaveAttribute("data-tool", tool);
+  }
 });
 
 test("需要の主題図では、建物のない区画を需要の高さの濃さで塗る", async ({ page, game }) => {
