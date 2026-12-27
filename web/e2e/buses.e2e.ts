@@ -77,6 +77,21 @@ test("路線ごとに運賃を変え、街の運賃に戻せる", async ({ page,
   await expect(row).toHaveAttribute("data-own", "false");
 });
 
+test("運賃を押してすぐ取り消すと、元の運賃から数え直す", async ({ page, game }) => {
+  await game.open([ROAD, ...BUS_LINE], 16);
+  await pickTool(page, "bus");
+  const row = page.locator("#line-list .line-money");
+  await expect(row).toHaveAttribute("data-fare", "5");
+  const raise = page.getByRole("button", { name: "の運賃を上げる" });
+  await raise.click();
+  await expect(page.locator("#undo")).toBeEnabled();
+  await page.keyboard.press("Control+z");
+  await expect(row.locator(".line-count")).toHaveText("5");
+  await expect(row).toHaveAttribute("data-own", "false");
+  await raise.click();
+  await expect(row).toHaveAttribute("data-fare", "6");
+});
+
 test("バス通りの道具を持つと、バスの通る道が地図に出て、効かない道は札で示す", async ({
   page,
   game,

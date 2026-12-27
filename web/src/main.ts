@@ -596,6 +596,7 @@ setupSaves(worker, element<HTMLElement>("#controls"), currentLook, (isNew, view)
   gaveUpWindow.reset();
   recentRides.reset();
   railStats = null;
+  lineMoney.forgetPresses();
 });
 // 路線の道具の途中の状態。路線を作るコマンドを送った時点で知っていた路線を覚え、できた路線を見分ける
 let lineDraft: LineDraft = EMPTY_DRAFT;
@@ -3685,7 +3686,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
       financePanel.rejected();
     }
     if (command === "SetLineFare" && message.outcome !== "Applied") {
-      lineMoney.rejected();
+      lineMoney.forgetPresses();
     }
     if (command !== undefined && command !== "SetSimSpeed") {
       showOutcome(command, message.outcome, message.reason);
@@ -3695,6 +3696,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   if (message.kind === "history") {
     undoHistory.update(message);
     if (message.moved !== null) {
+      lineMoney.forgetPresses();
       showMoved(message.moved);
     }
     return;

@@ -65,6 +65,8 @@ export class LineMoney {
     fare.append(icon("i-coin"), minus, count, plus);
     const reset = iconButton("i-undo", `${name}の運賃を、街の運賃に戻す`, () => {
       pending.reject();
+      // 次の数が届くまで、戻す前の運賃から上げ下げさせない
+      this.stats.delete(key);
       this.send(setLineFareCommand(ref, null));
     });
     reset.classList.add("line-fare-reset");
@@ -121,8 +123,8 @@ export class LineMoney {
     this.refresh();
   }
 
-  /** 運賃を断られたら、押した先の値を捨てる。 */
-  rejected(): void {
+  /** 押した先の値を捨てる。運賃を断られたとき、取り消したとき、別の街を開いたときに呼ぶ。 */
+  forgetPresses(): void {
     for (const p of this.pending.values()) {
       p.reject();
     }
