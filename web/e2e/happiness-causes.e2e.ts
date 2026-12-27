@@ -27,5 +27,5 @@ test("人口の下に、子ども、働く年齢、高齢の人の割合が出�
   await game.open(CONNECTED, 1, 7200);
   const ages = page.locator("#overview-ages");
   await expect(ages).toHaveAttribute("aria-label", /子ども.*働く年齢.*高齢/);
-  await expect(ages.locator(".figure").first()).toHaveText(/^\d+%$/);
+  await expect(ages.locator(".figure").first()).toHaveText(/^子ども \d+%$/);
 });
