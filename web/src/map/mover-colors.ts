@@ -9,17 +9,31 @@ import { hexRgb, type Rgb } from "./palette.ts";
 export type { Rgb };
 
 export const CAR_COLORS: readonly Rgb[] = [
-  "#a82e25",
+  "#b3302b",
+  "#34568f",
   "#3b6fcf",
   "#0f6f78",
-  "#7552c2",
-  "#6b8e23",
-  "#3e8bc0",
-  "#85593a",
   "#6b7a90",
+  "#3e8bc0",
+  "#85493a",
+  "#3c7652",
 ].map(hexRgb);
 
 export const WALKER_COLOR: Rgb = hexRgb("#d6336c");
+
+/** 人の形が見える細部の段での、服の色。引いたときの丸は、見分けやすいよう WALKER_COLOR だけにする。 */
+export const CLOTHES_COLORS: readonly Rgb[] = [
+  "#d6336c",
+  "#e8590c",
+  "#f2b01e",
+  "#2f9e63",
+  "#2b7fd4",
+  "#7b57c8",
+  "#f7f5f0",
+  "#41506b",
+].map(hexRgb);
+
+export const HAIR_COLORS: readonly Rgb[] = ["#2a2422", "#4a3024", "#7a4b2a", "#9a948c"].map(hexRgb);
 
 /** 移動体の ID から、車の色の番号を決める。movers.ts のシェーダーと同じ計算である。 */
 export function carColorIndex(id: number): number {

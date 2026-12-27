@@ -7,7 +7,13 @@
 import { PARKED_STRIDE } from "../protocol/messages.ts";
 import { type Lot, lotKey, type Strip } from "./lots.ts";
 import { CAR_COLORS, carColorIndex } from "./mover-colors.ts";
-import { CAR_FRONT_WINDOW, CAR_REAR_WINDOW } from "./movers.ts";
+import {
+  CAR_FRONT_WINDOW,
+  CAR_REAR_WINDOW,
+  CAR_ROOF_LIGHTEN,
+  CAR_WINDOW_SIDE,
+  GLASS_COLOR,
+} from "./movers.ts";
 import type { Color } from "./palette.ts";
 import { Geometry } from "./roads.ts";
 import { showsFine, showsMovers } from "./stages.ts";
@@ -19,11 +25,8 @@ export const PARKED_CAR_WIDTH = 0.225;
 const EDGE_SHADE = 0.7;
 /** 車の縁の太さ（マス）。 */
 const EDGE = 0.012;
-/** 窓の幅（車の幅の半分に対する割合）。走る車と同じ。 */
-const WINDOW_SIDE = 0.72;
-/** 窓を白へ寄せる割合と、屋根を白へ寄せる割合。走る車と同じ。 */
-const WINDOW_LIGHTEN = 0.55;
-const ROOF_LIGHTEN = 0.15;
+/** 細部の段で、車の角を斜めに落とす長さ（マス）。 */
+const CORNER = 0.045;
 
 export type TileRect = { minX: number; minY: number; maxX: number; maxY: number };
 
@@ -124,11 +127,9 @@ function carBox(
   v0: number,
   v1: number,
   color: Color,
-  length = PARKED_CAR_LENGTH,
-  width = PARKED_CAR_WIDTH,
 ): void {
-  const hl = length / 2;
-  const hw = width / 2;
+  const hl = PARKED_CAR_LENGTH / 2;
+  const hw = PARKED_CAR_WIDTH / 2;
   const a = slot.forward * u0 * hl;
   const b = slot.forward * u1 * hl;
   const lo = Math.min(a, b);
@@ -138,6 +139,56 @@ function carBox(
   } else {
     g.box(slot.cx + v0 * hw, slot.cy + lo, slot.cx + v1 * hw, slot.cy + hi, color);
   }
+}
+
+/** 角を落とした車体の輪郭。inset だけ内側へ縮める。carShape の座標で並べる。 */
+function bodyOutline(inset: number): [number, number][] {
+  const u = 1 - inset / (PARKED_CAR_LENGTH / 2);
+  const v = 1 - inset / (PARKED_CAR_WIDTH / 2);
+  const cu = u - CORNER / (PARKED_CAR_LENGTH / 2);
+  const cv = v - CORNER / (PARKED_CAR_WIDTH / 2);
+  return [
+    [cu, -v],
+    [u, -cv],
+    [u, cv],
+    [cu, v],
+    [-cu, v],
+    [-u, cv],
+    [-u, -cv],
+    [-cu, -v],
+  ];
+}
+const OUTLINE = bodyOutline(0);
+const INNER = bodyOutline(EDGE);
+/** 前の窓。走る車と同じく、鼻先へ向かって広がる台形にする。 */
+const WINDSHIELD: [number, number][] = (() => {
+  const [a, b] = CAR_FRONT_WINDOW;
+  const wide = CAR_WINDOW_SIDE + 0.5 * (b - a);
+  return [
+    [a, -CAR_WINDOW_SIDE],
+    [b, -wide],
+    [b, wide],
+    [a, CAR_WINDOW_SIDE],
+  ];
+})();
+
+/** carBox と同じ座標の多角形を置く。 */
+function carShape(
+  g: Geometry,
+  slot: Slot,
+  points: readonly (readonly [number, number])[],
+  color: Color,
+): void {
+  const hl = (slot.forward * PARKED_CAR_LENGTH) / 2;
+  const hw = PARKED_CAR_WIDTH / 2;
+  g.polygon(
+    points.map(([u, v]) =>
+      slot.alongX
+        ? ([slot.cx + u * hl, slot.cy + v * hw] as const)
+        : ([slot.cx + v * hw, slot.cy + u * hl] as const),
+    ),
+    color,
+  );
 }
 
 /** 停めてある車の頂点。車の色の面は寄りから、窓と屋根は細部の段から出す。 */
@@ -175,16 +226,25 @@ export function parkedGeometry(
       const g = meshes.cars;
       const e = EDGE / (PARKED_CAR_LENGTH / 2);
       const ew = EDGE / (PARKED_CAR_WIDTH / 2);
-      carBox(g, slot, -1, 1, -1, 1, shade(base, EDGE_SHADE));
-      carBox(g, slot, -1 + e, 1 - e, -1 + ew, 1 - ew, mix(base, 0));
+      if (withFine) {
+        carShape(g, slot, OUTLINE, shade(base, EDGE_SHADE));
+        carShape(g, slot, INNER, mix(base, 0));
+      } else {
+        // 引いているときは台数が多く、角は 1 ピクセルに満たないので、長方形で済ませる
+        carBox(g, slot, -1, 1, -1, 1, shade(base, EDGE_SHADE));
+        carBox(g, slot, -1 + e, 1 - e, -1 + ew, 1 - ew, mix(base, 0));
+      }
       if (withFine) {
         const f = meshes.fine;
-        const [fa = 0, fb = 0] = CAR_FRONT_WINDOW;
-        const [ra = 0, rb = 0] = CAR_REAR_WINDOW;
-        const glass = mix(base, WINDOW_LIGHTEN);
-        carBox(f, slot, fa, fb, -WINDOW_SIDE, WINDOW_SIDE, glass);
-        carBox(f, slot, ra, rb, -WINDOW_SIDE, WINDOW_SIDE, glass);
-        carBox(f, slot, rb, fa, -WINDOW_SIDE, WINDOW_SIDE, mix(base, ROOF_LIGHTEN));
+        const [ra, rb] = CAR_REAR_WINDOW;
+        const roofEnd = CAR_FRONT_WINDOW[0];
+        const side = CAR_WINDOW_SIDE;
+        const glass = mix(GLASS_COLOR, 0);
+        carShape(f, slot, WINDSHIELD, glass);
+        carBox(f, slot, ra, rb, -side, side, glass);
+        // 横の窓の帯の上に、屋根を重ねる
+        carBox(f, slot, rb, roofEnd, -0.82, 0.82, glass);
+        carBox(f, slot, rb, roofEnd, -side, side, mix(base, CAR_ROOF_LIGHTEN));
       }
     }
   }

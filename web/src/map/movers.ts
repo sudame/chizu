@@ -1,4 +1,4 @@
-// 三重バッファの移動体の枠を読み、WebGL2 で描く。歩く人は赤紫の丸、車とトラックは向きに沿った小さな角丸の長方形にする。
+// 三重バッファの移動体の枠を読み、WebGL2 で描く。歩く人は赤紫の丸、車とトラックとバスは向きに沿った小さな車の形にする。
 // 移動体の座標は枠の基準のチャンクの原点からのマスの数なので、カメラからの相対は基準の原点だけを
 // CPU で求めて渡す。遠くの座標でも f32 の桁が足りるようにするためで、道路の描き方と同じである。
 
@@ -7,9 +7,9 @@ import { layout, type SnapshotHeader } from "../protocol/snapshot.ts";
 import type { Camera, ChunkRange, Viewport } from "./camera.ts";
 import { SIDEWALK_WIDTH } from "./lanes.ts";
 import { LINE_COLORS } from "./lines.ts";
-import { CAR_COLORS, WALKER_COLOR } from "./mover-colors.ts";
+import { CAR_COLORS, CLOTHES_COLORS, HAIR_COLORS, WALKER_COLOR } from "./mover-colors.ts";
 import { MoverInterpolator, type MoverPaths } from "./mover-interpolation.ts";
-import { hex, hexRgb } from "./palette.ts";
+import { hex, hexRgb, type Rgb } from "./palette.ts";
 import { showsMovers, stageWeights } from "./stages.ts";
 
 /** 種類の番号。chizu-wasm の movers::KIND_WALK などと同じ。 */
@@ -23,8 +23,8 @@ export const KIND_VAN = 5;
 /** 路線バス。路線の色の番号（0〜7）を足した番号で届く。 */
 export const KIND_BUS = 16;
 
-// トラックの、運転席と荷台のあいだのすきま。車の四角の中の座標で書く
-export const TRUCK_GAP = [0.38, 0.5] as const;
+/** 止まっている移動体に立てる、種類の番号の印。画面の中だけで使う。車は制動灯を点け、人は足をそろえる。 */
+const STILL_BIT = 0x8000;
 
 const glslVec3 = ([r, g, b]: readonly number[]) => `vec3(${r}, ${g}, ${b})`;
 
@@ -32,19 +32,40 @@ const glslVec3 = ([r, g, b]: readonly number[]) => `vec3(${r}, ${g}, ${b})`;
 export const CAR_SHADOW_COLOR = hex("#3c4043", 0.25);
 const SHADOW_RGB = CAR_SHADOW_COLOR.slice(0, 3);
 const SHADOW_SHIFT_PX = 1;
-// 細部の段の、車の窓と屋根の位置。車の四角の中の座標（前後と左右に -1〜1、x の正が進む向き）で書く。
-// 前の窓を後ろの窓より広くして、どちらへ進むかを示す。屋根は車の色を白へ 15% 寄せる
-export const CAR_FRONT_WINDOW = [0.2, 0.6] as const;
-export const CAR_REAR_WINDOW = [-0.72, -0.5] as const;
-// 車の角の半径。車の幅の半分に対する割合で、幅の 35% にする
+// 車の四角の外に描く、影とぼかしの分の余白（ピクセル）
+const CAR_MARGIN_PX = "2.0";
+
+// 車の窓と屋根の位置。車の四角の中の座標（前後と左右に -1〜1、x の正が進む向き）で書く。
+// 前の窓を後ろの窓より広くして、どちらへ進むかを示す
+export const CAR_FRONT_WINDOW = [0.14, 0.46] as const;
+export const CAR_REAR_WINDOW = [-0.76, -0.56] as const;
+/** 窓の半分の幅。前の窓は、屋根の側がこの幅で、鼻先の側へ広がる。 */
+export const CAR_WINDOW_SIDE = 0.66;
+/** 屋根を白へ寄せる割合。 */
+export const CAR_ROOF_LIGHTEN = 0.16;
+/** 車、バス、電車の窓。 */
+export const GLASS_COLOR = hexRgb("#2f3b48");
+export const HEADLIGHT_COLOR = hexRgb("#ffdf7a");
+/** 尾灯と、止まっているあいだの制動灯。 */
+export const TAIL_COLOR = hexRgb("#8e1b16");
+export const BRAKE_COLOR = hexRgb("#ff2a1f");
+// トラックの、運転席と荷台のあいだのすきま
+const TRUCK_GAP = [0.42, 0.52] as const;
+// 車の角の半径。車の幅の半分に対する割合
 const CAR_CORNER = "0.7";
-const CAR_WINDOW_SIDE = "0.72";
-const CAR_ROOF_LIGHTEN = "0.15";
+
 // 細部の段の、人の肩の楕円の半径（進む向き、横）と、頭の丸の半径。人の四角の中の座標で書く
-export const WALKER_SHOULDER = [0.5, 1.0] as const;
-export const WALKER_HEAD = 0.38;
-/** 細部の段の、人の頭の色。 */
-export const WALKER_HEAD_COLOR = hexRgb("#5f3a2e");
+export const WALKER_SHOULDER = [0.56, 1.0] as const;
+export const WALKER_HEAD = 0.5;
+/** 細部の段の、人の大きさの半分（マス）。形が見分けられるよう、歩道の幅の半分より少し大きくする。 */
+const WALKER_FINE_HALF = 0.052;
+/** 歩く人が 2 歩で進む距離（マス）。基準のチャンクが変わっても歩調がずれないよう、チャンクの 1 辺を割り切る長さにする。 */
+const WALKER_STRIDE = 0.5;
+// 足が前後に出る分、人の四角を広げる倍率
+const WALKER_QUAD = "1.35";
+
+const glslColors = (name: string, colors: readonly Rgb[]) =>
+  `const vec3 ${name}[${colors.length}] = vec3[${colors.length}](\n  ${colors.map(glslVec3).join(",\n  ")}\n);`;
 
 const VERTEX = `#version 300 es
 in vec2 a_corner;
@@ -58,18 +79,26 @@ uniform float u_fine;
 // v_local は、移動体の中心からの、進む向きと横の向きの画面のピクセル。v_shadow は、影のずれ（右下へ
 // ${SHADOW_SHIFT_PX}px）を同じ向きで表したもの
 out vec2 v_local;
-out vec2 v_shadow;
-out vec2 v_half_px;
+flat out vec2 v_shadow;
+flat out vec2 v_half_px;
 flat out uint v_kind;
 flat out vec3 v_color;
-const vec3 BUS[${LINE_COLORS.length}] = vec3[${LINE_COLORS.length}](
-  ${LINE_COLORS.map((c) => glslVec3(hexRgb(c))).join(",\n  ")}
-);
-const vec3 CAR[${CAR_COLORS.length}] = vec3[${CAR_COLORS.length}](
-  ${CAR_COLORS.map(glslVec3).join(",\n  ")}
-);
+// 止まっていれば 1
+flat out float v_still;
+// 人の髪の色と、前後に出した足の位置（-1〜1）
+flat out vec3 v_hair;
+flat out float v_step;
+${glslColors(
+  "BUS",
+  LINE_COLORS.map((c) => hexRgb(c)),
+)}
+${glslColors("CAR", CAR_COLORS)}
+${glslColors("CLOTHES", CLOTHES_COLORS)}
+${glslColors("HAIR", HAIR_COLORS)}
 void main() {
-  uint kind = a_heading_kind >> 16u;
+  uint raw = a_heading_kind >> 16u;
+  uint kind = raw & ${STILL_BIT - 1}u;
+  v_still = (raw & ${STILL_BIT}u) != 0u ? 1.0 : 0.0;
   float angle = float(a_heading_kind & 0xffffu) * (6.2831853 / 65536.0);
   vec2 along = vec2(cos(angle), sin(angle));
   vec2 across = vec2(-along.y, along.x);
@@ -80,7 +109,7 @@ void main() {
   // トラックは車の 1.6 倍、宅配の車は 1.15 倍の長さにする
   // バスはいちばん長く、少し広くして、遠目でも車と見分けられるようにする
   bool bus = kind >= ${KIND_BUS}u;
-  bool car = bus || kind == ${KIND_CAR}u || kind == ${KIND_TRUCK}u || kind == ${KIND_VAN}u;
+  bool car = kind != ${KIND_WALK}u;
   vec2 half_px = car
     ? (bus
       ? max(vec2(0.42, 0.085) * u_zoom, vec2(4.5, 1.5))
@@ -89,9 +118,11 @@ void main() {
       : kind == ${KIND_VAN}u
       ? max(vec2(0.23, 0.068) * u_zoom, vec2(2.0, 1.0))
       : max(vec2(0.2, 0.065) * u_zoom, vec2(2.0, 1.0)))
-    : vec2(max(${SIDEWALK_WIDTH / 2} * u_zoom, 1.5));
-  // 細部の段では、車の影を同じ四角の中で描くので、四角を影のずれの分だけ広げる
-  vec2 quad = car && u_fine > 0.0 ? half_px + ${SHADOW_SHIFT_PX}.0 : half_px;
+    : vec2(max(mix(${SIDEWALK_WIDTH / 2}, ${WALKER_FINE_HALF}, u_fine) * u_zoom, 1.5));
+  // 縁のぼかしと影を同じ四角の中で描くので、四角をその分だけ広げる
+  vec2 quad = car
+    ? half_px + (u_fine > 0.0 ? ${CAR_MARGIN_PX} : 0.5)
+    : half_px * (u_fine > 0.0 ? ${WALKER_QUAD} : 1.0) + 0.5;
   vec2 local = a_corner * quad;
   // 停止線は車の長さで決まるので、トラックの前の端も車の前の端に合わせ、長い分は後ろへ延ばす
   float back = bus || kind == ${KIND_TRUCK}u || kind == ${KIND_VAN}u ? half_px.x - max(0.2 * u_zoom, 2.0) : 0.0;
@@ -106,125 +137,161 @@ void main() {
   uint h = a_id * 0x9e3779b1u;
   h = (h ^ (h >> 16u)) * 0x85ebca6bu;
   h ^= h >> 13u;
-  v_color = bus ? BUS[kind - ${KIND_BUS}u] : car ? CAR[h % ${CAR_COLORS.length}u] : ${glslVec3(WALKER_COLOR)};
+  // 人は、丸で描くあいだはどの人も同じ色にし、人の形が見える細部の段で服の色を分ける
+  v_color = bus
+    ? BUS[(kind - ${KIND_BUS}u) % ${LINE_COLORS.length}u]
+    : car
+    ? CAR[h % ${CAR_COLORS.length}u]
+    : mix(${glslVec3(WALKER_COLOR)}, CLOTHES[h % ${CLOTHES_COLORS.length}u], u_fine);
+  v_hair = HAIR[(h >> 8u) % ${HAIR_COLORS.length}u];
+  // 足は、時刻でなく進んだ距離で動かす。ゲームを止めれば足も止まる
+  v_step = (1.0 - v_still) * sin(dot(a_pos, along) * ${6.2831853 / WALKER_STRIDE} + float(h & 7u));
 }`;
 
-// 車は少し暗い縁と、前（進む向き）の白い窓を描き、向きが分かるようにする。人は白い縁の丸にする。
-// 縁と窓は、画面で描ける大きさのときだけ描く。
-// 細部の段（u_fine）では、車に後ろの窓と、少し明るい屋根を描き足す。窓は前を広くする。
-// 人は、白い縁の丸から、進む向きに直角な肩の楕円と、その上の頭の丸の形に移す。
-// 車は角を丸める。車の影は、車の外の、右下へずらした角丸の四角に入る所だけを影の色で塗る。
+// 車は、丸い角の車体に、暗い窓、前の灯火、尾灯を描いて、どちらへ進むかを形で示す。止まっている車は制動灯が
+// 明るくなるので、詰まっている所が赤い灯の列で分かる。窓と灯火は、画面で描ける大きさのときだけ描く。
+// 人は、引いているあいだは白い縁の丸にし、細部の段（u_fine）で、足、肩、手、頭の形に移す。
 // 影のために描く回を分けると、ソフトウェアの描画で 1 フレームが数 ms 重くなるので、同じ回で描く
 const FRAGMENT = `#version 300 es
 precision mediump float;
 in vec2 v_local;
-in vec2 v_shadow;
-in vec2 v_half_px;
+flat in vec2 v_shadow;
+flat in vec2 v_half_px;
 flat in uint v_kind;
 flat in vec3 v_color;
+flat in float v_still;
+flat in vec3 v_hair;
+flat in float v_step;
 uniform float u_alpha;
+// 画面の 1 画素の大きさ（CSS のピクセル）。縁をこの幅でぼかす
+uniform float u_pixel;
 // 頂点のシェーダーと同じ精度にそろえる（そろえないと、つなぐときに断られる）
 uniform highp float u_fine;
 out vec4 color;
-bool inCorner(vec2 p, vec2 half_px) {
-  vec2 q = abs(p) - half_px + ${CAR_CORNER} * half_px.y;
-  return q.x > 0.0 && q.y > 0.0;
-}
+const vec3 GLASS = ${glslVec3(GLASS_COLOR)};
 float roundedBox(vec2 p, vec2 half_px) {
   float r = ${CAR_CORNER} * half_px.y;
   vec2 q = abs(p) - half_px + r;
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
+bool within(float v, float a, float b) {
+  return v > a && v < b;
+}
+// 車体の中の点の色。k は車の四角の中の座標（-1〜1）
+vec3 carBody(vec2 k, vec3 c) {
+  float side = abs(k.y);
+  if (within(k.x, ${CAR_FRONT_WINDOW[0]}, ${CAR_FRONT_WINDOW[1]})) {
+    // 前の窓は、鼻先へ向かって広がる台形
+    return side < ${CAR_WINDOW_SIDE} + 0.5 * (k.x - ${CAR_FRONT_WINDOW[0]}) ? GLASS : c;
+  }
+  if (within(k.x, ${CAR_REAR_WINDOW[0]}, ${CAR_REAR_WINDOW[1]})) {
+    return side < ${CAR_WINDOW_SIDE} ? GLASS : c;
+  }
+  if (within(k.x, ${CAR_REAR_WINDOW[1]}, ${CAR_FRONT_WINDOW[0]})) {
+    // 屋根の両脇に、横の窓を細く見せる
+    return side > ${CAR_WINDOW_SIDE} && side < 0.82
+      ? mix(c, GLASS, u_fine)
+      : mix(c, vec3(1.0), ${CAR_ROOF_LIGHTEN} * u_fine);
+  }
+  return c;
+}
+vec3 truckBody(vec2 k, vec3 c, bool van) {
+  if (within(k.x, 0.68, 0.86) && abs(k.y) < 0.78) {
+    return GLASS;
+  }
+  if (k.x > ${TRUCK_GAP[1]}) {
+    return c;
+  }
+  if (k.x > ${TRUCK_GAP[0]}) {
+    return van ? c : GLASS;
+  }
+  // 荷台は、車の色を残した明るい箱
+  return mix(c, vec3(1.0), van ? 0.5 : 0.7);
+}
+vec3 busBody(vec2 k, vec3 c) {
+  float side = abs(k.y);
+  if (within(k.x, 0.82, 0.94) && side < 0.8) {
+    return GLASS;
+  }
+  // 白い屋根の両脇に路線の色を残す
+  if (within(k.x, -0.88, 0.72) && side < 0.55) {
+    bool unit = side < 0.3 && (within(k.x, -0.62, -0.3) || within(k.x, 0.12, 0.44));
+    return mix(vec3(1.0), vec3(0.78, 0.81, 0.84), unit ? u_fine : 0.0);
+  }
+  return c;
+}
+vec4 vehicle() {
+  // 角丸の長方形の縁までの距離（画面のピクセル）。内側で負になる
+  float sd = roundedBox(v_local, v_half_px);
+  float cover = clamp(0.5 - sd / u_pixel, 0.0, 1.0);
+  float shade = u_fine > 0.0 && cover < 1.0
+    ? ${CAR_SHADOW_COLOR[3]} * u_fine * clamp(0.5 - 0.5 * roundedBox(v_local - v_shadow, v_half_px), 0.0, 1.0)
+    : 0.0;
+  float alpha = cover + shade * (1.0 - cover);
+  if (alpha <= 0.0) {
+    discard;
+  }
+  vec3 c = v_color;
+  vec2 k = v_local / v_half_px;
+  bool bus = v_kind >= ${KIND_BUS}u;
+  if (v_half_px.y >= 1.3) {
+    vec3 body = bus
+      ? (v_half_px.y >= 2.0 ? busBody(k, c) : c)
+      : v_kind == ${KIND_CAR}u
+      ? carBody(k, c)
+      : truckBody(k, c, v_kind == ${KIND_VAN}u);
+    // 縁を少し暗くして、明るい道路から浮かせる
+    float rim = v_half_px.y >= 2.0 ? 0.3 * clamp(sd + 1.25, 0.0, 1.0) : 0.0;
+    c = body * (1.0 - rim);
+  }
+  // 灯火。明るい道路に溶けて角が欠けて見えないよう、車体の縁を残して内側に置く。長さは車の大きさによらず、幅の割合で決める
+  float end = (v_half_px.x - abs(v_local.x)) / v_half_px.y;
+  bool lamp = abs(k.y) > 0.34 && abs(k.y) < 0.9;
+  if (v_local.x < 0.0) {
+    if (v_still > 0.5 && end < 0.5) {
+      c = ${glslVec3(BRAKE_COLOR)};
+    } else if (lamp && end > 0.1 && end < 0.34) {
+      c = mix(c, ${glslVec3(TAIL_COLOR)}, u_fine);
+    }
+  } else if (lamp && end > 0.12 && end < 0.42) {
+    c = mix(c, ${glslVec3(HEADLIGHT_COLOR)}, u_fine);
+  }
+  return vec4(mix(${glslVec3(SHADOW_RGB)}, c, cover / alpha), alpha);
+}
+// 楕円の縁までのおよその距離（ピクセル）
+float ellipse(vec2 p, vec2 radius) {
+  return (length(p / radius) - 1.0) * min(radius.x, radius.y);
+}
+void over(inout vec4 under, vec3 top, float sd) {
+  float a = clamp(0.5 - sd / u_pixel, 0.0, 1.0);
+  under = vec4(mix(under.rgb, top, a), max(under.a, a));
+}
+vec4 walker() {
+  float r = v_half_px.x;
+  float d = length(v_local);
+  float cover = clamp(0.5 - (d - r) / u_pixel, 0.0, 1.0);
+  vec4 coarse = vec4(r >= 2.0 && r - d < 1.0 ? vec3(1.0) : v_color, cover);
+  if (u_fine <= 0.0) {
+    return coarse;
+  }
+  float s = v_local.y < 0.0 ? 1.0 : -1.0;
+  vec2 q = vec2(v_local.x, abs(v_local.y)) / r;
+  vec2 shoulder = vec2(${WALKER_SHOULDER[0]}, ${WALKER_SHOULDER[1]});
+  // 足もとの影、足、手、肩、頭の順に重ねる。足と手は左右で逆に振る
+  vec4 fine = vec4(${glslVec3(SHADOW_RGB)}, 0.3 * clamp(1.0 - ellipse(v_local - v_shadow, shoulder * r), 0.0, 1.0));
+  over(fine, vec3(0.2, 0.22, 0.27), ellipse(q - vec2(0.1 + 0.62 * s * v_step, 0.38), vec2(0.42, 0.24)) * r);
+  over(fine, vec3(0.91, 0.7, 0.55), ellipse(q - vec2(0.1 - 0.5 * s * v_step, 0.86), vec2(0.26, 0.2)) * r);
+  over(fine, v_color, ellipse(q, shoulder) * r);
+  over(fine, v_hair, (length(q) - ${WALKER_HEAD}) * r);
+  float a = mix(coarse.a, fine.a, u_fine);
+  return vec4(mix(coarse.rgb * coarse.a, fine.rgb * fine.a, u_fine) / max(a, 1e-3), a);
+}
 void main() {
-  vec2 v_corner = v_local / v_half_px;
-  if (v_kind >= ${KIND_BUS}u || v_kind == ${KIND_CAR}u || v_kind == ${KIND_TRUCK}u || v_kind == ${KIND_VAN}u) {
-    // 角丸の長方形の縁までの距離（画面のピクセル）。内側で負になる
-    float sd = roundedBox(v_local, v_half_px);
-    // 角の丸みだけを、縁の 1 ピクセルでなめらかに抜く。まっすぐな辺は四角の端で切れる
-    bool outside = abs(v_corner.x) > 1.0 || abs(v_corner.y) > 1.0;
-    float cover = outside ? 0.0 : inCorner(v_local, v_half_px) ? clamp(0.5 - sd, 0.0, 1.0) : 1.0;
-    float shade = u_fine > 0.0 && cover < 1.0 && roundedBox(v_local - v_shadow, v_half_px) <= 0.0
-      ? ${CAR_SHADOW_COLOR[3]} * u_fine
-      : 0.0;
-    float alpha = cover + shade * (1.0 - cover);
-    if (alpha <= 0.0) {
-      discard;
-    }
-    vec3 c = v_color;
-    vec3 coarse = c;
-    vec3 fine = c;
-    if (v_half_px.y >= 2.0 && sd > -0.75) {
-      coarse = c * 0.7;
-      fine = coarse;
-    } else {
-      bool bus = v_kind >= ${KIND_BUS}u;
-      bool truck = !bus && v_kind != ${KIND_CAR}u;
-      if (bus) {
-        // 白い屋根の両脇に路線の色を残し、前に窓を開ける
-        float x = v_corner.x;
-        float y = abs(v_corner.y);
-        if (x > 0.8 && x < 0.94 && y < ${CAR_WINDOW_SIDE}) {
-          fine = vec3(0.23, 0.25, 0.27);
-        } else if (x > -0.86 && x < 0.7 && y < 0.5) {
-          fine = vec3(1.0);
-        }
-        coarse = v_half_px.y >= 2.0 ? fine : c;
-      }
-      if (truck) {
-        // 荷台を明るくし、運転席とのあいだを暗い線で分ける
-        float x = v_corner.x;
-        if (x >= ${TRUCK_GAP[0]} && x <= ${TRUCK_GAP[1]}) {
-          fine = c * 0.6;
-        } else if (x < ${TRUCK_GAP[0]}) {
-          fine = mix(c, vec3(1.0), 0.3);
-        } else if (x > 0.68 && x < 0.86 && abs(v_corner.y) < ${CAR_WINDOW_SIDE}) {
-          fine = mix(c, vec3(1.0), 0.55);
-        }
-        coarse = mix(c, fine, 0.6);
-      }
-      if (!truck && !bus && v_half_px.x >= 4.0 && v_corner.x > 0.25 && v_corner.x < 0.6) {
-        coarse = mix(c, vec3(1.0), 0.55);
-      }
-      float side = abs(v_corner.y);
-      if (!truck && !bus && side < ${CAR_WINDOW_SIDE}) {
-        float x = v_corner.x;
-        if (x > ${CAR_FRONT_WINDOW[0]} && x < ${CAR_FRONT_WINDOW[1]}) {
-          fine = mix(c, vec3(1.0), 0.55);
-        } else if (x > ${CAR_REAR_WINDOW[0]} && x < ${CAR_REAR_WINDOW[1]}) {
-          fine = mix(c, vec3(1.0), 0.55);
-        } else if (x >= ${CAR_REAR_WINDOW[1]} && x <= ${CAR_FRONT_WINDOW[0]}) {
-          fine = mix(c, vec3(1.0), ${CAR_ROOF_LIGHTEN});
-        }
-      }
-    }
-    vec3 body = mix(coarse, fine, u_fine);
-    color = vec4(mix(${glslVec3(SHADOW_RGB)}, body, cover / alpha), alpha * u_alpha);
-    return;
-  }
-  float r = length(v_corner);
-  bool rim = v_half_px.x >= 2.0 && (1.0 - r) * v_half_px.x < 1.0;
-  vec4 coarse = r > 1.0 ? vec4(0.0) : vec4(rim ? vec3(1.0) : v_color, 1.0);
-  vec4 fine = vec4(0.0);
-  if (u_fine > 0.0) {
-    // 進む向き（x）に薄く、横（y）に広い肩の楕円と、真ん中の頭の丸
-    vec2 q = v_corner / vec2(${WALKER_SHOULDER[0]}, ${WALKER_SHOULDER[1]});
-    float shoulder = length(q);
-    float head = length(v_corner) / ${WALKER_HEAD};
-    // 楕円の縁までの距離を画面のピクセルで近似し（楕円の式の値を、画面のピクセルあたりの変わり方で割る）、
-    // どの向きでも 1px の縁にする
-    vec2 slope = q / (vec2(${WALKER_SHOULDER[0]}, ${WALKER_SHOULDER[1]}) * v_half_px.x);
-    float perPx = length(slope) / max(shoulder, 1e-4);
-    if (head <= 1.0) {
-      fine = vec4(${glslVec3(WALKER_HEAD_COLOR)}, 1.0);
-    } else if (shoulder <= 1.0) {
-      fine = vec4(1.0 - shoulder < perPx ? vec3(1.0) : v_color, 1.0);
-    }
-  }
-  vec4 c = mix(coarse, fine, u_fine);
+  vec4 c = v_kind == ${KIND_WALK}u ? walker() : vehicle();
   if (c.a <= 0.0) {
     discard;
   }
-  color = vec4(c.rgb / c.a, c.a * u_alpha);
+  color = vec4(c.rgb, c.a * u_alpha);
 }`;
 
 export class MoverLayer {
@@ -233,7 +300,7 @@ export class MoverLayer {
   readonly #vao: WebGLVertexArrayObject;
   readonly #instances: WebGLBuffer;
   readonly #u: Record<
-    "offset" | "zoom" | "viewport" | "alpha" | "fine",
+    "offset" | "zoom" | "viewport" | "alpha" | "fine" | "pixel",
     WebGLUniformLocation | null
   >;
   // WebGL に SharedArrayBuffer を直に渡せないブラウザがあるので、枠の中身をここに写してから送る
@@ -262,6 +329,7 @@ export class MoverLayer {
       viewport: gl.getUniformLocation(program, "u_viewport"),
       alpha: gl.getUniformLocation(program, "u_alpha"),
       fine: gl.getUniformLocation(program, "u_fine"),
+      pixel: gl.getUniformLocation(program, "u_pixel"),
     };
     this.#vao = gl.createVertexArray();
     gl.bindVertexArray(this.#vao);
@@ -342,6 +410,12 @@ export class MoverLayer {
         this.firstOf.set(kind, at(i));
       }
     }
+    for (let i = 0; i < count; i++) {
+      if (this.#interpolator.isStill(i)) {
+        const at = i * layout.moverWords + layout.mover.headingKind;
+        this.#copy[at] = (this.#copy[at] ?? 0) | (STILL_BIT << 16);
+      }
+    }
     gl.bindBuffer(gl.ARRAY_BUFFER, this.#instances);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.#copy, 0, used);
     gl.useProgram(this.#program);
@@ -358,6 +432,7 @@ export class MoverLayer {
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
     gl.bindVertexArray(this.#vao);
     gl.uniform1f(this.#u.fine, weights.fine);
+    gl.uniform1f(this.#u.pixel, viewport.width / gl.drawingBufferWidth);
     gl.uniform1f(this.#u.alpha, weights.movers);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
     gl.bindVertexArray(null);

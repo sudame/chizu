@@ -138,12 +138,15 @@ describe("停まっている車の頂点", () => {
     expect(Array.from(b.subarray(0, a.length))).toEqual(Array.from(a));
   });
 
-  test("窓と屋根は細部の段のときだけ作り、1 台に 3 つの長方形を足す", () => {
+  test("窓と屋根は細部の段のときだけ作り、車体の角もそのときだけ落とす", () => {
     const off = parkedGeometry(LOTS, only(4), VIEW, false);
     const on = parkedGeometry(LOTS, only(4), VIEW, true);
     expect(off.fine.vertexCount).toBe(0);
-    expect(on.fine.vertexCount).toBe(4 * 3 * 6);
-    expect(on.cars.vertexCount).toBe(off.cars.vertexCount);
+    // 前と後ろの窓、横の窓、屋根
+    expect(on.fine.vertexCount).toBe(4 * 4 * 6);
+    // 車体の縁と面が、長方形から八角形になる
+    expect(off.cars.vertexCount).toBe(4 * 2 * 6);
+    expect(on.cars.vertexCount).toBe(4 * 2 * 18);
   });
 });
 
@@ -251,7 +254,7 @@ describe("ParkedCache", () => {
   test("細部の段に出入りすると窓と屋根を作り直し、駐車場の形が変わると作り直す", () => {
     const c = fresh();
     expect(c.update(16, VIEW)?.fine.vertexCount).toBe(0);
-    expect(c.update(40, VIEW)?.fine.vertexCount).toBe(4 * 3 * 6);
+    expect(c.update(40, VIEW)?.fine.vertexCount).toBe(4 * 4 * 6);
     expect(c.update(40, VIEW)).toBeNull();
     expect(c.update(16, VIEW)?.fine.vertexCount).toBe(0);
     c.setLots(new Map());

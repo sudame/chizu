@@ -118,6 +118,26 @@ describe("MoverInterpolator", () => {
     expect(at(TICK_MS * 3)).toEqual({ x: 10, y: 20 });
   });
 
+  it("前の tick から動いていない移動体だけを、止まっているとみなす", () => {
+    const i = new MoverInterpolator();
+    const at = (x: number) => [
+      { id: 1, x: 3, y: 4 },
+      { id: 2, x, y: 4 },
+    ];
+    run(i, 0, 10, at(5));
+    // 前の位置が分からないあいだは、止まっているとみなさない
+    expect([i.isStill(0), i.isStill(1)]).toEqual([false, false]);
+    run(i, TICK_MS, 11, at(6));
+    expect([i.isStill(0), i.isStill(1)]).toEqual([true, false]);
+    // 並びが入れ替わっても、同じ移動体を見る
+    run(i, TICK_MS * 2, 12, at(7).reverse());
+    expect([i.isStill(0), i.isStill(1)]).toEqual([false, true]);
+    // 動いていた移動体が止まる。間隔の途中の枠でも変わらない
+    run(i, TICK_MS * 4, 13, at(7));
+    run(i, TICK_MS * 4.5, 13, at(7));
+    expect([i.isStill(0), i.isStill(1)]).toEqual([true, true]);
+  });
+
   it("速度の値ではなく、tick が届いた時刻の差から区間を測る", () => {
     const i = new MoverInterpolator();
     // header.speed は 6 倍（公称 33ms）だが、重くて 133ms ごとにしか tick が届かない
