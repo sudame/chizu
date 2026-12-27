@@ -248,6 +248,7 @@ impl Trips {
         self.due.clear();
         self.queues.clear();
         self.exits.clear();
+        self.bus_exits.clear();
         (self.counted_since, self.counted_version) = (self.clock, net.version());
         for t in self.rows.iter_mut().flatten() {
             t.schedule = None;
@@ -459,8 +460,8 @@ impl Trips {
     }
 }
 
-/// 路線バスだけの車線を走るバス（`bus`）の、リンクを抜けるまでの遅れ（ms）。測った遅れ `delay` はほかの車の列に並ぶ
-/// 時間なので、交差点を 1 台ぶん待つ時間までにする。ほかの車と、専用の車線のないリンクでは `delay` のままにする。
+/// 路線バスだけの車線を走るバス（`bus`）の、リンクを抜けるまでの遅れ（ms）。経路の費用
+/// （`Delay::on_own_lane`）と同じ上限までにする。ほかの車と、専用の車線のないリンクでは `delay` のままにする。
 pub(super) fn own_lane_delay(net: &Network, link: LinkId, bus: bool, delay: u64) -> u64 {
     if bus && net.has_bus_lane(link) {
         delay.min(QUEUE_MS_PER_CAR)

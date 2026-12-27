@@ -382,6 +382,54 @@ fn a_loaded_bus_carries_its_riders_before_leaving() {
     assert_eq!(w.rail().buses().count(), 1);
 }
 
+/// 通りを西の端から東の端まで走る車を 1 台出す。
+fn drive_along(w: &mut World) {
+    let spot = |x| SidewalkPos {
+        tile: at(x, 0),
+        step: (1, 0),
+        along: crate::units::LaneOffset(0),
+    };
+    let (net, now) = (&w.network, w.tick);
+    let router = &mut w.router.router;
+    w.trips
+        .spawn_drives(net, router, &[(spot(-150), spot(150))], now);
+}
+
+/// 混んだバス通りのバスは、空いた並行する道があっても、自分の車線のある通りを走り続ける。ほかの車は並行する道へ回る。
+#[test]
+fn buses_stay_on_their_street_when_the_cars_jam() {
+    for speed in [SimSpeed::NORMAL, SimSpeed::new(48).unwrap(), SimSpeed::MAX] {
+        let (mut w, _) = jammed_town(RoadKind::Bus, speed);
+        for ((ax, ay), (bx, by)) in [
+            ((-140, 0), (-140, 30)),
+            ((-140, 30), (140, 30)),
+            ((140, 30), (140, 0)),
+        ] {
+            let (from, to, kind) = (at(ax, ay), at(bx, by), RoadKind::Medium);
+            ok(w.apply(&Command::BuildRoad { from, to, kind }));
+        }
+        let (mut on, mut off, mut cars_off) = (0, 0, 0);
+        for t in 0..3_000 {
+            if t % 2 == 0 {
+                drive_along(&mut w);
+            }
+            w.step();
+            for (_, trip) in w.trips.iter().filter(|(_, t)| !t.waiting()) {
+                let here = w.network.has_bus_lane(trip.link());
+                match (trip.is_bus(), here) {
+                    (true, true) => on += 1,
+                    (true, false) => off += 1,
+                    (false, false) => cars_off += 1,
+                    _ => {}
+                }
+            }
+        }
+        assert!(on > 500, "{speed:?}：バスが走っていない（{on}）");
+        assert_eq!(off, 0, "{speed:?}：バス通りの外を走った");
+        assert!(cars_off > 0, "{speed:?}：車が混んでいない");
+    }
+}
+
 /// 種類 `kind` の通りを車で混ませ、速さ `speed` でバスを走らせた街と、路線。
 fn jammed_town(kind: RoadKind, speed: SimSpeed) -> (World, LineId) {
     let (mut w, line) = bus_town(2);
@@ -450,23 +498,9 @@ fn a_busy_street_can_become_a_bus_street_and_back() {
             RoadKind::Bus,
             RoadKind::Small,
         ] {
-            let drives = [(
-                SidewalkPos {
-                    tile: at(-150, 0),
-                    step: (1, 0),
-                    along: crate::units::LaneOffset(0),
-                },
-                SidewalkPos {
-                    tile: at(150, 0),
-                    step: (1, 0),
-                    along: crate::units::LaneOffset(0),
-                },
-            )];
             for t in 0..600 {
                 if t % 2 == 0 {
-                    let (net, now) = (&w.network, w.tick);
-                    w.trips
-                        .spawn_drives(net, &mut w.router.router, &drives, now);
+                    drive_along(&mut w);
                 }
                 w.step();
             }

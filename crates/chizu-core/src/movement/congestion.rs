@@ -89,7 +89,7 @@ pub(super) const QUEUED_BELOW: i32 = 2_000;
 
 /// 並んでいる車 1 台が、1 車線のリンクを抜けるまでに足す遅れ（ms）の下限。
 /// 交差する流れのある交差点や信号では、車線の先頭から 4 tick に 1 台ほど抜けるので、その見積もりにする。
-pub(super) const QUEUE_MS_PER_CAR: u64 = 4_000;
+pub(crate) const QUEUE_MS_PER_CAR: u64 = 4_000;
 
 /// 経路の費用で、1 tick にあたる時間（ms）。道路の最高速度（mm/tick）で進む時間を ms で数えるため、
 /// 1 tick を 1 秒とみなしている（`routing::graph`）。
@@ -117,7 +117,11 @@ impl Trips {
         if self.is_coarse() {
             self.stats.last_volumes(self.clock)
         } else {
-            self.exits.iter().map(|(l, n)| (*l, *n)).collect()
+            let mut all = self.exits.clone();
+            for (l, n) in &self.bus_exits {
+                *all.entry(*l).or_insert(0) += n;
+            }
+            all.into_iter().collect()
         }
     }
 
@@ -139,6 +143,7 @@ impl Trips {
     /// 待つ車は、区間の途中で止まっているので数える。
     pub fn queue_delays(&mut self, net: &Network, now: Tick) -> Delays {
         let exits = core::mem::take(&mut self.exits);
+        self.bus_exits.clear();
         let since = core::mem::replace(&mut self.counted_since, now);
         let version = core::mem::replace(&mut self.counted_version, net.version());
         let counted_ms = now
@@ -385,11 +390,14 @@ mod tests {
         let queued = SATURATED_PER_LANE + 1;
         stopped_cars(&mut trips, &n, 0, (19 - queued as i64)..19, 19);
         trips.exits.insert(small, 5);
+        // 自分だけの車線を抜けたバスは、交通量には数え、車の列が進む速さには数えない。
+        trips.bus_exits.insert(small, 3);
+        assert_eq!(trips.passed_cars(), [(small, 8)]);
         let d = estimate(&mut trips, &n, 2 * BAND_TICKS);
         let band_ms = BAND_TICKS * MS_PER_TICK;
         assert_eq!(d.get(small), queued * (band_ms / 5));
         // 抜けた台数は見積もるたびに 0 に戻す。抜けた車がいなければ、時間帯に 1 台抜けたものとして数える。
-        assert!(trips.exits.is_empty());
+        assert!(trips.exits.is_empty() && trips.bus_exits.is_empty());
         let d = estimate(&mut trips, &n, 3 * BAND_TICKS);
         assert_eq!(d.get(small), queued * band_ms);
         // 1 秒に 1 台より速く抜けたリンクでは、下限の見積もりになる。

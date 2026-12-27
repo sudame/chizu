@@ -1666,6 +1666,7 @@ fn check_lane(rows: &[Option<Trip>], lane: LaneId) {
 
 /// 車を tick `now` から 1 tick 進め、着いた主体の行の番号を返す。`rail` の踏切の先に抜けきる空きがなければ、手前で止まる。
 /// リンクの終わりを抜けて次のリンクへ移った車を、それまでいたリンクごとに `exits` に数える。
+/// 自分だけの車線を走る路線バスは `bus_exits` に数える。
 /// `st` は進める前の `rows` から求めたものである。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn step(
@@ -1678,7 +1679,7 @@ pub(super) fn step(
     occupied: &crossing::Occupied,
     signals: &signal::Demand,
     rail: &RailCrossings,
-    exits: &mut BTreeMap<LinkId, u32>,
+    (exits, bus_exits): (&mut BTreeMap<LinkId, u32>, &mut BTreeMap<LinkId, u32>),
     passed: &mut Vec<(LinkId, u64, bool)>,
 ) -> Vec<usize> {
     // 出発を待っている車を、主体の番号の順に置き直す。
@@ -1959,7 +1960,9 @@ pub(super) fn step(
         // 始まりのずれを、ノードを越える前にも同じに求められるようにするためである（`Trip::car_path`）。
         // リンクの始まりから移り始めれば、次の停止線までに移り終えるので、次の曲線の始まりはこのリンクの車線の上にある。
         let shown = t.shift_at(net, stop_line(net, t.link()));
-        let e = exits.entry(t.link()).or_insert(0);
+        let own = t.is_bus() && net.has_bus_lane(t.link());
+        let counts = if own { &mut *bus_exits } else { &mut *exits };
+        let e = counts.entry(t.link()).or_insert(0);
         *e = e.saturating_add(1);
         if let Some(from) = t.entered.replace(now) {
             passed.push((t.link(), now.0 - from.0, t.is_bus()));

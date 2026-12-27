@@ -62,10 +62,32 @@ impl Trips {
         if delays.is_empty() {
             return;
         }
+        if router.has_bus_lanes() {
+            let router = router.for_buses();
+            let delays = router.delays().clone();
+            self.divert_some(net, router, &delays, now, |t| t.is_bus());
+            // 残りはほかの車だけである。
+        }
+        let split = router.has_bus_lanes();
+        self.divert_some(net, router, delays, now, |t| !(split && t.is_bus()));
+    }
+
+    /// [`Trips::divert`] を、`mine` の車だけに行う。
+    fn divert_some(
+        &mut self,
+        net: &Network,
+        router: &mut AstarRouter,
+        delays: &Delays,
+        now: Tick,
+        mine: impl Fn(&Trip) -> bool,
+    ) {
         let picked: Vec<(usize, Ends)> = (0..self.rows.len())
             .skip((now.0 % BAND_TICKS) as usize)
             .step_by(BAND_TICKS as usize)
-            .filter_map(|i| Some((i, spots(net, delays, self.rows[i].as_ref()?)?)))
+            .filter_map(|i| {
+                let t = self.rows[i].as_ref().filter(|t| mine(t))?;
+                Some((i, spots(net, delays, t)?))
+            })
             .collect();
         if picked.is_empty() {
             return;

@@ -22,7 +22,7 @@ pub const MAX_CELLS: u64 = 96 * 96;
 /// 1 つのセルの水辺と買った土地を、何点で調べるか（1 辺あたり）。縮尺が大きくても、1 セルの計算を一定に抑える。
 const SAMPLES_PER_SIDE: i64 = 8;
 
-/// 高速道路を表す、道路の種類の番号。通常の道路の `RoadKind` は 1〜3 である。
+/// 高速道路を表す、道路の種類の番号。通常の道路の `RoadKind` の番号と重ならない値にする。
 const HIGHWAY: u8 = 0x10;
 
 pub const LEGEND: &str = "\
