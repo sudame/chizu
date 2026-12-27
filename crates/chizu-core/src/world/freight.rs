@@ -21,7 +21,6 @@ use super::economy::TICKS_PER_HOUR;
 use crate::clock::TICKS_PER_DAY;
 use crate::command::ZoneKind;
 use crate::id::{BuildingId, TripId};
-use crate::jobs::workers_by_building;
 use crate::movement::{SidewalkPos, lot_spot};
 use crate::network::{Dir, LaneMode, LinkId, Network};
 use crate::rng::{Pcg32, RngPurpose, rng};
@@ -208,7 +207,7 @@ impl World {
     /// これからの 1 時間に出る便を決める。
     fn plan_hauls(&mut self) {
         let hour = usize::try_from(self.tick.0 % TICKS_PER_DAY / TICKS_PER_HOUR).expect("時刻");
-        let workers = workers_by_building(&self.population, &self.buildings);
+        let workers = self.population.workers_by_building(&self.buildings);
         // 働く人のいる工場と店を、建物の並びの順に見る。
         let sites: Vec<(BuildingId, ZoneKind, u64)> = self
             .buildings

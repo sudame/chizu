@@ -290,10 +290,17 @@ impl Environment {
                 Dir::Forward => line.start,
                 Dir::Backward => line.end(),
             };
-            for t in line.tiles().filter(|t| *t != start) {
+            // 続くマスは同じ区切りに入るので、区切りごとにまとめて足す。チャンクは区切りの集まりなので、一緒に確かめられる。
+            let mut tiles = line.tiles().filter(|t| *t != start).peekable();
+            while let Some(t) = tiles.next() {
+                let cell = cell_of(t);
+                let mut sum = n;
+                while tiles.next_if(|t| cell_of(*t) == cell).is_some() {
+                    sum = sum.checked_add(n).expect("交通量があふれた");
+                }
                 if t.chunk().is_some_and(&has) {
-                    let e = self.traffic.entry(cell_of(t)).or_default();
-                    *e = e.checked_add(n).expect("交通量があふれた");
+                    let e = self.traffic.entry(cell).or_default();
+                    *e = e.checked_add(sum).expect("交通量があふれた");
                 }
             }
         }

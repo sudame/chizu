@@ -559,7 +559,8 @@ impl World {
             }
             out
         };
-        let happiness = self.happiness_by_home(|id| waiting[id.slot()]);
+        // 需要などのほかの条件を満たす住宅が 1 つもなければ求めない。このループの中では住民は変わらないので、いつ求めても同じである。
+        let mut happiness: Option<Vec<Option<u8>>> = None;
         let mut stats = self.city_stats();
         let ids: Vec<BuildingId> = self.buildings.iter().map(|(id, _)| id).collect();
         // 段階を上げると需要が増えるので、その網の電気と水道に増分の余りがあるときだけ上げる。
@@ -575,15 +576,19 @@ impl World {
         for id in ids {
             let b = *self.buildings.get(id).expect("建物がない");
             let supplied = b.supply.power && b.supply.water;
-            let happy = |need| happiness.get(id.slot()).is_some_and(|h| *h >= Some(need));
             let full = occupants[id.slot()] >= b.households() + b.workplaces();
             let wanted = demand(&stats)[b.zone.kind().index()];
             if supplied
                 && full
                 && wanted > 0
                 && b.level < b.zone.max_level()
-                && b.next_level_happiness().is_none_or(happy)
                 && tick.since(b.leveled_at) >= level_up_ticks(wanted)
+                && b.next_level_happiness().is_none_or(|need| {
+                    happiness
+                        .get_or_insert_with(|| self.happiness_by_home(|id| waiting[id.slot()]))
+                        .get(id.slot())
+                        .is_some_and(|h| *h >= Some(need))
+                })
                 && level_room.open(&self.network, b.entrance, growth_step, GrowthTurn::LevelUp)
                 && level_room.take(&self.network, b.entrance, b.tile_count())
             {
