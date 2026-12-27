@@ -9,7 +9,7 @@ import {
   type ChangeWalk,
   changeSteps,
 } from "./bus.ts";
-import { miterCorners, splitShared, trackLanes } from "./line-lanes.ts";
+import { joinSplit, miterCorners, splitShared, trackLanes } from "./line-lanes.ts";
 import { isBusLine, lineColorCode, MAX_LANES, type RailLineInfo } from "./lines.ts";
 import { type Color, hex } from "./palette.ts";
 import { parseDoors } from "./rail.ts";
@@ -371,16 +371,22 @@ function addLines(
 ): void {
   // 鉄道の線路は、どの路線も同じ線路網の 1 本ずつを通るので、分けなくても端が合う
   const buses = lines.filter((l) => l.tracks.length > 0 && isBusLine(l));
-  const live = [
+  const split = [
     ...lines
       .filter((l) => l.tracks.length > 0 && !isBusLine(l))
       .map((line) => ({ line, tracks: line.tracks, from: line.tracks.map((_, t) => [t]) })),
-    ...splitShared(buses).flatMap((split, i) => {
+    ...splitShared(buses).flatMap((parts, i) => {
       const line = buses[i];
-      return line === undefined ? [] : [{ line, ...split }];
+      return line === undefined ? [] : [{ line, ...parts }];
     }),
   ];
-  const laid = trackLanes(live.map(({ line, tracks }) => ({ index: line.index, tracks })));
+  const laid = trackLanes(split.map(({ line, tracks }) => ({ index: line.index, tracks })));
+  const live = split.map((parts, i) => {
+    const lanes = laid[i] ?? [];
+    return isBusLine(parts.line)
+      ? { line: parts.line, ...joinSplit(parts, lanes) }
+      : { ...parts, lanes };
+  });
   type Piece = {
     course: CoursePiece;
     ends: [Lane, Lane];
@@ -388,11 +394,11 @@ function addLines(
     level: number;
   };
   const pieces: Piece[] = [];
-  live.forEach(({ line, tracks, from }, i) => {
+  for (const { line, tracks, from, lanes } of live) {
     const stat = stats.get(`${line.index}.${line.generation}`);
     for (const course of miterCorners(coursePieces(tracks, cuts), tracks)) {
       const [first = ONE_LANE, last = first] = course.tracks.map(({ track, forward }) => {
-        const lane = laid[i]?.[track];
+        const lane = lanes[track];
         return lane && placeLane(lane.count, lane.slot, forward ? lane.side : -lane.side);
       });
       // つなぎと、1 本の路線が重ねて通る道は、混んだほうの色にする
@@ -403,7 +409,7 @@ function addLines(
       );
       pieces.push({ course, ends: [first, last], line, level: crowdLevel(load) });
     }
-  });
+  }
   const meshOf = (p: Piece) => (isHigh(p.course) ? meshes.highLines : meshes.lines);
   // 縁取りをすべて引いてから線を重ねる。折れ目で、隣の線路の縁取りが線にかからない。
   // 混んで太くなる分は束の外の側にだけ足し、並んだ路線の縁取りの色を隠さない

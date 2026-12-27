@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { miterCorners, splitShared, trackLanes } from "./line-lanes.ts";
+import { joinSplit, miterCorners, splitShared, trackLanes } from "./line-lanes.ts";
 import { coursePieces, type RailEnd } from "./rail-course.ts";
 
 type Track = { a: RailEnd; b: RailEnd };
@@ -93,6 +93,22 @@ describe("端の合わない道", () => {
       const lanes = trackLanes(split.map((s, index) => ({ index, tracks: s.tracks })));
       expect(lanes[1]?.map((l) => l.count)).toEqual([2, 3, 3, 2]);
     }
+  });
+
+  test("並べ方が変わらない続きはつなぎ直し、本数が変わる所では分けたままにする", () => {
+    // 1 本めは 8 で止まり、2 本めは 20 まで通り抜け、3 本めは 14 から先だけを通る
+    const split = splitShared([
+      { tracks: path([0, 0], [8, 0], [20, 0]) },
+      { tracks: path([0, 0], [20, 0]) },
+      { tracks: path([14, 0], [20, 0]) },
+    ]);
+    const lanes = trackLanes(split.map((s, index) => ({ index, tracks: s.tracks })));
+    const joined = split.map((s, i) => joinSplit(s, lanes[i] ?? []));
+    expect(joined[1]?.tracks).toEqual(path([0, 0], [14, 0], [20, 0]));
+    expect(joined[1]?.lanes.map((l) => l.count)).toEqual([2, 3]);
+    // 元の線路が違えば混み具合も違うので、つながない
+    expect(joined[0]?.tracks).toEqual(path([0, 0], [8, 0], [14, 0], [20, 0]));
+    expect(joined[0]?.from).toEqual([[0], [1], [1]]);
   });
 
   test("交わるだけの道と、並んだ別の道では切らない", () => {

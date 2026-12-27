@@ -170,6 +170,40 @@ export function trackLanes(lines: readonly { index: number; tracks: Tracks }[]):
 }
 
 /**
+ * `splitShared` で分けた線路のうち、並べ方も元の線路も変わらない続きをつなぎ直す。ほかの路線が止まるだけの所で
+ * 分かれたままにすると、バスの多い街で描く片が何倍にも増える。
+ */
+export function joinSplit(
+  { tracks, from }: SplitTracks,
+  lanes: readonly TrackLane[],
+): SplitTracks & { lanes: TrackLane[] } {
+  const out: SplitTracks & { lanes: TrackLane[] } = { tracks: [], from: [], lanes: [] };
+  tracks.forEach((track, i) => {
+    const [lane, sources = []] = [lanes[i], from[i]];
+    if (lane === undefined) {
+      return;
+    }
+    const [last, lastLane, lastSources] = [out.tracks.at(-1), out.lanes.at(-1), out.from.at(-1)];
+    const follows =
+      last !== undefined &&
+      last.b.x === track.a.x &&
+      last.b.y === track.a.y &&
+      lastLane?.count === lane.count &&
+      lastLane.slot === lane.slot &&
+      lastLane.side === lane.side &&
+      lastSources?.join() === sources.join();
+    if (follows) {
+      last.b = track.b;
+    } else {
+      out.tracks.push({ ...track });
+      out.from.push(sources);
+      out.lanes.push(lane);
+    }
+  });
+  return out;
+}
+
+/**
  * 円弧でつながない角（バスの通る道路の角）で、角を出入りする 2 つの片の端を、角を 2 等分する線の上でそろえる。
  * 横に並べた線が、角の外側で途切れず、内側で突き抜けない。
  */
