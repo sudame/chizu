@@ -76,7 +76,9 @@ impl Policy {
 
 /// 入れている政策の組。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Policies([bool; Policy::ALL.len()]);
+pub struct Policies(
+    #[serde(deserialize_with = "crate::snapshot::padded")] [bool; Policy::ALL.len()],
+);
 
 impl Policies {
     pub fn is_on(self, policy: Policy) -> bool {

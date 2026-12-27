@@ -91,6 +91,7 @@ pub struct AxisDemand {
     /// そのうち、[`PED_WAIT`](super::crossing::PED_WAIT) tick 以上待った人がいる。
     pub patient: bool,
     /// その軸の右折レーンで待つ車の台数。2 つの腕の多いほうである。
+    #[serde(default)]
     pub turning: u8,
 }
 
