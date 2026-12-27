@@ -168,17 +168,17 @@ describe("文言と数字の整形", () => {
       { label: "オフィス", value: "0" },
     ]);
     expect(rows.expenses).toEqual([
-      { label: "道路の維持費", value: "-180" },
-      { label: "発電所の維持費", value: "-1,200" },
-      { label: "浄水場の維持費", value: "0" },
-      { label: "駐車場の維持費", value: "-96" },
-      { label: "公共交通の維持費", value: "-24" },
-      { label: "公園と名所の維持費", value: "-150" },
-      { label: "医療の維持費", value: "-70" },
-      { label: "ゴミ処理の維持費", value: "-20" },
-      { label: "教育の維持費", value: "-5" },
-      { label: "消防の維持費", value: "-3" },
-      { label: "警察の維持費", value: "-2" },
+      { label: "道路", value: "-180" },
+      { label: "発電所", value: "-1,200" },
+      { label: "浄水場", value: "0" },
+      { label: "駐車場", value: "-96" },
+      { label: "公共交通", value: "-24" },
+      { label: "公園と名所", value: "-150" },
+      { label: "医療", value: "-70" },
+      { label: "ゴミ処理", value: "-20" },
+      { label: "教育", value: "-5" },
+      { label: "消防", value: "-3" },
+      { label: "警察", value: "-2" },
     ]);
     expect(rows.parkingFees).toEqual({ label: "駐車場の料金", value: "+120" });
     expect(rows.fares).toEqual({ label: "公共交通の運賃", value: "+60" });

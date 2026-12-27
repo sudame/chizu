@@ -281,14 +281,14 @@ export function financeRows(finance: Finance): {
     parkingFees: { label: "駐車場の料金", value: formatSigned(finance.parkingFees) },
     fares: { label: "公共交通の運賃", value: formatSigned(finance.fares) },
     expenses: [
-      { label: "道路の維持費", value: formatSigned(-finance.roadUpkeep) },
-      { label: "発電所の維持費", value: formatSigned(-finance.powerUpkeep) },
-      { label: "浄水場の維持費", value: formatSigned(-finance.waterUpkeep) },
-      { label: "駐車場の維持費", value: formatSigned(-finance.parkingUpkeep) },
-      { label: "公共交通の維持費", value: formatSigned(-finance.railUpkeep) },
-      { label: "公園と名所の維持費", value: formatSigned(-finance.parkUpkeep) },
-      ...PUBLIC_SERVICES.map(({ upkeepLabel }, i) => ({
-        label: upkeepLabel,
+      { label: "道路", value: formatSigned(-finance.roadUpkeep) },
+      { label: "発電所", value: formatSigned(-finance.powerUpkeep) },
+      { label: "浄水場", value: formatSigned(-finance.waterUpkeep) },
+      { label: "駐車場", value: formatSigned(-finance.parkingUpkeep) },
+      { label: "公共交通", value: formatSigned(-finance.railUpkeep) },
+      { label: "公園と名所", value: formatSigned(-finance.parkUpkeep) },
+      ...PUBLIC_SERVICES.map(({ label }, i) => ({
+        label,
         value: formatSigned(-(finance.publicUpkeep[i] ?? 0)),
       })),
     ],
@@ -612,11 +612,12 @@ export function setupFinance(
   };
   const incomeSide = side("plus", "収入");
   const expenseSide = side("minus", "支出");
+  const expenseTitle = make("h3", "維持費");
   body.append(
     balance,
     make("h3", "収入"),
     taxList,
-    make("h3", "維持費"),
+    expenseTitle,
     expenseList,
     make("h3", "政策"),
     policyList,
@@ -690,8 +691,13 @@ export function setupFinance(
       if (value !== undefined && label) {
         label.textContent = r.label;
         showAmount(value, r.value, -(spending[i] ?? 0), most);
+        // まだ持っていない施設の行は、読む行を減らすために出さない
+        if (value.parentElement !== null) {
+          value.parentElement.hidden = (spending[i] ?? 0) === 0;
+        }
       }
     });
+    expenseTitle.hidden = spending.every((amount) => amount === 0);
     policyRows.forEach(({ row, button, note }, i) => {
       const state = finance.policies[i];
       if (state === undefined) {
