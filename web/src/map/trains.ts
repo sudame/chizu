@@ -25,6 +25,8 @@ export const KIND_TRAIN = 3;
  * chizu-wasm の trains::LOAD_SHIFT と同じ。屋根の色が段階とともに路線の色へ寄る（空いた列車は白く、混んだ列車は濃い屋根）。
  */
 export const LOAD_SHIFT = 5;
+/** 高架か坂の上にいる車両の印。種類の上位 16 ビットの中の位置で、chizu-wasm の trains::HIGH_TRAIN と同じ。 */
+export const HIGH_TRAIN = 1 << 7;
 
 /** 1 編成の両数。chizu-wasm の trains::CARS_PER_TRAIN と同じ。 */
 export const CARS_PER_TRAIN = 4;
@@ -56,6 +58,7 @@ uniform vec2 u_offset;
 uniform float u_zoom;
 uniform vec2 u_viewport;
 uniform float u_dot;
+uniform float u_level;
 out vec2 v_local;
 flat out vec2 v_half_px;
 flat out vec2 v_shadow;
@@ -70,8 +73,9 @@ void main() {
   uint color = (raw >> 2u) & 7u;
   uint load = (raw >> ${LOAD_SHIFT}u) & 3u;
   uint car = a_id & 3u;
-  // 点は編成ごとに 1 つ（前から 2 両目）だけ描く。ほかの車両は画面の外へ追い出す
-  if (u_dot > 0.5 && car != 1u) {
+  bool high = (raw & ${HIGH_TRAIN}u) != 0u;
+  // 点は編成ごとに 1 つ（前から 2 両目）だけ描く。ほかの車両と、いま描く高さでない車両は画面の外へ追い出す
+  if ((u_dot > 0.5 && car != 1u) || (u_level > 0.5 && high != (u_level > 1.5))) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     v_local = vec2(0.0);
     v_half_px = vec2(1.0);
@@ -195,7 +199,7 @@ export class TrainLayer {
   readonly #vao: WebGLVertexArrayObject;
   readonly #instances: WebGLBuffer;
   readonly #u: Record<
-    "offset" | "zoom" | "viewport" | "alpha" | "dot" | "detail" | "fine" | "pixel",
+    "offset" | "zoom" | "viewport" | "alpha" | "dot" | "detail" | "fine" | "pixel" | "level",
     WebGLUniformLocation | null
   >;
   // WebGL に SharedArrayBuffer を直に渡せないブラウザがあるので、枠の中身をここに写してから送る
@@ -206,6 +210,8 @@ export class TrainLayer {
   first: { x: number; y: number } | null = null;
   /** 最後に描いた枠の車両の数。 */
   cars = 0;
+  /** 高架の車両を、まだ描いていないか。 */
+  #highLeft = false;
 
   constructor(
     gl: WebGL2RenderingContext,
@@ -223,6 +229,7 @@ export class TrainLayer {
       detail: gl.getUniformLocation(program, "u_detail"),
       fine: gl.getUniformLocation(program, "u_fine"),
       pixel: gl.getUniformLocation(program, "u_pixel"),
+      level: gl.getUniformLocation(program, "u_level"),
     };
     this.#vao = gl.createVertexArray();
     gl.bindVertexArray(this.#vao);
@@ -254,6 +261,7 @@ export class TrainLayer {
   /**
    * 枠の車両を描き、描いた車両の数を返す。列車は範囲によらず全部が届くので、画面に入るかは見ない。
    * 位置は前の tick と今の tick のあいだを、時刻 `now`（ミリ秒）に合わせて補間する。
+   * `split` なら高架の上の車両を残す。高架を描いたあとで `drawHigh` を呼んで描く。
    */
   draw(
     camera: Camera,
@@ -262,7 +270,9 @@ export class TrainLayer {
     words: Uint32Array,
     now: number,
     paths?: TrainPaths,
+    split = false,
   ): number {
+    this.#highLeft = false;
     const count = Math.min(header.trainCarCount, Math.floor(words.length / layout.moverWords));
     this.cars = count;
     if (count === 0) {
@@ -291,7 +301,6 @@ export class TrainLayer {
       x: header.trainBaseCx * CHUNK_SIDE + (this.#floats[layout.mover.x] ?? 0),
       y: header.trainBaseCy * CHUNK_SIDE + (this.#floats[layout.mover.y] ?? 0),
     };
-    const weights = stageWeights(camera.zoom);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.#instances);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.#copy, 0, used);
     gl.useProgram(this.#program);
@@ -302,9 +311,29 @@ export class TrainLayer {
       (header.trainBaseCx * CHUNK_SIDE - camera.x) * camera.zoom,
       (header.trainBaseCy * CHUNK_SIDE - camera.y) * camera.zoom,
     );
+    gl.uniform1f(this.#u.pixel, viewport.width / gl.drawingBufferWidth);
+    this.#highLeft = split;
+    this.#drawLevel(camera, split ? 1 : 0);
+    return count;
+  }
+
+  /** `draw` で残した、高架の上の車両を描く。 */
+  drawHigh(camera: Camera): void {
+    if (!this.#highLeft) {
+      return;
+    }
+    this.#highLeft = false;
+    this.#gl.useProgram(this.#program);
+    this.#drawLevel(camera, 2);
+  }
+
+  /** 送ってある車両のうち、`level` が 0 なら全部、1 なら地上、2 なら高架の上のものを描く。 */
+  #drawLevel(camera: Camera, level: 0 | 1 | 2): void {
+    const gl = this.#gl;
+    const weights = stageWeights(camera.zoom);
+    gl.uniform1f(this.#u.level, level);
     gl.uniform1f(this.#u.detail, weights.detail);
     gl.uniform1f(this.#u.fine, weights.fine);
-    gl.uniform1f(this.#u.pixel, viewport.width / gl.drawingBufferWidth);
     gl.enable(gl.BLEND);
     // 色だけを重ね、フレームバッファのアルファは 1 のまま保つ（キャンバスがページの背景と混ざって白く飛ばないように）
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
@@ -318,10 +347,9 @@ export class TrainLayer {
       }
       gl.uniform1f(this.#u.dot, dot);
       gl.uniform1f(this.#u.alpha, alpha);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.cars);
     }
     gl.bindVertexArray(null);
     gl.disable(gl.BLEND);
-    return count;
   }
 }

@@ -183,6 +183,7 @@ export type RoadView = {
   target: InspectTarget;
   /** 道路の種類の名前。 */
   name: string;
+  highway: boolean;
   /** いまの混み具合。0（空いている）〜3（詰まっている）。 */
   congestion: number;
 };
@@ -216,7 +217,9 @@ export function parseInspect(numbers: ArrayLike<number>): InspectView | null {
   const target: InspectTarget = [at(0), at(INSPECT_LENGTH - 2), at(INSPECT_LENGTH - 1)];
   if (at(0) === 4) {
     const name = ROAD_NAMES[at(1)];
-    return name === undefined ? null : { kind: "road", target, name, congestion: at(2) };
+    return name === undefined
+      ? null
+      : { kind: "road", target, name, highway: at(1) === 0, congestion: at(2) };
   }
   if (at(0) === 3) {
     const count = Math.min(Math.max(at(7), 0), STATION_LINES);
@@ -617,6 +620,9 @@ export const UPGRADE_REST_MS = 1000;
 export function sameQuery(a: InspectQuery, b: InspectQuery): boolean {
   if (a.kind === "tile" && b.kind === "tile") {
     return a.x === b.x && a.y === b.y;
+  }
+  if (a.kind === "road" && b.kind === "road") {
+    return a.ends.every((v, i) => v === b.ends[i]);
   }
   if (a.kind === "target" && b.kind === "target") {
     return a.target.every((v, i) => v === b.target[i]);

@@ -3,7 +3,15 @@
 
 import { zoneIcon } from "../inspect-card.ts";
 import type { InspectDetail, InspectLink, Rect } from "../inspect-detail.ts";
-import type { RoadDetail, RoadPath } from "../inspect-road.ts";
+import {
+  type FlowWay,
+  hasScopes,
+  type RoadDetail,
+  type RoadFlow,
+  type RoadPath,
+  type RoadScope,
+  SCOPE_NAMES,
+} from "../inspect-road.ts";
 import type { StationDetail, StationSide } from "../inspect-station.ts";
 import { patchMarkup } from "../patch-dom.ts";
 import type { Camera, Viewport } from "./camera.ts";
@@ -123,6 +131,53 @@ function countBadge(count: number): string {
   return `<g transform="translate(${4 + w / 2} -11)"><rect class="count" x="${-w / 2}" y="-8" width="${w}" height="16" rx="8" /><text y="3.5">${text}</text></g>`;
 }
 
+/** 地図の 1 点に、画面で決まった大きさのまま置く、向きの山形。 */
+type Chevron = Point & { angle: number };
+
+/** 山形を並べる間隔（マス）。 */
+const CHEVRON_SPACING = 5;
+
+/** 一方通行の道路の線に、車の通る向きの山形を並べる。両方の向きに通る道路には置かない。 */
+export function chevrons({ line, now }: Pick<RoadFlow, "line" | "now">): Chevron[] {
+  if (now !== "along" && now !== "back") {
+    return [];
+  }
+  const [dx, dy] = [line.bx - line.ax, line.by - line.ay];
+  const angle = (Math.atan2(dy, dx) * 180) / Math.PI + (now === "back" ? 180 : 0);
+  const count = Math.max(1, Math.round(Math.hypot(dx, dy) / CHEVRON_SPACING));
+  return Array.from({ length: count }, (_, k) => {
+    const t = (k + 0.5) / count;
+    return { x: line.ax + dx * t, y: line.ay + dy * t, angle };
+  });
+}
+
+/** 地図の 1 点に、画面で決まった大きさのまま置く絵。 */
+type Pin = Point & { svg: string };
+
+/** 札の文字 1 つの幅と、道路の線から札の真ん中までの距離（画面のピクセル）。 */
+const TAG_LETTER = 12;
+const TAG_AWAY = 26;
+
+/** 向きを変える範囲の両端の止めと、`tag` があれば、範囲の名前の札。札は、線の上（縦の道路なら左）に離して置く。 */
+function rangePins({ line }: Pick<RoadFlow, "line">, tag: string | null): Pin[] {
+  const angle = Math.atan2(line.by - line.ay, line.bx - line.ax);
+  const cap = `<g class="range-end" transform="rotate(${fixed((angle * 180) / Math.PI)})"><path class="halo" d="M0 -13V13" stroke-width="9" /><path d="M0 -13V13" /></g>`;
+  const ends = [
+    { x: line.ax, y: line.ay, svg: cap },
+    { x: line.bx, y: line.by, svg: cap },
+  ];
+  if (tag === null) {
+    return ends;
+  }
+  const w = tag.length * TAG_LETTER + 16;
+  const [nx, ny] = [Math.sin(angle), -Math.cos(angle)];
+  const side = ny < -0.01 || (Math.abs(ny) <= 0.01 && nx < 0) ? 1 : -1;
+  const away = TAG_AWAY + Math.abs(nx) * (w / 2 - 11);
+  const at = `translate(${fixed(nx * side * away)} ${fixed(ny * side * away)})`;
+  const svg = `<g class="range-tag" transform="${at}"><rect x="${-w / 2}" y="-11" width="${w}" height="22" rx="11" /><text y="4.5">${tag}</text></g>`;
+  return [...ends, { x: (line.ax + line.bx) / 2, y: (line.ay + line.by) / 2, svg }];
+}
+
 /** 地図に重ねる SVG。`show` で中身を、`frame` で毎フレームの位置を合わせる。 */
 export class InspectLinks {
   readonly #svg: SVGSVGElement;
@@ -162,26 +217,47 @@ export class InspectLinks {
     );
   }
 
-  /** 道路を通る人と車の道筋を、道路に沿った帯で描く。来る道は灰色、行く道は青で、太いほど多い。 */
-  showRoad(road: RoadDetail | null): void {
+  /**
+   * 道路を通る人と車の道筋を、道路に沿った帯で描く。来る道は灰色、行く道は青で、太いほど多い。
+   * 押した道路は、向きを変える範囲 `scope` の太い線で示し、両端に止めを、範囲を選べるなら名前の札を付ける。
+   * 一方通行なら車の通る向きの山形を重ねる。`preview` は、欄のボタンで指している向きで、押す前にその山形を見せる。
+   */
+  showRoad(
+    road: RoadDetail | null,
+    scope: RoadScope = "segment",
+    preview: FlowWay | null = null,
+    highway = false,
+  ): void {
     if (road === null) {
       this.#clear();
       return;
     }
-    const { area, line, paths, ends } = road;
-    if (!this.#changed([line, paths, ends], area)) {
+    const { area, paths, ends } = road;
+    const flow = road.flows[scope];
+    const now = preview ?? flow.now;
+    const tag = !highway && hasScopes(road) ? SCOPE_NAMES[scope] : null;
+    if (!this.#changed([flow.line, now, tag, paths, ends], area)) {
       return;
     }
     const bands = bundlePaths(paths, this.#origin);
-    const own = straight(line, this.#origin);
+    const own = straight(flow.line, this.#origin);
     this.#draw(
       [
         ...bands.map((b) => path("halo", b.width + 3, "#fff", b.d)),
         ...bands.map((b) => path(b.onward ? "onward" : "coming", b.width, b.color, b.d)),
-        path("halo", 13, "#fff", own),
-        path("picked", 9, ONWARD_COLOR, own),
+        path("halo picked", 17, "#fff", own),
+        path("picked own", 13, ONWARD_COLOR, own),
       ],
       ends,
+      [],
+      [
+        ...(highway ? [] : rangePins(flow, tag)),
+        ...chevrons({ line: flow.line, now }).map((c) => ({
+          x: c.x,
+          y: c.y,
+          svg: `<g class="way-head"><path d="M-3 -4L2 0L-3 4" transform="rotate(${c.angle})" /></g>`,
+        })),
+      ],
     );
   }
 
@@ -259,6 +335,7 @@ export class InspectLinks {
     lines: readonly string[],
     links: readonly InspectLink[],
     stops: readonly LinkEnd[] = [],
+    pins: readonly Pin[] = [],
   ): void {
     const withIcons = links.length <= MAX_ICON_ENDS;
     // 長さ 0 の線は、丸い端だけが残って点になる
@@ -282,15 +359,17 @@ export class InspectLinks {
     ];
     const ends = marks.map(
       (m) =>
-        `<g class="end"><circle r="13" fill="${m.color}" /><use href="#i-${m.icon}" x="-8" y="-8" width="16" height="16" />${m.count > 1 ? countBadge(m.count) : ""}</g>`,
+        `<g class="pin end"><circle r="13" fill="${m.color}" /><use href="#i-${m.icon}" x="-8" y="-8" width="16" height="16" />${m.count > 1 ? countBadge(m.count) : ""}</g>`,
     );
+    const heads = pins.map((p) => `<g class="pin">${p.svg}</g>`);
     patchMarkup(
       this.#svg,
-      `<g class="world">${lines.join("")}${dots.join("")}</g>${ends.join("")}`,
+      `<g class="world">${lines.join("")}${dots.join("")}</g>${heads.join("")}${ends.join("")}`,
     );
     this.#world = this.#svg.querySelector(".world");
-    this.#ends = [...this.#svg.querySelectorAll<SVGGElement>(".end")].flatMap((el, i) => {
-      const at = marks[i];
+    const placed: Point[] = [...pins, ...marks];
+    this.#ends = [...this.#svg.querySelectorAll<SVGGElement>(".pin")].flatMap((el, i) => {
+      const at = placed[i];
       return at === undefined ? [] : [{ el, at }];
     });
     // test:wasm が読む

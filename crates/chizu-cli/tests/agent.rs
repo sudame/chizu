@@ -2268,6 +2268,103 @@ fn act_removes_and_restores_a_crosswalk_by_tile_and_observe_and_map_show_it() {
 }
 
 #[test]
+fn act_turns_a_road_one_way_and_observe_lists_it() {
+    let dir = session("agent-one-way");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "42"]);
+    let cmds = write(
+        &dir.join("c.json"),
+        r#"[{"type":"BuildRoad","from":[0,0],"to":[10,0],"kind":"Small"},
+            {"type":"BuildRoad","from":[0,10],"to":[10,10],"kind":"Small"},
+            {"type":"BuildRoad","from":[0,0],"to":[0,10],"kind":"Small"},
+            {"type":"BuildRoad","from":[10,0],"to":[10,20],"kind":"Small"},
+            {"type":"SetOneWay","from":[10,0],"to":[0,0],"on":true},
+            {"type":"SetOneWay","from":[4,0],"to":[3,0],"on":true},
+            {"type":"SetOneWay","from":[10,15],"to":[10,20],"on":true},
+            {"type":"SetOneWay","from":[0,10],"to":[10,10],"on":true},
+            {"type":"SetOneWay","from":[0,10],"to":[10,10],"on":false},
+            {"type":"SetOneWay","from":[0,40],"to":[10,40],"on":true}]"#,
+    );
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    let outcomes: Vec<(&str, Option<&str>)> = acted["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .skip(4)
+        .map(|r| (r["outcome"].as_str().unwrap(), r["reason"].as_str()))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            ("Applied", None),
+            ("Denied", Some("OneWayUnchanged")),
+            ("Denied", Some("OneWayTraps")),
+            ("Applied", None),
+            ("Applied", None),
+            ("Denied", Some("NoRoadToChange")),
+        ]
+    );
+    let seen = json(&cli(&["agent", "observe", d]));
+    assert_eq!(
+        seen["oneWayRoads"],
+        serde_json::json!([{"from": [10, 0], "to": [0, 0]}]),
+        "{seen}"
+    );
+}
+
+#[test]
+fn act_adds_and_removes_a_turn_lane_and_observe_and_map_show_it() {
+    let dir = session("agent-turn-lane");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "42"]);
+    // 南の腕は先の交差点まで 2 マスしかなく、北の道はない。
+    let cmds = write(
+        &dir.join("c.json"),
+        r#"[{"type":"BuildRoad","from":[0,5],"to":[10,5],"kind":"Small"},
+            {"type":"BuildRoad","from":[5,5],"to":[5,7],"kind":"Small"},
+            {"type":"SetTurnLane","at":[5,5],"arm":"E","on":true},
+            {"type":"SetTurnLane","at":[5,5],"arm":"W","on":true},
+            {"type":"SetTurnLane","at":[5,5],"arm":"W","on":true},
+            {"type":"SetTurnLane","at":[5,5],"arm":"S","on":true},
+            {"type":"SetTurnLane","at":[0,5],"arm":"E","on":true},
+            {"type":"SetTurnLane","at":[3,3],"arm":"E","on":true}]"#,
+    );
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    let outcomes: Vec<(&str, Option<&str>)> = acted["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .skip(2)
+        .map(|r| (r["outcome"].as_str().unwrap(), r["reason"].as_str()))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            // 東から来る車は北へ右折するが、北へ出る道がない。
+            ("Denied", Some("NoTurnLaneArm")),
+            ("Applied", None),
+            ("Denied", Some("TurnLaneUnchanged")),
+            ("Denied", Some("NoTurnLaneArm")),
+            ("Denied", Some("NotJunction")),
+            ("Invalid", None),
+        ],
+        "{acted}"
+    );
+    let seen = json(&cli(&["agent", "observe", d]));
+    assert_eq!(seen["turnLanes"][0]["at"], serde_json::json!([5, 5]));
+    assert_eq!(seen["turnLanes"][0]["arms"], serde_json::json!(["W"]));
+    let map = cli(&["agent", "map", d, "4", "4", "6", "6"]);
+    assert_eq!(grid_rows(&map, 3, 3), ["...", ">Z1", ".1."], "{map}");
+    let back = write(
+        &dir.join("back.json"),
+        r#"{"type":"SetTurnLane","at":[5,5],"arm":"W","on":false}"#,
+    );
+    cli(&["agent", "act", d, &back]);
+    let seen = json(&cli(&["agent", "observe", d]));
+    assert_eq!(seen["turnLanes"], serde_json::json!([]), "{seen}");
+}
+
+#[test]
 fn map_marks_a_signal_with_removed_crosswalks_only_from_the_same_junction() {
     let dir = session("agent-crosswalk-scale");
     let d = dir.to_str().unwrap();

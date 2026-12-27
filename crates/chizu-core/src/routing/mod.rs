@@ -30,6 +30,7 @@ pub use astar::{Route, Scratch, Toward, astar, astar_variants, one_to_many, reac
 use cache::Cache;
 pub use delay::{Delay, Delays};
 pub(crate) use graph::check;
+pub(crate) use graph::strands_cars;
 pub use graph::{
     Connector, Connectors, Graph, GraphError, WALK_SPEED, connectors, speed_limit, try_connectors,
     walk_ms,

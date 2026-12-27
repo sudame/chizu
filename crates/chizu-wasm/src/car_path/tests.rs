@@ -442,7 +442,7 @@ fn blended(from: (Mm, Mm), to: (Mm, Mm), offset: u32) -> (Mm, Mm) {
 }
 
 fn lanes(net: &Network, l: LinkId) -> i64 {
-    i64::from(net.segment(l.segment).unwrap().kind.car_lanes_per_side())
+    net.link_lanes(l).count() as i64
 }
 
 /// 画面の補間（web/src/map/mover-interpolation.ts）を写したもの。前に見せていた位置と道筋から、次の tick の
@@ -816,6 +816,28 @@ fn check_move(
 #[test]
 fn turning_cars_stay_on_the_carriageway_at_a_crossroads() {
     every_move(&crossroads(), (10, 10));
+}
+
+#[test]
+fn turning_cars_stay_on_the_carriageway_where_a_one_way_road_crosses() {
+    // 東西の一方通行の 4 車線へ、南北の道路から出入りする。まわりの環で、どこからも出られるようにしておく。
+    let mut w = town_of(&[
+        ((0, 0), (20, 0), M),
+        ((0, 20), (20, 20), M),
+        ((0, 0), (0, 20), M),
+        ((20, 0), (20, 20), M),
+        ((0, 10), (20, 10), M),
+        ((10, 0), (10, 20), M),
+    ]);
+    let c = Command::SetOneWay {
+        from: TilePos::new(0, 10),
+        to: TilePos::new(20, 10),
+        on: true,
+    };
+    assert_eq!(w.apply_recorded(6, &c), chizu_core::ApplyOutcome::Applied);
+    let moves = every_move(&w, (10, 10)).moves;
+    // 入る車線は西の 4 本と南北の 2 本ずつ、出る車線は東の 4 本と南北の 2 本ずつで、南北の折り返しは除く
+    assert_eq!(moves, 4 * (4 + 2 + 2) + 2 * 2 * (4 + 2));
 }
 
 #[test]

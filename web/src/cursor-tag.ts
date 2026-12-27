@@ -28,12 +28,14 @@ export const EMPTY_TAG: CursorTag = { refused: null, chips: [] };
  */
 const REASON_ICONS: readonly (readonly [string, string])[] = [
   ["バス", "i-bus"],
+  ["右折レーン", "i-turn-lane"],
   ["まだ調べていない", "i-clock"],
   ["所持金", "i-coin"],
   ["名所", "i-flag"],
   ["人口", "i-people"],
   ["水辺", "i-wave"],
   ["買っ", "i-land"],
+  ["坂", "i-ramp"],
   ["踏切", "i-rail"],
   ["線路", "i-rail"],
   ["路線", "i-rail"],
@@ -44,6 +46,7 @@ const REASON_ICONS: readonly (readonly [string, string])[] = [
   ["信号", "i-signal"],
   ["交差点", "i-signal"],
   ["横断歩道", "i-signal"],
+  ["車が出られない", "i-car"],
   ["道路", "i-road"],
   ["駐車場", "i-parking"],
   ["施設", "i-service"],

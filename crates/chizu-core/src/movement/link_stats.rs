@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::congestion::flow_permille;
 use super::pos;
 use crate::clock::TICKS_PER_DAY;
 use crate::network::{Dir, LaneMode, LinkId, Network, SegmentId};
@@ -90,24 +91,44 @@ impl Row {
     fn new(net: &Network, link: LinkId) -> Option<Row> {
         let len = u64::from(pos::link_geometry(net, link)?.2.0);
         let kind = net.segment(link.segment)?.kind;
-        let (speed, lanes) = match link.mode {
-            LaneMode::Car => (speed_limit(kind), net.lanes_for(link, false).count() as u64),
+        let (speed, flow) = match link.mode {
+            LaneMode::Car => (speed_limit(kind), flow_permille(net, link, false)),
             LaneMode::Sidewalk => (WALK_SPEED, 0),
         };
         Some(Row {
             link,
             free: (len * 1_000).div_ceil(u64::from(speed.0.unsigned_abs())),
-            capacity: lanes * LANE_CAPACITY,
+            capacity: flow * LANE_CAPACITY / 1_000,
             took: [0; HOURS],
             volume: [0; HOURS],
             sum: 0,
             entering: [0; HOURS],
             last: 0,
             usual: [0; HOURS],
-            day: vec![0; if lanes == 0 { 0 } else { HOURS }],
+            day: vec![0; if flow == 0 { 0 } else { HOURS }],
             partial: 0,
             scale: 1_000,
         })
+    }
+
+    /// 流せる台数を `capacity` に変える。区間がそのままで変わるのは、右折レーンを足したか外したときだけである。
+    /// 早送りではふだんの待ちを測り直さないので、測った待ちを、流せる台数の比の 2 乗で直しておく。
+    /// 交差点 1 つを細かい計算で測ると、待ちはこれより大きく縮む。
+    fn resize(&mut self, capacity: u64) {
+        let old = core::mem::replace(&mut self.capacity, capacity);
+        if old == capacity {
+            return;
+        }
+        let ratio = u128::from(old * old) * 1_000 / u128::from((capacity * capacity).max(1));
+        let ratio = u64::try_from(ratio).expect("流せる台数の比があふれた");
+        let cap = self.free * CAP_TIMES;
+        for took in &mut self.took {
+            let wait = u64::from(*took).saturating_sub(self.free);
+            if wait > 0 {
+                let new = (self.free + wait * ratio / 1_000).min(cap.max(u64::from(*took)));
+                *took = u32::try_from(new).unwrap_or(u32::MAX);
+            }
+        }
     }
 
     /// 時間帯 `hour` の、自由に進めたときより余計にかかる時間（ms）。
@@ -221,8 +242,14 @@ impl LinkStats {
             let kept = old
                 .get_mut(i)
                 .and_then(Option::take)
-                .filter(|r| r.link == link && r.free == fresh.free && r.capacity == fresh.capacity);
-            self.rows[i] = Some(kept.unwrap_or_else(|| Box::new(fresh)));
+                .filter(|r| r.link == link && r.free == fresh.free);
+            self.rows[i] = Some(match kept {
+                Some(mut r) => {
+                    r.resize(fresh.capacity);
+                    r
+                }
+                None => Box::new(fresh),
+            });
         }
     }
 
@@ -391,12 +418,18 @@ impl LinkStats {
                 dir,
                 mode: LaneMode::Car,
             };
-            let Some(r) = self.row(link) else { continue };
-            for (hour, wait) in out.iter_mut().enumerate() {
-                *wait = r.measured_wait(hour).max(*wait);
+            for (wait, one) in out.iter_mut().zip(self.link_waits(link)) {
+                *wait = one.max(*wait);
             }
         }
         out
+    }
+
+    /// [`LinkStats::road_waits`] の、向きが `link` のものだけの値。
+    pub(super) fn link_waits(&self, link: LinkId) -> [u64; HOURS] {
+        self.row(link).map_or([0; HOURS], |r| {
+            core::array::from_fn(|hour| r.measured_wait(hour))
+        })
     }
 
     /// 車のリンクが、時刻 `now` に詰まっているとみなせるか。自由に進む時間の 3 倍以上かかるときである。

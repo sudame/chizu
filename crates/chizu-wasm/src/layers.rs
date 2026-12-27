@@ -471,7 +471,7 @@ pub fn day_waiting(world: &World) -> Vec<u8> {
         .collect()
 }
 
-fn waiting_level(mut waits: [u64; 24]) -> u8 {
+pub(crate) fn waiting_level(mut waits: [u64; 24]) -> u8 {
     waits.sort_unstable();
     match waits[waits.len() - 2] {
         SIGNAL_CYCLE_MS.. => 3,
@@ -801,9 +801,9 @@ mod tests {
         .unwrap();
         let values = traffic_segment_values(sim.world());
         let segments = sim.road_segments();
-        assert_eq!(values.len() * 5, segments.len());
+        assert_eq!(values.len() * 6, segments.len());
         let highways = segments
-            .chunks(5)
+            .chunks(6)
             .filter(|s| s[4] == f64::from(crate::sim::segment_kind_code(SegmentKind::Highway)))
             .count();
         // 高速道路は 0、ほかの区間は車がいなければ「空いている」

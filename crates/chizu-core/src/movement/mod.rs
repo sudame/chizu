@@ -29,7 +29,7 @@ mod divert;
 mod junction;
 #[cfg(test)]
 mod junction_tests;
-pub(crate) mod lane_shift;
+pub mod lane_shift;
 mod link_stats;
 mod parking;
 #[cfg(test)]
@@ -47,6 +47,9 @@ pub mod stop_line;
 mod stop_line_tests;
 #[cfg(test)]
 mod tests;
+pub mod turn_lane;
+#[cfg(test)]
+mod turn_lane_tests;
 #[cfg(test)]
 mod upgrade_tests;
 
@@ -245,6 +248,16 @@ impl Trip {
         self.mode
     }
 
+    /// 車が、出発の位置 `from` のある側と反対の向きの車線から出るかを `walk.far` に覚える。車から歩きに切り替えるときに、
+    /// 建物の側から歩き出すのに使う。一方通行の道路では、リンクが `from` の側によらず決まるので、[`rate`] では分からない。
+    fn note_driving_side(&mut self, net: &Network, from: SidewalkPos) {
+        if self.mode == LaneMode::Car
+            && let Some((_, step, _)) = pos::link_geometry(net, self.link())
+        {
+            self.walk.far = step != from.step;
+        }
+    }
+
     /// いまの経路の終わりの位置。
     pub fn destination(&self) -> SidewalkPos {
         self.dest
@@ -367,7 +380,8 @@ impl Trip {
         let here = match pos::link_geometry(net, *link) {
             Some((start, step, len)) => {
                 (self.start, self.step, self.link_len) == (start, step, len)
-                    && net.link_lanes(*link).any(|l| l == self.lane)
+                    && (net.link_lanes(*link).any(|l| l == self.lane)
+                        || net.turn_lane(*link) == Some(self.lane))
             }
             None => !synced,
         };
@@ -469,7 +483,14 @@ impl Trip {
             LaneMode::Car => net
                 .link_lanes(link)
                 .position(|l| l == self.lane)
-                .unwrap_or(0),
+                .unwrap_or_else(|| {
+                    // 右折レーンは、中央寄りの車線の次の番号とみなす。
+                    if net.turn_lane(link) == Some(self.lane) {
+                        net.link_lanes(link).count()
+                    } else {
+                        0
+                    }
+                }),
             LaneMode::Sidewalk => 0,
         };
         let (x, y) = lane_shift::target(net, link, self.step, index);
@@ -1037,10 +1058,7 @@ type Ends = (Spot, Spot);
 /// 歩道の位置 `(link, offset)` を、同じ区間の逆向きの歩道のリンクの上で表したもの。
 fn flip(net: &Network, (link, offset): Spot) -> Option<Spot> {
     let back = LinkId {
-        dir: match link.dir {
-            Dir::Forward => Dir::Backward,
-            Dir::Backward => Dir::Forward,
-        },
+        dir: link.dir.reversed(),
         ..link
     };
     let len = pos::link_geometry(net, back)?.2;
@@ -1341,8 +1359,6 @@ fn rate(g: &Graph, mode: LaneMode, (a, b): Ends, e: Ends, r: Arc<Route>) -> Opti
     // 側が違えば、出発の位置で道路を横切る。
     let (far, far_end) = (e.0.0 != a.0, e.1.0 != b.0);
     let jay = mode == LaneMode::Sidewalk && r.links.len() == 1 && far != far_end;
-    // 車では、出発の建物と反対の向きの車線から出るかを `far` に持つ。車から歩きに
-    // 切り替えるときに、建物の側から歩き出すのに使う。
     let walk = crossing::Walk {
         far,
         jay: jay.then_some(0),
@@ -1591,6 +1607,11 @@ impl Trips {
         self.stats.road_waits(segment)
     }
 
+    /// リンク `link` の、[`Trips::road_waits`] と同じ値。
+    pub fn link_waits(&self, link: LinkId) -> [u64; 24] {
+        self.stats.link_waits(link)
+    }
+
     /// 移動の主体を ID の順に返す。
     pub fn iter(&self) -> impl Iterator<Item = (TripId, &Trip)> {
         self.rows.iter().enumerate().filter_map(|(i, t)| {
@@ -1746,10 +1767,12 @@ impl Trips {
         resolved
             .iter()
             .zip(walks)
-            .map(|(e, (_, to))| {
+            .map(|(e, (from, to))| {
                 (*e)?;
                 let (route, e, jay) = routes.next().expect("探した経路の数が合わない")?;
-                let id = self.insert(make_trip(net, route, e, *to, now, jay));
+                let mut t = make_trip(net, route, e, *to, now, jay);
+                t.note_driving_side(net, *from);
+                let id = self.insert(t);
                 if self.is_coarse() {
                     self.schedule(net, id.slot());
                 } else if mode == LaneMode::Car {
@@ -1973,7 +1996,7 @@ impl Trips {
                         .any(|l| segments.contains(&l.segment))
             })
             .map(|(id, t)| {
-                let lane = net.link_lanes(t.link()).position(|l| l == t.lane);
+                let lane = turn_lane::index_of(net, t);
                 let noted = Noted {
                     lane: lane.map(|k| u32::try_from(k).expect("車線の番号があふれた")),
                     shift: t.shift_on_leg(net, t.leg as usize),
@@ -1989,6 +2012,7 @@ impl Trips {
     /// 経路探索が古い網のままなら、先に作り直す。
     /// [`Trips::note_before_change`] で控えた主体は、控えた車線の番号と描いていたずれを使う。
     pub fn reroute(&mut self, net: &Network, router: &mut AstarRouter) -> Vec<TripId> {
+        self.leave_turn_lanes(net);
         let noted = std::mem::take(&mut self.noted);
         router.sync(net);
         // 予定を立て直すのに、新しい区間の所要時間も要る。
@@ -2008,7 +2032,7 @@ impl Trips {
             let mut found = Vec::new();
             for (id, _, at, dest) in broken.iter().filter(|b| b.1 == mode) {
                 match (at.resolve_on(net, mode), dest.resolve_on(net, mode)) {
-                    (Some(a), Some(b)) => found.push((*id, (a, b), *dest)),
+                    (Some(a), Some(b)) => found.push((*id, (a, b), (*at, *dest))),
                     _ => lost.push(*id),
                 }
             }
@@ -2025,7 +2049,7 @@ impl Trips {
             // 車線の上の車。1 台ごとに作り直すと全車を数え直すので、一度だけ作り、置き直した車の分だけ直す。
             let mut ix = (mode == LaneMode::Car && !self.is_coarse() && !found.is_empty())
                 .then(|| car::LaneIndex::of(&self.rows, net));
-            for ((id, _, dest), route) in found.into_iter().zip(routes) {
+            for ((id, _, (at, dest)), route) in found.into_iter().zip(routes) {
                 let Some((route, ends, jay)) = route else {
                     lost.push(id);
                     continue;
@@ -2048,15 +2072,15 @@ impl Trips {
                 let (index, shown) = match noted.get(&id) {
                     Some(n) => (n.lane.unwrap_or(0) as usize, n.shift),
                     None => (
-                        net.link_lanes(old.link())
-                            .position(|l| l == old.lane)
-                            .unwrap_or(0),
+                        turn_lane::index_of(net, old).unwrap_or(0),
                         old.shift_on_leg(net, old.leg as usize),
                     ),
                 };
+                let old_lane = old.lane;
                 let old_far = old.walk.far;
                 let start = old.walk_start();
                 let mut t = make_trip(net, route, ends, dest, departed, jay);
+                t.note_driving_side(net, at);
                 // 探し直しても、描く位置は前の出入口かノードから続ける（描画のためだけの値）。
                 t.origin = t.rerouted_origin(net, start);
                 (
@@ -2085,7 +2109,11 @@ impl Trips {
                     self.schedule(net, id.slot());
                 } else if let Some(ix) = &mut ix {
                     ix.remove(net, &old.expect("探し直す主体がない"));
-                    if !waiting {
+                    let t = self.rows[id.slot()].as_mut().expect("置いた車がない");
+                    if !waiting && turn_lane::wanted(net, t) == Some(old_lane) {
+                        // いまのリンクが変わらず、次も右へ曲がるなら、右折レーンに残る。
+                        t.lane = old_lane;
+                    } else if !waiting {
                         car::keep_lane(&mut self.rows, net, ix, id.slot(), index);
                     }
                     ix.add(net, self.rows[id.slot()].as_ref().expect("置いた車がない"));

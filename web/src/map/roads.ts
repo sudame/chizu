@@ -13,8 +13,10 @@ import {
 import type { Camera, Viewport } from "./camera.ts";
 import {
   BUS_STREET_CODE,
+  CENTER_LINE_HALF,
   carriagewayHalfWidth,
   crossSection,
+  DIVIDER_HALF,
   HIGHWAY_CODE,
   hasSidewalks,
   laneWidth,
@@ -35,6 +37,14 @@ import {
 import { type Color, facilityStyle, GROUND_COLOR, hex } from "./palette.ts";
 import { addPark, isParkKind } from "./parks.ts";
 import { stageWeights } from "./stages.ts";
+import {
+  type TurnLaneArm,
+  type TurnLanes,
+  turnLaneArrows,
+  turnLaneAt,
+  turnLaneFill,
+  turnLaneLines,
+} from "./turn-lanes.ts";
 
 export type { Color };
 
@@ -229,6 +239,9 @@ export const MARKING_COLORS: Record<number, { center: Color; divider: Color } | 
   [BUS_STREET_CODE]: { center: hex("#d9d3c7"), divider: hex("#ffffff") },
 };
 
+/** 小の道路が一方通行のときの、2 本の車線の区切りの色。 */
+const ONE_WAY_MARKING = { center: hex("#e6e1d7"), divider: hex("#e6e1d7") };
+
 /**
  * 線 a〜b が通るマスの縁。縦横の線は 1 つの長方形の縁にし、斜めの線と 1 マスは、通るマスごとの縁にする。
  * `dashPx` が正なら、画面でその周期の破線にする。
@@ -389,10 +402,17 @@ export class Geometry {
 
   /**
    * ワールド座標の点を順に結ぶ帯。`nx`、`ny` は点での帯の幅の向き（長さ 1）で、隣の区切りと共有するので、曲線でも
-   * 継ぎ目が開かない。`along` は破線を数える位置で、`dash` は `strip` の `dashPx` と同じである。
+   * 継ぎ目が開かない。`extra` は点での半分の太さに足すピクセル数、`along` は破線を数える位置で、`dash` は `strip` の `dashPx` と同じである。
    */
   ribbon(
-    points: readonly { x: number; y: number; nx: number; ny: number; along: number }[],
+    points: readonly {
+      x: number;
+      y: number;
+      nx: number;
+      ny: number;
+      along: number;
+      extra?: number;
+    }[],
     half: number,
     color: Color,
     min: number,
@@ -405,7 +425,7 @@ export class Geometry {
         continue;
       }
       const v = (c: typeof p, s: number) =>
-        this.#vertex(c.x, c.y, c.nx * s, c.ny * s, half, min, color, 0, c.along, dash);
+        this.#vertex(c.x, c.y, c.nx * s, c.ny * s, half, min, color, c.extra ?? 0, c.along, dash);
       v(p, 1);
       v(p, -1);
       v(q, 1);
@@ -464,6 +484,22 @@ export class Geometry {
     for (const t of triangles) {
       for (const [sx, sy] of t) {
         this.#vertex(x, y, sx, sy, half, min, color);
+      }
+    }
+  }
+
+  /** `shape` を、形の座標の右（+x）が向き (ux, uy)（長さ 1）を向くように回して置く。下限は `min` ピクセルにする。 */
+  turned(
+    [x, y]: readonly [number, number],
+    [ux, uy]: readonly [number, number],
+    half: number,
+    color: Color,
+    min: number,
+    triangles: readonly Triangle[],
+  ): void {
+    for (const t of triangles) {
+      for (const [sx, sy] of t) {
+        this.#vertex(x, y, sx * ux - sy * uy, sx * uy + sy * ux, half, min, color);
       }
     }
   }
@@ -965,8 +1001,8 @@ export type RoadNet = {
   ends: RoadNodes;
   /** `noCrosswalk` は横断歩道を外した腕の向きのビット（chizu-wasm の road_nodes の 5 つめ）である。 */
   nodeList: { x: number; y: number; node: RoadNode; noCrosswalk: number }[];
-  /** 区間ごとの両端と種類。 */
-  each: (fn: (a: Tile, b: Tile, kind: number, index: number) => void) => void;
+  /** 区間ごとの両端と種類。`flow` は車の通る向きで、両方なら 0、a から b への一方通行は 1、b から a へは -1 である。 */
+  each: (fn: (a: Tile, b: Tile, kind: number, index: number, flow: number) => void) => void;
 };
 
 export function roadNet(segments: Float64Array, nodes: Float64Array): RoadNet {
@@ -982,8 +1018,11 @@ export function roadNet(segments: Float64Array, nodes: Float64Array): RoadNet {
   }
   const each: RoadNet["each"] = (fn) => {
     for (let i = 0, n = 0; i + SEGMENT_STRIDE <= segments.length; i += SEGMENT_STRIDE, n++) {
-      const [ax = 0, ay = 0, bx = 0, by = 0, kind = 0] = segments.subarray(i, i + SEGMENT_STRIDE);
-      fn({ x: ax, y: ay }, { x: bx, y: by }, kind, n);
+      const [ax = 0, ay = 0, bx = 0, by = 0, kind = 0, flow = 0] = segments.subarray(
+        i,
+        i + SEGMENT_STRIDE,
+      );
+      fn({ x: ax, y: ay }, { x: bx, y: by }, kind, n, flow);
     }
   };
   return { ends, nodeList, each };
@@ -1093,13 +1132,32 @@ export function trimmer(segments: Float64Array, ends: RoadNodes) {
   };
 }
 
+const NO_TURN_LANES: TurnLanes = new Map();
+
+/** 区間 a → b の両端の右折レーン。`atA` は a の交差点へ、`atB` は b の交差点へ入る車のものである。 */
+function segmentTurnLanes(
+  lanes: TurnLanes,
+  a: Tile,
+  b: Tile,
+): { atA?: TurnLaneArm | undefined; atB?: TurnLaneArm | undefined } {
+  if (lanes.size === 0) {
+    return {};
+  }
+  const [dx, dy] = [b.x - a.x, b.y - a.y];
+  return { atA: turnLaneAt(lanes, a, dx, dy), atB: turnLaneAt(lanes, b, -dx, -dy) };
+}
+
 /**
  * 拡大したときの、車線ごとの道路の描き方。下から順に、ノードのマスを埋める歩道（高速道路は縁）の色の四角、
  * 車道の外の植え込み（高速道路は縁の色の路肩）、歩道とその外の縁の線、車道、車道の縁石の線、ノードの車道の四角を重ねる。
  * 交差点の四角は車道の幅だけを埋めるので、交差点の角には歩道が残る。
  * 路面の線は、縮尺に合わせて薄くするので roadMarkingGeometry で別に作る。
  */
-export function roadLaneGeometry(segments: Float64Array, nodes: Float64Array): Geometry {
+export function roadLaneGeometry(
+  segments: Float64Array,
+  nodes: Float64Array,
+  turnLanes: TurnLanes = NO_TURN_LANES,
+): Geometry {
   const geometry = new Geometry({ x: nodes[0] ?? 0, y: nodes[1] ?? 0 });
   const { ends, nodeList, each } = roadNet(segments, nodes);
   const trimOf = trimmer(segments, ends);
@@ -1162,14 +1220,21 @@ export function roadLaneGeometry(segments: Float64Array, nodes: Float64Array): G
       nodeCurbs(geometry, { x, y }, node);
     }
   }
-  each((a, b, kind) => {
+  each((a, b, kind, _n, flow) => {
     const half = drawnAsphaltHalf(kind, a, b);
     geometry.strip(a, b, 0, half, roadStyle(kind).asphalt, 0);
     if (kind === BUS_STREET_CODE) {
       // 斜めの区間は車道を細く描くので、車線の塗りもその端に収める
       const lane = laneWidth(kind) * (half / carriagewayHalfWidth(kind));
-      for (const side of [-1, 1]) {
+      // 一方通行では、進む向きの左端の 1 本だけがバスの車線になる
+      for (const side of flow === 0 ? [-1, 1] : [-flow]) {
         geometry.strip(a, b, side * (half - lane / 2), lane / 2, BUS_LANE_COLOR, 0);
+      }
+    }
+    const { atA, atB } = segmentTurnLanes(turnLanes, a, b);
+    for (const arm of [atA, atB]) {
+      if (arm !== undefined) {
+        turnLaneFill(geometry, arm, kind);
       }
     }
   });
@@ -1229,14 +1294,40 @@ function nodeCurbs(geometry: Geometry, at: Tile, node: RoadNode): void {
 /**
  * 拡大したときに車道の上に描く路面の線。中央線と車線の区切りと、交差点の横断歩道の縞である。
  * 3 本以上が集まる交差点では、線を交差点の手前（横断歩道の始まり）で止める。2 本だけがつながる角では、
- * 線を折れ曲がりに沿ってつなぐ。
+ * 線を折れ曲がりに沿ってつなぐ。一方通行の道路では、車線がすべて同じ向きなので、中央線も車線の区切りの線にする。
  */
-export function roadMarkingGeometry(segments: Float64Array, nodes: Float64Array): Geometry {
+export function roadMarkingGeometry(
+  segments: Float64Array,
+  nodes: Float64Array,
+  turnLanes: TurnLanes = NO_TURN_LANES,
+): Geometry {
   const geometry = new Geometry({ x: nodes[0] ?? 0, y: nodes[1] ?? 0 });
   const { ends, nodeList, each } = roadNet(segments, nodes);
   const trimOf = trimmer(segments, ends);
-  each((a, b, kind, n) => {
-    const colors = MARKING_COLORS[kind];
+  each((a, b, kind, n, flow) => {
+    const colors = MARKING_COLORS[kind] ?? (flow === 0 ? undefined : ONE_WAY_MARKING);
+    const { atA, atB } = segmentTurnLanes(turnLanes, a, b);
+    const limit = drawnAsphaltHalf(kind, a, b);
+    for (const [arm, atEnd] of [
+      [atA, false],
+      [atB, true],
+    ] as const) {
+      if (arm !== undefined) {
+        // 小の道路にはふだん線がないが、右折レーンのある所だけは、中央線と区切りを中の道路と同じ色で引く
+        const { center, divider } = colors ?? (MARKING_COLORS[2] as NonNullable<typeof colors>);
+        turnLaneLines(
+          geometry,
+          arm,
+          kind,
+          { color: center, half: CENTER_LINE_HALF },
+          { color: divider, half: DIVIDER_HALF },
+          trimOf(n, atEnd, 0, (node) => node.half),
+          limit,
+          THIN_PX,
+        );
+        turnLaneArrows(geometry, arm, kind);
+      }
+    }
     if (colors === undefined) {
       return;
     }
@@ -1248,9 +1339,10 @@ export function roadMarkingGeometry(segments: Float64Array, nodes: Float64Array)
       if (Math.abs(strip.offset) + strip.half > drawnAsphaltHalf(kind, a, b)) {
         continue;
       }
-      const trimA = trimOf(n, false, strip.offset, (node) => node.half);
-      const trimB = trimOf(n, true, strip.offset, (node) => node.half);
-      const color = colors[strip.role];
+      // 右折レーンのある所の線は、上で引いてある
+      const trimA = atA?.start ?? trimOf(n, false, strip.offset, (node) => node.half);
+      const trimB = atB?.start ?? trimOf(n, true, strip.offset, (node) => node.half);
+      const color = colors[flow === 0 ? strip.role : "divider"];
       geometry.strip(a, b, strip.offset, strip.half, color, THIN_PX, trimA, trimB);
     }
   });
@@ -1269,6 +1361,56 @@ export function roadMarkingGeometry(segments: Float64Array, nodes: Float64Array)
       }
     }
   }
+  return geometry;
+}
+
+/** 一方通行の矢印の色。白い小の道路でも、黄の大きい道路でも見える濃さにする。 */
+export const ONE_WAY_COLOR = hex("#5f6b7a");
+// 矢印の長さの半分（マス）と、縮小したときの下限（画面のピクセル）、並べる間隔（マス）
+const ONE_WAY_HALF = 0.3;
+const ONE_WAY_MIN_PX = 5;
+const ONE_WAY_SPACING = 6;
+// 右を向いた矢印。軸の四角と、頭の三角形
+const ARROW_SHAPE: readonly Triangle[] = [
+  [
+    [-1, -0.13],
+    [0.25, -0.13],
+    [0.25, 0.13],
+  ],
+  [
+    [-1, -0.13],
+    [0.25, 0.13],
+    [-1, 0.13],
+  ],
+  [
+    [0.15, -0.5],
+    [1, 0],
+    [0.15, 0.5],
+  ],
+];
+
+/** 一方通行の道路の真ん中に、車の通る向きの矢印を並べる。短い区間にも 1 つは置く。 */
+export function oneWayGeometry(segments: Float64Array, nodes: Float64Array): Geometry {
+  const geometry = new Geometry({ x: nodes[0] ?? 0, y: nodes[1] ?? 0 });
+  roadNet(segments, nodes).each((a, b, _kind, _n, flow) => {
+    const [dx, dy] = [b.x - a.x, b.y - a.y];
+    const len = Math.hypot(dx, dy);
+    if (flow === 0 || len === 0) {
+      return;
+    }
+    const count = Math.max(1, Math.round(len / ONE_WAY_SPACING));
+    for (let k = 0; k < count; k++) {
+      const t = (k + 0.5) / count;
+      geometry.turned(
+        [a.x + 0.5 + dx * t, a.y + 0.5 + dy * t],
+        [(dx / len) * flow, (dy / len) * flow],
+        ONE_WAY_HALF,
+        ONE_WAY_COLOR,
+        ONE_WAY_MIN_PX,
+        ARROW_SHAPE,
+      );
+    }
+  });
   return geometry;
 }
 
@@ -1380,6 +1522,9 @@ export function zebra(
   }
 }
 
+/** 右折の矢印の灯火。chizu-core の Light の Arrow の値で、直進と左折は赤である。 */
+export const ARROW_LIGHT = 3;
+
 // 信号の灯火の色。値は chizu-core の Light の値（0 青、1 黄、2 赤）である
 export const SIGNAL_COLOR: Record<number, Color> = {
   0: hex("#34a853"),
@@ -1413,23 +1558,42 @@ export function signalGeometry(lights: Float64Array): Geometry {
     const [x = 0, y = 0, dx = 0, dy = 0, light = 2] = lights.subarray(i, i + SIGNAL_STRIDE);
     const c = signalLampCenter(x, y, dx, dy);
     geometry.dot(c.x, c.y, SIGNAL_BASE_HALF, SIGNAL_BASE_COLOR);
-    geometry.dot(c.x, c.y, SIGNAL_LAMP_HALF, SIGNAL_COLOR[light] ?? SIGNAL_BASE_COLOR);
+    const lamp = light === ARROW_LIGHT ? 2 : light;
+    geometry.dot(c.x, c.y, SIGNAL_LAMP_HALF, SIGNAL_COLOR[lamp] ?? SIGNAL_BASE_COLOR);
+    if (light === ARROW_LIGHT) {
+      // 入ってくる車から見て右（交差点から出ていく向きの左）の半分を青にする
+      const len = Math.hypot(dx, dy) || 1;
+      const s = SIGNAL_LAMP_HALF / 2;
+      const green = SIGNAL_COLOR[0] ?? SIGNAL_BASE_COLOR;
+      geometry.dot(c.x + (dy / len) * s, c.y - (dx / len) * s, s, green);
+    }
   }
   return geometry;
 }
 
 /**
  * 縮小したときの描き方（小の道路と、中以上の道路）と、拡大したときの車線ごとの描き方と、
- * その上に重ねる路面の線。
+ * その上に重ねる路面の線と、一方通行の矢印。
  */
-export type RoadMeshes = { minor: Geometry; major: Geometry; lanes: Geometry; markings: Geometry };
+export type RoadMeshes = {
+  minor: Geometry;
+  major: Geometry;
+  lanes: Geometry;
+  markings: Geometry;
+  oneWay: Geometry;
+};
 
-export function roadMeshes(segments: Float64Array, nodes: Float64Array): RoadMeshes {
+export function roadMeshes(
+  segments: Float64Array,
+  nodes: Float64Array,
+  turnLanes: TurnLanes = NO_TURN_LANES,
+): RoadMeshes {
   return {
     minor: roadGeometry(segments, nodes, "minor"),
     major: roadGeometry(segments, nodes, "major"),
-    lanes: roadLaneGeometry(segments, nodes),
-    markings: roadMarkingGeometry(segments, nodes),
+    lanes: roadLaneGeometry(segments, nodes, turnLanes),
+    markings: roadMarkingGeometry(segments, nodes, turnLanes),
+    oneWay: oneWayGeometry(segments, nodes),
   };
 }
 
@@ -1457,6 +1621,13 @@ const MESH_NAMES = [
   "railLines",
   "railLinesNear",
   "busStops",
+  "railHighFar",
+  "railHighMid",
+  "railHighDeck",
+  "railHighSleepers",
+  "railHighRails",
+  "railHighLines",
+  "railHighLinesNear",
   "minor",
   "major",
   "lanes",
@@ -1473,6 +1644,7 @@ const MESH_NAMES = [
   "trafficBusy",
   "trafficBands",
   "trafficFineBands",
+  "oneWay",
   "transitCircles",
   "transitLines",
   "transitStations",
@@ -1484,12 +1656,15 @@ export type MeshName = (typeof MESH_NAMES)[number];
 const DETAIL_MESH_NAMES = ["ridges", "nearTrees", "roofs", "streets", "lamps"] as const;
 type DetailMeshName = (typeof DETAIL_MESH_NAMES)[number];
 
-/** メッシュを描く順の区分。`over` は、列車と人より上に描く。 */
-type DrawPart = "map" | "over" | "theme" | "preview";
+/** メッシュを描く順の区分。`high` は高架で、地上の車と人と列車より上に描く。`over` は、高架の列車よりも上に描く。 */
+type DrawPart = "map" | "high" | "over" | "theme" | "preview";
 
 function drawPart(name: MeshName): DrawPart {
   if (name === "railStationOver") {
     return "over";
+  }
+  if (name.startsWith("railHigh")) {
+    return "high";
   }
   if (name === "preview") {
     return "preview";
@@ -1536,6 +1711,14 @@ export function roadDrawOrder(zoom: number, blink: 0 | 1 = 0): [MeshName, number
     // 路線の色の線は、引きと標準で線路の上に太く、寄りに入るにつれて複線の真ん中の細い線に替わる（lines.ts）
     ["railLines", 1 - w.detail],
     ["railLinesNear", w.detail],
+    // 高架は、下を通る道路と線路の上に、地上の線路と同じ段の分け方で描く（rail.ts）
+    ["railHighFar", w.blocks],
+    ["railHighMid", w.clusters],
+    ["railHighDeck", w.detail],
+    ["railHighSleepers", w.fine],
+    ["railHighRails", w.detail],
+    ["railHighLines", 1 - w.detail],
+    ["railHighLinesNear", w.detail],
     ["minor", lines],
     ["major", lines],
     ["lanes", w.detail],
@@ -1558,6 +1741,8 @@ export function roadDrawOrder(zoom: number, blink: 0 | 1 = 0): [MeshName, number
     ["trafficBusy", 1 - w.detail],
     ["trafficBands", w.detail * (1 - w.fine)],
     ["trafficFineBands", w.fine],
+    // 一方通行の矢印は、混み具合の色の上にも出す
+    ["oneWay", w.oneWay],
     // 公共交通の主題図（transit.ts）。徒歩圏の円、路線、駅の順に重ねる。主題図を選んでいないあいだは空にしておく
     ["transitCircles", 1],
     ["transitLines", 1],
@@ -1648,6 +1833,7 @@ export class RoadLayer {
     this.#upload("major", meshes.major);
     this.#upload("lanes", meshes.lanes);
     this.#upload("markings", meshes.markings);
+    this.#upload("oneWay", meshes.oneWay);
   }
 
   /** 線路と駅（rail.ts）。 */
@@ -1660,6 +1846,7 @@ export class RoadLayer {
     station: MeshSource;
     stationFine: MeshSource;
     stationOver: MeshSource;
+    high: Record<"far" | "mid" | "deck" | "rails" | "sleepers", MeshSource>;
   }): void {
     this.#upload("railFar", meshes.far);
     this.#upload("railMid", meshes.mid);
@@ -1669,12 +1856,24 @@ export class RoadLayer {
     this.#upload("railStation", meshes.station);
     this.#upload("railStationFine", meshes.stationFine);
     this.#upload("railStationOver", meshes.stationOver);
+    this.#upload("railHighFar", meshes.high.far);
+    this.#upload("railHighMid", meshes.high.mid);
+    this.#upload("railHighDeck", meshes.high.deck);
+    this.#upload("railHighSleepers", meshes.high.sleepers);
+    this.#upload("railHighRails", meshes.high.rails);
   }
 
   /** 路線の色の線（lines.ts）。 */
-  setRailLines(meshes: { far: MeshSource; near: MeshSource }): void {
+  setRailLines(meshes: Record<"far" | "near" | "highFar" | "highNear", MeshSource>): void {
     this.#upload("railLines", meshes.far);
     this.#upload("railLinesNear", meshes.near);
+    this.#upload("railHighLines", meshes.highFar);
+    this.#upload("railHighLinesNear", meshes.highNear);
+  }
+
+  /** 高架の線路があるか。 */
+  get hasViaduct(): boolean {
+    return this.#meshes.railHighDeck.count > 0;
   }
 
   /** 停留所の標識（bus.ts）。 */
@@ -1739,7 +1938,7 @@ export class RoadLayer {
   }
 
   /**
-   * メッシュを下から順に描く。`part` が "map" なら道具の仮の表示と公共交通の主題図を除いて描き、"theme" なら
+   * メッシュを下から順に描く。`part` が "map" なら高架と道具の仮の表示と公共交通の主題図を除いて描き、"theme" なら
    * 公共交通の主題図だけを、"preview" なら仮の表示だけを描く。公共交通の主題図は、下の地図を薄めたあとに描く。
    * 仮の表示は、主題図（電気、水道、需要の面）より上に出すので、主題図のあとに分けて描く。
    */

@@ -319,7 +319,7 @@ pub const LINK: usize = 5;
 /// 続いて世帯ごとに `[人数, (年齢の区分, 幸福度) × 人数]`、線ごとに `[x, y（建物の中心）, 区画, 役割, 人数]`（[`LINK`] 個）が並ぶ。
 pub fn encode(world: &World, target: Target) -> Vec<f64> {
     if let Target::Road(id) = target {
-        return crate::inspect_road::encode(world, id);
+        return crate::inspect_road::encode(world, id, &crate::inspect_road::ways(world, id));
     }
     if let Target::Station(id) = target {
         return crate::inspect_station::encode(world, id);

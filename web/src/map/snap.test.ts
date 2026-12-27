@@ -17,7 +17,7 @@ import {
 
 // 区間は [ax, ay, bx, by, 種類]。(10, 10) から (20, 10) への道路と、(20, 10) から (20, 20) への道路
 const roads = buildRoadIndex(
-  new Float64Array([10, 10, 20, 10, 0, 20, 10, 20, 20, 0]),
+  new Float64Array([10, 10, 20, 10, 0, 0, 20, 10, 20, 20, 0, 0]),
   new Float64Array([10, 10, 20, 10, 20, 20]),
 );
 const t = (x: number, y: number) => ({ x, y });
@@ -30,7 +30,7 @@ describe("buildRoadIndex", () => {
   });
 
   test("斜めの区間のマスも数える", () => {
-    const diagonal = buildRoadIndex(new Float64Array([0, 0, 4, 4, 0]), new Float64Array());
+    const diagonal = buildRoadIndex(new Float64Array([0, 0, 4, 4, 0, 0]), new Float64Array());
     expect(isRoadTile(diagonal, t(2, 2))).toBe(true);
     expect(isRoadTile(diagonal, t(2, 3))).toBe(false);
   });
@@ -59,7 +59,7 @@ describe("snapRoadStart", () => {
 
   test("高速道路の途中には吸い付けない", () => {
     const highway = buildRoadIndex(
-      new Float64Array([0, 0, 10, 0, HIGHWAY_CODE]),
+      new Float64Array([0, 0, 10, 0, HIGHWAY_CODE, 0]),
       new Float64Array([0, 0, 1, 0, 0, 10, 0, 1, 1, 0]),
     );
     expect(snapRoadStart(highway, t(5, 1))).toEqual(t(5, 1));
@@ -139,7 +139,7 @@ describe("isDisconnected", () => {
 
   test("高速道路の途中を横切る道路は、つながるとは数えない", () => {
     const highway = buildRoadIndex(
-      new Float64Array([0, 0, 10, 0, HIGHWAY_CODE]),
+      new Float64Array([0, 0, 10, 0, HIGHWAY_CODE, 0]),
       new Float64Array([0, 0, 1, 0, 0, 10, 0, 1, 1, 0]),
     );
     expect(isDisconnected(highway, t(5, -3), t(5, 3))).toBe(true);
@@ -172,7 +172,7 @@ describe("既存の道路と重なる吸い付けはしない", () => {
 
   test("斜めの道路の角で交わる吸い付けもしない", () => {
     const diagonal = buildRoadIndex(
-      new Float64Array([0, 0, 4, 4, 0, 4, 0, 0, 4, 0]),
+      new Float64Array([0, 0, 4, 4, 0, 0, 4, 0, 0, 4, 0, 0]),
       new Float64Array([0, 0, 1, 0, 4, 4, 1, 0, 4, 0, 1, 0, 0, 4, 1, 0]),
     );
     expect(isRefused(diagonal, t(1, 0), t(0, 1))).toBe(true);
@@ -181,7 +181,7 @@ describe("既存の道路と重なる吸い付けはしない", () => {
 
   test("高速道路の途中を通る道路は断られると数える", () => {
     const highway = buildRoadIndex(
-      new Float64Array([0, 0, 10, 0, HIGHWAY_CODE]),
+      new Float64Array([0, 0, 10, 0, HIGHWAY_CODE, 0]),
       new Float64Array([0, 0, 1, 0, 0, 10, 0, 1, 1, 0]),
     );
     expect(isRefused(highway, t(5, -2), t(5, 2))).toBe(true);
@@ -232,7 +232,7 @@ describe("引いて見ているとき", () => {
 
   test("短く引いた道路を、曲げて隣の道路へつながない", () => {
     const corner = buildRoadIndex(
-      new Float64Array([0, 0, 40, 0, 0, 23, 0, 23, 30, 0]),
+      new Float64Array([0, 0, 40, 0, 0, 0, 23, 0, 23, 30, 0, 0]),
       new Float64Array([0, 0, 1, 0, 0, 40, 0, 1, 0, 0, 23, 0, 3, 0, 0, 23, 30, 1, 0, 0]),
     );
     for (let y = 3; y <= 7; y++) {
@@ -275,7 +275,7 @@ describe("facilitySpot", () => {
   test("道路の端を指しても、指した側に置く", () => {
     expect(spot(10, 9)).toEqual({ at: t(11, 9), rotation: 2 });
     const wide = { width: 10, depth: 3 };
-    const row = buildRoadIndex(new Float64Array([10, 10, 30, 10, 0]), new Float64Array());
+    const row = buildRoadIndex(new Float64Array([10, 10, 30, 10, 0, 0]), new Float64Array());
     expect(facilitySpot(row, t(30, 11), wide, 2, null)).toEqual({ at: t(21, 11), rotation: 0 });
   });
 
@@ -305,7 +305,7 @@ describe("facilitySpot", () => {
   test("遠い所、高速道路、買っていない土地、水辺には寄せない", () => {
     expect(spot(14, 16)).toBeNull();
     const highway = buildRoadIndex(
-      new Float64Array([10, 10, 20, 10, HIGHWAY_CODE]),
+      new Float64Array([10, 10, 20, 10, HIGHWAY_CODE, 0]),
       new Float64Array(),
     );
     expect(facilitySpot(highway, t(14, 11), size, 2, null)).toBeNull();

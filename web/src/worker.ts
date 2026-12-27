@@ -7,6 +7,7 @@ import init, {
   snapshot_layout,
   thread_count,
   ticks_per_second,
+  turn_lane_cost,
 } from "../wasm/chizu_wasm.js";
 import { DEV_TOOLS } from "./dev-tools.ts";
 import { ChunkSync } from "./map/chunk-sync.ts";
@@ -110,7 +111,12 @@ function sendRoads(sim: Simulation): void {
   sentNetworkRevision = revision;
   const segments = sim.road_segments();
   const nodes = sim.road_nodes();
-  reply({ kind: "roads", revision, segments, nodes }, [segments.buffer, nodes.buffer]);
+  const turnLanes = sim.turn_lane_arms();
+  reply({ kind: "roads", revision, segments, nodes, turnLanes }, [
+    segments.buffer,
+    nodes.buffer,
+    turnLanes.buffer,
+  ]);
 }
 
 // 線路と駅は版が変わったときだけ、全体を送り直す。線路は数百本ほどで、道路網と同じ考え方で足りる。
@@ -454,6 +460,7 @@ const ready = (async () => {
     n: SUM_N,
     sum: parallel_sum(SUM_N),
     roadCosts: [...road_cost_table()],
+    turnLaneCost: turn_lane_cost(),
     serviceTable: [...service_table()],
     seed: (JSON.parse(sim.save_meta()) as { seed: string }).seed,
   });
@@ -504,14 +511,26 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
         break;
       }
       case "probe-rail": {
-        const { x0, y0, x1, y1 } = message;
-        const [reason, cost] = sim.rail_probe(x0, y0, x1, y1) as [string | null, number];
-        reply({ kind: "rail-probe", x0, y0, x1, y1, reason, cost });
+        const { x0, y0, x1, y1, high } = message;
+        const [reason, cost, a, b] = sim.rail_probe(x0, y0, x1, y1, high) as [
+          string | null,
+          number,
+          number,
+          number,
+        ];
+        reply({ kind: "rail-probe", x0, y0, x1, y1, high, reason, cost, ramps: [a, b] });
         break;
       }
       case "day-waiting": {
         const values = sim.day_waiting();
         reply({ kind: "day-waiting", revision: sim.network_version(), values }, [values.buffer]);
+        break;
+      }
+      case "turn-lane-waits": {
+        const values = sim.turn_lane_waits();
+        reply({ kind: "turn-lane-waits", revision: sim.network_version(), values }, [
+          values.buffer,
+        ]);
         break;
       }
       case "probe-bus": {
@@ -536,7 +555,9 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
         const info =
           query.kind === "tile"
             ? sim.inspect(query.x, query.y)
-            : sim.inspect_target(...query.target);
+            : query.kind === "road"
+              ? sim.inspect_road(...query.ends)
+              : sim.inspect_target(...query.target);
         const detail =
           info.length === 0
             ? []

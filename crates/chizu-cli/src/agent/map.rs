@@ -11,8 +11,8 @@ use chizu_core::network::{NodeControl, SegmentKind};
 use chizu_core::rail::choice::{walk_radius, within};
 use chizu_core::tile::local_index;
 use chizu_core::{
-    CHUNK_SIDE, CROWD_LEVELS, Congestion, NATURAL_SEED_BIT, PublicService, Reading, ServiceKind,
-    TilePos, TileRect, World, Zone, ZoneKind, crowd_level, is_water,
+    CHUNK_SIDE, CROWD_LEVELS, Congestion, Heading, NATURAL_SEED_BIT, PublicService, Reading,
+    ServiceKind, TilePos, TileRect, World, Zone, ZoneKind, crowd_level, is_water,
 };
 
 /// 1 回の出力に載せる文字（セル）の数の上限。始めに買ってある 192×192 マスが、縮尺 2 でちょうど収まる。
@@ -41,8 +41,11 @@ pub const LEGEND: &str = "\
   S s      信号のある交差点（s は横断歩道を外した腕がある。--layer traffic では混み具合の文字を先に出す）
   Z Y      信号のない交差点。Z は高速道路でないどの腕にも横断歩道があり、Y は横断歩道を外した腕がある
            （--layer traffic では混み具合の文字を先に出す）
+  >        右折レーンのある腕の、交差点の隣のマス（--layer traffic では混み具合の文字を先に出す）
   H 1 2 3 4  道路（H 高速道路、1 2 3 4 は Small Medium Large Bus）
   T        線路（複線。駅の外のマス）
+  /        線路の坂（地上と高架をつなぐ。途中は道路も線路も通れない）
+  |        高架の線路（下に道路か線路が通るマスでは、下のものを出す）
   =        私道の通るマス（私道の敷地の住宅の、端の列。私道の脇の枠もこの列にある。駐車場と建物より先に出す）
   p        建物の駐車場に切り欠いたマス（建物より先に出す。前面の帯のように 1 マスの一部だけの切り欠きも p にする）
   &        燃えている建物（建物のほかの文字より先に出す）
@@ -211,6 +214,10 @@ struct Cell {
     rail: u32,
     /// 踏切のマスの数。
     crossing: u32,
+    /// 線路の坂のマス。
+    ramp: u32,
+    /// 高架の線路のマス。坂は数えない。
+    viaduct: u32,
     /// 線路のマスを通る路線のうち、止まっていない路線の若い番号（なければ止まっている路線の若い番号）と、止まっているか。
     /// 鉄道の層でだけ入れる。
     line: Option<(bool, u32)>,
@@ -236,6 +243,8 @@ struct Cell {
     signal_removed: bool,
     /// 横断歩道を外した腕のある、信号のない交差点があるか。
     removed: bool,
+    /// 右折レーンのある腕の、交差点の隣のマスがあるか。
+    turn_lane: bool,
     /// 道路の最大の種類。0 は道路なし。
     road: u8,
     building: [u32; Zone::ALL.len()],
@@ -342,6 +351,9 @@ impl Cell {
         if self.crosswalk && self.congestion.is_none() {
             return if self.removed { 'Y' } else { 'Z' };
         }
+        if self.turn_lane && self.congestion.is_none() {
+            return '>';
+        }
         match self.road {
             0 => {}
             HIGHWAY => return 'H',
@@ -351,11 +363,13 @@ impl Cell {
                     .map_or(char::from(b'0' + k), congestion_glyph);
             }
         }
-        if self.rail > 0 {
+        if self.ramp + self.rail + self.viaduct > 0 {
             return match self.line {
                 Some((true, _)) => 'x',
                 Some((false, i)) => LINE_GLYPHS[(i % 8) as usize],
-                None => 'T',
+                None if self.ramp > 0 => '/',
+                None if self.rail > 0 => 'T',
+                None => '|',
             };
         }
         if let Some(level) = environment_level(self.environment) {
@@ -611,7 +625,13 @@ pub fn render(
             if rail.station_at(t).is_none()
                 && let Some(cell) = grid.cell_mut(t)
             {
-                cell.rail += 1;
+                if rail.is_ramp_tile(t) {
+                    cell.ramp += 1;
+                } else if rail.is_rail_tile(t) {
+                    cell.rail += 1;
+                } else {
+                    cell.viaduct += 1;
+                }
             }
         }
     }
@@ -743,6 +763,14 @@ pub fn render(
     }
 
     for (_, n) in world.network().nodes() {
+        for h in Heading::ALL {
+            let (dx, dy) = h.step();
+            if n.turn_lanes & (1 << h as u8) != 0
+                && let Some(cell) = grid.cell_mut(TilePos::new(n.tile().x + dx, n.tile().y + dy))
+            {
+                cell.turn_lane = true;
+            }
+        }
         if let Some(cell) = grid.cell_mut(n.tile()) {
             cell.signal |= n.control == NodeControl::Signal;
             // 高速道路の腕には横断歩道がないので、ほかの腕がある交差点だけを数える。
@@ -1231,6 +1259,35 @@ mod tests {
             LEGEND.contains("  E  ") && LEGEND.contains("  T  "),
             "{LEGEND}"
         );
+    }
+
+    /// 高架は |、坂は / にし、高架が越える道路のマスは道路のまま出す。
+    #[test]
+    fn viaducts_and_ramps_are_drawn() {
+        use chizu_core::{ApplyOutcome, Command, RoadKind};
+        let t = TilePos::new;
+        let mut w = World::new(0);
+        for c in [
+            Command::BuildRoad {
+                from: t(16, 0),
+                to: t(16, 20),
+                kind: RoadKind::Small,
+            },
+            Command::BuildRail {
+                from: t(0, 8),
+                to: t(4, 8),
+            },
+            Command::BuildElevatedRail {
+                from: t(4, 8),
+                to: t(19, 8),
+            },
+        ] {
+            assert_eq!(w.apply(&c), ApplyOutcome::Applied, "{c:?}");
+        }
+        let row = TileRect::from_corners(t(0, 8), t(20, 8));
+        let glyphs: String = glyphs_of(&w, row, MapLayer::Terrain).into_iter().collect();
+        assert_eq!(glyphs, "TTTTT////////|||1|||.");
+        assert!(LEGEND.contains("  /  ") && LEGEND.contains("  |  "));
     }
 
     /// 駅 2 つを線路で結び、路線を作った街。駅の線路は y = 8 で、x 3〜12 と x 16〜25 にある。

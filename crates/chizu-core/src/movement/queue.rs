@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::congestion::{QUEUE_MS_PER_CAR, SPACING_MM, capacity_cars};
+use super::congestion::{QUEUE_MS_PER_CAR, SPACING_MM, capacity_cars, flow_permille};
 use super::link_stats::MS_PER_TICK;
 use super::{LaneMode, Trips};
 use crate::network::{LinkId, Network};
@@ -190,8 +190,7 @@ impl Queues {
 
 /// 列から車が 1 台出てから、次の車が出られるまでの間（ms）。
 fn headway(net: &Network, track: Track) -> u64 {
-    let lanes = net.lanes_for(track.link, track.bus).count().max(1) as u64;
-    QUEUE_MS_PER_CAR / lanes
+    QUEUE_MS_PER_CAR * 1_000 / flow_permille(net, track.link, track.bus)
 }
 
 impl Trips {
