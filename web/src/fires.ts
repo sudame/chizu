@@ -3,10 +3,8 @@
 import type { Tile } from "./map/roads.ts";
 import type { Notice } from "./notice-center.ts";
 
-/** 火事の並びの、位置の前にある固定の個数。chizu-wasm の fires の並びに合わせる。 */
-const FIRES_FIXED = 2;
-/** 燃えている建物 1 棟の数の個数。 */
-const BURNING_STRIDE = 4;
+/** 燃えている建物と終わった火事の、1 件の数の個数。chizu-wasm の fires の並びに合わせる。 */
+const STRIDE = 4;
 
 /** 燃えている建物。x と y は建物の真ん中である。 */
 export type Burning = Tile & {
@@ -25,13 +23,22 @@ export const BURN_MINUTES = BURN_TICKS / BURNING_MINUTE_TICKS;
 /** 消防が、焼け落ちるよりも消し止める見込みのほうが高いか。 */
 export const savedLikely = (cover: number) => cover >= 50;
 
+/** 終わった火事。x と y は、建物の道路に面したマスである。 */
+export type Ended = Tile & {
+  tick: number;
+  /** 消し止めたか。偽なら焼け落ちた。 */
+  saved: boolean;
+};
+
 export type Fires = {
   burning: Burning[];
-  /** 直近の 1 日に消し止めた数。 */
-  saved: number;
-  /** 直近の 1 日に焼け落ちた建物のあったマス。新しい順に並ぶ。 */
-  burnt: Tile[];
+  /** 直近の 1 日に終わった火事。新しい順に並ぶ。 */
+  ended: Ended[];
 };
+
+/** 焼け落ちた建物のあったマス。新しい順に並ぶ。 */
+export const burntSites = ({ ended }: Fires): Tile[] =>
+  ended.filter((e) => !e.saved).map(({ x, y }) => ({ x, y }));
 
 /** 建物の真ん中から、道路に面したマスまでの距離の上限（マス）。 */
 const LOT_REACH = 6;
@@ -41,31 +48,29 @@ export function isFires(v: unknown): v is number[] {
   return (
     Array.isArray(v) &&
     v.every((x) => typeof x === "number") &&
-    v.length >= FIRES_FIXED &&
-    v.length % 2 === 0 &&
-    v.length >= FIRES_FIXED + (v[0] ?? 0) * BURNING_STRIDE
+    v.length % STRIDE === 1 &&
+    v.length >= 1 + (v[0] ?? 0) * STRIDE
   );
 }
 
 export function parseFires(values: readonly number[]): Fires {
-  const [burning = 0, saved = 0, ...rest] = values;
-  const at = (i: number) => rest[i] ?? 0;
-  const burnt: Tile[] = [];
-  for (let i = burning * BURNING_STRIDE; i + 1 < rest.length; i += 2) {
-    burnt.push({ x: at(i), y: at(i + 1) });
+  const burning: Burning[] = [];
+  const ended: Ended[] = [];
+  for (let i = 1; i < values.length; i += STRIDE) {
+    const [a = 0, b = 0, c = 0, d = 0] = values.slice(i, i + STRIDE);
+    if (burning.length < (values[0] ?? 0)) {
+      burning.push({ x: a, y: b, ticksLeft: c, cover: d });
+    } else {
+      ended.push({ tick: a, x: b, y: c, saved: d === 1 });
+    }
   }
-  return {
-    burning: Array.from({ length: burning }, (_, k) => {
-      const i = k * BURNING_STRIDE;
-      return { x: at(i), y: at(i + 1), ticksLeft: at(i + 2), cover: at(i + 3) };
-    }),
-    saved,
-    burnt,
-  };
+  return { burning, ended };
 }
 
 /** 焼け落ちた建物があるときの知らせ。燃えているだけのあいだは、地図の炎だけで伝える。 */
-export function fireNotices({ saved, burnt }: Fires): Notice[] {
+export function fireNotices(fires: Fires): Notice[] {
+  const burnt = burntSites(fires);
+  const saved = fires.ended.length - burnt.length;
   if (burnt.length === 0) {
     return [];
   }
@@ -83,20 +88,17 @@ export function fireNotices({ saved, burnt }: Fires): Notice[] {
   ];
 }
 
-/** 前の火事から、終わった火事とその終わり方を求める。 */
-export function endedFires(before: Fires, now: Fires): { at: Tile; saved: boolean }[] {
-  const same = (a: Tile) => (b: Tile) => a.x === b.x && a.y === b.y;
-  const newlyBurnt = now.burnt.filter((b) => !before.burnt.some(same(b)));
-  // 焼け跡の位置は道路に面したマスで、建物の真ん中とは少し離れる
-  const near = (a: Tile, b: Tile) =>
-    Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) <= LOT_REACH;
-  return before.burning
-    .filter((b) => !now.burning.some(same(b)))
-    .flatMap((b): { at: Tile; saved: boolean }[] => {
-      if (newlyBurnt.some((t) => near(t, b))) {
-        return [{ at: b, saved: false }];
-      }
-      // 取り壊した建物の火事は、どちらの数にも入らないので何も示さない
-      return now.saved > before.saved ? [{ at: b, saved: true }] : [];
+/** 前に見たときのあとに終わった火事を、印を出す位置とともに返す。 */
+export function newlyEnded(before: Fires, now: Fires): { at: Tile; saved: boolean }[] {
+  return now.ended
+    .filter((e) => !before.ended.some((b) => b.tick === e.tick && b.x === e.x && b.y === e.y))
+    .map((e) => {
+      // 終わった火事が持つのは道路に面したマスなので、炎を出していた建物の真ん中を探す
+      const reach = (b: Tile) => Math.max(Math.abs(e.x - b.x), Math.abs(e.y - b.y));
+      const from = before.burning
+        .filter((b) => reach(b) <= LOT_REACH)
+        .sort((a, b) => reach(a) - reach(b))[0];
+      const { x, y } = from ?? { x: e.x + 0.5, y: e.y + 0.5 };
+      return { at: { x, y }, saved: e.saved };
     });
 }

@@ -83,7 +83,7 @@ pub fn unlocks_json() -> String {
 }
 
 /// 火事を消し止める割合を求め直す時の区切り。道路網の版、施設の数、時である。
-type CoverKey = (u64, usize, u64);
+type CoverKey = (u64, usize, u64, u64);
 
 pub struct Sim {
     world: World,
@@ -1389,7 +1389,9 @@ impl Sim {
     fn fire_cover(&self, id: BuildingId) -> u8 {
         let w = &self.world;
         let hour = w.tick().0 / (chizu_core::TICKS_PER_DAY / 24);
-        let key = (w.network().version(), w.facilities().len(), hour);
+        // 住宅の届き方は、時のはじめではなく、公共サービスを計算し直したときに変わる
+        let public = w.public_state().version;
+        let key = (w.network().version(), w.facilities().len(), hour, public);
         let mut cache = self.fire_covers.borrow_mut();
         if cache.0 != key {
             *cache = (key, BTreeMap::new());
@@ -1397,14 +1399,13 @@ impl Sim {
         *cache.1.entry(id).or_insert_with(|| w.fire_cover(id))
     }
 
-    /// 街の火事を、次の数で返す。燃えている建物の数 n、直近の 1 日に消し止めた数、
+    /// 街の火事を、次の数で返す。燃えている建物の数 n、
     /// 燃えている建物 n 棟の `[真ん中の x, y, 燃え終わるまでの tick, 消し止める割合（%）]`、
-    /// 直近の 1 日に焼け落ちた建物のあったマスの `[x, y]`（新しい順）が続く。
+    /// 直近の 1 日に終わった火事の `[終わった tick, 建物のあったマスの x, y, 消し止めたか]`（新しい順）が続く。
     /// 状態は変えない。
     pub fn fires(&self) -> Vec<f64> {
         let fires = self.world.fires();
-        let saved = fires.ended().iter().filter(|e| e.saved).count();
-        let mut out = vec![fires.burning().len() as f64, saved as f64];
+        let mut out = vec![fires.burning().len() as f64];
         for (id, until) in fires.burning() {
             let area = self
                 .world
@@ -1417,8 +1418,13 @@ impl Sim {
             out.push(until.0.saturating_sub(self.world.tick().0) as f64);
             out.push(f64::from(self.fire_cover(id)));
         }
-        for e in fires.ended().iter().rev().filter(|e| !e.saved) {
-            out.extend([e.front.x as f64, e.front.y as f64]);
+        for e in fires.ended().iter().rev() {
+            out.extend([
+                e.tick.0 as f64,
+                e.front.x as f64,
+                e.front.y as f64,
+                f64::from(u8::from(e.saved)),
+            ]);
         }
         out
     }

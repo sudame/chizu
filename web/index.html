@@ -2717,9 +2717,6 @@
       /* 輪の残りが、燃え終わるまでの時間 */
       .fire-mark.burning {
         --c: var(--bad);
-
-        background: conic-gradient(var(--c) calc(var(--left) * 1turn), #f1d5c3 0);
-        box-shadow: var(--shadow);
       }
       .fire-mark.burning[data-safe="true"] {
         --c: var(--good);
@@ -2727,12 +2724,19 @@
       .fire-glow {
         position: absolute;
         inset: 0;
-        z-index: -1;
         background: #e8710a;
         border-radius: 50%;
         animation: fire-glow 1.2s ease-out infinite;
       }
+      .fire-ring {
+        position: absolute;
+        inset: 0;
+        background: conic-gradient(var(--c) calc(var(--left) * 1turn), #f1d5c3 0);
+        border-radius: 50%;
+        box-shadow: var(--shadow);
+      }
       .fire-mark.burning .flame {
+        position: relative;
         padding: 5px;
         background: #fff;
         border-radius: 50%;
@@ -2777,11 +2781,18 @@
         height: 14px;
         fill: #bdc1c6;
       }
-      .fire-mark.saved {
+      .fire-mark.saved,
+      .fire-mark.lost {
         color: #fff;
         background: var(--good);
         box-shadow: var(--shadow);
-        animation: fire-saved 4s ease-out both;
+        animation: fire-ended 4s ease-out both;
+      }
+      .fire-mark.lost {
+        background: #3c4043;
+      }
+      .fire-mark.lost .flame {
+        fill: #bdc1c6;
       }
       @keyframes fire-glow {
         from {
@@ -2793,7 +2804,7 @@
           transform: scale(1.9);
         }
       }
-      @keyframes fire-saved {
+      @keyframes fire-ended {
         from {
           transform: scale(0.4);
         }
@@ -2812,7 +2823,7 @@
       }
       @media (prefers-reduced-motion: reduce) {
         .fire-glow {
-          animation: none;
+          display: none;
         }
       }
       #inspector .burning {

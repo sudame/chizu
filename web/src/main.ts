@@ -443,7 +443,7 @@ const camera = new Camera(START_CENTER.x, START_CENTER.y, 4);
 // 最初の手順の案内と、高速道路の端に付ける青い印
 const firstSteps = setupFirstSteps(element<HTMLElement>("#first-steps"), themeStorage());
 /** 街の火事。燃えている建物を押したときに、検査の欄でも読む。 */
-let fires: Fires = { burning: [], saved: 0, burnt: [] };
+let fires: Fires = { burning: [], ended: [] };
 const fireMarks = setupFireMarks(
   element<HTMLElement>("#fire-marks"),
   (at) => buildingAt(cityBuildings, at) === null,
