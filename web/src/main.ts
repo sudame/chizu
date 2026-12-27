@@ -288,7 +288,13 @@ import { setupScaleBar } from "./scale-bar.ts";
 import { SHARE_ADDRESS, type ShareImages, setupShare } from "./share.ts";
 import { cityBox, cityShot, composeImage, type Shot, viewFrame, viewShot } from "./share-image.ts";
 import { BAR_SPEEDS, describeSpeed, isCoarseSpeed, nearestSpeed } from "./speed.ts";
-import { drawToolPictures, markLocked, markUnaffordable, toolPictureOf } from "./tool-pictures.ts";
+import {
+  drawToolPictures,
+  markIdle,
+  markLocked,
+  markUnaffordable,
+  toolPictureOf,
+} from "./tool-pictures.ts";
 import { movedText, setupUndo } from "./undo.ts";
 import { canUpgradeAt } from "./unlocks.ts";
 
@@ -2881,9 +2887,32 @@ serviceMenu.addEventListener("click", (event) => {
     }
   }
 });
+/** 使える所がない道具を選んだときに、代わりに持つ道具。 */
+const TOOL_NEEDS: Readonly<Record<string, string>> = { line: "service-Station" };
+/** 駅のない街の路線のように、使える所がない道具の札を薄くする。駅、信号、横断歩道が届いたときに呼ぶ。 */
+function refreshIdleTools(): void {
+  markIdle(
+    toolButtons,
+    {
+      line: railStations.length === 0,
+      "signal-on": junctions.every((j) => j.lit),
+      "signal-off": !junctions.some((j) => j.lit),
+      "crosswalk-off": crosswalks.every((arm) => arm.removed),
+      "crosswalk-on": !crosswalks.some((arm) => arm.removed),
+    },
+    TOOL_NEEDS,
+  );
+}
+
 for (const button of toolButtons) {
   button.addEventListener("click", () => {
     const name = button.dataset.tool ?? "none";
+    const need = TOOL_NEEDS[name];
+    if (need !== undefined && button.hasAttribute("data-idle")) {
+      pickToolByName(need);
+      showToolMessage(button.title);
+      return;
+    }
     const road = name.startsWith("road-") ? (name.slice(5) as RoadKindName) : null;
     const upgrade = name.startsWith("upgrade-") ? (name.slice(8) as RoadKindName) : null;
     const zone = name.startsWith("zone-") ? (name.slice(5) as ZoneName) : null;
@@ -3062,6 +3091,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     crosswalks = crosswalkArms(message.segments, message.nodes);
     roadNodes = message.nodes;
     junctions = signalJunctions(roadNodes, signalLights);
+    refreshIdleTools();
     firstSteps.roads(message.segments, message.nodes);
     if (frameStart) {
       frameStart = false;
@@ -3092,6 +3122,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     rail = railMeshes(tracks, stations, parseCrossovers(message.crossovers));
     renderer?.roads.setRail(rail);
     railStations = stations;
+    refreshIdleTools();
     if (tool.kind === "none" && cursor !== null) {
       updatePreview();
     }
@@ -3192,6 +3223,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     const next = signalJunctions(roadNodes, signalLights);
     const changed = next.some((j, i) => j.lit !== junctions[i]?.lit);
     junctions = next;
+    if (changed) {
+      refreshIdleTools();
+    }
     if (tool.kind === "signal" && changed) {
       updatePreview();
     }

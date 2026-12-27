@@ -2166,9 +2166,15 @@
         margin-right: 1px;
       }
       .tool-picture {
+        flex: none;
         width: 56px;
         height: 40px;
         border-radius: 6px;
+      }
+      .tool-card[data-idle] > .tool-picture,
+      .tool-card[data-locked] .tool-picture {
+        filter: grayscale(1);
+        opacity: 0.45;
       }
       #toolbar .tool-picture {
         width: 34px;
@@ -2212,9 +2218,23 @@
         margin-right: 2px;
         vertical-align: -2px;
       }
-      .tool-card[data-locked] .tool-picture {
-        filter: grayscale(1);
-        opacity: 0.45;
+      .tool-card[data-idle] {
+        position: relative;
+      }
+      /* 先に置く施設の絵 */
+      .tool-needs {
+        position: absolute;
+        top: -4px;
+        right: -4px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        overflow: hidden;
+        background: #fff;
+        border-radius: 50%;
+        box-shadow: var(--shadow);
       }
       .tool-card[data-poor]:not([data-locked]) .tool-price {
         font-weight: 600;
