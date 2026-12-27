@@ -160,3 +160,22 @@ test("ボタンは、どれも指のカーソルになり、乗せると地の�
     await expect(page.locator(id)).toHaveCSS("background-image", /gradient/);
   }
 });
+
+test("狭い画面で家を押すと、欄に隠れない所まで地図が滑る", async ({ page, game }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await game.open(WITH_UTILITIES, 1, UNTIL_HOMES);
+  const { x, y } = await game.firstBuilding();
+  // 欄が開く左上に家が来るまで動かしてから押す
+  await game.panTo(x + 5, y + 20);
+  await game.clickTile(x, y);
+  const inspector = page.locator("#inspector");
+  await expect(inspector).toBeVisible();
+  const hidden = async () => {
+    const box = await inspector.boundingBox();
+    const at = await game.screenOf(x + 0.5, y + 0.5);
+    return box === null || at.y < box.y + box.height;
+  };
+  await expect.poll(hidden).toBe(false);
+  const bar = await page.locator("#toolbar").boundingBox();
+  expect((await game.screenOf(x + 0.5, y + 0.5)).y).toBeLessThan(bar?.y ?? 0);
+});

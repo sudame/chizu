@@ -147,6 +147,7 @@ import {
 } from "./map/rail.ts";
 import { type NodeCuts, nodeCuts } from "./map/rail-course.ts";
 import { MapRenderer } from "./map/renderer.ts";
+import { Glide, revealShift } from "./map/reveal.ts";
 import {
   type BuildingMeshes,
   buildingEdgeColor,
@@ -701,6 +702,7 @@ let milestone = 0;
 let latestTick = 0;
 const noticeCenter = setupNoticeCenter(
   (x, y) => {
+    stopGlide();
     camera.x = x + 0.5;
     camera.y = y + 0.5;
   },
@@ -1216,6 +1218,10 @@ function startDrawing(reader: SnapshotReader): void {
     last = now;
     if (step !== null) {
       camera.pan(-step.dx, -step.dy);
+    }
+    const slide = glide.step(now, stillMotion.matches);
+    if (slide !== null) {
+      camera.pan(slide.dx, slide.dy);
     }
     followCursor();
     drawGhostBar();
@@ -2338,6 +2344,7 @@ const showCard = setupInspectCard(
   element<HTMLElement>("#inspector [data-inspector-card]"),
   () => {
     if (inspectedDetail !== null) {
+      stopGlide();
       camera.fit(inspectedDetail.bounds, viewport(), fitInset());
     }
   },
@@ -2399,6 +2406,33 @@ function showInspected(view: InspectView | null, data: number[] = []): void {
   const home =
     view?.kind === "building" && (view.zone === "Residential" || view.zone === "ResidentialLow");
   inspectLinks.show(detail, home);
+}
+/** 「見る」で押した点。開いた欄に隠れていないかを確かめたら消す。 */
+let tapped: { x: number; y: number } | null = null;
+const glide = new Glide();
+const stillMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+/** 別の操作でカメラを動かすときは、滑りを止め、これから滑らせるのもやめる。 */
+function stopGlide(): void {
+  glide.stop();
+  tapped = null;
+}
+/** 押したものが、開いた欄の下に隠れていたら、見える所まで地図を滑らせる。 */
+function revealTapped(opened: boolean): void {
+  const at = tapped;
+  tapped = null;
+  if (at === null || !opened) {
+    return;
+  }
+  const vp = viewport();
+  const shift = revealShift(
+    camera.worldToScreen(at.x, at.y, vp),
+    inspectorPanel.getBoundingClientRect(),
+    { right: vp.width, bottom: element("#toolbar").getBoundingClientRect().top },
+    element("#map-meta").getBoundingClientRect(),
+  );
+  if (shift !== null) {
+    glide.start(shift, performance.now());
+  }
 }
 const inspector = setupInspector(
   inspectorPanel,
@@ -2707,6 +2741,7 @@ function clickTile(at: Tile): void {
   } else if (tool.kind === "none") {
     // 何もないところを押すと、答えが空で返ってきてパネルが閉じる
     inspected = { kind: "tile", x: at.x, y: at.y };
+    tapped = cursorPoint;
     requestInspect();
   }
 }
@@ -2839,6 +2874,7 @@ function liftFinger(id: number): void {
   }
 }
 mapCanvas.addEventListener("pointerdown", (event) => {
+  stopGlide();
   fingers.down(event.pointerId, fingerAt(event));
   if (fingers.count > 1) {
     dropDrag();
@@ -3647,6 +3683,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
       inspected = result.query;
       inspector.show(result.view);
       showInspected(result.view, message.detail);
+      revealTapped(result.view !== null);
     }
     return;
   }
