@@ -86,3 +86,53 @@ test("WebGL2 を使えないと、無地の地図を見せずに失敗の印を�
   await expect(page.locator("#loading")).toHaveAttribute("data-state", "error");
   await expect(page.locator("#loading-error-detail")).toContainText("地図を描けない");
 });
+
+/** ページを開いた直後の WebGL のコンテキストを失わせる。restoreAfterMs を渡すと、そのあとで戻す。 */
+function loseContextAtStart(options: { restoreAfterMs: number | null }): void {
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  let taken = false;
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...args: unknown[]) {
+    const context = Reflect.apply(getContext, this, args);
+    if (args[0] === "webgl2" && !taken) {
+      taken = true;
+      const extension = (context as WebGL2RenderingContext).getExtension("WEBGL_lose_context");
+      extension?.loseContext();
+      if (options.restoreAfterMs !== null) {
+        setTimeout(() => extension?.restoreContext(), options.restoreAfterMs);
+      }
+    }
+    return context;
+  } as typeof getContext;
+}
+
+test("開いた直後にコンテキストが失われていても、戻れば地図を描く", async ({
+  page,
+  game,
+  previewUrl,
+}) => {
+  let loads = 0;
+  page.on("load", () => loads++);
+  await page.addInitScript(loseContextAtStart, { restoreAfterMs: 1_500 });
+  await page.goto(previewUrl);
+  await expect(page.locator("#loading")).toHaveCount(0);
+  await game.waitAllDrawn();
+  expect(loads).toBe(1);
+});
+
+test("コンテキストが戻らなければ 1 度だけ読み直し、それでも戻らなければ理由と機種を出す", async ({
+  page,
+  previewUrl,
+}) => {
+  test.slow();
+  let loads = 0;
+  page.on("load", () => loads++);
+  await page.addInitScript(loseContextAtStart, { restoreAfterMs: null });
+  await page.goto(previewUrl);
+  await expect(page.locator("#loading")).toHaveAttribute("data-state", "error", {
+    timeout: 45_000,
+  });
+  expect(loads).toBe(2);
+  const detail = page.locator("#loading-error-detail");
+  await expect(detail).toContainText("コンテキストが失われたまま戻らない");
+  await expect(detail).toContainText("Chrome/");
+});
