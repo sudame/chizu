@@ -93,11 +93,29 @@ export function fingerTile(
   }
   const reach = Math.min(MAX_FINGER_REACH, FINGER_REACH_PX / zoom);
   const near: TileBox[] = [];
+  // 大きなものは、指にいちばん近いマスで比べる
+  const add = (x0: number, y0: number, x1: number, y1: number): void => {
+    const x = Math.min(x1, Math.max(x0, tile.x));
+    const y = Math.min(y1, Math.max(y0, tile.y));
+    if (Math.max(Math.abs(x - tile.x), Math.abs(y - tile.y)) <= span) {
+      near.push({ min: { x, y }, max: { x, y } });
+    }
+  };
   const span = Math.ceil(reach);
+  for (const [rows, stride] of [
+    [city.buildings, BUILDING_STRIDE],
+    [city.facilities, FACILITY_STRIDE],
+  ] as const) {
+    for (let i = 0; i + stride <= rows.length; i += stride) {
+      add(rows[i] ?? 0, rows[i + 1] ?? 0, rows[i + 2] ?? 0, rows[i + 3] ?? 0);
+    }
+  }
+  for (const { min, max } of city.stations) {
+    add(min.x, min.y, max.x, max.y);
+  }
   for (let y = tile.y - span; y <= tile.y + span; y++) {
     for (let x = tile.x - span; x <= tile.x + span; x++) {
-      if (pressableAt({ x, y }, city) !== null || isRailTile(tracks, { x, y })) {
-        // 大きなものも、指にいちばん近いマスで比べる
+      if (isRoadTile(city.roads, { x, y }) || isRailTile(tracks, { x, y })) {
         near.push({ min: { x, y }, max: { x, y } });
       }
     }

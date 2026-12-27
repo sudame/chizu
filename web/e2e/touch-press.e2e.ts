@@ -24,6 +24,33 @@ test("取り壊す道具で道路のそばに触れると、消える所を先�
   expect(result).toMatchObject({ command: "Bulldoze", outcome: "Applied" });
 });
 
+test("取り壊す道具で触れたあと 2 本目の指を置くと、赤い表示を消し、何も取り壊さない", async ({
+  page,
+  game,
+}) => {
+  await game.open([ROAD], 1);
+  await game.panTo(32, 30);
+  await pickTool(page, "bulldoze");
+  const segments = await game.map.getAttribute("data-road-segments");
+  const road = await game.screenOf(32.5, 32.5);
+  const first = { x: road.x, y: road.y, id: 0 };
+  const second = { x: road.x + 80, y: road.y, id: 1 };
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", touchPoints: (typeof first)[]) =>
+    cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+  await touch("touchStart", [first]);
+  await touch("touchMove", [{ ...first, x: first.x + 4 }]);
+  await expect(page.locator("#cursor-tag")).toBeVisible();
+  await touch("touchStart", [first, second]);
+  await expect(page.locator("#cursor-tag")).toBeHidden();
+  await touch("touchMove", [first, { ...second, x: second.x + 40 }]);
+  await touch("touchEnd", [first]);
+  await touch("touchMove", [{ ...first, x: first.x + 30 }]);
+  await touch("touchEnd", []);
+  await expect(page.locator("#cursor-tag")).toBeHidden();
+  expect(await game.map.getAttribute("data-road-segments")).toBe(segments);
+});
+
 test("見る道具で道路のそばを押すと、道路の欄が開く", async ({ page, game }) => {
   await game.open([ROAD], 1);
   await game.panTo(32, 30);
