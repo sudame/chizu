@@ -1,10 +1,16 @@
 // 読み込み画面。ページを開いてから最初の地図が描けるまで、街が描かれていく絵で画面を覆う。
 // 絵と動きは、スクリプトが届く前から出せるように index.html の中だけで作ってある。ここでは終わりと失敗だけを扱う。
 
+import { type LoadingProgress, loadingProgress } from "./loading-progress.ts";
+
 /** 溶けて消える長さ。index.html の #loading の transition に、余裕を足した値。 */
 const FADE_MS = 400;
 
 export interface LoadingScreen {
+  /** まだ画面を覆っているか。 */
+  covering: () => boolean;
+  /** 進んだ所を伝え、バーを伸ばす。 */
+  advance: (step: (progress: LoadingProgress) => void) => void;
   /** 地図が見えたので、読み込み画面を消す。2 回目からは何もしない。 */
   finish: () => void;
   /** 始められなかったことを示す。もう消したあとと、2 回目からは何もしない。 */
@@ -13,14 +19,25 @@ export interface LoadingScreen {
 
 export function setupLoading(root: HTMLElement): LoadingScreen {
   const detail = root.querySelector<HTMLElement>("#loading-error-detail");
+  const bar = root.querySelector<HTMLElement>("#loading-bar");
+  const progress = loadingProgress();
+  const advance = (step: (progress: LoadingProgress) => void) => {
+    step(progress);
+    bar?.style.setProperty("--progress", String(progress.value));
+    bar?.setAttribute("aria-valuenow", String(Math.round(progress.value * 100)));
+  };
+  advance(() => {});
   let open = true;
   let failed = false;
   return {
+    covering: () => open,
+    advance,
     finish: () => {
       if (!open) {
         return;
       }
       open = false;
+      advance((p) => p.finish());
       root.dataset.state = "done";
       setTimeout(() => root.remove(), FADE_MS);
     },

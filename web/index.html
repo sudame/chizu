@@ -1858,14 +1858,6 @@
       dialog > .chip {
         margin-top: 16px;
       }
-      #save-progress {
-        display: block;
-        width: 100%;
-        margin-top: 16px;
-      }
-      #save-progress[hidden] {
-        display: none;
-      }
       .chip.primary:not(:disabled) {
         font-weight: 600;
         color: #ffffff;
@@ -5168,6 +5160,41 @@
         border-radius: 50%;
         animation: loading-spin 900ms linear infinite;
       }
+      /* 届いた割合と、街を作り直した割合のバー。長さは src/loading.ts が --progress に入れる */
+      #loading-bar {
+        --progress: 0.04;
+        position: absolute;
+        top: calc(50% + 60px);
+        left: 50%;
+        box-sizing: border-box;
+        width: min(280px, calc(100vw - 2 * var(--edge)));
+        height: 20px;
+        padding: 6px;
+        background: var(--panel);
+        border-radius: 10px;
+        box-shadow: var(--shadow);
+        transform: translateX(-50%);
+      }
+      #loading-bar > span {
+        display: block;
+        height: 100%;
+        overflow: hidden;
+        background: var(--accent-bg);
+        border-radius: 4px;
+      }
+      #loading-bar > span::before {
+        display: block;
+        height: 100%;
+        content: "";
+        background: var(--accent);
+        border-radius: 4px;
+        transform: translateX(calc((var(--progress) - 1) * 100%));
+        transition: transform 200ms ease-out;
+      }
+      body:has(#save-start[open]) #loading-bar > span::before {
+        transition: none;
+      }
+      #loading[data-state="error"] #loading-bar,
       #loading-badge .failed,
       #loading-error {
         display: none;
@@ -5227,7 +5254,7 @@
         overflow-wrap: anywhere;
       }
       /* 街を選んでいるあいだは、読み込みではなく人を待っている */
-      body:has(#save-start[open]) #loading-badge {
+      body:has(#save-start[open]) :is(#loading-badge, #loading-bar) {
         visibility: hidden;
       }
       @keyframes loading-draw {
@@ -5376,6 +5403,7 @@
         <svg class="icon working" aria-hidden="true"><use href="#i-land" /></svg>
         <svg class="icon failed" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v7.5M10 15.5v.1" /></svg>
       </div>
+      <div id="loading-bar" role="progressbar" aria-label="読み込みの進み具合" aria-valuemin="0" aria-valuemax="100" aria-valuenow="4"><span></span></div>
       <div id="loading-error" role="alert">
         <button type="button" id="loading-retry" aria-label="もう一度読み込む" title="もう一度読み込む" onclick="location.reload()"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10a6 6 0 11-2-4.5M16.5 3v4h-4" /></svg></button>
         <p id="loading-error-detail">始められなかった</p>

@@ -17,6 +17,10 @@ test("WASM が届くまで読み込み画面が全体を覆い、地図が描け
   const loading = page.locator("#loading");
   await expect(loading).toHaveAttribute("data-state", "loading");
   await expect(page.locator("#loading-badge")).toBeVisible();
+  const bar = page.locator("#loading-bar");
+  await expect(bar).toBeVisible();
+  // WASM が 1 バイトも届いていないので、スクリプトが動いた分だけ伸びている
+  await expect(bar).toHaveAttribute("aria-valuenow", "8");
   // 押しても、まだ動かない道具に届かない
   const covered = await page.locator("#toolbar").evaluate((el) => {
     const r = el.getBoundingClientRect();
@@ -24,10 +28,13 @@ test("WASM が届くまで読み込み画面が全体を覆い、地図が描け
     return top?.closest("#loading") !== null;
   });
   expect(covered).toBe(true);
+  await page.keyboard.press("Space");
 
   release();
   await expect(loading).toHaveCount(0);
   await game.waitAllDrawn();
+  // 覆われているあいだに押したキーでは、街が止まらない
+  await expect(page.locator("#hud")).not.toHaveAttribute("data-paused", "true");
 });
 
 test("WASM を取れないと失敗の印を出し、ボタンで読み直せる", async ({ page, game, previewUrl }) => {
@@ -36,6 +43,7 @@ test("WASM を取れないと失敗の印を出し、ボタンで読み直せる
   const loading = page.locator("#loading");
   await expect(loading).toHaveAttribute("data-state", "error");
   await expect(page.locator("#loading-error-detail")).toContainText("WASM を動かせなかった");
+  await expect(page.locator("#loading-bar")).toBeHidden();
 
   await page.unroute("**/*.wasm");
   await page.locator("#loading-retry").click();
@@ -50,7 +58,7 @@ test("画面のスクリプトを取れなくても、失敗の印を出す", as
   await expect(page.locator("#loading-retry")).toBeVisible();
 });
 
-test("街を選んでいるあいだは、回る輪を出さない", async ({ page, game }) => {
+test("街を選んでいるあいだは、回る輪とバーを出さない", async ({ page, game }) => {
   await game.start();
   await game.putSave("manual-1", {
     meta: {
@@ -68,6 +76,7 @@ test("街を選んでいるあいだは、回る輪を出さない", async ({ pa
   await page.reload();
   await expect(page.locator("#save-start")).toBeVisible();
   await expect(page.locator("#loading-badge")).toBeHidden();
+  await expect(page.locator("#loading-bar")).toBeHidden();
   await page.locator("#save-new").click();
   await expect(page.locator("#loading")).toHaveCount(0);
 });

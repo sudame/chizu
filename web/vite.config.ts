@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { defineConfig, type Plugin } from "vite";
 import { devToolsEnabled, selectHtml } from "./dev-tools.ts";
 import { feedbackPlugin } from "./feedback-plugin.ts";
@@ -40,10 +41,18 @@ function devToolsHtmlPlugin(devTools: boolean): Plugin {
   };
 }
 
+// 読み込み画面のバーが、届いた割合を出すのに使う。WASM をビルドしていないとき（test:web など）は 0 になる
+const wasmBytes =
+  statSync(new URL("./wasm/chizu_wasm_bg.wasm", import.meta.url), { throwIfNoEntry: false })
+    ?.size ?? 0;
+
 export default defineConfig(({ command, mode }) => {
   const devTools = devToolsEnabled(command, mode);
   return {
-    define: { __CHIZU_DEV_TOOLS__: JSON.stringify(devTools) },
+    define: {
+      __CHIZU_DEV_TOOLS__: JSON.stringify(devTools),
+      __CHIZU_WASM_BYTES__: JSON.stringify(wasmBytes),
+    },
     plugins: [
       devToolsHtmlPlugin(devTools),
       feedbackPlugin(),
