@@ -446,7 +446,7 @@ fn random_building_keeps_the_levels_consistent() {
                 _ => None,
             };
             let before = w.rail().rail_tile_count();
-            let seq = log.record(w.tick(), c.clone()).unwrap();
+            let seq = log.record(w.tick(), c).unwrap();
             let outcome = w.apply_recorded(seq, &c);
             if outcome == ApplyOutcome::Applied {
                 applied[kind] += 1;

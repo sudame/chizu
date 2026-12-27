@@ -119,7 +119,7 @@ export type CommandMessage =
   | { kind: "SetTaxRate"; zone: Exclude<ZoneName, "Clear" | "ResidentialLow">; permille: number }
   /** 共同の駐車場の料金（借りた枠 1 つあたりの 1 日の額）。上限は chizu-core の MAX_PARKING_FEE で、中核が検証する。 */
   | { kind: "SetParkingFee"; fee: number }
-  /** 鉄道の運賃（1 回の乗車の額）。上限は chizu-core の MAX_FARE で、中核が検証する。 */
+  /** 鉄道とバスの街の運賃（1 回の乗車の額）。自分の運賃を決めた路線には効かない。上限は chizu-core の MAX_FARE で、中核が検証する。 */
   | { kind: "SetFare"; fare: number }
   /** 共同の駐車場 1 つの料金。own が偽なら街の料金に従わせ、fee は見ない。x と y は敷地のどのマスでもよい。 */
   | { kind: "SetLotFee"; x: number; y: number; own: boolean; fee: number }
@@ -164,6 +164,8 @@ export type CommandMessage =
   /** バスの停留所を、停まるすべての路線から抜く。 */
   | { kind: "RemoveBusStop"; stopIndex: number; stopGeneration: number }
   | { kind: "RemoveLine"; lineIndex: number; lineGeneration: number }
+  /** 路線 1 つの運賃。own が偽なら街の運賃に従わせ、fare は見ない。 */
+  | { kind: "SetLineFare"; lineIndex: number; lineGeneration: number; own: boolean; fare: number }
   /** 路線を走らせる列車の本数（0〜16）。行き詰まりを防ぐ上限を超える分は、中核が上限に抑える。 */
   | { kind: "SetLineTrains"; lineIndex: number; lineGeneration: number; trains: number }
   /**

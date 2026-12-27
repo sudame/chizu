@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { BUILDING_STRIDE, FACILITY_STRIDE } from "../protocol/messages.ts";
-import { pressableAt } from "./pressable.ts";
+import { BUILDING_STRIDE, FACILITY_STRIDE, RAIL_TRACK_STRIDE } from "../protocol/messages.ts";
+import { fingerTile, pressableAt } from "./pressable.ts";
 import { EMPTY_ROAD_INDEX, type RoadTileKind } from "./snap.ts";
 
 const row = (stride: number, box: number[]) => [...box, ...Array(stride - box.length).fill(0)];
@@ -43,5 +43,27 @@ describe("pressableAt", () => {
     ]) {
       expect(pressableAt(at, city)).toBeNull();
     }
+  });
+});
+
+describe("fingerTile", () => {
+  test("指の下にものがあれば、近くに別のものがあっても押したマスのままにする", () => {
+    expect(fingerTile({ x: 5.9, y: 1.5 }, 4, city)).toEqual({ x: 5, y: 1 });
+  });
+
+  test("外したら、16px までのいちばん近いもののマスにする", () => {
+    expect(fingerTile({ x: 20.5, y: 3.5 }, 4, city)).toEqual({ x: 20, y: 0 });
+    expect(fingerTile({ x: 7.2, y: 1.5 }, 4, city)).toEqual({ x: 5, y: 1 });
+    expect(fingerTile({ x: 20.5, y: 3.5 }, 8, city)).toEqual({ x: 20, y: 3 });
+  });
+
+  test("引いて見ても、6 マスより遠いものは選ばない", () => {
+    expect(fingerTile({ x: 20.5, y: 8.5 }, 0.5, city)).toEqual({ x: 20, y: 8 });
+  });
+
+  test("線路は、渡したときだけ選ぶ", () => {
+    const tracks = row(RAIL_TRACK_STRIDE, [40, 40, 44, 44]);
+    expect(fingerTile({ x: 42.5, y: 44.5 }, 4, city, tracks)).toEqual({ x: 43, y: 43 });
+    expect(fingerTile({ x: 42.5, y: 44.5 }, 4, city)).toEqual({ x: 42, y: 44 });
   });
 });

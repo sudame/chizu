@@ -15,7 +15,12 @@ fn rail_choice(c: &mut Criterion) {
     let inputs = rail_choice_inputs(1);
     let planner =
         RailPlanner::from_shapes(inputs.doors.clone(), &inputs.lines).with_walks(&net, &walk);
-    let choice = RideChoice::from_parts(&planner, inputs.live.clone(), Default::default(), 5);
+    let choice = RideChoice::from_parts(
+        &planner,
+        inputs.live.clone(),
+        Default::default(),
+        chizu_core::Fares::new(5),
+    );
     let ends = commute_doors(1, &net, 1_000);
     c.bench_function("rail_choice_1k", |b| {
         b.iter(|| {

@@ -1153,6 +1153,7 @@ impl World {
             | Command::SetParkingFee { .. }
             | Command::SetLotFee { .. }
             | Command::SetFare { .. }
+            | Command::SetLineFare { .. }
             | Command::PaintZone { .. }
             | Command::UpgradeFacility { .. }
             | Command::SetPolicy { .. }
@@ -1182,6 +1183,7 @@ impl World {
         }
         // 路線や駅がなくなって乗れなくなった人を、歩く移動に戻す。
         self.release_rail_exits();
+        self.rail.forget_lost_lines();
         outcome
     }
 
@@ -1211,6 +1213,7 @@ impl World {
                 self.rail.set_fare(fare);
                 ApplyOutcome::Applied
             }
+            Command::SetLineFare { line, fare } => outcome(self.rail.set_line_fare(line, fare)),
             Command::BuyChunk { coord } => self.buy_chunk(coord),
             Command::BuildRoad { from, to, kind } => self.build_road(from, to, kind),
             Command::UpgradeRoad { from, to, kind } => self.upgrade_road(from, to, kind),

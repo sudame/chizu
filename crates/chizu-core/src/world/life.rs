@@ -14,6 +14,7 @@ use super::World;
 use super::economy::TICKS_PER_HOUR;
 use crate::citizens::{MAX_HOUSEHOLD_SIZE, ScheduleState, WORKING_AGES};
 use crate::clock::TICKS_PER_DAY;
+use crate::command::Density;
 use crate::id::{CitizenId, HouseholdId};
 use crate::public_service::{PublicService, QUALITY_MAX, shortfall};
 use crate::rng::{Pcg32, RngPurpose, mix_words, rng};
@@ -23,6 +24,8 @@ use crate::units::Money;
 pub const PARENT_AGES: core::ops::RangeInclusive<u8> = 22..=41;
 /// [`PARENT_AGES`] の住民 1 人の 1 年に、その世帯に子どもが生まれる見込み（‰）。
 const BIRTH_PERMILLE: u32 = 60;
+/// 低密度の住宅に住む世帯の、同じ見込み（‰）。子どもを育てやすいので、集合住宅より多い。
+const BIRTH_PERMILLE_IN_HOUSES: u32 = 90;
 
 /// 大人になった子どもが、親の家を出る年齢。
 const LEAVE_AGES: core::ops::RangeInclusive<u8> = 19..=34;
@@ -86,7 +89,7 @@ impl World {
             if age == *WORKING_AGES.end() + 1 {
                 self.retire(id);
             }
-            if PARENT_AGES.contains(&age) && r.chance(BIRTH_PERMILLE, 1_000) {
+            if PARENT_AGES.contains(&age) && r.chance(self.birth_permille(row.household), 1_000) {
                 self.bear(row.household);
             }
             if LEAVE_AGES.contains(&age)
@@ -132,6 +135,17 @@ impl World {
             self.migration_totals.ended_households += 1;
             self.migration_totals.left_orphans += left.len() as u64;
             self.remove_household(row.household);
+        }
+    }
+
+    /// 世帯 `h` の [`PARENT_AGES`] の人 1 人の 1 年に、子どもが生まれる見込み（‰）。
+    fn birth_permille(&self, h: HouseholdId) -> u32 {
+        let home = self.population.home(h).flatten();
+        let home = home.and_then(|b| self.buildings.get(b));
+        if home.is_some_and(|b| b.zone.density() == Density::Low) {
+            BIRTH_PERMILLE_IN_HOUSES
+        } else {
+            BIRTH_PERMILLE
         }
     }
 
@@ -182,10 +196,7 @@ impl World {
         if leaving.is_empty() {
             return;
         }
-        let vacant = self.vacant_homes();
-        let mut homes = vacant
-            .into_iter()
-            .flat_map(|(id, free)| (0..free).map(move |_| id));
+        let mut homes = self.free_homes();
         let mut rest = leaving.iter().copied().peekable();
         let mut moved = false;
         while let Some(first) = rest.next() {
@@ -193,7 +204,7 @@ impl World {
             if !self.lives_with_parents(first) {
                 continue;
             }
-            let Some(home) = homes.next() else {
+            let Some(home) = homes.take(false) else {
                 break;
             };
             let mut r = rng(
@@ -397,6 +408,20 @@ mod tests {
         }
         assert!(!w.population().contains_household(h));
         assert!(w.migration_totals().left_orphans > 0);
+    }
+
+    /// 低密度の住宅に住む世帯は、集合住宅に住む世帯より子どもが生まれやすい。
+    #[test]
+    fn houses_have_more_births() {
+        let mut w = city();
+        run_days(&mut w, 1);
+        let p = w.population();
+        let h = p.household_ids().find(|h| p.home(*h).flatten().is_some());
+        let h = h.unwrap();
+        let home = p.home(h).flatten().unwrap();
+        assert_eq!(w.birth_permille(h), BIRTH_PERMILLE);
+        w.buildings.get_mut(home).unwrap().zone = crate::command::Zone::ResidentialLow;
+        assert_eq!(w.birth_permille(h), BIRTH_PERMILLE_IN_HOUSES);
     }
 
     /// 医療が求められているのに届かない家の年寄りは、届く家の 2 倍まで亡くなりやすい。

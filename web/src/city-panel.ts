@@ -391,6 +391,13 @@ export function utilityLowHeadroom(stats: CityStats, canUpgrade = false): Utilit
   return { headline: "電気か水道の余りが少なくなっている", reasons };
 }
 
+/** 主な道路網で、施設の種類（発電所が 1、浄水場が 2）の資源が、足りないか余りが少ないか。 */
+export function mainRunsLow(stats: CityStats, kind: number): boolean {
+  const m = mainView(stats);
+  const supply = kind === 1 ? m.power : m.water;
+  return m.demand > 0 && (supply - m.demand) * 100 < supply * LOW_HEADROOM_PERCENT;
+}
+
 /** 足りない知らせと、足りていないほうの余りの知らせを並べる。どちらもなければ null。 */
 export function utilityNotice(
   stats: CityStats,
