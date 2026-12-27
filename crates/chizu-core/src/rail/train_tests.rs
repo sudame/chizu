@@ -291,6 +291,53 @@ fn lines_need_existing_stations_and_a_route_without_reversing() {
     );
 }
 
+/// 途切れた線路は、つなげば届く所を、間に挟んだ切れ端も含めて順に返す。
+#[test]
+fn a_route_block_names_every_gap_between_two_stations() {
+    let mut w = rich_world();
+    ok(&mut w, road((0, 10), (70, 10)));
+    let a = station(&mut w, (12, 8), 2);
+    let b = station(&mut w, (62, 8), 2);
+    let line = Command::CreateLine { from: a, to: b };
+    let gaps = |w: &World| match w.rail().route_block(&line) {
+        Some(RouteBlock::Gaps(g)) => g,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(gaps(&w), [(at(12, 8), at(53, 8))]);
+    // 近くを並んで走る線路があっても、まっすぐつなげる所を選ぶ。
+    ok(&mut w, rail((14, 4), (51, 4)));
+    assert_eq!(gaps(&w), [(at(12, 8), at(53, 8))]);
+    ok(&mut w, rail((20, 8), (40, 8)));
+    // 行き止まりより近くを通っていても、曲がってつなげない線路には寄らない。
+    ok(&mut w, rail((13, 2), (13, -20)));
+    assert_eq!(gaps(&w), [(at(12, 8), at(20, 8)), (at(40, 8), at(53, 8))]);
+    ok(&mut w, rail((12, 8), (20, 8)));
+    assert_eq!(gaps(&w), [(at(40, 8), at(53, 8))]);
+    ok(&mut w, rail((40, 8), (53, 8)));
+    assert_eq!(w.rail().route_block(&line), None);
+    ok(&mut w, line);
+}
+
+/// 線路がつながっているのに向きを変えなければ届かないときは、折り返す駅を返す。
+#[test]
+fn a_route_block_names_the_station_where_the_train_would_reverse() {
+    let (mut w, a, b) = shuttle_world();
+    let id = create(&mut w, a, b);
+    let middle = w.rail().station(b).unwrap().area;
+    let Some(RouteBlock::Turns(turns)) = w.rail().route_block(&Command::ExtendLine {
+        line: id,
+        station: a,
+    }) else {
+        panic!("折り返す所がない");
+    };
+    assert!(
+        turns
+            .iter()
+            .any(|t| (middle.min.x..=middle.max.x).contains(&t.x)),
+        "{turns:?}"
+    );
+}
+
 /// 分岐で 135 度折り返さなければ届かない駅へは、路線を引けない。曲がりが 45 度までなら引ける。
 #[test]
 fn a_route_does_not_reverse_at_a_junction() {
@@ -310,6 +357,11 @@ fn a_route_does_not_reverse_at_a_junction() {
     assert_eq!(
         w.apply(&Command::CreateLine { from: a, to: b }),
         ApplyOutcome::Denied(DenyReason::RailNoRoute)
+    );
+    assert_eq!(
+        w.rail()
+            .route_block(&Command::CreateLine { from: a, to: b }),
+        Some(RouteBlock::Turns(vec![at(30, 8)]))
     );
     let ac = create(&mut w, a, c);
     let bc = create(&mut w, b, c);

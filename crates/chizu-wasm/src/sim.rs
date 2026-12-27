@@ -15,8 +15,9 @@ use chizu_core::world::happiness_causes::HappinessCause;
 use chizu_core::zone::ZONE_DEPTH;
 use chizu_core::{
     ApplyOutcome, BuildingId, CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Command, CommandLog, DenyReason,
-    GameTime, Layer, Line, LineFinance, LineId, NodeControl, SegmentKind, ServiceKind, SiteBlock,
-    SitePreview, StateHasher, TerrainTiles, Tick, TilePos, TileRect, TileUse, World, terrain,
+    GameTime, Layer, Line, LineFinance, LineId, NodeControl, RouteBlock, SegmentKind, ServiceKind,
+    SiteBlock, SitePreview, StateHasher, TerrainTiles, Tick, TilePos, TileRect, TileUse, World,
+    terrain,
 };
 
 use crate::rail_course::RailCourse;
@@ -142,6 +143,8 @@ pub struct Report {
     pub outcome: ApplyOutcome,
     /// 画面に添える文。断った理由か、塗り残しの理由か、施設を置いて消えた建物の数。
     pub note: Option<String>,
+    /// 路線を引けなかったときの、線路が途切れた所か、向きを変えないと通れない所。
+    pub route_block: Option<RouteBlock>,
 }
 
 /// 路線 `id` の `[運賃, 自分の運賃を決めているか（0 か 1）, 直近 24 時間の運賃の収入, 1 日の維持費, 直近 24 時間に乗った人]`。
@@ -290,14 +293,25 @@ impl Sim {
             self.history.push(before);
         }
         let site = site.unwrap_or_default();
+        let route_block = (outcome == ApplyOutcome::Denied(DenyReason::RailNoRoute))
+            .then(|| self.world.rail().route_block(&command))
+            .flatten();
         let note = match outcome {
             ApplyOutcome::Applied => demolished_text(&site),
+            ApplyOutcome::Denied(DenyReason::RailNoRoute) => {
+                Some(route_block_text(route_block.as_ref()).to_string())
+            }
             ApplyOutcome::Denied(reason) | ApplyOutcome::AppliedPartly(reason) => {
                 Some(deny_text_on(reason, &site))
             }
             ApplyOutcome::Rejected | ApplyOutcome::NotImplemented => None,
         };
-        self.reports.push(Report { seq, outcome, note });
+        self.reports.push(Report {
+            seq,
+            outcome,
+            note,
+            route_block,
+        });
         Ok(seq)
     }
 
@@ -1705,6 +1719,15 @@ pub fn deny_text_at(reason: DenyReason, detail: Option<chizu_core::CrossingDenia
         "{text}（踏切になるマス ({}, {})、{what} ({}, {})）",
         crossing.x, crossing.y, near.x, near.y
     )
+}
+
+/// 路線を引けなかった理由の文。線路が途切れているのか、向きを変えないと通れないのかを分ける。
+fn route_block_text(block: Option<&RouteBlock>) -> &'static str {
+    match block {
+        Some(RouteBlock::Gaps(_)) => "線路が途切れている",
+        Some(RouteBlock::Turns(_)) => "線路の途中で折り返すか、急に曲がらないと届かない",
+        None => deny_text(DenyReason::RailNoRoute),
+    }
 }
 
 /// `deny_text` を、施設の敷地で何に重なったかまで書いた文にする。重なりで断ったのでなければ `deny_text` と同じである。
