@@ -84,6 +84,12 @@ const STATES: {
   { name: "長い見積もりと凡例", open: [longStatus], shown: ["#tool-status", "#theme-legend"] },
   { name: "路線のパネル", city: MANY_LINES, open: [openLines], shown: ["#lines-panel"] },
   {
+    name: "長い見積もりと路線のパネル",
+    city: MANY_LINES,
+    open: [longStatus, openLines],
+    shown: ["#tool-status", "#lines-panel"],
+  },
+  {
     name: "検査の欄と路線のパネル",
     city: MANY_LINES,
     open: [inspector, openLines],

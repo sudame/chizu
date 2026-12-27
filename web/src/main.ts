@@ -2873,7 +2873,7 @@ function showRailBreaks(breaks: RailBreaks): void {
   const free = {
     left: 0,
     top: element("#hudbar").getBoundingClientRect().bottom,
-    right: vp.width,
+    right: linesPanel.hidden ? vp.width : linesPanel.getBoundingClientRect().left,
     bottom: element("#toolbar").getBoundingClientRect().top,
   };
   const shifts = spots.map((at) => centerShift(camera.worldToScreen(at.x, at.y, vp), free));
@@ -2921,15 +2921,27 @@ let openLine: string | null = null;
 function setOpenLine(key: string | null): void {
   openLine = key;
   showOpenLine(lineList, key);
+  revealOpenLine();
 }
+/** 詳細を開いた路線を、一覧の見える所まで送る。 */
+function revealOpenLine(): void {
+  lineList.querySelector("li[data-open]")?.scrollIntoView({ block: "nearest" });
+}
+let linesShown = false;
 // 開いているあいだは、一覧の色と見比べられるよう、地図を公共交通の主題図にする
 new MutationObserver(() => {
   const open = !linesPanel.hidden;
+  // ほかのパネルを開くと、閉じているこのパネルにも hidden が入り直す。そのときに、選んだ主題図を戻さない
+  if (open === linesShown) {
+    return;
+  }
+  linesShown = open;
   document.body.toggleAttribute("data-lines-open", open);
   const only = railLines.length + busNetwork.lines.length === 1;
   if (open && openLine === null && only) {
     setOpenLine(lineList.querySelector<HTMLElement>("li")?.dataset.line ?? null);
   }
+  revealOpenLine();
   followTheme();
 }).observe(linesPanel, { attributes: true, attributeFilter: ["hidden"] });
 let lineListShown = "";
@@ -2954,6 +2966,9 @@ function showMapForLine(): void {
 /** 路線の一覧を書き直す。中身が変わっていないときは、押している途中のボタンを作り直さない。 */
 function showLines(): void {
   const lines = [...railLines, ...busNetwork.lines];
+  if (!lines.some((l) => lineKey(l) === openLine)) {
+    openLine = null;
+  }
   linesButton.hidden = lines.length === 0;
   linesButton.dataset.mark = linesMark(lines);
   if (lines.length === 0 && linesPopover.isOpen()) {
@@ -3989,13 +4004,6 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     renderer?.roads.setRailLines(lineMeshesLast);
     const making = lineDraft.pending !== null;
     lineDraft = adoptCreated(lineDraft, railLines, knownLines);
-    if (making && lineDraft.extend !== null) {
-      // 引いただけでは 1 本も走らないので、本数を決める所を見せる。狭い画面では地図を覆うので、ボタンの印だけにする
-      setOpenLine(lineKey(lineDraft.extend));
-      if (roomForLines.matches) {
-        linesPopover.open();
-      }
-    }
     // 延ばしていた路線が消えるか、環状になったら、延ばすのをやめる
     if (lineDraft.extend !== null) {
       const target = extendTarget(lineDraft, railLines);
@@ -4011,6 +4019,13 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
       lineDraft = EMPTY_DRAFT;
     }
     showLines();
+    if (making && lineDraft.extend !== null) {
+      // 引いただけでは 1 本も走らないので、本数を決める所を見せる。狭い画面では地図を覆うので、ボタンの印だけにする
+      setOpenLine(lineKey(lineDraft.extend));
+      if (roomForLines.matches) {
+        linesPopover.open();
+      }
+    }
     if (tool.kind === "line") {
       updatePreview();
     }

@@ -55,8 +55,9 @@ test("詳細の「延ばす」で、その路線を延ばす道具を持つ", as
   await page.getByRole("button", { name: /を延ばす$/ }).click();
   await expect(game.map).toHaveAttribute("data-tool", "bus");
   await expect(page.locator("#lines-panel")).toBeVisible();
-  await game.hoverTile(48, 32);
-  await game.clickTile(48, 32);
+  // パネルの下にならない所を押す
+  await game.hoverTile(42, 32);
+  await game.clickTile(42, 32);
   await expect(game.map).toHaveAttribute("data-bus-lines", "3");
 });
 
@@ -78,4 +79,31 @@ test("走らせていない路線があると、路線のボタンに印を付�
     16,
   );
   await expect(page.locator("#lines-open")).toHaveAttribute("data-mark", "next");
+});
+
+test("道具を持って選んだ主題図は、ほかのパネルを開いても変わらない", async ({ page, game }) => {
+  await game.open([ROAD, BUS_LINE], 16);
+  await pickTool(page, "bus");
+  await chooseLayer(page, "land");
+  await page.locator("#finance-toggle").click();
+  await expect(page.locator("#finance")).toBeVisible();
+  await expect(page.locator("#layers")).toHaveAttribute("data-active", "land");
+});
+
+test("詳細を開いた路線を消すと、残った 1 本の詳細が次から開く", async ({ page, game }) => {
+  await game.open([ROAD, BUS_LINE, OTHER_LINE], 16);
+  await openLines(page);
+  await page.locator("#line-list .line-head").nth(0).click();
+  await page.getByRole("button", { name: /を消す$/ }).click();
+  await expect(page.locator("#line-list .line-head")).toHaveCount(1);
+  await page.locator("#lines-close").click();
+  await openLines(page);
+  await expect(page.locator("#line-list .line-body")).toBeVisible();
+});
+
+test("横向きのスマートフォンでも、路線のボタンを押せる", async ({ page, game }) => {
+  await game.open([ROAD, BUS_LINE], 16);
+  await page.setViewportSize({ width: 812, height: 331 });
+  await openLines(page);
+  await expect(page.locator("#lines-panel")).toBeVisible();
 });
