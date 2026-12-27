@@ -292,6 +292,51 @@ const ROUND_CORNERS = corners(24);
 const CIRCLE_SIDES = 64;
 const CIRCLE_CORNERS = corners(CIRCLE_SIDES);
 
+/** 中心のワールド座標と半径（マス）で決まる円。 */
+export type Disc = Tile & { radius: number };
+
+/** 円から切り出した多角形の角。`arc` は、次の角までの辺が円の縁か（切り口でないか）。 */
+type CellEdge = { at: readonly [number, number]; arc: boolean };
+
+/**
+ * `disc` から切り出した多角形 `cell` のうち、`other` より `disc` に深く入っている側だけを残す。
+ * 2 つの円が同じなら、`first` のほうに全部を渡す。
+ */
+function clipCell(cell: CellEdge[], disc: Disc, other: Disc, first: boolean): CellEdge[] {
+  const [dx, dy] = [other.x - disc.x, other.y - disc.y];
+  // 2 つの円の縁が交わる 2 点を通る直線（根軸）で、平面を分ける
+  const limit =
+    (disc.radius ** 2 -
+      other.radius ** 2 +
+      other.x ** 2 +
+      other.y ** 2 -
+      disc.x ** 2 -
+      disc.y ** 2) /
+    2;
+  if (dx === 0 && dy === 0) {
+    return limit > 0 || (limit === 0 && first) ? cell : [];
+  }
+  const beyond = ([x, y]: readonly [number, number]) => x * dx + y * dy - limit;
+  const out: CellEdge[] = [];
+  cell.forEach((from, k) => {
+    const to = cell[(k + 1) % cell.length] ?? from;
+    const [a, b] = [beyond(from.at), beyond(to.at)];
+    if (a <= 0) {
+      out.push(from);
+    }
+    if (a <= 0 !== b <= 0) {
+      const t = a / (a - b);
+      const at = [
+        from.at[0] + (to.at[0] - from.at[0]) * t,
+        from.at[1] + (to.at[1] - from.at[1]) * t,
+      ] as const;
+      // 外へ出る所からは切り口、中へ戻る所からは元の辺の続きになる
+      out.push({ at, arc: a > 0 && from.arc });
+    }
+  });
+  return out;
+}
+
 /** 頂点を三角形の列として積む。座標は基準のマスからの相対のマスの単位で、マスの中心は +0.5 にある。 */
 export class Geometry {
   readonly #data: number[] = [];
@@ -571,31 +616,34 @@ export class Geometry {
   }
 
   /**
-   * 半径 `radius`（マス）の円を `centers` のそれぞれに置いた、どれかに入る範囲。重なりは二重に塗らず、縁は外側だけに引く。
-   * 中心どうしは半径よりずっと近いこと。駅の 2 つの出入口のどちらかから歩ける範囲を見せるのに使う。
+   * `discs` の円のどれかに入る範囲。重なりは二重に塗らず、縁は外側だけに引く。
+   * 駅やバス停から歩ける範囲のように、いくつもの円を合わせた届く範囲を見せるのに使う。
    */
-  reach(centers: readonly Tile[], radius: number, fill: Color, edge: Color, edgePx: number): void {
-    const n = Math.max(centers.length, 1);
-    const cx = centers.reduce((sum, c) => sum + c.x, 0) / n;
-    const cy = centers.reduce((sum, c) => sum + c.y, 0) / n;
-    // 重心から角ごとに、いちばん遠くまで届く円の縁までの長さをとる
-    const points = CIRCLE_CORNERS.map(([dx, dy]): [number, number] => {
-      const far = centers.map((c) => {
-        const [ox, oy] = [c.x - cx, c.y - cy];
-        const along = ox * dx + oy * dy;
-        return along + Math.sqrt(Math.max(along * along - ox * ox - oy * oy + radius * radius, 0));
+  reach(discs: readonly Disc[], fill: Color, edge: Color, edgePx: number): void {
+    discs.forEach((disc, i) => {
+      // 円を、どの円の縁からいちばん深いか（パワー図）で分け合うと、重なりのない凸の多角形になる
+      let cell: CellEdge[] = CIRCLE_CORNERS.slice(0, CIRCLE_SIDES).map(([c, s]) => ({
+        at: [disc.x + c * disc.radius, disc.y + s * disc.radius],
+        arc: true,
+      }));
+      discs.forEach((other, j) => {
+        // 離れた円は何も切らない。散らばった停留所の数が多いと、確かめるだけで重い
+        const near = Math.hypot(other.x - disc.x, other.y - disc.y) < disc.radius + other.radius;
+        if (j !== i && near && cell.length > 0) {
+          cell = clipCell(cell, disc, other, i < j);
+        }
       });
-      const r = Math.max(0, ...far);
-      return [cx + dx * r, cy + dy * r];
+      this.polygon(
+        cell.map((c) => c.at),
+        fill,
+      );
+      cell.forEach(({ at: [ax, ay], arc }, k) => {
+        const [bx, by] = cell[(k + 1) % cell.length]?.at ?? [ax, ay];
+        if (arc) {
+          this.line(ax, ay, bx, by, 0, edge, edgePx / 2);
+        }
+      });
     });
-    for (let k = 0; k < CIRCLE_SIDES; k++) {
-      const [p, q] = [points[k], points[k + 1]];
-      if (centers.length === 0 || p === undefined || q === undefined) {
-        continue;
-      }
-      this.polygon([[cx, cy], p, q], fill);
-      this.line(p[0], p[1], q[0], q[1], 0, edge, edgePx / 2);
-    }
   }
 
   /** 角のマスを両端に含む長方形。inset（マス）だけ内側に縮める。 */
