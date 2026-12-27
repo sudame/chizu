@@ -206,13 +206,41 @@ describe("メッシュ", () => {
     const mixed = mesh([0, 1000]);
     expect(mixed.vertexCount).toBe(quiet.vertexCount);
     const [q, m] = [[...quiet.build()], [...mixed.build()]];
-    // 縁取り、白い隙間、線の順に積む。縁取りは混んだ線路から積むので、空いた 1 本めの線路はその後ろに来る
+    // 縁取り、白い隙間、線の順に、それぞれ線路の順に積む。変わるのは 2 本めの線路の縁取りだけである
     const piece = q.length / 6;
-    expect(m.slice(piece, 2 * piece)).toEqual(q.slice(0, piece));
-    expect(m.slice(0, piece)).not.toEqual(q.slice(piece, 2 * piece));
+    expect(m.slice(0, piece)).toEqual(q.slice(0, piece));
+    expect(m.slice(piece, 2 * piece)).not.toEqual(q.slice(piece, 2 * piece));
     expect(m.slice(2 * piece)).toEqual(q.slice(2 * piece));
     // 縁の中心線からの距離は 5 番めの数
-    expect(m[4]).toBeGreaterThan(q[4] ?? 0);
+    expect(m[piece + 4]).toBeGreaterThan(q[piece + 4] ?? 0);
+  });
+
+  test("並んだ路線がどれだけ混んでいても、縁取りは重ならず、束の外の側だけが太くなる", () => {
+    const lines = [0, 1, 2].map((index) => info({ index }));
+    const edges = (loads: number[]) => {
+      const rows = lines.map((l) => line({ 0: l.index, 8: 1 }));
+      const words = transitMeshes(
+        lines,
+        sites,
+        parseRailStats(0, data([station()], rows, loads)),
+      ).lines.build();
+      // 縁取り 3 本ぶんの、左右の縁の位置（マス）
+      return lines
+        .map((_, k) =>
+          [0, 1].map((v) => {
+            const i = (k * 6 + v) * VERTEX_FLOATS;
+            return (words[i + 3] ?? 0) * (words[i + 4] ?? 0);
+          }),
+        )
+        .map((pair) => pair.sort((a, b) => a - b))
+        .sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0));
+    };
+    const [quiet, busy] = [edges([0, 0, 0]), edges([700, 1000, 700])];
+    expect(busy[0]?.[1]).toBeCloseTo(busy[1]?.[0] ?? 0, 5);
+    expect(busy[1]?.[1]).toBeCloseTo(busy[2]?.[0] ?? 0, 5);
+    expect(busy[1]).toEqual(quiet[1]);
+    expect(busy[0]?.[0]).toBeLessThan(quiet[0]?.[0] ?? 0);
+    expect(busy[2]?.[1]).toBeGreaterThan(quiet[2]?.[1] ?? 0);
   });
 
   test("同じ線路を何本の路線が通っても、束は線路の真ん中に載り、隣と隙間なく並ぶ", () => {

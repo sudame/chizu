@@ -14,7 +14,7 @@ import { lineColorCode, MAX_LANES, type RailLineInfo } from "./lines.ts";
 import { type Color, hex } from "./palette.ts";
 import { parseDoors } from "./rail.ts";
 import { type CoursePiece, coursePieces, isHigh, type NodeCuts } from "./rail-course.ts";
-import { type BandEdge, Geometry, type Tile } from "./roads.ts";
+import { type BandEdge, type BandEdges, Geometry, type Tile } from "./roads.ts";
 import type { RailStation } from "./station.ts";
 import { STATION_WALK_RADIUS } from "./tools.ts";
 
@@ -311,8 +311,11 @@ const LANE: BandEdge = {
   px: LINE_PX + GAP_PX + CROWD_PX_MIN,
 };
 
-/** 並べた路線 1 本の、中心の位置（線路の中心線から、片を進む向きの右が正）と、太さの倍率。 */
-type Lane = { center: BandEdge; scale: BandEdge };
+/**
+ * 並べた路線 1 本の、中心の位置（線路の中心線から、片を進む向きの右が正）と、太さの倍率。`outer` は、左と右の側が
+ * 束の外に面しているかである。
+ */
+type Lane = { center: BandEdge; scale: BandEdge; outer: readonly [boolean, boolean] };
 
 /** `count` 本の路線が通る線路での、`slot` 番めの路線の置き方。`side` は道なりの右を正にする向きである。 */
 function placeLane(count: number, slot: number, side: number): Lane {
@@ -323,31 +326,41 @@ function placeLane(count: number, slot: number, side: number): Lane {
   };
   // 並べきれない路線は最後の位置に束ねる
   const steps = side * (2 * Math.min(slot, lanes - 1) - (lanes - 1));
-  return { center: { at: steps * LANE.at * scale.at, px: steps * LANE.px * scale.px }, scale };
+  return {
+    center: { at: steps * LANE.at * scale.at, px: steps * LANE.px * scale.px },
+    scale,
+    outer: [steps === 1 - lanes, steps === lanes - 1],
+  };
 }
 
 const ONE_LANE = placeLane(1, 0, 1);
 
-/** 片に沿って、路線の中心から両側に `half` の太さの帯を引く。片の始まりと終わりで置き方が違えば、なめらかに移る。 */
+const NO_EXTRA: BandEdge = { at: 0, px: 0 };
+
+/** 路線の中心から両側に `half` の太さの帯の縁。束の外に面した側だけ、`extra` を足す。 */
+function laneEdges({ center, scale, outer }: Lane, half: BandEdge, extra: BandEdge): BandEdges {
+  const edge = (side: 0 | 1): BandEdge => {
+    const sign = side === 0 ? -1 : 1;
+    const more = outer[side] ? extra : NO_EXTRA;
+    return {
+      at: center.at + sign * (half.at + more.at) * scale.at,
+      px: center.px + sign * (half.px + more.px) * scale.px,
+    };
+  };
+  return [edge(0), edge(1)];
+}
+
+/** 片に沿って、路線の帯を引く。片の始まりと終わりで置き方が違えば、なめらかに移る。 */
 function laneBand(
   g: Geometry,
   course: CoursePiece,
   [from, to]: readonly [Lane, Lane],
   half: BandEdge,
   color: Color,
+  extra = NO_EXTRA,
 ): void {
-  const edge = (t: number, sign: number, unit: "at" | "px") => {
-    const of = (lane: Lane) => lane.center[unit] + sign * half[unit] * lane.scale[unit];
-    return of(from) + (of(to) - of(from)) * t;
-  };
-  g.band(
-    course.points.map((p) => {
-      const t = course.length > 0 ? p.along / course.length : 0;
-      const at = (sign: number) => ({ at: edge(t, sign, "at"), px: edge(t, sign, "px") });
-      return { x: p.x, y: p.y, nx: p.nx, ny: p.ny, edges: [at(-1), at(1)] as const };
-    }),
-    color,
-  );
+  const [start, end] = [laneEdges(from, half, extra), laneEdges(to, half, extra)];
+  g.band(course.points, course.length, start, end, color);
 }
 
 function addLines(
@@ -379,15 +392,16 @@ function addLines(
   });
   const meshOf = (p: Piece) => (isHigh(p.course) ? meshes.highLines : meshes.lines);
   // 縁取りをすべて引いてから線を重ねる。折れ目で、隣の線路の縁取りが線にかからない。
-  // 太い（混んだ）縁取りから引き、並んだ路線の細い縁取りを隠さない
+  // 混んで太くなる分は束の外の側にだけ足し、並んだ路線の縁取りの色を隠さない
   const running = pieces.filter((p) => !p.line.stopped && p.line.allowed > 0);
-  for (const p of [...running].sort((a, b) => b.level - a.level)) {
+  for (const p of running) {
     const t = p.level / (CROWD_LEVELS.length - 1);
-    const half = {
-      at: LANE.at + (CROWD_BAND_MAX - CROWD_BAND_MIN) * t,
-      px: LANE.px + (CROWD_PX_MAX - CROWD_PX_MIN) * t,
+    const extra = {
+      at: (CROWD_BAND_MAX - CROWD_BAND_MIN) * t,
+      px: (CROWD_PX_MAX - CROWD_PX_MIN) * t,
     };
-    laneBand(meshOf(p), p.course, p.ends, half, CROWD_LEVELS[p.level]?.color ?? hex("#63d668"));
+    const color = CROWD_LEVELS[p.level]?.color ?? hex("#63d668");
+    laneBand(meshOf(p), p.course, p.ends, LANE, color, extra);
   }
   const gap = { at: LINE_HALF + GAP, px: LINE_PX + GAP_PX };
   for (const p of running) {
