@@ -286,9 +286,14 @@ function showNext(el: HTMLElement): void {
   noticeTimer = setTimeout(fade, NOTICE_MS);
 }
 
-/** 取り消しとやり直しで街が差し替わったら、待っている知らせを捨て、次に見た段階を基準にする。 */
+/** 取り消しとやり直しで街が差し替わったら、出ている知らせと待っている知らせを捨て、次に見た段階を基準にする。 */
 export function forgetMilestones(): void {
   waiting.length = 0;
+  clearTimeout(noticeTimer);
+  const el = document.querySelector<HTMLElement>("#milestone-notice");
+  if (el !== null) {
+    el.hidden = true;
+  }
   tracker.reset();
 }
 

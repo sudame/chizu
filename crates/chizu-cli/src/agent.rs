@@ -2216,7 +2216,7 @@ fn environment(world: &World) -> Value {
     })
 }
 
-/// 買った土地と、枠を増やす節目と目標。
+/// 買った土地と、人口の節目と、街の目標。
 fn land_json(world: &World) -> Value {
     let owned: Vec<Value> = world
         .chunks()

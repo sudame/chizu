@@ -232,9 +232,10 @@ mod tests {
     use crate::public_service::{PublicService, score};
 
     /// 段 `from` から `to` までを `hours` 時間満たす。
-    fn hold(p: &mut Progress, from: u8, to: u8, hours: u8) -> Vec<std::ops::Range<usize>> {
+    fn hold(p: &mut Progress, from: u8, to: u8, hours: u8) -> Vec<(usize, usize)> {
         (0..hours)
             .filter_map(|_| p.pass_hour(|g| (from..=to).contains(&g)))
+            .map(|r| (r.start, r.end))
             .collect()
     }
 
@@ -245,7 +246,7 @@ mod tests {
         // 1 時間でも割ると、数え直しになる。
         assert_eq!(hold(&mut p, 0, 0, 1), []);
         assert_eq!(p, Progress::default());
-        assert_eq!(hold(&mut p, 1, 1, HOLD_HOURS), [0..1]);
+        assert_eq!(hold(&mut p, 1, 1, HOLD_HOURS), [(0, 1)]);
         // 達成した段は、値が落ちても残り、2 度は受け取らない。
         assert_eq!(hold(&mut p, 0, 0, 1), []);
         assert_eq!(hold(&mut p, 1, 1, HOLD_HOURS * 2), []);
@@ -257,11 +258,11 @@ mod tests {
         let mut p = Progress::default();
         // 途中で上の段も満たしたら、上の段はそのときから数える。
         hold(&mut p, 1, 1, 10);
-        assert_eq!(hold(&mut p, 1, 2, HOLD_HOURS - 10), [0..1]);
+        assert_eq!(hold(&mut p, 1, 2, HOLD_HOURS - 10), [(0, 1)]);
         assert_eq!(p.holding(), Some(2));
-        assert_eq!(hold(&mut p, 1, 2, 10), [1..2]);
+        assert_eq!(hold(&mut p, 1, 2, 10), [(1, 2)]);
         // 上の段に届けば、満たしていない下の段の分もまとめて受け取る。
-        assert_eq!(hold(&mut p, 5, 5, HOLD_HOURS), [2..5]);
+        assert_eq!(hold(&mut p, 5, 5, HOLD_HOURS), [(2, 5)]);
         assert_eq!(p.holding(), None);
     }
 
