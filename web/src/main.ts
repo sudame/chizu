@@ -265,10 +265,13 @@ import {
 import { TrafficLines } from "./map/traffic.ts";
 import { trainCarTiles } from "./map/trains.ts";
 import {
+  BUS_STOP_PX,
+  busStopRadius,
   householdsText,
   parseRailStats,
   parseStationProbe,
   type RailStats,
+  stationKey,
   tileCenter,
   transitMeshes,
   transitTexts,
@@ -1695,20 +1698,27 @@ const busHandles = () =>
 /** 駅とバス停の識別子の種類。chizu-wasm の decode_target と同じ。 */
 const STATION_TARGET = 3;
 
-/** 「見る」で押したバス停。 */
-function pressedBusStop(): (typeof busNetwork.stops)[number] | null {
+/** 「見る」で `at` のマスを押したときに選ぶバス停。`at` は、指ではそばのものに寄せてある。 */
+function pressedBusStop(at: Tile): (typeof busNetwork.stops)[number] | null {
   if (cursorPoint === null) {
     return null;
   }
-  // 指で押したマスは、そばのものに寄せてある。指の下に建物があるかは、寄せる前の点で見る
+  // 駅の丸はバス停の丸の上に描くので、駅の敷地の中では駅を選ぶ
   const under = { x: Math.floor(cursorPoint.x), y: Math.floor(cursorPoint.y) };
+  if (siteAt(under, { ...pressableCity(), buildings: [], facilities: [] }) !== null) {
+    return null;
+  }
+  const drawn = theme === "transit";
+  const stats = new Map(drawn ? busStats?.stops.map((s) => [stationKey(s), s]) : []);
   return stopNear(busNetwork.stops, cursorPoint, {
-    zoom: camera.zoom,
     reach: targetReach(camera.zoom, touchScreen.matches),
-    transit: theme === "transit",
-    onSite: siteAt(under, pressableCity()) !== null,
+    drawn: (stop) =>
+      drawn ? Math.max(busStopRadius(stats.get(stationKey(stop))), BUS_STOP_PX / camera.zoom) : 0,
+    site: siteAt(at, pressableCity()),
   });
 }
+/** いま縁取っているバス停のマス。 */
+let shownStop: Tile | null = null;
 
 /** 地図の位置 `point` でつまめる、バスの停留所か路線の途中。 */
 const busGripAt = (point: { x: number; y: number }): BusGrip | null =>
@@ -2329,7 +2339,8 @@ function updatePreview(): void {
   }
   let pressable: TileBox | null = null;
   if (tool.kind === "none" && cursor !== null && pointer?.mode !== "pan") {
-    const stop = pressedBusStop();
+    const stop = pressedBusStop(cursor);
+    shownStop = stop?.at ?? null;
     pressable =
       stop === null ? pressableAt(cursor, pressableCity()) : { min: stop.at, max: stop.at };
     if (pressable !== null) {
@@ -2966,7 +2977,7 @@ function clickTile(at: Tile): void {
     placeService(tool.service, at);
   } else if (tool.kind === "none") {
     // 何もないところを押すと、答えが空で返ってきてパネルが閉じる
-    const stop = pressedBusStop();
+    const stop = pressedBusStop(at);
     inspected =
       stop === null
         ? { kind: "tile", x: at.x, y: at.y }
@@ -3178,7 +3189,11 @@ mapCanvas.addEventListener("pointermove", (event) => {
       pickCrosswalk(crosswalks, cursorPoint, tool.on) !== shownCrosswalk) ||
     (tool.kind === "signal" && !samePlace(pickJunction()?.min ?? null, shownSignal)) ||
     (tool.kind === "line" && !samePlace(pickStation()?.min ?? null, shownStation)) ||
-    (tool.kind === "bus" && !samePlace(busStopAt(), busAsked));
+    (tool.kind === "bus" && !samePlace(busStopAt(), busAsked)) ||
+    (tool.kind === "none" &&
+      pointer === null &&
+      at !== null &&
+      !samePlace(pressedBusStop(at)?.at ?? null, shownStop));
   if (cursor?.x !== at?.x || cursor?.y !== at?.y || noSnap !== event.altKey || picked) {
     noSnap = event.altKey;
     cursor = at;

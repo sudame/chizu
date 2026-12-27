@@ -59,29 +59,31 @@ export function pressableAt(at: Tile, city: PressableCity): TileBox | null {
   return siteAt(at, city) ?? (isRoadTile(city.roads, at) ? { min: at, max: at } : null);
 }
 
-/** 主題図の停留所の丸の大きさ（px）。 */
-const TRANSIT_SIGN_PX = 14;
-/** ふだんの地図で、停留所から離れていても選ぶ距離の上限（マス）。標識は道路の幅に収まる。 */
+/** 停留所から離れていても選ぶ距離の上限（マス）。標識は道路の幅に収まる。 */
 const STOP_REACH_MAX = 3;
 
+/** 点からマスの範囲の縁までの距離（マス）。中なら 0。 */
+const gapTo = ({ min, max }: TileBox, { x, y }: Point): number =>
+  Math.hypot(Math.max(min.x - x, 0, x - max.x - 1), Math.max(min.y - y, 0, y - max.y - 1));
+
 /**
- * 「見る」で点 `point`（マスの座標）を押したときに選ぶ、いちばん近いバス停。`reach` は指やカーソルの寄せ幅（マス）である。
- * 公共交通の主題図では、丸が建物に重なっていても選ぶ。ふだんの地図では、建物、施設、駅を押したらそちらに譲る。
+ * 「見る」で点 `point`（マスの座標）を押したときに選ぶ、いちばん近いバス停。`reach` は指やカーソルの寄せ幅、
+ * `drawn` は主題図に出ている停留所の丸の半径（どちらもマス。丸が出ていなければ 0）である。丸の中を押せば、丸が建物に
+ * 重なっていても選ぶ。丸の外では、`site`（押した所か、指を寄せた先の建物、施設、駅）のほうが近ければ譲る。
  */
 export function stopNear<S extends { at: Tile }>(
   stops: readonly S[],
-  point: Tile,
-  view: { zoom: number; reach: number; transit: boolean; onSite: boolean },
+  point: Point,
+  view: { reach: number; drawn: (stop: S) => number; site: TileBox | null },
 ): S | null {
-  if (view.onSite && !view.transit) {
-    return null;
-  }
-  const near = Math.min(view.reach, STOP_REACH_MAX);
-  let best = view.transit ? Math.max(TRANSIT_SIGN_PX / view.zoom, near) : near;
+  const siteGap = view.site === null ? Number.POSITIVE_INFINITY : gapTo(view.site, point);
+  const near = siteGap === 0 ? 0 : Math.min(view.reach, STOP_REACH_MAX);
+  let best = Number.POSITIVE_INFINITY;
   let found: S | null = null;
   for (const stop of stops) {
     const gap = Math.hypot(stop.at.x + 0.5 - point.x, stop.at.y + 0.5 - point.y);
-    if (gap <= best) {
+    const edge = gapTo({ min: stop.at, max: stop.at }, point);
+    if (gap < best && (gap <= view.drawn(stop) || (gap <= near && edge <= siteGap))) {
       best = gap;
       found = stop;
     }

@@ -1,4 +1,4 @@
-import { describe, expect, it, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { BUILDING_STRIDE, FACILITY_STRIDE, RAIL_TRACK_STRIDE } from "../protocol/messages.ts";
 import { fingerTile, pressableAt, stopNear } from "./pressable.ts";
 import { EMPTY_ROAD_INDEX, type RoadTileKind } from "./snap.ts";
@@ -48,23 +48,29 @@ describe("pressableAt", () => {
 
 describe("stopNear", () => {
   const stops = [{ at: { x: 10, y: 10 } }, { at: { x: 13, y: 10 } }];
-  const view = { zoom: 8, reach: 2, transit: false, onSite: false };
+  const plain = { reach: 2, drawn: () => 0, site: null };
+  const block = (x: number, y: number) => ({ min: { x, y }, max: { x: x + 3, y: y + 3 } });
 
-  it("寄せ幅の中でいちばん近いバス停を選ぶ", () => {
-    expect(stopNear(stops, { x: 12.2, y: 10.5 }, view)).toBe(stops[1]);
-    expect(stopNear(stops, { x: 10.5, y: 13 }, view)).toBeNull();
+  test("寄せ幅の中でいちばん近いバス停を選ぶ", () => {
+    expect(stopNear(stops, { x: 12.2, y: 10.5 }, plain)).toBe(stops[1]);
+    expect(stopNear(stops, { x: 10.5, y: 13 }, plain)).toBeNull();
+    // 引いて見て寄せ幅が広がっても、遠いバス停は選ばない
+    expect(stopNear(stops, { x: 10.5, y: 15 }, { ...plain, reach: 20 })).toBeNull();
   });
 
-  it("引いた地図でも、ふだんは離れたバス停を選ばず、主題図では丸の大きさまで選ぶ", () => {
-    const far = { ...view, zoom: 1, reach: 20 };
-    expect(stopNear(stops, { x: 10.5, y: 15 }, far)).toBeNull();
-    expect(stopNear(stops, { x: 10.5, y: 15 }, { ...far, transit: true })).toBe(stops[0]);
+  test("主題図では、建物の上でも丸の中なら選び、丸の外では建物に譲る", () => {
+    const site = block(9, 11);
+    const on = (r: number) => ({ ...plain, drawn: () => r, site });
+    expect(stopNear(stops, { x: 10.5, y: 13 }, on(2.8))).toBe(stops[0]);
+    expect(stopNear(stops, { x: 10.5, y: 12 }, on(1.2))).toBeNull();
+    expect(stopNear(stops, { x: 10.5, y: 11.2 }, on(0))).toBeNull();
   });
 
-  it("ふだんは建物に譲り、主題図では丸を選ぶ", () => {
-    const on = { ...view, onSite: true };
-    expect(stopNear(stops, { x: 10.5, y: 11 }, on)).toBeNull();
-    expect(stopNear(stops, { x: 10.5, y: 11 }, { ...on, transit: true })).toBe(stops[0]);
+  test("指を寄せた先の建物とバス停では、近いほうを選ぶ", () => {
+    const at = { x: 10.5, y: 12.4 };
+    const view = { ...plain, reach: 3 };
+    expect(stopNear(stops, at, { ...view, site: block(9, 13) })).toBeNull();
+    expect(stopNear(stops, at, { ...view, site: block(9, 15) })).toBe(stops[0]);
   });
 });
 
