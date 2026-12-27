@@ -20,6 +20,14 @@ test("供給の届かない建物と、建たない区画の理由が、通知�
   await expect(page.locator("#notice-panel")).toBeHidden();
 });
 
+test("タブレットの幅でも、新しい知らせの札は地図を横切らない", async ({ page, game }) => {
+  await page.setViewportSize({ width: 820, height: 1100 });
+  await game.open(WITHOUT_UTILITIES, 1, UNTIL_HOMES);
+  const toast = page.locator("#notice-toast");
+  await expect(toast).toBeVisible();
+  expect((await toast.boundingBox())?.width).toBeLessThanOrEqual(340);
+});
+
 test("知らせを押すと、止まっている区画へカメラが動く", async ({ page, game }) => {
   await game.open(WITHOUT_UTILITIES, 1, UNTIL_HOMES);
   await game.panTo(400, 300);
