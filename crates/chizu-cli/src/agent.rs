@@ -95,6 +95,10 @@ observe の unlocks: 人口のマイルストーンで使えるようになる�
   what の FacilityLevel は、発電所と浄水場をその level に上げられることを、Policy は、政策 policy を入れられることを、Landmark は、名所 kind を建てられることを表す。いまの段階は land.milestone にある。
 observe の policies: 街の政策（SetPolicy）ごとの、policy、on（入れているか）、unlocked（入れられるか）、milestone（要る人口の段階）、
   costPerDay（入れたときの、いまの街での 1 日の費用。切っていても出す）。入れている政策の費用の合計は financesPerDay.policies にある。
+observe の fires（火事。人口が 8,000 を超えると起き始める）:
+  burning 燃えている建物の、at（道路に面したマス）、zone、ticksLeft（燃え終わるまでの tick）、cover（消防の届き方。消し止める割合（%）でもある）。
+  saved24h と burnt24h 直近の 1 日に、消し止めた建物と焼け落ちた建物のあったマス。焼け落ちると空き地に戻り、需要があればまた建つ。
+  減らすには、burnt24h の近くに消防分署か消防署を置く。届き方は map --layer fire で見える（住宅だけ）。
 observe の utilities（power と water）:
   bought 街の外から買っている量（BuyPower。買っていなければ 0 で、水道はいつも 0）。capacity には、買える量も入る。
   capacity と demand 道路網をまたいだ供給量と需要の合計。この合計から余りは出さない。つながっていない施設の分まで足されて、
@@ -2436,6 +2440,32 @@ fn facility_levels(world: &World) -> Vec<Value> {
         .collect()
 }
 
+/// 燃えている建物と、直近の 1 日に終わった火事。
+fn fires_json(world: &World) -> Value {
+    let fires = world.fires();
+    let burning: Vec<Value> = fires
+        .burning()
+        .filter_map(|(id, until)| {
+            let b = world.buildings().get(id)?;
+            Some(json!({
+                "at": [b.front.x, b.front.y],
+                "zone": format!("{:?}", b.zone),
+                "ticksLeft": until.0.saturating_sub(world.tick().0),
+                "cover": world.fire_cover(id),
+            }))
+        })
+        .collect();
+    let ended = |saved: bool| -> Vec<Value> {
+        fires
+            .ended()
+            .iter()
+            .filter(|e| e.saved == saved)
+            .map(|e| json!([e.front.x, e.front.y]))
+            .collect()
+    };
+    json!({ "burning": burning, "saved24h": ended(true), "burnt24h": ended(false) })
+}
+
 /// 街の政策ごとの、入れているか、入れられるか、入れたときの 1 日の費用。
 fn policies_json(world: &World) -> Vec<Value> {
     let costs = world.policy_costs();
@@ -2736,6 +2766,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
         "unlocks": unlocks_json(world),
         "policies": policies_json(world),
         "utilities": utilities,
+        "fires": fires_json(world),
         "shortages": shortages,
         // 需要があるのに建たないとき、新築の候補の間口のうち、電気か水道の余裕がなくて建たないものの数。
         // その網の電気か水道の余裕が足りない。区画の需要が 0 以下なら、余裕の有無にかかわらず数えない。施設を足すか、施設のある網へ道路でつなぐ。

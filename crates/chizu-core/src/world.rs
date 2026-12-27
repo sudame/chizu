@@ -266,6 +266,8 @@ pub struct World {
     delivery: delivery::Delivery,
     /// 通学の、これから始まる移動と、送り迎えの車。
     school_run: school_run::SchoolRun,
+    /// 燃えている建物と、終わったばかりの火事。
+    fires: fire::Fires,
     /// 通勤の移動の結果の集計。読み取り用で、状態ハッシュには入れない。
     traffic: traffic::TrafficTally,
     /// 始まりからの転入と転出の世帯と住民の数。読み取り用で、状態ハッシュには入れない。
@@ -286,6 +288,7 @@ mod crossing;
 pub mod delivery;
 pub mod economy;
 mod errand;
+pub mod fire;
 pub mod freight;
 pub mod growth;
 pub mod happiness_causes;
@@ -426,6 +429,7 @@ impl World {
             freight: Default::default(),
             delivery: Default::default(),
             school_run: Default::default(),
+            fires: Default::default(),
             traffic: Default::default(),
             migration_totals: Default::default(),
             router,
@@ -1350,6 +1354,7 @@ impl World {
             freight: Default::default(),
             delivery: Default::default(),
             school_run: Default::default(),
+            fires: Default::default(),
             traffic: Default::default(),
             migration_totals: Default::default(),
             router: RouterSlot {
@@ -1409,6 +1414,11 @@ impl StateHash for World {
         if self.uses_public() {
             h.write(&5_u8);
             self.write_public(h);
+        }
+        // 火事の起きていない街も同じである。
+        if !self.fires.is_blank() {
+            h.write(&6_u8);
+            h.write(&self.fires);
         }
     }
 }

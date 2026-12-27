@@ -101,6 +101,7 @@ describe("isWorkerToMain", () => {
       lotShortage: [0, 1, 0, 0],
       parkingShortage: [12, 30, 1, 5],
       carless: [3, 2, 1, 0, 0, 0, 12, 20, 3],
+      fires: [1, 2, 10.5, 12, 30, 40],
       tick: 3600,
     };
     expect(isWorkerToMain(overview)).toBe(true);
@@ -120,6 +121,11 @@ describe("isWorkerToMain", () => {
     expect(isWorkerToMain({ ...overview, carless: [0, 0, 0, 0, 0] })).toBe(false);
     expect(isWorkerToMain({ ...overview, carless: [0, 0, 0, 0, 0, 0, 1, 2] })).toBe(false);
     expect(isWorkerToMain({ ...overview, carless: undefined })).toBe(false);
+    // 火事は、固定の 2 つのあとに、燃えている建物と焼け跡の位置が続く
+    expect(isWorkerToMain({ ...overview, fires: [0, 0] })).toBe(true);
+    expect(isWorkerToMain({ ...overview, fires: [2, 0, 10, 12] })).toBe(false);
+    expect(isWorkerToMain({ ...overview, fires: [0, 0, 1] })).toBe(false);
+    expect(isWorkerToMain({ ...overview, fires: undefined })).toBe(false);
     expect(isWorkerToMain({ ...overview, tick: undefined })).toBe(false);
     expect(isWorkerToMain({ ...overview, overview: [1, 2] })).toBe(false);
     expect(

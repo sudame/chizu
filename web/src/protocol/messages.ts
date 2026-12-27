@@ -1,5 +1,6 @@
 // メインスレッドと Worker のあいだでやりとりするメッセージ。
 
+import { isFires } from "../fires.ts";
 import { HAPPINESS_CAUSES_LENGTH, validCityStats } from "./city-stats.ts";
 
 export type RoadKindName = "Small" | "Medium" | "Large" | "Bus";
@@ -457,6 +458,7 @@ export type WorkerToMain =
    * isolated は chizu-wasm の isolated_facilities で、街の道路網につながっていない施設ごとに [x, y, 種類] が並ぶ。
    * parkingShortage は chizu-wasm の parking_shortage で、駐車場が足りない建物ごとに [x, y, 区画の種類, 満車で車をやめた数] が並ぶ。
    * carless は chizu-wasm の carless で、車を持てない世帯の数、理由ごとの数、世帯の多い区切りの並びである（CARLESS_FIXED が固定の個数）。
+   * fires は chizu-wasm の fires で、燃えている建物の数、直近の 1 日に消し止めた数、燃えている建物の [x, y]、焼け落ちた建物のあったマスの [x, y] が並ぶ。
    * lotShortage は chizu-wasm の lot_shortage で、住宅・商業・工業・オフィスの順に、需要が正なのに空き区画がなければ 1、そうでなければ 0 の 4 個。tick は overview を作った時点の Worker の tick で、空き区画がない状態の続いた長さを数える。
    */
   | {
@@ -467,6 +469,7 @@ export type WorkerToMain =
       lotShortage: number[];
       parkingShortage: number[];
       carless: number[];
+      fires: number[];
       tick: number;
     }
   /**
@@ -636,6 +639,7 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
         v.carless.length >= CARLESS_FIXED &&
         (v.carless.length - CARLESS_FIXED) % 3 === 0 &&
         v.carless.every((x) => typeof x === "number") &&
+        isFires(v.fires) &&
         typeof v.tick === "number"
       );
     case "outcome":

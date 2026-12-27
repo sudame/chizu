@@ -49,6 +49,8 @@ pub enum RngPurpose {
     DayOff = 16,
     /// 世帯の蓄えやすさ。
     Thrift = 17,
+    /// 火事が起きるか、消し止められるか。
+    Fire = 18,
 }
 
 pub(crate) const GOLDEN_GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;

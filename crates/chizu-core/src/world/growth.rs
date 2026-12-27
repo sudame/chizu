@@ -544,6 +544,7 @@ impl World {
         if !tick.0.is_multiple_of(GROWTH_INTERVAL) {
             return;
         }
+        self.update_fires();
         // 電気と水道が届き、住む世帯か働く住民で埋まり（職場は税で雇えない分も埋まる必要があるので、高い税では育たない）、その区画に需要があり、網に余りのある建物だけが、段階を上げる。
         // 住宅は、住む人の幸福度も要る。
         let occupants = self.occupants().into_slots();
@@ -926,22 +927,30 @@ impl World {
                     b.entrance_at = entrance_at;
                 }
                 None => {
-                    self.buildings.remove(id);
                     removed.push(id);
-                    let freed: Vec<_> = rect_tiles
-                        .into_iter()
-                        .filter(|t| {
-                            self.tile_state(*t)
-                                .is_some_and(|(_, u)| u == TileUse::Building)
-                        })
-                        .map(|t| (t, TileUse::Empty))
-                        .collect();
-                    self.write_occupancy(freed);
                 }
             }
         }
-        self.vacate(&removed);
-        self.vacate_errands(&removed);
+        self.raze(&removed);
+    }
+
+    /// 建物を消し、敷地のうち建物の残っているマスを区画の空き地に戻す。住む世帯と働く住民と、その建物の火事も片付ける。
+    pub(super) fn raze(&mut self, removed: &[BuildingId]) {
+        for id in removed {
+            let area = self.buildings.get(*id).expect("建物がない").area;
+            self.buildings.remove(*id);
+            let freed: Vec<_> = crate::zone::tiles_of(area)
+                .filter(|t| {
+                    self.tile_state(*t)
+                        .is_some_and(|(_, u)| u == TileUse::Building)
+                })
+                .map(|t| (t, TileUse::Empty))
+                .collect();
+            self.write_occupancy(freed);
+        }
+        self.fires.forget(removed);
+        self.vacate(removed);
+        self.vacate_errands(removed);
         // 道路と施設の変化は、その場で供給に映す。
         self.update_supply();
     }

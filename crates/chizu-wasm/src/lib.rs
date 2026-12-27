@@ -421,6 +421,11 @@ impl Simulation {
         self.0.current_tick()
     }
 
+    /// 街の火事。並びは `sim::Sim::fires` にある。
+    pub fn fires(&self) -> Vec<f64> {
+        self.0.fires()
+    }
+
     /// 車を持てない世帯の数と理由ごとの数、世帯の多い所。並びは `sim::Sim::carless` にある。
     pub fn carless(&self) -> Vec<f64> {
         self.0.carless()

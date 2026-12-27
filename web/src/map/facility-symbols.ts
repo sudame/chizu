@@ -328,3 +328,30 @@ export function drawSymbol(
     ctx.restore();
   }
 }
+
+/** 燃えている建物の炎の、地の色と縁の色。消防の施設の赤い丸と紛れないよう、丸に入れずに橙の炎だけを描く。 */
+const BURNING_FILL = "#e8710a";
+const BURNING_EDGE = "#ffffff";
+
+/** 燃えている建物の炎を、画面の (x, y)（CSS ピクセル）に描く。 */
+export function drawBurning(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+): void {
+  const path = new Path2D(GLYPH_PATHS.flame);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(radius, radius);
+  ctx.lineJoin = "round";
+  ctx.lineWidth = (2 * SYMBOL_BORDER) / radius;
+  ctx.strokeStyle = BURNING_EDGE;
+  ctx.stroke(path);
+  // 外側の輪郭だけを白で塗り、炎の真ん中の抜けに地図を透かさない
+  ctx.fillStyle = BURNING_EDGE;
+  ctx.fill(new Path2D(GLYPH_PATHS.flame.slice(0, GLYPH_PATHS.flame.indexOf("Z") + 1)));
+  ctx.fillStyle = BURNING_FILL;
+  ctx.fill(path);
+  ctx.restore();
+}

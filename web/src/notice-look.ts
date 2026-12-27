@@ -76,6 +76,8 @@ export function noticeLook({ id, key, details }: Pick<Notice, "id" | "key" | "de
     }
     case "debt":
       return look("bad", ["i-coin"], []);
+    case "fire":
+      return look("low", ["i-fire"], ["service-FireHouse"]);
     case "cut":
       return look("bad", ["i-road"], ["road-Small"]);
     default:

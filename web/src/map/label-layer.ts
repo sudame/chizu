@@ -4,6 +4,7 @@
 
 import { TILE_WATER } from "../protocol/messages.ts";
 import {
+  drawBurning,
   drawSymbol,
   layoutSymbols,
   type PlacedSymbol,
@@ -106,6 +107,8 @@ export class LabelLayer {
   #symbols: PlacedSymbol[] = [];
   /** 公共交通の主題図で、駅の丸の下に書く文字（徒歩圏の世帯の数）。主題図を選んでいなければ空。 */
   #transit: TransitText[] = [];
+  /** 燃えている建物の真ん中。 */
+  #fires: readonly Tile[] = [];
   #roadsDirty = false;
   #placesDirty = false;
   #facilitiesDirty = false;
@@ -249,6 +252,18 @@ export class LabelLayer {
     this.#viewKey = "";
   }
 
+  /** 燃えている建物の真ん中を差し替える。変わったときだけ描き直す。 */
+  setFires(fires: readonly Tile[]): void {
+    const same = (f: Tile, i: number) => f.x === this.#fires[i]?.x && f.y === this.#fires[i]?.y;
+    if (fires.length === this.#fires.length && fires.every(same)) {
+      return;
+    }
+    this.#fires = [...fires];
+    this.#viewKey = "";
+    // e2e が読む
+    this.canvas.dataset.fires = String(fires.length);
+  }
+
   /** 変わったデータから、名前と駐車場の表を作り直す。作り直したものがあれば true。 */
   #rebuild(): boolean {
     let changed = false;
@@ -292,6 +307,7 @@ export class LabelLayer {
     copy.#parking = this.#parking;
     copy.#parkingShown = this.#parkingShown;
     copy.#transit = this.#transit;
+    copy.#fires = this.#fires;
     // 段の境目の近くでは、前の段によって出るラベルが変わる
     copy.#stage = this.#stage;
     // 1 枠目で置き、出し入れの途中を飛ばして 2 枠目で濃く描く
@@ -406,6 +422,7 @@ export class LabelLayer {
       ctx.clearRect(0, 0, width, height);
     }
     this.#drawSymbols(camera, viewport);
+    this.#drawFires(camera, viewport);
     this.#drawTransit(camera, viewport);
     for (const { label, alpha } of this.#fader.items()) {
       const sprite = this.#sprite(label.text, label.style, label.vertical);
@@ -475,6 +492,27 @@ export class LabelLayer {
       drawSymbol(ctx, s, look);
     }
     ctx.globalAlpha = 1;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  /** 燃えている建物の炎。施設の記号の上、ラベルの下に描く。画面の外のものは描かない。 */
+  #drawFires(camera: CameraView, viewport: Viewport): void {
+    const ctx = this.#ctx;
+    const { radius } = symbolLook(camera.zoom);
+    const reach = radius + SYMBOL_BORDER;
+    ctx.setTransform(this.#dpr, 0, 0, this.#dpr, 0, 0);
+    for (const f of this.#fires) {
+      const sx = (f.x - camera.x) * camera.zoom + viewport.width / 2;
+      const sy = (f.y - camera.y) * camera.zoom + viewport.height / 2;
+      if (
+        sx >= -reach &&
+        sy >= -reach &&
+        sx <= viewport.width + reach &&
+        sy <= viewport.height + reach
+      ) {
+        drawBurning(ctx, sx, sy, radius);
+      }
+    }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
 
