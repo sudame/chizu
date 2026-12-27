@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use super::bus::{BUS_CAPACITY, capacity};
 use super::choice::StopInfo;
+use super::fare::journey_fare;
 use super::line::{RailLine, Step, StepKind};
 use super::train::{DWELL_TICKS, Train};
 use super::{LineId, Rail, RiderId, StationId, TrainId};
@@ -41,7 +42,7 @@ pub const BOARDINGS_PER_TICK: usize = 20;
 /// 待ち行列の先頭でこれより長く待った人は、歩きに切り替える（tick）。
 pub const RAIL_GIVE_UP: u64 = 600;
 
-/// 運賃の初期値。
+/// 街の運賃の初期値。
 pub const INITIAL_FARE: u16 = 5;
 
 /// 運賃の上限。
@@ -224,6 +225,8 @@ pub struct RideTally {
     pub fares: i64,
     /// 路線ごとの乗った回数。
     pub line_boarded: BTreeMap<LineId, u64>,
+    /// 路線ごとの、直近 24 時間に乗った回数と運賃の収入。なくなった路線の分は消す。
+    pub line_day: BTreeMap<LineId, (DayWindow, DayWindow)>,
     /// 駅ごとの、乗った回数と降りた回数。
     pub station_counts: BTreeMap<StationId, (u64, u64)>,
     /// 駅ごとの、直近 24 時間に乗った回数と降りた回数。
@@ -265,10 +268,23 @@ impl RideTally {
         i64::try_from(self.fare_day.sum(now.0)).expect("運賃の収入があふれた")
     }
 
-    fn add_fare(&mut self, now: u64, fare: i64) {
-        self.fare_day
-            .add(now, u64::try_from(fare).expect("運賃が負になった"));
-        self.fares += fare;
+    /// 路線 `line` の、tick `now` までの 24 時間に乗った回数と運賃の収入。
+    pub fn line_last_day(&self, line: LineId, now: Tick) -> (u64, i64) {
+        self.line_day.get(&line).map_or((0, 0), |(on, fares)| {
+            let fares = i64::try_from(fares.sum(now.0)).expect("運賃の収入があふれた");
+            (on.sum(now.0), fares)
+        })
+    }
+
+    /// 路線 `line` に 1 人が運賃 `fare` を払って乗った。
+    fn add_boarding(&mut self, now: u64, line: LineId, fare: u16) {
+        self.boarded += 1;
+        *self.line_boarded.entry(line).or_default() += 1;
+        let day = self.line_day.entry(line).or_default();
+        day.0.add(now, 1);
+        day.1.add(now, u64::from(fare));
+        self.fare_day.add(now, u64::from(fare));
+        self.fares += i64::from(fare);
     }
 }
 
@@ -469,15 +485,6 @@ impl Rail {
             TRAIN_CAPACITY
         };
         (self.aboard(id).len() * 1000 / room) as u64
-    }
-
-    /// 運賃。
-    pub fn fare(&self) -> u16 {
-        self.fare
-    }
-
-    pub(crate) fn set_fare(&mut self, fare: u16) {
-        self.fare = fare.min(MAX_FARE);
     }
 
     /// 乗る人の読み取り用の数。
@@ -687,18 +694,20 @@ impl Rail {
             r.train = Some(train);
             list.push(id);
             n += 1;
-            self.ride_tally.boarded += 1;
+            // 乗り換えるときは、前の路線の運賃を払ってあるので、高くなる分だけを足す。
+            let fare = self.fares.of(key.1);
+            let paid = if r.leg == 0 {
+                fare
+            } else {
+                let first = self.fares.of(r.plan.line);
+                journey_fare(first, fare) - first
+            };
+            self.fare_due += i64::from(paid);
+            self.ride_tally.add_boarding(now, key.1, paid);
             self.ride_tally.wait_ticks += now.saturating_sub(r.since);
-            *self.ride_tally.line_boarded.entry(key.1).or_default() += 1;
             self.ride_tally.station_counts.entry(key.0).or_default().0 += 1;
             let day = self.ride_tally.station_day.entry(key.0).or_default();
             day.0.add(now, 1);
-            // 乗り換えても運賃は 1 回分である。
-            if r.leg == 0 {
-                let fare = i64::from(self.fare);
-                self.fare_due += fare;
-                self.ride_tally.add_fare(now, fare);
-            }
         }
         if list.is_empty() {
             self.aboard.remove(&train);

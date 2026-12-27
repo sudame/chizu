@@ -24,7 +24,7 @@ import { STATION_WALK_RADIUS } from "./tools.ts";
 /** chizu-wasm の rail_stats の見出しの数と、駅 1 つ、路線 1 本の数の個数。 */
 export const RAIL_STATS_HEADER = 4;
 export const RAIL_STATS_STATION = 18;
-export const RAIL_STATS_LINE = 9;
+export const RAIL_STATS_LINE = 14;
 
 export type StationStat = {
   index: number;
@@ -58,6 +58,13 @@ export type LineStat = {
   leftBehindStops: number;
   aboard: number;
   running: number;
+  /** 1 回の乗車の運賃と、街の運賃に従わず自分の運賃を決めているか。 */
+  fare: number;
+  ownFare: boolean;
+  /** 直近 24 時間の運賃の収入、1 日の維持費、直近 24 時間に乗った人。 */
+  dayFares: number;
+  upkeep: number;
+  dayBoarded: number;
   /** 通る線路ごとの、いまの時間帯のふだんの乗車率（‰）。`RailLineInfo` の `tracks` と同じ順である。 */
   trackPermille: number[];
 };
@@ -70,6 +77,21 @@ export type RailStats = {
   stations: StationStat[];
   lines: LineStat[];
 };
+
+/** 路線の数の並びの中で、運賃と収支が始まる位置。鉄道とバスで同じである。 */
+export const LINE_MONEY = 9;
+
+/** 路線の運賃と収支を、数の並びの `i` 番目から読む。 */
+export function lineMoneyAt(data: ArrayLike<number>, i: number) {
+  const at = (k: number) => data[i + k] ?? 0;
+  return {
+    fare: at(0),
+    ownFare: at(1) === 1,
+    dayFares: at(2),
+    upkeep: at(3),
+    dayBoarded: at(4),
+  };
+}
 
 /** chizu-wasm の rail_stats の数の並びを読む。壊れていたら、読めたところまでにする。 */
 export function parseRailStats(tick: number, data: ArrayLike<number>): RailStats {
@@ -118,6 +140,7 @@ export function parseRailStats(tick: number, data: ArrayLike<number>): RailStats
       leftBehindStops: at(i + 5),
       aboard: at(i + 6),
       running: at(i + 7),
+      ...lineMoneyAt(data, i + LINE_MONEY),
       trackPermille,
     });
   }

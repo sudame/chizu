@@ -347,6 +347,7 @@ function moveInHistory(sim: Simulation, action: "undo" | "redo"): void {
     | undefined;
   if (command !== undefined) {
     sendHistory(sim, { action, command, from, to: sim.current_tick() });
+    sendRailStats(sim, performance.now(), true);
   }
   sendAfterChange(sim);
 }
@@ -470,6 +471,10 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
         // 適用はその場で済むので、止めているときも結果と道路をすぐ返す
         submit(sim, message.id, message.command);
         sendAfterChange(sim);
+        if (message.command.kind === "SetLineFare") {
+          // 押した運賃を、間引きを待たずに路線の一覧へ返す
+          sendRailStats(sim, performance.now(), true);
+        }
         break;
       case "undo":
       case "redo":
