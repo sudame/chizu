@@ -2,7 +2,7 @@
 //!
 //! 入れているあいだ、家のある住民 1 人あたりの費用が毎日かかる。街が大きいほど費用も増えるので、貯まったお金の
 //! 使い道が街の大きさについてくる。効き目は街の環境（[`crate::environment`]）に出る。電気の買い足しだけは、
-//! 買った量に費用がかかり、電気の供給（[`crate::service`]）に効く。
+//! 買った量に費用がかかり、電気の供給（[`crate::service`]）に効く。住まいの支援は、住民の暮らし向き（[`crate::happiness`]）に効く。
 //! 人口のマイルストーンに届くと入れられるようになる。
 
 use serde::{Deserialize, Serialize};
@@ -21,14 +21,17 @@ pub enum Policy {
     CleanIndustry = 2,
     /// 電気の買い足し。街の発電所で足りない電気を、街の外から割高に買う。
     BuyPower = 3,
+    /// 住まいの支援。家賃と、集合住宅の手狭さで下がる暮らし向きの点が半分になる。
+    HousingAid = 4,
 }
 
 impl Policy {
-    pub const ALL: [Policy; 4] = [
+    pub const ALL: [Policy; 5] = [
         Policy::ParkCare,
         Policy::QuietRoads,
         Policy::CleanIndustry,
         Policy::BuyPower,
+        Policy::HousingAid,
     ];
 
     pub const fn index(self) -> usize {
@@ -43,7 +46,7 @@ impl Policy {
     pub const fn cost_per_citizen(self) -> Option<Money> {
         match self {
             Policy::QuietRoads => Some(Money(2)),
-            Policy::ParkCare | Policy::CleanIndustry => Some(Money(1)),
+            Policy::ParkCare | Policy::CleanIndustry | Policy::HousingAid => Some(Money(1)),
             Policy::BuyPower => None,
         }
     }
@@ -55,6 +58,7 @@ impl Policy {
             Policy::QuietRoads => 3,
             Policy::CleanIndustry => 6,
             Policy::BuyPower => 4,
+            Policy::HousingAid => 5,
         }
     }
 
@@ -65,6 +69,7 @@ impl Policy {
             Policy::QuietRoads => 40,
             Policy::CleanIndustry => 50,
             Policy::BuyPower => 100,
+            Policy::HousingAid => 50,
         }
     }
 }
@@ -96,6 +101,13 @@ impl Policies {
     }
 }
 
+impl Policies {
+    /// 家賃か手狭さで下がる暮らし向きの点 `points` のうち、住まいの支援のあとに残る分。
+    pub fn housing_loss(self, points: u8) -> u8 {
+        (u32::from(points) * self.percent(Policy::HousingAid) / 100) as u8
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,6 +119,14 @@ mod tests {
             assert_eq!(Policy::from_code(i as u8), Some(p));
             assert!(p.milestone() > 0);
         }
-        assert_eq!(Policy::from_code(4), None);
+        assert_eq!(Policy::from_code(5), None);
+    }
+
+    #[test]
+    fn housing_aid_halves_the_loss_at_home() {
+        let mut p = Policies::default();
+        assert_eq!(p.housing_loss(9), 9);
+        p.set(Policy::HousingAid, true);
+        assert_eq!([0, 8, 9, 100].map(|v| p.housing_loss(v)), [0, 4, 4, 50]);
     }
 }

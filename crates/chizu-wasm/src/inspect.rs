@@ -413,7 +413,8 @@ fn building_info(world: &World, id: BuildingId) -> Option<BuildingInfo> {
     let mut sums = [0u64; 3];
     let mut parking = 0u64;
     let mut happiness = 0u64;
-    let rent = |savings| rent_penalty(b.zone, info.environment, savings);
+    let policies = world.policies();
+    let rent = |savings| policies.housing_loss(rent_penalty(b.zone, info.environment, savings));
     let mut rents = 0u64;
     let (mut commute_total, mut commuters) = (0u64, 0u64);
     let mut places = CarPlaceInfo {

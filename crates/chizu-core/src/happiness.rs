@@ -22,6 +22,7 @@ use crate::command::{Density, Zone, ZoneKind};
 use crate::environment::{CLEAN_SCORE, Environment, Reading};
 use crate::id::{CitizenId, HouseholdId};
 use crate::network::TILE_MM;
+use crate::policy::Policies;
 use crate::public_service::{self, PUBLIC_WEIGHT, PublicLevels};
 use crate::round;
 use crate::service::Facility;
@@ -117,6 +118,8 @@ pub struct CitizenContext<'a> {
     pub environment: &'a Environment,
     /// 公共サービスの、求められている割合。
     pub public_need: PublicLevels,
+    /// 入れている政策。
+    pub policies: Policies,
 }
 
 /// 家から職場までの所要時間（秒）の見積もり。まだ通勤していない住民に使う。出入口のマスの直線距離を [`STRAIGHT_LINE_MM_PER_SECOND`] で割る。
@@ -360,8 +363,8 @@ pub fn parts_of(ctx: &CitizenContext, row: &CitizenRow) -> HappinessParts {
         services,
         parking,
         wealth: wealth
-            .saturating_sub(u8::from(small) * CRAMPED_PENALTY)
-            .saturating_sub(rent),
+            .saturating_sub(ctx.policies.housing_loss(u8::from(small) * CRAMPED_PENALTY))
+            .saturating_sub(ctx.policies.housing_loss(rent)),
         // 家のない世帯は、環境のよしあしのない所にいるものとみなす。
         environment: home.map_or(CLEAN_SCORE, |b| ctx.environment.at(b.front).score()),
         // 家のない世帯には、届いていないことを問わない。

@@ -726,7 +726,8 @@ mod tests {
         assert!(people > 0);
         let cost = Money(people * clean.cost_per_citizen().unwrap().0);
         let now = w.finances();
-        assert_eq!(now.policies, [Money::ZERO, Money::ZERO, cost, Money::ZERO]);
+        let paid = Policy::ALL.map(|p| if p == clean { cost } else { Money::ZERO });
+        assert_eq!(now.policies, paid);
         // 汚染が減ると、住宅の地価が上がって税が増えることがある。税のほかは費用の分だけ減る。
         let spent = |f: &Finances| f.taxes.iter().fold(f.net(), |net, tax| net - *tax);
         assert_eq!(spent(&now), spent(&base) - cost);

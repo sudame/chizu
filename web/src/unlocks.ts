@@ -27,6 +27,11 @@ export const POLICIES: readonly { policy: PolicyName; label: string; effect: str
     label: "電気の買い足し",
     effect: "足りない電気を、発電所の供給量と同じ量まで、街の外から 1 あたり 1 日 4 で買う",
   },
+  {
+    policy: "HousingAid",
+    label: "住まいの支援",
+    effect: "高い家賃と、子どものいる世帯に手狭な集合住宅の、暮らしにくさが半分になる",
+  },
 ];
 
 /** 街の政策の絵。 */
@@ -35,6 +40,7 @@ export const POLICY_ICONS: Readonly<Record<PolicyName, string>> = {
   QuietRoads: "i-sound",
   CleanIndustry: "i-factory",
   BuyPower: "i-plug",
+  HousingAid: "i-home",
 };
 
 /** 名所の名前と絵。1 つの街に 1 つずつ建てられる。 */

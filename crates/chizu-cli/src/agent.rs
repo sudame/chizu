@@ -822,10 +822,11 @@ observe の oneWayRoads:
       供給量あたりの費用は高くならず（段 3 では少し安い）、土地も汚染の出どころも増えない。
       段ごとの値と、いま上げられるかは observe の facilityLevels の next にある。人口のマイルストーンに届いていなければ Denied（NotUnlocked）、
       改良できる施設がないか段が 1 つ上でなければ Denied（NoFacilityToUpgrade）。
-  {"type":"SetPolicy","policy":"ParkCare"|"QuietRoads"|"CleanIndustry"|"BuyPower","on":true|false}
-      街の政策を入れるか切る。入れているあいだ、家のある住民 1 人あたり 1 日に、順に 1、2、1 の費用がかかる。
+  {"type":"SetPolicy","policy":"ParkCare"|"QuietRoads"|"CleanIndustry"|"BuyPower"|"HousingAid","on":true|false}
+      街の政策を入れるか切る。入れているあいだ、家のある住民 1 人あたり 1 日に、順に 1、2、1 の費用がかかる（HousingAid は 1）。
       ParkCare（公園の手入れ）は公園から届く緑を 1.5 倍に、QuietRoads（静かな舗装）は道路の騒音を 4 割に、
       CleanIndustry（工場の公害対策）は工業の建物と発電所の騒音と汚染を半分にする。環境はすぐに変わる。
+      HousingAid（住まいの支援）は、happinessCauses の highRent と crampedHome を半分にする。
       BuyPower（電気の買い足し）は、街の外につながった道路網で、発電所の供給量と同じ量まで、足りない電気を外から買う。
       費用は住民の数でなく買った量で決まり、供給量 1 あたり 1 日に 4 である。足りていれば 0 で、発電所のない網には届かない。
       人口のマイルストーンに届いていなければ、入れるのは Denied（NotUnlocked）。切るのはいつでもできる。
