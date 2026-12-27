@@ -629,7 +629,7 @@ fn riders_walk_to_a_nearby_stop_to_change() {
     }
     assert!(on > 0 && on == off, "{on} {off}");
     // 2 本目に乗るときは、運賃を取らない。
-    let paid = u64::try_from(tally.fares / i64::from(w.rail().fare())).unwrap();
+    let paid = u64::try_from(tally.fares / i64::from(w.rail().fares().city())).unwrap();
     let free = tally.line_boarded.values().sum::<u64>() - paid;
     assert!((1..=tally.transfers).contains(&free));
     w.check_refs().unwrap();

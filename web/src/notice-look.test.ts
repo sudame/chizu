@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { BUY_POWER_REASON } from "./city-panel.ts";
 import { growthNotices, type Isolated } from "./growth-notice.ts";
-import { BUY_POWER_FIX, fixTarget, noticeLook } from "./notice-look.ts";
+import { BUY_POWER_FIX, fixTarget, noticeLook, offerConnect } from "./notice-look.ts";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const block = (blocked: number, noPower: number, noWater: number) => ({
@@ -86,4 +86,35 @@ test("電気を買う政策を勧める知らせには、政策へ移るボタ�
     "service-PowerPlant",
     BUY_POWER_FIX,
   ]);
+});
+
+describe("offerConnect", () => {
+  const n = (id: string, key: string, details: string[] = []) => ({
+    id,
+    key,
+    headline: id,
+    details,
+    jump: null,
+  });
+  const dark = n("utility", "short:x", ["電気が 5 足りない。発電所を足す"]);
+  const cut = n("cut", "1");
+  const plant = { x: 7, y: 8, kind: 1 };
+
+  test("切れた発電所の知らせを先頭に出し、電気の知らせでは、建てる前につなぐ手を勧める", () => {
+    const out = offerConnect([dark, n("lot", "0"), cut], [plant]);
+    expect(out.map((x) => x.id)).toEqual(["cut", "utility", "lot"]);
+    expect(out[0] && noticeLook(out[0])).toEqual({
+      level: "bad",
+      icons: ["i-road", "i-bolt"],
+      tools: ["road-Small"],
+    });
+    expect(out[1]?.connect).toEqual({ x: 7, y: 8 });
+    expect(out[1] && noticeLook(out[1]).tools).toEqual(["road-Small", "service-PowerPlant"]);
+  });
+
+  test("切れた施設の資源と関係のない知らせと、つないでも不足が減らないときは、そのままにする", () => {
+    const dry = n("stall", "false:true:1");
+    expect(offerConnect([dry], [plant])).toEqual([dry]);
+    expect(offerConnect([dark, cut], [])).toEqual([cut, dark]);
+  });
 });

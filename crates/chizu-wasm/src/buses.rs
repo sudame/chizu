@@ -20,7 +20,7 @@ pub const STATS_STOP: usize = 7;
 pub const NETWORK_CALL: usize = 6;
 /// 路線 1 本の見出しの数の個数。
 pub const NETWORK_LINE: usize = 8;
-pub const STATS_LINE: usize = 9;
+pub const STATS_LINE: usize = 14;
 
 /// 路線の色の番号。はじめの路線どうしが同じ色にならないよう、鉄道の路線の色から 4 つずらす。
 pub fn bus_color(line: LineId) -> u32 {
@@ -167,7 +167,7 @@ pub fn changes(world: &mut World) -> Vec<f64> {
 /// 混み具合と乗る人の数を、`[バス停の数, 路線の数]`、バス停ごとの `[添え字, 世代, 待っている人, 乗った人（積み上げ）,
 /// 直近 24 時間に乗った人, 降りた人, 直前に乗りきれず人が残ったか（0 か 1）]`、路線ごとの `[添え字, 世代, いちばん混んだバスの
 /// 乗車率（‰）, 乗った人（積み上げ）, 待っている人, 乗りきれず人が残った（停留所、向き）の数, バスに乗っている人, 走っているバス,
-/// 道の直線の数]` で返す。最後に、路線ごとに、直線ごとのいまの時間帯のふだんの乗車率（‰）を並べる。
+/// 道の直線の数, 運賃, 自分の運賃を決めているか（0 か 1）, 直近 24 時間の運賃の収入, 1 日の維持費, 直近 24 時間に乗った人]` で返す。最後に、路線ごとに、直線ごとのいまの時間帯のふだんの乗車率（‰）を並べる。
 pub fn stats(world: &World, routes: &Routes) -> Vec<f64> {
     let rail = world.rail();
     let rides = rail.ride_tally();
@@ -186,6 +186,7 @@ pub fn stats(world: &World, routes: &Routes) -> Vec<f64> {
         ]);
     }
     let mut crowds = Vec::new();
+    let finances = rail.line_finances(world.tick());
     for Route { line, pieces, .. } in routes {
         let id = line;
         let id = *id;
@@ -204,6 +205,7 @@ pub fn stats(world: &World, routes: &Routes) -> Vec<f64> {
             rail.buses_on(id) as f64,
             pieces.len() as f64,
         ]);
+        out.extend(crate::sim::line_money(world, &finances, id));
         let legs = rail.segment_crowds(id, world.tick());
         let load = |k: &usize| legs.get(*k).map_or(0, |c| c.permille);
         crowds.extend(

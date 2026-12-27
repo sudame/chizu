@@ -1,6 +1,7 @@
 import {
   type CityStats,
   demandBar,
+  mainRunsLow,
   parseCityStats,
   renderCityStats,
   setupDemandFactors,
@@ -32,6 +33,7 @@ import { setupGhostBar } from "./ghost-bar.ts";
 import {
   carlessByFee,
   growthNotices,
+  type Isolated,
   type LotShortageSince,
   parseCarless,
   parseGrowthBlocks,
@@ -50,6 +52,7 @@ import { applyInspectReply, type InspectView, setupInspector } from "./inspector
 import { keyAction, PanKeys } from "./keys.ts";
 import { setupLandMarks } from "./land-marks.ts";
 import { renderLegend } from "./legend.ts";
+import { LineMoney } from "./line-money.ts";
 import { renderLines } from "./line-panel.ts";
 import { setupLoading } from "./loading.ts";
 import {
@@ -278,13 +281,14 @@ import {
 } from "./map/transit.ts";
 import { paintableRuns, snapZoneToRoad, type ZoneGround } from "./map/zone-snap.ts";
 import { setupNoticeCenter } from "./notice-center.ts";
-import { BUY_POWER_FIX } from "./notice-look.ts";
+import { BUY_POWER_FIX, CONNECT_TOOL } from "./notice-look.ts";
 import {
   type Overview,
   parseOverview,
   renderHappinessCauses,
   renderOverview,
   setCarlessByFee,
+  setCutFacilities,
   setupHappinessParts,
   watchOverview,
 } from "./overview.ts";
@@ -618,6 +622,7 @@ setupSaves(worker, element<HTMLElement>("#controls"), currentLook, (isNew, view)
   gaveUpWindow.reset();
   recentRides.reset();
   railStats = null;
+  lineMoney.forgetPresses();
 });
 // 路線の道具の途中の状態。路線を作るコマンドを送った時点で知っていた路線を覚え、できた路線を見分ける
 let lineDraft: LineDraft = EMPTY_DRAFT;
@@ -711,17 +716,31 @@ function showPolicy(policy: PolicyName, byKeyboard: boolean): void {
     row?.querySelector("button")?.focus({ preventScroll: true });
   }
 }
+/** 街の道路網から切れていて、つなげば主な道路網の不足が減る施設。 */
+let worthConnecting: Isolated[] = [];
+/** マスの真ん中へカメラを動かす。拡大率は変えない。 */
+function centerOn(x: number, y: number): void {
+  stopGlide();
+  camera.x = x + 0.5;
+  camera.y = y + 0.5;
+}
 setupHappinessParts((fix) => {
   const byKeyboard = document.activeElement?.matches(":focus-visible") === true;
   if (narrowScreen.matches) {
     // 詳細の欄は狭い画面で地図を覆うので、道具や収支に移ったら閉じる
     element<HTMLElement>("#hud-toggle").click();
   }
-  if (fix.kind === "tool") {
-    pickToolByName(fix.tool);
+  if (fix.kind === "tool" || fix.kind === "connect") {
+    const name = fix.kind === "tool" ? fix.tool : CONNECT_TOOL;
+    const at =
+      fix.kind === "connect" ? worthConnecting.find((f) => f.kind === fix.facility) : undefined;
+    if (at !== undefined) {
+      centerOn(at.x, at.y);
+    }
+    pickToolByName(name);
     if (narrowScreen.matches && byKeyboard) {
       // 閉じた欄の中にあったフォーカスを、道具の帯へ移す
-      menuToggleOf(fix.tool)?.focus();
+      menuToggleOf(name)?.focus();
     }
   } else if (fix.kind === "finance" && element<HTMLElement>("#finance").hidden) {
     element<HTMLElement>("#finance-toggle").click();
@@ -742,7 +761,7 @@ for (const toggle of document.querySelectorAll<HTMLButtonElement>("button[data-m
 }
 popovers.add(element<HTMLElement>("#layers-open"), element<HTMLElement>("#layer-panel"));
 popovers.add(element<HTMLElement>("#finance-toggle"), element<HTMLElement>("#finance"));
-// 警告の知らせは通知センターにまとめる。「移る」を押すと、止まっている区画のマスの真ん中へカメラを動かす。拡大率は変えない
+// 警告の知らせは通知センターにまとめる。
 const noticePopover = popovers.add(
   element<HTMLElement>("#notice-bell"),
   element<HTMLElement>("#notice-panel"),
@@ -753,11 +772,7 @@ let milestone = 0;
 // 知らせの覚えに使う、overview で届いた最後のゲームの tick
 let latestTick = 0;
 const noticeCenter = setupNoticeCenter(
-  (x, y) => {
-    stopGlide();
-    camera.x = x + 0.5;
-    camera.y = y + 0.5;
-  },
+  centerOn,
   () => noticePopover.open(),
   () => noticePopover.isOpen(),
   () => latestTick,
@@ -2680,6 +2695,7 @@ function updateLinesPanel(): void {
   linesPanel.hidden = none || !(tool.kind === "line" || tool.kind === "bus" || !railMenu.hidden);
 }
 let lineListShown = "";
+const lineMoney = new LineMoney(sendCommand);
 /** 駅の名前。地図に出している施設の名前を引き、まだ名前がないあいだは「駅」とする。 */
 function stationLabel(min: Tile): string {
   const st = railStations.find((s) => s.min.x === min.x && s.min.y === min.y);
@@ -2706,7 +2722,7 @@ function showLines(): void {
     return;
   }
   lineListShown = key;
-  renderLines(lineList, lines, stationLabel, extending, lineDraft.insert?.line ?? null, {
+  const handlers = {
     send: sendCommand,
     extend: (line: LineRef) => {
       const kind = isBusLine(line) ? "bus" : "line";
@@ -2731,7 +2747,9 @@ function showLines(): void {
         updatePreview();
       }
     },
-  });
+  };
+  const inserting = lineDraft.insert?.line ?? null;
+  renderLines(lineList, lines, stationLabel, extending, inserting, handlers, lineMoney);
 }
 // 駅の名前は、地図の名前の置き場所を求めたあとに決まるので、遅れて届いたぶんを直す
 setInterval(showLines, 1000);
@@ -3499,6 +3517,7 @@ const DONE: Record<CommandMessage["kind"], string> = {
   SetParkingFee: "駐車場の料金を変えた",
   SetLotFee: "この駐車場の料金を変えた",
   SetFare: "運賃を変えた",
+  SetLineFare: "この路線の運賃を変えた",
   UpgradeFacility: "施設を改良した",
   SetPolicy: "政策を変えた",
 };
@@ -3724,6 +3743,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     gaveUpWindow.update(railStats.tick, railStats.gaveUp);
     recentRides.update(railStats);
     busStats = parseBusStats(message.buses);
+    lineMoney.update([...railStats.lines, ...busStats.lines]);
     mapCanvas.dataset.busRunning = busStats.lines.map((l) => l.running).join(",");
     rebuildTransit();
     updateRailNotices();
@@ -3875,12 +3895,17 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     refreshProbe(message.tick);
     const carless = parseCarless(message.carless);
     setCarlessByFee(carlessByFee(carless));
+    const isolated = parseIsolated(message.isolated);
+    const stats = cityStats;
+    worthConnecting = isolated.filter((f) => stats !== null && mainRunsLow(stats, f.kind));
+    setCutFacilities(worthConnecting.map((f) => f.kind));
+    noticeCenter.setCut(worthConnecting);
     noticeCenter.set(
       "growth",
       growthNotices(
         parseGrowthBlocks(message.overview),
         parseStalls(message.stalls),
-        parseIsolated(message.isolated),
+        isolated,
         persistedLotShortage(lotShortageSince, message.tick),
         parseParkingShortage(message.parkingShortage),
         carless,
@@ -3936,6 +3961,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     ) {
       financePanel.rejected();
     }
+    if (command === "SetLineFare" && message.outcome !== "Applied") {
+      lineMoney.forgetPresses();
+    }
     if (command !== undefined && command !== "SetSimSpeed") {
       showOutcome(command, message.outcome, message.reason);
     }
@@ -3944,6 +3972,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   if (message.kind === "history") {
     undoHistory.update(message);
     if (message.moved !== null) {
+      lineMoney.forgetPresses();
       showMoved(message.moved);
     }
     return;

@@ -39,11 +39,16 @@ const RAIL: Readonly<Record<string, NoticeLook>> = {
 };
 
 /** 知らせの種類と状態から、見た目を決める。key の形は、知らせを作る側（growth-notice.ts など）が決める。 */
-export function noticeLook({ id, key, details }: Pick<Notice, "id" | "key" | "details">) {
+export function noticeLook({
+  id,
+  key,
+  details,
+  connect,
+}: Pick<Notice, "id" | "key" | "details" | "connect">) {
   const look = (level: NoticeLook["level"], icons: string[], tools: string[]): NoticeLook => ({
     level,
     icons,
-    tools,
+    tools: connect === undefined ? tools : [CONNECT_TOOL, ...tools],
   });
   switch (id) {
     case "utility": {
@@ -78,11 +83,38 @@ export function noticeLook({ id, key, details }: Pick<Notice, "id" | "key" | "de
       return look("bad", ["i-coin"], []);
     case "fire":
       return look("low", ["i-fire"], ["service-FireHouse"]);
-    case "cut":
-      return look("bad", ["i-road"], ["road-Small"]);
+    case "cut": {
+      // 道路につなげば、切れている施設の分の電気や水道が届く
+      const kinds = key.split(",");
+      const { icons } = supply(kinds.includes("1"), kinds.includes("2"));
+      return look("bad", ["i-road", ...icons], [CONNECT_TOOL]);
+    }
     default:
       return RAIL[id] ?? look("low", ["i-bell"], []);
   }
+}
+
+/** 道路から切れた施設をつなぐのに持つ道具。 */
+export const CONNECT_TOOL = "road-Small";
+
+/**
+ * 道路から切れた施設の知らせを先頭に出し、その施設の資源が足りない知らせには、つなぐ手 connect を添える。
+ * 切れた施設をつなげば済むのに、先に新しい施設を建てさせないためである。つないでも足りないことがあるので、
+ * 建てる手も残す。cut は、つなげば主な道路網の不足が減る施設である。
+ */
+export function offerConnect(
+  notices: readonly Notice[],
+  cut: readonly (Target & { kind: number })[],
+): Notice[] {
+  const isCut = (n: Notice) => n.id === "cut";
+  return [...notices.filter(isCut), ...notices.filter((n) => !isCut(n))].map((n) => {
+    if (n.id !== "utility" && n.id !== "stall") {
+      return n;
+    }
+    const { icons } = noticeLook(n);
+    const at = cut.find((f) => icons.includes(f.kind === 1 ? "i-bolt" : "i-drop"));
+    return at === undefined ? n : { ...n, connect: { x: at.x, y: at.y } };
+  });
 }
 
 /** 直す道具で移る先。前に移った先がその道具で直せるなら留まり、なければ直せる最初の所にする。 */

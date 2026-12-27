@@ -1,5 +1,12 @@
 import { pickNext, pickStall } from "./growth-notice.ts";
-import { BUY_POWER_FIX, fixTarget, type NoticeLook, noticeLook } from "./notice-look.ts";
+import {
+  BUY_POWER_FIX,
+  CONNECT_TOOL,
+  fixTarget,
+  type NoticeLook,
+  noticeLook,
+  offerConnect,
+} from "./notice-look.ts";
 import { toolName, toolPictureOf } from "./tool-pictures.ts";
 
 // 通知センター。警告の知らせを、画面の隅の鐘の印と数の印、押すと開く一覧にまとめる。
@@ -17,6 +24,8 @@ export type Notice = {
   key: string;
   headline: string;
   details: string[];
+  /** 道路から切れた施設をつなげば直せるときの、その施設のマス（notice-look.ts の offerConnect が付ける）。 */
+  connect?: Target;
   jump: {
     label: string;
     targets: Target[];
@@ -187,6 +196,8 @@ type Item = {
 export type NoticeCenter = {
   /** 出どころごとに、いまある知らせを丸ごと渡す。出どころの順に一覧へ並ぶ */
   set(source: string, notices: Notice[]): void;
+  /** 道路から切れていて、つなげば主な道路網の不足が減る施設を渡す。次に知らせを渡したときに効く */
+  setCut(facilities: readonly (Target & { kind: number })[]): void;
 };
 
 /**
@@ -208,6 +219,7 @@ export function setupNoticeCenter(
   const sources = new Map<string, Notice[]>();
   const items = new Map<string, Item>();
   let memory = emptyMemory();
+  let cut: readonly (Target & { kind: number })[] = [];
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
   toast?.addEventListener("click", (event) => {
@@ -276,6 +288,12 @@ export function setupNoticeCenter(
       const tool = (event.target as Element).closest<HTMLElement>("[data-fix]")?.dataset.fix;
       if (tool !== undefined) {
         // 困っている所を見せてから、道具を持たせる。ピンの印で見に来ていれば、そこに留まる
+        const { connect } = item.notice;
+        if (tool === CONNECT_TOOL && connect !== undefined) {
+          jump(connect.x, connect.y);
+          pickTool(tool);
+          return;
+        }
         const at = fixTarget(tool, item.targets, item.last);
         if (at !== null) {
           item.last = { x: at.x, y: at.y };
@@ -337,7 +355,7 @@ export function setupNoticeCenter(
   };
 
   const refresh = () => {
-    const all = [...sources.values()].flat();
+    const all = offerConnect([...sources.values()].flat(), cut);
     const result = reconcile(memory, all, now());
     memory = result.memory;
     const ids = new Set(result.visible.map((n) => n.id));
@@ -440,6 +458,9 @@ export function setupNoticeCenter(
   };
 
   return {
+    setCut(facilities) {
+      cut = facilities;
+    },
     set(source, notices) {
       sources.set(source, notices);
       refresh();

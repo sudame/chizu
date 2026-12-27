@@ -5,6 +5,7 @@
 
 use std::hint::black_box;
 
+use chizu_core::Fares;
 use chizu_core::routing::{AstarRouter, Router};
 use chizu_core::{
     Activity, BUCKET_COUNT, CitizenChange, CitizenId, CitizenRow, Command, Population, RngPurpose,
@@ -239,7 +240,7 @@ pub fn rail_choice(requests: u32, now: &dyn Fn() -> u64) -> ChoiceStats {
     let walk = Graph::build(&net, LaneMode::Sidewalk);
     let inputs = rail_choice_inputs(SEED);
     let planner = RailPlanner::from_shapes(inputs.doors, &inputs.lines).with_walks(&net, &walk);
-    let choice = RideChoice::from_parts(&planner, inputs.live, Default::default(), 5);
+    let choice = RideChoice::from_parts(&planner, inputs.live, Default::default(), Fares::new(5));
     let ends = commute_doors(SEED, &net, requests);
     let mut offered = 0;
     let mut worst = 0;

@@ -197,6 +197,23 @@ pub fn parse(
                 .and_then(|v| u16::try_from(v).map_err(|_| InputError::BadInteger("fare")))?;
             Ok(Command::SetFare { fare })
         }
+        "SetLineFare" => {
+            let own = match field("own") {
+                Field::Bool(b) => b,
+                _ => return Err(InputError::BadBool("own")),
+            };
+            // 上限の検査は Command::validate に任せる
+            let fare = own
+                .then(|| {
+                    integer(&field, "fare")
+                        .and_then(|v| u16::try_from(v).map_err(|_| InputError::BadInteger("fare")))
+                })
+                .transpose()?;
+            Ok(Command::SetLineFare {
+                line: line_id(&field)?,
+                fare,
+            })
+        }
         "UpgradeFacility" => {
             // 段の範囲の検査は Command::validate に任せる
             let level = integer(&field, "level")
@@ -575,6 +592,20 @@ mod tests {
         assert_eq!(
             line("SetLineTrains", &[("trains", num(300.0))]),
             Err(InputError::BadInteger("trains"))
+        );
+        let own = |own, fare| {
+            line(
+                "SetLineFare",
+                &[("own", Field::Bool(own)), ("fare", num(fare))],
+            )
+        };
+        let fare = |fare| Ok(Command::SetLineFare { line: id, fare });
+        assert_eq!(own(true, 7.0), fare(Some(7)));
+        assert_eq!(own(false, 0.0), fare(None));
+        assert_eq!(own(true, 1.5), Err(InputError::BadInteger("fare")));
+        assert_eq!(
+            line("SetLineFare", &[("fare", num(7.0))]),
+            Err(InputError::BadBool("own"))
         );
         assert_eq!(
             line("ExtendLine", &[("atX", num(30.0)), ("atY", num(30.0))]),
