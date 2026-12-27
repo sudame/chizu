@@ -1,7 +1,15 @@
 import { chooseLayer, pickSpeed, pickTool } from "../scripts/ui.ts";
 import { ROAD } from "./cities.ts";
 import { expect, test } from "./fixtures.ts";
-import { TRAIN_RUNNING, TWO_STATIONS, TWO_STATIONS_WITH_GAP } from "./rail-cities.ts";
+import {
+  TRAIN_RUNNING,
+  TRAIN_UNDER_PASSAGE,
+  TWO_STATIONS,
+  TWO_STATIONS_WITH_GAP,
+} from "./rail-cities.ts";
+
+/** 1 本目の路線の色（src/map/lines.ts）。 */
+const LINE_COLOR = "#0079c2";
 
 test("駅のない街で路線の道具を押すと、先に置く駅の道具を持つ", async ({ page, game }) => {
   await game.open([ROAD], 16);
@@ -66,6 +74,18 @@ test("＋を押すと本数が増え、4 両の列車が走る", async ({ page, 
   const first = (await game.map.getAttribute("data-first-train-car")) ?? "";
   await expect(game.map).not.toHaveAttribute("data-first-train-car", first);
 });
+
+for (const layer of ["traffic", "transit"]) {
+  test(`駅に停まる列車は、線路をまたぐ通路の下に描かれる（${layer}）`, async ({ page, game }) => {
+    // 隣の駅から戻った列車が、折り返しを待って停まっているあいだに止める
+    await game.open(TRAIN_UNDER_PASSAGE, 48, 100);
+    await expect(game.map).toHaveAttribute("data-first-train-car", /^22\.25,30\.7/);
+    await chooseLayer(page, layer);
+    // 列車は手前の線路（y = 30.7）に、駅の端から端まで停まっている。通路（x 29.4〜30）の脇には車体の縁が見える
+    await game.expectColor(29.1, 30.83, LINE_COLOR, 6);
+    await game.expectColor(29.7, 30.83, layer === "transit" ? "#dcdfe1" : "#c5ccd5", 6);
+  });
+}
 
 test("公共交通の主題図に、凡例と駅ごとの数が出る", async ({ page, game }) => {
   await game.open(TRAIN_RUNNING, 16);

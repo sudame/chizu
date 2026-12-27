@@ -1941,8 +1941,9 @@ export class RoadLayer {
    * メッシュを下から順に描く。`part` が "map" なら高架と道具の仮の表示と公共交通の主題図を除いて描き、"theme" なら
    * 公共交通の主題図だけを、"preview" なら仮の表示だけを描く。公共交通の主題図は、下の地図を薄めたあとに描く。
    * 仮の表示は、主題図（電気、水道、需要の面）より上に出すので、主題図のあとに分けて描く。
+   * `tint` は、色を地面の色から本来の色へ寄せる割合で、薄めた地図の上に描くものの色をそろえるのに使う。
    */
-  draw(camera: Camera, viewport: Viewport, part: DrawPart = "map"): void {
+  draw(camera: Camera, viewport: Viewport, part: DrawPart = "map", tint = 1): void {
     const gl = this.#gl;
     gl.useProgram(this.#program);
     gl.uniform1f(this.#u.zoom, camera.zoom);
@@ -1961,7 +1962,7 @@ export class RoadLayer {
         continue;
       }
       gl.uniform1f(this.#u.alpha, alpha);
-      gl.uniform1f(this.#u.fade, fade);
+      gl.uniform1f(this.#u.fade, fade * tint);
       gl.uniform2f(
         this.#u.offset,
         (mesh.origin.x - camera.x) * camera.zoom,
