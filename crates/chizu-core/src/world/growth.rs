@@ -910,7 +910,12 @@ impl World {
             .iter()
             .map(|f| self.frontage(f.front, f.toward_road).map(|(link, _)| link))
             .collect();
+        // 道路から切れた公園には、もう誰も行けない。
+        let mut cut_off = Vec::new();
         for (f, entrance) in self.facilities.iter_mut().zip(facilities) {
+            if entrance.is_none() && f.entrance.is_some() && f.kind.park().is_some() {
+                cut_off.push(Place::Park(f.area.min));
+            }
             f.entrance = entrance;
         }
         let stations: Vec<_> = self
@@ -939,6 +944,9 @@ impl World {
             }
         }
         self.raze(&removed);
+        if !cut_off.is_empty() {
+            self.vacate_errands(&cut_off);
+        }
     }
 
     /// 建物を消し、敷地のうち建物の残っているマスを区画の空き地に戻す。住む世帯と働く住民と、その建物の火事も片付ける。

@@ -131,7 +131,7 @@ pub const SHOP_CANDIDATES: usize = 8;
 pub const SHOP_SEARCH_TILES: [i64; 2] = [32, 128];
 
 /// 住民が歩いて遊びに来る、公園の正面のマスからの範囲（マス）。緑の届く範囲の 2 倍で、広い公園ほど遠くから来る。
-/// いちばん広い公園でも、歩いて 10 分ほどまでにする。
+/// 縦と横の大きいほうの差で測り、いちばん広い公園でも 800m ほどまでにする。
 pub fn park_reach(park: Park) -> u64 {
     u64::from(park.radius).saturating_mul(2).min(96)
 }
@@ -1004,6 +1004,31 @@ mod evening_tests {
         assert!(w.check_refs().is_ok());
     }
 
+    /// 公園の前の道路だけを取り壊しても、公園へ行く予定の人は、道のない公園に着いたことにならない。
+    #[test]
+    fn a_park_cut_off_from_the_road_gets_no_visitors() {
+        let (mut w, park) = park_town();
+        let waiting = |w: &World| w.errands().any(|(_, p)| p == Place::Park(park));
+        while !waiting(&w) {
+            w.step();
+            assert!(w.tick.0 < 4 * TICKS_PER_DAY, "公園へ行く予定の人がいない");
+        }
+        let f = *park_facility(&w.facilities, park).unwrap();
+        let road = |d: i64| {
+            let (x, y) = f.toward_road;
+            TilePos::new(f.front.x + x * d, f.front.y + y * d)
+        };
+        let area = TileRect::from_corners(road(1), road(2));
+        let c = crate::command::Command::Bulldoze { area };
+        assert_eq!(w.apply(&c), crate::world::ApplyOutcome::Applied);
+        let left = park_facility(&w.facilities, park).expect("公園まで消えた");
+        assert!(left.entrance.is_none(), "公園の前の道路が残っている");
+        for _ in 0..TICKS_PER_DAY {
+            assert!(!waiting(&w) && w.park_visitors().is_empty());
+            w.step();
+        }
+    }
+
     /// 公園を取り壊すと、公園にいる人も向かう人も用をやめ、街の表は食い違わない。
     #[test]
     fn a_removed_park_sends_its_visitors_home() {
@@ -1014,10 +1039,14 @@ mod evening_tests {
         }
         let back = World::from_snapshot(&w.to_snapshot()).unwrap();
         assert_eq!(back.park_visitors(), w.park_visitors());
+        let mut broken = w.clone();
+        let at = broken.facilities.iter().position(|f| f.area.min == park);
+        broken.facilities.remove(at.unwrap());
+        assert!(broken.check_refs().is_err(), "ない公園への用");
         let area = TileRect::from_corners(park, park);
         let c = crate::command::Command::Bulldoze { area };
         assert_eq!(w.apply(&c), crate::world::ApplyOutcome::Applied);
-        assert!(w.errands().all(|(_, p)| p.park().is_none()));
+        assert!(w.errands().all(|(_, p)| p.park().is_none()) && w.park_visitors().is_empty());
         assert_eq!(w.check_refs(), Ok(()));
         let back = World::from_snapshot(&w.to_snapshot()).unwrap();
         assert_eq!(back.state_hash(), w.state_hash());

@@ -2091,7 +2091,7 @@ fn environment(world: &World) -> Value {
         "land": land_value_json(world),
         "parkVisitors": {
             "now": visitors.values().sum::<u64>(),
-            "busiest": visitors.values().max(),
+            "busiest": visitors.values().max().unwrap_or(&0),
             "parksInUse": visitors.len(),
         },
     })

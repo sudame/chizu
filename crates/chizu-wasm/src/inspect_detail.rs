@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::inspect::Target;
 use chizu_core::clock::GAME_SECONDS_PER_TICK;
 use chizu_core::happiness::{commute_time, total};
+use chizu_core::movement::Place;
 use chizu_core::{
     BuildingId, CarPlace, CitizenId, CitizenPlace, CitizenRow, TileRect, World, ZoneKind,
     citizens::WORKING_AGES,
@@ -193,8 +194,14 @@ pub fn detail(world: &World, target: Target) -> Detail {
                     }
                 }
             }
-            for (c, place) in world.errands().filter(|(_, p)| p.park() == Some(min)) {
-                out.customers += u64::from(world.errand_place(c) == Some(place));
+            let park = Place::Park(min);
+            for (c, place) in world.errands() {
+                // 次の行き先を決めてある人も、出るまではここにいる
+                let here = world.errand_place(c) == Some(park);
+                out.customers += u64::from(here);
+                if !here && place != park {
+                    continue;
+                }
                 let row = world.population().citizen(c);
                 if let Some(home) = row.and_then(|r| home_of(world, &r)) {
                     *counts.entry((Role::Errand, home)).or_default() += 1;
@@ -438,19 +445,25 @@ mod tests {
             .unwrap();
         sim.advance(1);
         let park = sim.world().facilities().last().unwrap().area.min;
-        for _ in 0..2 * chizu_core::clock::TICKS_PER_DAY {
-            let Some(n) = sim.world().park_visitors().get(&park).copied() else {
-                sim.advance(1);
-                continue;
-            };
-            let d = detail(sim.world(), Target::Facility(park));
+        let (mut most, mut leaving) = (0, 0);
+        for _ in 0..2 * chizu_core::clock::TICKS_PER_DAY / 20 {
+            sim.advance(20);
+            let w = sim.world();
+            let n = w.park_visitors().get(&park).copied().unwrap_or(0);
+            let d = detail(w, Target::Facility(park));
             assert_eq!(d.customers, n);
             let coming: u64 = d.links.iter().map(|l| l.count).sum();
             assert!(coming >= n, "{coming} {n}");
             assert!(d.links.iter().all(|l| l.role == Role::Errand));
-            return;
+            most = most.max(n);
+            // 公園にいて、次に寄る店を決めてある人
+            let next = w.errands().filter(|(c, to)| {
+                w.errand_place(*c) == Some(Place::Park(park)) && to.park().is_none()
+            });
+            leaving += next.count();
         }
-        panic!("公園に誰も来ない");
+        assert!(most > 0, "公園に誰も来ない");
+        assert!(leaving > 0, "公園から次の店へ寄る人がいない");
     }
 
     #[test]

@@ -151,6 +151,7 @@ impl World {
     fn citizens_are_consistent(&self) -> bool {
         let p = &self.population;
         let exists = |b| self.buildings.get(b).is_some();
+        let park = |at: &TilePos| park_facility(&self.facilities, *at).is_some();
         let mut moving = 0;
         let citizens = p.citizen_ids().all(|id| {
             p.citizen(id).is_some_and(|row| {
@@ -174,9 +175,10 @@ impl World {
                     p.citizen(id).is_none()
                         || match to {
                             Place::Building(b) => exists(b),
-                            Place::Park(c) => park_facility(&self.facilities, c).is_some(),
+                            Place::Park(c) => park(&c),
                         }
                 })
+            && self.park_visitors().keys().all(park)
     }
 }
 
