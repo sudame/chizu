@@ -538,7 +538,7 @@ export function setupFinance(
   const fareRow = make("div", "", "finance-row");
   fareRow.dataset.fare = "";
   fareRow.title =
-    "鉄道とバスの 1 回の乗車の運賃。乗ったときに所持金に入る。住民は運賃 1 を 6〜24 秒の遠回り（蓄えの少ない世帯ほど重い）と同じに見て、歩きや車と比べて鉄道やバスを選ぶので、高いほど乗る人が減る。";
+    "鉄道とバスの 1 回の乗車の街の運賃。路線の一覧で自分の運賃を決めた路線には効かない。乗ったときに所持金に入る。住民は運賃 1 を 6〜24 秒の遠回り（蓄えの少ない世帯ほど重い）と同じに見て、歩きや車と比べて鉄道やバスを選ぶので、高いほど乗る人が減る。";
   const fareMinus = make("button", "−");
   const farePlus = make("button", "＋");
   fareMinus.type = "button";

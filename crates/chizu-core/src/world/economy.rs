@@ -165,6 +165,7 @@ pub struct Finances {
     pub parking_fees: Money,
     /// 鉄道の運賃の収入。直近 24 時間に乗った人が払った額である。運賃は乗ったときに所持金に入るので、
     /// 1 時間ごとの足し引きには入れない。
+    /// 路線ごとの分は [`crate::Rail::line_finances`] で求める。
     pub fares: Money,
     /// 道路の維持費。外部接続の高速道路は含めない。
     pub road_upkeep: Money,

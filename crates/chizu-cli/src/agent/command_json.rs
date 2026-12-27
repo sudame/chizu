@@ -226,6 +226,12 @@ enum CommandJson {
     SetFare {
         fare: u16,
     },
+    SetLineFare {
+        line: NodeJson,
+        // 省いたときに街の運賃に戻してしまわないよう、null と書かせる。
+        #[serde(deserialize_with = "Option::deserialize")]
+        fare: Option<u16>,
+    },
     UpgradeFacility {
         at: [i64; 2],
         level: u8,
@@ -376,6 +382,10 @@ impl From<Command> for CommandJson {
                 trains,
             },
             Command::SetFare { fare } => CommandJson::SetFare { fare },
+            Command::SetLineFare { line, fare } => CommandJson::SetLineFare {
+                line: line_json(line),
+                fare,
+            },
             Command::UpgradeFacility { at, level } => CommandJson::UpgradeFacility {
                 at: [at.x, at.y],
                 level,
@@ -486,6 +496,10 @@ impl CommandJson {
                 trains,
             },
             CommandJson::SetFare { fare } => Command::SetFare { fare },
+            CommandJson::SetLineFare { line, fare } => Command::SetLineFare {
+                line: line_id(line),
+                fare,
+            },
             CommandJson::UpgradeFacility { at, level } => Command::UpgradeFacility {
                 at: TilePos::new(at[0], at[1]),
                 level,
@@ -560,7 +574,9 @@ fn explain_out_of_range(value: &Value) -> Option<String> {
             0,
             chizu_core::rail::line::MAX_LINE_TRAINS.into(),
         ),
-        "SetFare" => int_field("fare", "運賃", 0, chizu_core::rail::MAX_FARE.into()),
+        "SetFare" | "SetLineFare" => {
+            int_field("fare", "運賃", 0, chizu_core::rail::MAX_FARE.into())
+        }
         "UpgradeFacility" => int_field(
             "level",
             "施設の段",
@@ -607,6 +623,8 @@ mod tests {
             json!({"type":"RemoveLine","line":{"index":0,"generation":0}}),
             json!({"type":"SetLineTrains","line":{"index":0,"generation":0},"trains":16}),
             json!({"type":"SetFare","fare":20}),
+            json!({"type":"SetLineFare","line":{"index":0,"generation":0},"fare":20}),
+            json!({"type":"SetLineFare","line":{"index":0,"generation":0},"fare":null}),
             json!({"type":"UpgradeFacility","at":[4,4],"level":2}),
             json!({"type":"SetPolicy","policy":"QuietRoads","on":true}),
             json!({"type":"SetLotFee","at":[4,4],"fee":25}),
@@ -779,6 +797,20 @@ mod tests {
                 at: TilePos::new(-3, 70),
             },
             Command::SetFare { fare: 7 },
+            Command::SetLineFare {
+                line: LineId {
+                    index: 1 << 31,
+                    generation: 2,
+                },
+                fare: Some(20),
+            },
+            Command::SetLineFare {
+                line: LineId {
+                    index: 1,
+                    generation: 0,
+                },
+                fare: None,
+            },
             Command::UpgradeFacility {
                 at: TilePos::new(-3, 7),
                 level: 3,
@@ -823,9 +855,10 @@ mod tests {
                 Command::SetLotFee { .. } => 20,
                 Command::CreateBusLine { .. } => 21,
                 Command::ExtendBusLine { .. } => 22,
+                Command::SetLineFare { .. } => 23,
             }
         }
-        let mut seen = [false; 23];
+        let mut seen = [false; 24];
         for c in commands {
             seen[kind(&c)] = true;
             let json = to_json(c);
@@ -915,6 +948,7 @@ mod tests {
             json!({"type":"SetParkingFee","fee":51}),
             json!({"type":"SetParkingFee"}),
             json!({"type":"SetLotFee","at":[0,0]}),
+            json!({"type":"SetLineFare","line":{"index":0,"generation":0}}),
             json!({"type":"SetLotFee","at":[0,0],"fee":51}),
             json!({"type":"SetCrosswalk","node":{"index":3,"generation":1},"arm":"Up","on":false}),
             json!({"type":"BuildRail","from":[0,1]}),

@@ -59,6 +59,24 @@ test("路線のバスが走り、＋で増える", async ({ page, game }) => {
   await expect(game.map).toHaveAttribute("data-bus-running", "3");
 });
 
+test("路線ごとに運賃を変え、街の運賃に戻せる", async ({ page, game }) => {
+  await game.open([ROAD, ...BUS_LINE], 16);
+  await pickTool(page, "bus");
+  const row = page.locator("#line-list .line-money");
+  await expect(row).toHaveAttribute("data-fare", "5");
+  await expect(row).toHaveAttribute("data-own", "false");
+  // 走らせた分の維持費だけがかかっている
+  await expect(row).toHaveAttribute("data-net", "minus");
+  const raise = page.getByRole("button", { name: "の運賃を上げる" });
+  await raise.click();
+  await raise.click();
+  await expect(row).toHaveAttribute("data-fare", "7");
+  await expect(row).toHaveAttribute("data-own", "true");
+  await page.getByRole("button", { name: "街の運賃に戻す" }).click();
+  await expect(row).toHaveAttribute("data-fare", "5");
+  await expect(row).toHaveAttribute("data-own", "false");
+});
+
 test("バス通りの道具を持つと、バスの通る道が地図に出て、効かない道は札で示す", async ({
   page,
   game,

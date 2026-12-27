@@ -286,6 +286,72 @@
         width: 14px;
         height: 14px;
       }
+      /* 運賃と、運賃の収入（緑）と維持費（赤）の棒。棒はどの路線も同じ物差しで比べる */
+      .line-money {
+        display: flex;
+        flex: 2 1 400px;
+        min-width: 0;
+        gap: 8px;
+        align-items: center;
+        color: var(--ink-sub);
+      }
+      /* 駅の名前のない路線は、幅があれば形と収支を 1 段に並べ、見比べられる路線を増やす */
+      .lines li:not(:has(.line-end)) > .line-shape {
+        flex: 1 1 200px;
+      }
+      /* 棒の始まりを、どの路線もそろえる */
+      .line-money > .line-figure {
+        min-width: 58px;
+      }
+      .line-money[hidden] {
+        display: none;
+      }
+      .line-fare {
+        color: var(--ink);
+      }
+      .line-fare > svg {
+        width: 16px;
+        height: 16px;
+        margin-left: 8px;
+      }
+      .line-money[data-own="true"] .line-fare > .line-count {
+        color: var(--accent);
+      }
+      .line-fare-reset {
+        margin: 0 -6px;
+        color: var(--ink-sub);
+      }
+      .line-bars {
+        display: grid;
+        flex: 1;
+        gap: 3px;
+        min-width: 48px;
+      }
+      .line-bars > i {
+        height: 7px;
+        background: linear-gradient(var(--bar), var(--bar)) 0 0 / calc(var(--v, 0) * 100%) 100%
+          no-repeat var(--hover);
+        border-radius: 4px;
+      }
+      .line-bars > i[data-sign="plus"] {
+        --bar: var(--good);
+      }
+      .line-bars > i[data-sign="minus"] {
+        --bar: var(--bad);
+      }
+      .line-net {
+        min-width: 4em;
+        font-size: 14px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+      }
+      .line-money[data-net="plus"] > .line-net {
+        color: var(--good);
+      }
+      .line-money[data-net="minus"] > .line-net {
+        color: var(--bad);
+      }
       .line-warn {
         display: flex;
         flex: 1 1 100%;

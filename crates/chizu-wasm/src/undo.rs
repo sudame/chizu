@@ -284,6 +284,7 @@ pub fn command_name(command: &Command) -> &'static str {
         Command::RemoveLine { .. } => "RemoveLine",
         Command::SetLineTrains { .. } => "SetLineTrains",
         Command::SetFare { .. } => "SetFare",
+        Command::SetLineFare { .. } => "SetLineFare",
         Command::UpgradeFacility { .. } => "UpgradeFacility",
         Command::SetPolicy { .. } => "SetPolicy",
         Command::SetLotFee { .. } => "SetLotFee",

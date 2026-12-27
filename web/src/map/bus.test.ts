@@ -30,7 +30,7 @@ const STATS = [
   ...[2, 1],
   ...[BUS_ID, 0, 4, 20, 9, 8, 1],
   ...[BUS_ID + 1, 0, 0, 7, 6, 5, 0],
-  ...[BUS_ID, 3, 500, 27, 4, 1, 40, 2, 2],
+  ...[BUS_ID, 3, 500, 27, 4, 1, 40, 2, 2, 5, 0, 60, 310, 12],
   ...[800, 100],
 ];
 
@@ -52,6 +52,12 @@ describe("届いた数の読み方", () => {
     const stats = parseBusStats(STATS);
     expect(stats.stops[0]).toMatchObject({ waiting: 4, leftBehind: true });
     expect(stats.lines[0]).toMatchObject({ running: 2, trackPermille: [800, 100] });
+  });
+
+  it("路線の運賃と収支を読む", () => {
+    const [line] = parseBusStats(STATS).lines;
+    const money = { fare: 5, ownFare: false, dayFares: 60, upkeep: 310, dayBoarded: 12 };
+    expect(line).toMatchObject(money);
   });
 
   it("主題図では、バスだけの街でも円と線と丸を描く", () => {

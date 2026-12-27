@@ -3,7 +3,7 @@
 use super::*;
 use crate::command::{Command, RoadKind, Zone};
 use crate::units::Money;
-use crate::world::{ApplyOutcome, World};
+use crate::world::{ApplyOutcome, DenyReason, World};
 
 /// 建物を見ないテストで、出てきた建物と行き先に使う。
 const NOWHERE: crate::id::BuildingId = crate::id::BuildingId {
@@ -517,7 +517,7 @@ fn the_fare_is_set_and_hashed() {
     let mut w = World::new(1);
     let before = w.state_hash();
     ok(w.apply(&Command::SetFare { fare: 12 }));
-    assert_eq!(w.rail().fare(), 12);
+    assert_eq!(w.rail().fares().city(), 12);
     assert_ne!(w.state_hash(), before);
     assert_eq!(
         w.apply(&Command::SetFare { fare: 21 }),
@@ -525,6 +525,115 @@ fn the_fare_is_set_and_hashed() {
     );
     ok(w.apply(&Command::SetFare { fare: INITIAL_FARE }));
     assert_eq!(w.state_hash(), before);
+}
+
+/// 路線ごとの運賃は、街の運賃より先に効き、路線をなくすと忘れる。ない路線は断る。
+#[test]
+fn a_line_can_set_its_own_fare() {
+    let (mut w, [first, second], _) = transfer_town(1);
+    let before = w.state_hash();
+    let set = |line, fare| Command::SetLineFare { line, fare };
+    ok(w.apply(&set(first, Some(12))));
+    assert_ne!(w.state_hash(), before);
+    ok(w.apply(&Command::SetFare { fare: 3 }));
+    let fares = |w: &World| [first, second].map(|l| w.rail().fares().of(l));
+    assert_eq!(fares(&w), [12, 3]);
+    assert_eq!(w.apply(&set(first, Some(21))), ApplyOutcome::Rejected);
+    // 街の運賃に戻すと、決める前の街と同じになる。
+    ok(w.apply(&set(first, None)));
+    ok(w.apply(&Command::SetFare { fare: INITIAL_FARE }));
+    assert_eq!(w.state_hash(), before);
+
+    ok(w.apply(&set(second, Some(0))));
+    ok(w.apply(&Command::RemoveLine { line: second }));
+    assert_eq!(w.rail().fares().own(second), None);
+    assert_eq!(
+        w.apply(&set(second, Some(1))),
+        ApplyOutcome::Denied(DenyReason::NoSuchLine)
+    );
+    // 線路と駅を取り壊して路線がなくなったときも忘れる。
+    ok(w.apply(&set(first, Some(9))));
+    let area = crate::tile::TileRect::from_corners(at(-150, 1), at(-120, 20));
+    ok(w.apply(&Command::Bulldoze { area }));
+    assert!(w.rail().line(first).is_none());
+    assert_eq!(w.rail().fares().own(first), None);
+    w.check_refs().unwrap();
+}
+
+/// 乗り換える人は、2 本の路線の高いほうの運賃を払う。安い路線から高い路線へ乗り換えるときの差は、高い路線に入る。
+/// 路線ごとの収入を足すと、街の運賃の収入になる。
+#[test]
+fn a_transfer_pays_the_dearer_fare() {
+    let (mut w, [cheap, dear], _) = transfer_town(3);
+    for (line, fare) in [(cheap, 2), (dear, 7)] {
+        let fare = Some(fare);
+        ok(w.apply(&Command::SetLineFare { line, fare }));
+    }
+    run(&mut w, 20 * 300);
+    let mut back = World::from_snapshot(&w.to_snapshot()).unwrap();
+    run(&mut w, 300);
+    run(&mut back, 300);
+    assert_eq!(back.state_hash(), w.state_hash());
+    let t = w.rail().ride_tally();
+    let on = |l| i64::try_from(t.line_transfers.get(&l).copied().unwrap_or(0)).unwrap();
+    assert!(on(dear) > 0 && on(cheap) > 0, "{t:?}");
+    let day = |l| t.line_last_day(l, w.tick());
+    let (a, b) = (day(cheap), day(dear));
+    let boarded = |n: u64| i64::try_from(n).unwrap();
+    // 乗り換えて乗った人は、高い路線では差の 5 を、安い路線では 0 を払う。乗り換えの列で待っている人の分だけずれうる。
+    let waiting = |l| {
+        let q = w.rail().riders();
+        q.filter(|(_, r)| r.leg == 1 && r.train.is_none() && r.leg_route().1 == l)
+            .count() as i64
+    };
+    let changed = |l| on(l) - waiting(l) - i64::try_from(lost(t)).unwrap();
+    assert_eq!(lost(t), 0, "途中でやめた人がいる");
+    assert_eq!(a.1, (boarded(a.0) - changed(cheap)) * 2);
+    assert_eq!(b.1, boarded(b.0) * 7 - changed(dear) * 2);
+    assert_eq!(a.1 + b.1, w.finances().fares.0);
+}
+
+fn lost(t: &RideTally) -> u64 {
+    t.gave_up + t.evicted
+}
+
+/// 路線の維持費は、使う路線で分けた駅と線路と、走っている列車の分である。すべての路線の和は、街の鉄道の維持費になる。
+#[test]
+fn line_upkeep_adds_up_to_the_city() {
+    let (mut w, [first, second], _) = transfer_town(2);
+    run(&mut w, 1_500);
+    assert!(w.rail().train_count() > 0);
+    let sum = |w: &World| -> i64 {
+        let lines = w.rail().line_finances(w.tick());
+        lines.iter().map(|l| l.upkeep.0).sum()
+    };
+    let near = |w: &World| (sum(w) - w.finances().rail_upkeep.0).abs() <= 2;
+    assert!(near(&w), "{} と {:?}", sum(&w), w.finances().rail_upkeep);
+    let of = |w: &World, id| {
+        let lines = w.rail().line_finances(w.tick());
+        *lines.iter().find(|l| l.line == id).unwrap()
+    };
+    // 真ん中の駅を分け合っていた路線がなくなると、残った路線が全部を持つ。
+    let shared = of(&w, first);
+    ok(w.apply(&Command::RemoveLine { line: second }));
+    let trains = |w: &World| w.rail().trains().filter(|(_, t)| t.line == first).count();
+    assert!(trains(&w) > 0);
+    let half = crate::ServiceKind::Station.upkeep_per_day().0 / 2;
+    assert_eq!(of(&w, first).upkeep.0, shared.upkeep.0 + half);
+}
+
+/// 運賃を上げた路線は、乗る人が減る。
+#[test]
+fn a_dearer_line_carries_fewer_people() {
+    let riders = |fare| {
+        let (mut w, line, ..) = rail_town(5, 3);
+        let fare = Some(fare);
+        ok(w.apply(&Command::SetLineFare { line, fare }));
+        run(&mut w, 20 * 300);
+        w.rail().ride_tally().line_last_day(line, w.tick()).0
+    };
+    let (free, dear) = (riders(0), riders(20));
+    assert!(dear < free, "運賃 0 で {free} 人、20 で {dear} 人");
 }
 
 /// 進路から求める止まる所と、駅の並びから作る止まる所は同じになる（ベンチマークの形が実際の路線と同じ）。

@@ -24,7 +24,7 @@ const station = (over: Partial<Record<number, number>> = {}): number[] => {
   return base.map((v, i) => over[i] ?? v);
 };
 const line = (over: Partial<Record<number, number>> = {}): number[] => {
-  const base = [0, 0, 450, 300, 12, 1, 80, 2, 0];
+  const base = [0, 0, 450, 300, 12, 1, 80, 2, 0, 8, 1, 400, 900, 50];
   return base.map((v, i) => over[i] ?? v);
 };
 // 路線の並びのあとに続く、線路ごとの乗車率は crowds に渡す
@@ -77,6 +77,11 @@ describe("rail_stats を読む", () => {
         aboard: 80,
         running: 2,
         trackPermille: [],
+        fare: 8,
+        ownFare: true,
+        dayFares: 400,
+        upkeep: 900,
+        dayBoarded: 50,
       },
     ]);
   });
@@ -99,7 +104,7 @@ describe("rail_stats を読む", () => {
       parseRailStats(0, full.slice(0, RAIL_STATS_HEADER + RAIL_STATS_STATION + 3)),
     ).toMatchObject({ stations: [{ index: 3 }], lines: [] });
     expect(parseRailStats(0, full.slice(0, full.length - 1)).lines).toHaveLength(0);
-    expect(RAIL_STATS_LINE).toBe(9);
+    expect(RAIL_STATS_LINE).toBe(14);
     expect(parseRailStats(0, []).stations).toEqual([]);
   });
 });

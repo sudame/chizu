@@ -484,6 +484,9 @@ observe の rail（線路と駅）:
     最後の駅に着いた人だけを数えるので、いま乗っている人は入らない。
   lines の measuredRoundTripTicks 測った時間を混ぜた 1 周の時間（tick）、boarded 始まりからの乗った数、waiting 待っている人、
     transfersIn 始まりから乗り換えてこの路線の列に並んだ数、
+    fare この路線の運賃、ownFare SetLineFare で決めた自分の運賃（街の運賃に従うなら null）、boarded24h 直近 24 時間に乗った数、
+    fares24h 直近 24 時間の運賃の収入（乗り換えで高いほうとの差を払った分は、乗り換え先に入る）、
+    upkeepPerDay 1 日の維持費（走っている列車と、使う路線で等しく分けた駅と線路の分）、netPerDay fares24h − upkeepPerDay、
     leftBehindStops 直前に出た列車に乗りきれず人が残った（駅、向き）の数、loadPermille いちばん混んだ列車の乗車率（‰）、
     crowds 区間（from の駅から、次に止まる to の駅まで）ごとの、ふだんの混み具合。permille いまの時間帯の乗車率（‰。
     乗りきれずに残る人も数えるので 1,000 を超える）、peakHour と peakPermille 1 日でいちばん混む時間帯（時）とその乗車率。
@@ -491,7 +494,8 @@ observe の rail（線路と駅）:
     その日に測った値を出す。走る列車がなければ空にする。
     本数を増やすとすぐ下がる。
   trains の riders 乗っている人。
-  fare 運賃（1 回の乗車の額。乗り換えても 1 回分。SetFare で決める。始めは 5）。運賃は乗ったときに所持金に入り、
+  fare 街の運賃（1 回の乗車の額。SetFare で決める。始めは 5）。SetLineFare で自分の運賃を決めた路線には効かず、その路線の
+    運賃は lines の fare に出る。乗り換えるときは、2 本の路線の高いほうの運賃を 1 回だけ払う。運賃は乗ったときに所持金に入り、
     世帯の蓄えからは引かない。financesPerDay.fares は直近 24 時間の運賃の収入。
   riders 乗る人の数。waiting 駅で待っている人、aboard 列車に乗っている人、boarded と alighted 始まりからの乗った数と
     降りた数、gaveUp 待ちきれず歩いた人、evicted 路線、駅、列車がなくなって途中で歩きに戻った人、fares 始まりからの
@@ -510,13 +514,14 @@ observe の bus（路線バス）:
     駅に停まる路線の駅は rail.stations に出て、ここには出ない。
   lines 路線ごとの id、stops 停まるバス停か駅の id の順、looped 環状か、buses 遊ぶ人が決めた台数（SetLineTrains の値）、
     running いま走っている台数、roundTripTicks 測った時間を混ぜた 1 周の時間（tick。道が混むと延びる）、
-    headwayTicks 運転間隔の見込み（tick。台数が 0 なら null）、boarded 始まりからの乗った数、transfersIn 乗り換えて列に並んだ数、
+    headwayTicks 運転間隔の見込み（tick。台数が 0 なら null）、fare、ownFare、boarded24h、fares24h、upkeepPerDay、netPerDay
+    （rail.lines と同じ。upkeepPerDay は走っているバスと、使う路線で等しく分けたバス停の分）、boarded 始まりからの乗った数、transfersIn 乗り換えて列に並んだ数、
     waiting 待っている人、leftBehindStops 直前に出たバスに乗りきれず人が残った（停留所、向き）の数、
     loadPermille いちばん混んだバスの乗車率（‰。定員は 80 人）、crowds 区間ごとのふだんの混み具合（rail.lines と同じ形）。
   buses バスごとの id、line 路線の id、at いまのマス、state（Driving 走っている、Stopped 停留所に停まっている）、
     nextStop 向かっているか停まっている停留所の id、riders 乗っている人。
   バスは道路を車と一緒に走り、渋滞に巻き込まれる。住民はバス停まで直線で 40 マスまで歩き、鉄道と同じ物差し（歩く時間、待ち、
-  乗る時間、混み具合、運賃）で、歩きと車と比べて選ぶ。運賃は鉄道と同じで、乗り継いでも 1 回分である。
+  乗る時間、混み具合、運賃）で、歩きと車と比べて選ぶ。運賃は鉄道と同じ決まりで、乗り継ぐと高いほうを 1 回だけ払う。
   バスの運賃と乗る人の数は financesPerDay.fares と rail.riders に、維持費（バス停 1 日 5、バス 1 台 1 日 300）は
   financesPerDay.railUpkeep に、鉄道の分と合わせて出る。
 
@@ -745,8 +750,12 @@ observe の removedCrosswalks:
       そこに共同の駐車場がなければ Denied（NoSharedLot）。払えない世帯が枠を返すのは SetParkingFee と同じである。
       借りている世帯は、ほかに安い所があっても、払えるあいだは移らない。いまの料金は observe の parking.sharedLots の fee にある。
   {"type":"SetFare","fare":0..20}
-      鉄道の運賃（1 回の乗車の額）を、街で 1 つ決める。始めは 5。範囲の外は Invalid。運賃 1 は、手段を選ぶ費用の
+      鉄道とバスの街の運賃（1 回の乗車の額）を決める。始めは 5。範囲の外は Invalid。SetLineFare で自分の運賃を決めた
+      路線には効かない。運賃 1 は、手段を選ぶ費用の
       6〜24 秒にあたる（蓄えの少ない世帯ほど重い）。いまの運賃は observe の rail.fare にある。
+  {"type":"SetLineFare","line":{"index":n,"generation":g},"fare":0..20|null}
+      鉄道かバスの路線だけの運賃を決める。null なら街の運賃（SetFare）に従わせる。路線がなければ Denied（NoSuchLine）。
+      住民は路線ごとの運賃を比べて乗る路線を選ぶ。いまの運賃と収支は observe の rail.lines と bus.lines にある。
   {"type":"UpgradeFacility","at":[x,y],"level":2|3}
       マス at を敷地に含む発電所か浄水場を、同じ敷地のまま段 level に上げる。level はいまの段の 1 つ上で書く。
       供給量が増え、維持費も上がる。発電所の段 3 は騒音と汚染も減る。1 回に要るお金は足すより大きいが、
@@ -2987,7 +2996,7 @@ fn rail(world: &World) -> Value {
         "trainCount": rail.train_count(),
         "deadlock": rail.tally().deadlock,
         "crossings": crossings(world),
-        "fare": rail.fare(),
+        "fare": rail.fares().city(),
         "riders": {
             "waiting": waiting,
             "aboard": aboard,
@@ -3026,12 +3035,13 @@ fn bus(world: &World) -> Value {
             })
         })
         .collect();
+    let finances = rail.line_finances(world.tick());
     let lines: Vec<Value> = rail
         .bus_lines()
         .map(|(line, l)| {
             let left_behind = rail.left_behind().iter();
             let left_behind = left_behind.filter(|(_, x, _)| *x == line).count();
-            json!({
+            let mut out = json!({
                 "id": id_json(line.index, line.generation),
                 "stops": l.stops.iter().map(|s| id(*s)).collect::<Vec<_>>(),
                 "looped": l.looped,
@@ -3045,7 +3055,9 @@ fn bus(world: &World) -> Value {
                 "leftBehindStops": left_behind,
                 "loadPermille": rail.line_load_permille(line),
                 "crowds": segment_crowds(world, line),
-            })
+            });
+            add_line_money(&mut out, world, &finances, line);
+            out
         })
         .collect();
     let buses: Vec<Value> = rail
@@ -3069,6 +3081,24 @@ fn bus(world: &World) -> Value {
         })
         .collect();
     json!({"stops": stops, "lines": lines, "buses": buses})
+}
+
+/// 路線の JSON `out` に、運賃と収支を足す。
+fn add_line_money(
+    out: &mut Value,
+    world: &World,
+    finances: &[chizu_core::LineFinance],
+    line: chizu_core::LineId,
+) {
+    let rail = world.rail();
+    out["fare"] = json!(rail.fares().of(line));
+    out["ownFare"] = json!(rail.fares().own(line));
+    out["boarded24h"] = json!(rail.ride_tally().line_last_day(line, world.tick()).0);
+    if let Some(f) = finances.iter().find(|f| f.line == line) {
+        out["fares24h"] = json!(f.fares.0);
+        out["upkeepPerDay"] = json!(f.upkeep.0);
+        out["netPerDay"] = json!(f.net().0);
+    }
 }
 
 /// 路線の区間ごとの、ふだんの混み具合。
@@ -3124,6 +3154,7 @@ fn id_json(index: u32, generation: u16) -> Value {
 fn lines(world: &World) -> Value {
     let rail = world.rail();
     let rides = rail.ride_tally();
+    let finances = rail.line_finances(world.tick());
     let out: Vec<Value> = rail
         .lines()
         .map(|(id, l)| {
@@ -3143,7 +3174,7 @@ fn lines(world: &World) -> Value {
                 .iter()
                 .filter(|(_, line, _)| *line == id)
                 .count();
-            json!({
+            let mut out = json!({
                 "id": id_json(id.index, id.generation),
                 "stations": stations,
                 "looped": l.looped,
@@ -3165,7 +3196,9 @@ fn lines(world: &World) -> Value {
                 "leftBehindStops": left_behind,
                 "loadPermille": rail.line_load_permille(id),
                 "crowds": segment_crowds(world, id),
-            })
+            });
+            add_line_money(&mut out, world, &finances, id);
+            out
         })
         .collect();
     json!(out)

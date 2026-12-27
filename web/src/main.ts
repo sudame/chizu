@@ -49,6 +49,7 @@ import { applyInspectReply, type InspectView, setupInspector } from "./inspector
 import { keyAction, PanKeys } from "./keys.ts";
 import { setupLandMarks } from "./land-marks.ts";
 import { renderLegend } from "./legend.ts";
+import { LineMoney } from "./line-money.ts";
 import { renderLines } from "./line-panel.ts";
 import { setupLoading } from "./loading.ts";
 import {
@@ -2467,6 +2468,7 @@ function updateLinesPanel(): void {
   linesPanel.hidden = none || !(tool.kind === "line" || tool.kind === "bus" || !railMenu.hidden);
 }
 let lineListShown = "";
+const lineMoney = new LineMoney(sendCommand);
 /** 駅の名前。地図に出している施設の名前を引き、まだ名前がないあいだは「駅」とする。 */
 function stationLabel(min: Tile): string {
   const st = railStations.find((s) => s.min.x === min.x && s.min.y === min.y);
@@ -2487,7 +2489,7 @@ function showLines(): void {
     return;
   }
   lineListShown = key;
-  renderLines(lineList, lines, stationLabel, extending, lineDraft.insert?.line ?? null, {
+  const handlers = {
     send: sendCommand,
     extend: (line: LineRef) => {
       const kind = isBusLine(line) ? "bus" : "line";
@@ -2512,7 +2514,9 @@ function showLines(): void {
         updatePreview();
       }
     },
-  });
+  };
+  const inserting = lineDraft.insert?.line ?? null;
+  renderLines(lineList, lines, stationLabel, extending, inserting, handlers, lineMoney);
 }
 // 駅の名前は、地図の名前の置き場所を求めたあとに決まるので、遅れて届いたぶんを直す
 setInterval(showLines, 1000);
@@ -3215,6 +3219,7 @@ const DONE: Record<CommandMessage["kind"], string> = {
   SetParkingFee: "駐車場の料金を変えた",
   SetLotFee: "この駐車場の料金を変えた",
   SetFare: "運賃を変えた",
+  SetLineFare: "この路線の運賃を変えた",
   UpgradeFacility: "施設を改良した",
   SetPolicy: "政策を変えた",
 };
@@ -3434,6 +3439,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     gaveUpWindow.update(railStats.tick, railStats.gaveUp);
     recentRides.update(railStats);
     busStats = parseBusStats(message.buses);
+    lineMoney.update([...railStats.lines, ...busStats.lines]);
     mapCanvas.dataset.busRunning = busStats.lines.map((l) => l.running).join(",");
     rebuildTransit();
     updateRailNotices();
@@ -3645,6 +3651,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
       message.outcome !== "Applied"
     ) {
       financePanel.rejected();
+    }
+    if (command === "SetLineFare" && message.outcome !== "Applied") {
+      lineMoney.rejected();
     }
     if (command !== undefined && command !== "SetSimSpeed") {
       showOutcome(command, message.outcome, message.reason);
