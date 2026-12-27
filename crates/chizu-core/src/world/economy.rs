@@ -162,6 +162,8 @@ pub struct Finances {
     pub taxes: [Money; 4],
     /// 住宅の税収のうち、教育の届く家の住民がよく稼ぐことで増えた分。`taxes` に含まれている。
     pub schooled_taxes: Money,
+    /// 荷の遅れで、店と工場の税収が減った額。`taxes` は、減ったあとの額である。
+    pub late_loss: Money,
     /// 共同の駐車場の料金の収入。借りられた枠の数 × 料金である。
     pub parking_fees: Money,
     /// 鉄道の運賃の収入。直近 24 時間に乗った人が払った額である。運賃は乗ったときに所持金に入るので、
@@ -274,6 +276,8 @@ impl World {
         let p = &self.population;
         // 区画の種類ごとの、税をかける前の額（住宅は賃金、ほかは利益）。
         let mut base = [0_i64; 4];
+        // そのうち、荷が遅れて減った分。
+        let mut late = [0_i64; 4];
         // 雇える数を超えて勤めている住民の分は、賃金も利益も出ない。
         let workers = p.workers_by_building(&self.buildings);
         for (id, b) in self.buildings.iter() {
@@ -285,7 +289,10 @@ impl World {
             let profit = mul(hired, PROFIT_PER_WORKER_PER_DAY[z]);
             let percent = earnings_percent(b.zone, self.environment.at(b.front));
             let percent = i64::from(percent);
-            base[z] = add(base[z], mul(profit, percent) / 100);
+            let profit = mul(profit, percent) / 100;
+            let lost = mul(profit, i64::from(self.late_loss(id))) / 100;
+            base[z] = add(base[z], profit - lost);
+            late[z] = add(late[z], lost);
         }
         // 教育の届く家の住民は、賃金が高い。
         let homes = ZoneKind::Residential.index();
@@ -299,14 +306,17 @@ impl World {
         // 名所は、街じゅうの同じ区画の稼ぎを増やす。
         let landmarks = self.facilities.iter().filter_map(|f| f.kind.landmark());
         for (zone, percent) in landmarks.filter_map(|l| l.earnings) {
-            let earned = &mut base[zone.index()];
-            *earned = round::div_floor(mul(*earned, percent), 100);
+            for earned in [&mut base[zone.index()], &mut late[zone.index()]] {
+                *earned = round::div_floor(mul(*earned, percent), 100);
+            }
         }
         let mut f = Finances::default();
         for zone in ZoneKind::ALL {
             let i = zone.index();
             let taxed = mul(base[i], i64::from(self.tax_permille[i]));
             f.taxes[i] = Money(round::div_floor(taxed, 1_000));
+            let lost = mul(late[i], i64::from(self.tax_permille[i]));
+            f.late_loss = f.late_loss + Money(round::div_floor(lost, 1_000));
         }
         f.schooled_taxes = Money(mul(f.taxes[homes].0, raised) / wages.max(1));
         // 料金が払える上限を超えた世帯は、次の見直しで枠を返すまで料金を払わない。

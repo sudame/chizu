@@ -2625,8 +2625,42 @@
         text-align: right;
       }
       .upgrade-note {
-        margin: 8px 0 4px;
+        display: grid;
+        gap: 4px;
+        margin: 8px 0 6px;
+        padding-top: 8px;
+        border-top: 1px solid var(--line);
+      }
+      .upgrade-note .change {
+        display: flex;
+        gap: 4px;
+        align-items: center;
         color: var(--ink-sub);
+        font-variant-numeric: tabular-nums;
+      }
+      .upgrade-note .word {
+        min-width: 4em;
+      }
+      .upgrade-note b {
+        color: var(--ink);
+      }
+      .upgrade-note small {
+        font-weight: 400;
+        color: var(--ink-sub);
+      }
+      .upgrade-note .good b {
+        color: var(--good);
+      }
+      .upgrade-button .price {
+        display: inline-flex;
+        gap: 3px;
+        align-items: center;
+        font-variant-numeric: tabular-nums;
+      }
+      .upgrade-note .icon,
+      .upgrade-button .icon {
+        width: 16px;
+        height: 16px;
       }
       #inspector .lot-fee-row {
         display: flex;
@@ -2639,6 +2673,10 @@
         color: var(--ink-sub);
       }
       .upgrade-button {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        justify-content: center;
         width: 100%;
         padding: 6px 8px;
         background: none;

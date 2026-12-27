@@ -53,7 +53,7 @@ import {
   trackLotShortage,
 } from "./growth-notice.ts";
 import { setupHudPanel, trackHeight } from "./hud-panel.ts";
-import { burningCard, inspectCard, setupInspectCard } from "./inspect-card.ts";
+import { burningCard, inspectCard, setupInspectCard, upgradeMarkup } from "./inspect-card.ts";
 import { type InspectDetail, parseInspectDetail } from "./inspect-detail.ts";
 import {
   type FlowWay,
@@ -113,6 +113,7 @@ import {
   type Viewport,
 } from "./map/camera.ts";
 import { ChunkStore } from "./map/chunk-sync.ts";
+import { ContextWait, environmentText } from "./map/context-wait.ts";
 import { DetailCache, roofBody } from "./map/detail.ts";
 import { InspectLinks } from "./map/inspect-links.ts";
 import { LabelLayer } from "./map/label-layer.ts";
@@ -581,13 +582,30 @@ const trainPaths = new TrainPaths();
 let railCuts: NodeCuts = new Map();
 // WebGL2 を使えないと、読み込み画面が失敗の印を出す
 let mapError: string | null = null;
+/** window.sessionStorage を取る。アクセスだけで例外になることがあるので、取れなければ null にする。 */
+function tabStorage(): Storage | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+const contextWait = new ContextWait(tabStorage());
+/** 地図を描けない理由に、画面の写真だけで原因を絞れるよう、機種とブラウザの版を添える。 */
+function mapErrorText(reason: string): string {
+  const screen = { width: innerWidth, height: innerHeight, dpr: devicePixelRatio };
+  return `地図を描けない：${reason} ${environmentText(navigator.userAgent, screen)}`;
+}
+/** 地図の描き手を作る。コンテキストが失われているだけなら、戻るのを待てるよう mapError を立てずに null を返す。 */
 function createRenderer(): MapRenderer | null {
   try {
     const created = new MapRenderer(mapCanvas);
     mapError = null;
     return created;
   } catch (error) {
-    mapError = `地図を描けない：${String(error)}`;
+    // 作られていれば同じものが返る。失われたコンテキストでは、シェーダーなどを作る関数がどれも失敗する
+    const lost = mapCanvas.getContext("webgl2")?.isContextLost() === true;
+    mapError = lost ? null : mapErrorText(String(error));
     return null;
   }
 }
@@ -931,8 +949,11 @@ applyTheme();
 mapCanvas.addEventListener("webglcontextlost", (event) => {
   event.preventDefault();
   renderer = null;
+  // 失われた知らせより先に、描き手を作るのに失敗していることがある。失敗にせず、戻るのを待つ
+  mapError = null;
 });
 mapCanvas.addEventListener("webglcontextrestored", () => {
+  contextWait.restart();
   renderer = createRenderer();
   if (renderer !== null) {
     renderer.showZonable = tool.kind === "zone";
@@ -1325,9 +1346,12 @@ function updateThemeLegend(): void {
 
 function startDrawing(reader: SnapshotReader): void {
   let last = performance.now();
+  /** 最初の地図を描けたか。 */
+  let mapSeen = false;
   const frame = () => {
     const now = performance.now();
-    const step = panKeys.step(now - last);
+    const elapsed = now - last;
+    const step = panKeys.step(elapsed);
     last = now;
     if (step !== null) {
       camera.pan(-step.dx, -step.dy);
@@ -1344,11 +1368,22 @@ function startDrawing(reader: SnapshotReader): void {
     }
     drawMap(reader, header);
     // 地形が届く前の枠は何も描いていない
-    if (Number(mapCanvas.dataset.drawnChunks) > 0) {
+    if (!mapSeen && Number(mapCanvas.dataset.drawnChunks) > 0) {
+      mapSeen = true;
+      contextWait.drawn();
       loadingScreen.finish();
-    } else if (mapError !== null) {
+    } else if (!mapSeen && mapError !== null) {
       // 覆いを消すと、無地の画面が残る
       loadingScreen.fail(mapError);
+    } else if (!mapSeen && renderer === null) {
+      const next = contextWait.step(elapsed);
+      if (next === "reload") {
+        location.reload();
+        return;
+      }
+      if (next === "give-up") {
+        loadingScreen.fail(mapErrorText("WebGL のコンテキストが失われたまま戻らない"));
+      }
     }
     requestAnimationFrame(frame);
   };
@@ -2924,6 +2959,7 @@ const inspector = setupInspector(
     sendCommand(command);
     requestInspect();
   },
+  upgradeMarkup,
 );
 function closeInspector(): void {
   inspected = null;

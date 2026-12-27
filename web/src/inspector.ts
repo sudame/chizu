@@ -16,7 +16,7 @@ import {
 import { PUBLIC_SERVICES } from "./public-services.ts";
 
 /** chizu-wasm の inspect が返す数の個数。 */
-export const INSPECT_LENGTH = 32 + PUBLIC_SERVICES.length;
+export const INSPECT_LENGTH = 34 + PUBLIC_SERVICES.length;
 
 /** 駅の欄に並べる、止まる路線の数の上限。chizu-wasm の inspect::STATION_LINES と同じ。 */
 export const STATION_LINES = 10;
@@ -91,6 +91,8 @@ export type BuildingView = {
   land: { value: number; earnings: number | null };
   /** 家賃で下がる暮らし向きの点。住宅でなければ null。 */
   rent: number | null;
+  /** 荷が着くまでの時間（時計の秒）と、荷の遅れで減る売り上げの割合（%）。荷の着いた工場と店だけで、ほかは null。 */
+  haul: { seconds: number; loss: number } | null;
   lot: LotInfo;
 };
 
@@ -320,6 +322,10 @@ export function parseInspect(numbers: ArrayLike<number>): InspectView | null {
       earnings: at(28 + PUBLIC_SERVICES.length) >= 0 ? at(28 + PUBLIC_SERVICES.length) : null,
     },
     rent: at(29 + PUBLIC_SERVICES.length) >= 0 ? at(29 + PUBLIC_SERVICES.length) : null,
+    haul:
+      at(30 + PUBLIC_SERVICES.length) >= 0
+        ? { seconds: at(30 + PUBLIC_SERVICES.length), loss: at(31 + PUBLIC_SERVICES.length) }
+        : null,
     lot: {
       surface: Math.max(at(18), 0),
       indoor: Math.max(at(19), 0),
@@ -371,6 +377,15 @@ export function formatDuration(seconds: number): string {
 export type InspectRow = { label: string; value: string };
 
 export type InspectText = { title: string; rows: InspectRow[] };
+
+/** 工場と店の、荷が着くまでの時間。遅れて売り上げが減っていれば、その割合も添える。 */
+function haulRows(haul: { seconds: number; loss: number } | null): InspectRow[] {
+  if (haul === null) {
+    return [];
+  }
+  const lost = haul.loss > 0 ? `（売り上げ −${haul.loss}%）` : "";
+  return [{ label: "荷が着くまで", value: `${formatDuration(haul.seconds)}${lost}` }];
+}
 
 const reach = (ok: boolean) => (ok ? "届いている" : "届いていない");
 
@@ -500,6 +515,7 @@ export function describeInspect(view: InspectView): InspectText {
       rows: [
         { label: "働く人", value: `${n(view.occupied)} / ${n(view.capacity)} 人` },
         ...supply,
+        ...haulRows(view.haul),
         ...lotRows("駐車場", view.lot),
       ],
     };
@@ -570,8 +586,20 @@ export function describeInspect(view: InspectView): InspectText {
 
 /** 施設の欄の下に出す、改良の説明とボタン。command が null なら押せない。 */
 export type UpgradeOffer = {
+  /** 絵に添える説明の文と、ボタンの読み上げの文。 */
   note: string;
   button: string;
+  service: FacilityView["service"];
+  /** 改良したあとの段。 */
+  level: number;
+  /** いまの値と、改良したあとの値。 */
+  capacity: [number, number];
+  upkeepPerDay: [number, number];
+  /** はじめの段と比べて、騒音と汚染が減る割合（%）。 */
+  cleaner: number;
+  cost: number;
+  /** 改良できるようになる人口。足りていれば 0。 */
+  population: number;
   command: { kind: "UpgradeFacility"; x: number; y: number; level: number } | null;
 };
 
@@ -581,14 +609,21 @@ export function upgradeOffer(view: InspectView | null): UpgradeOffer | null {
     return null;
   }
   const { level, next } = view.upgrade;
-  const cleaner =
-    next.emissionPercent < 100 ? `。騒音と汚染が ${100 - next.emissionPercent}% 減る` : "";
+  const cleaner = Math.max(0, 100 - next.emissionPercent);
+  const cleanerNote = cleaner > 0 ? `。騒音と汚染が ${cleaner}% 減る` : "";
   const locked = next.population > 0;
   return {
-    note: `段 ${level + 1}：供給量 ${n(next.capacity)}、維持費 ${n(next.upkeepPerDay)} / 日${cleaner}`,
+    note: `段 ${level + 1}：供給量 ${n(next.capacity)}、維持費 ${n(next.upkeepPerDay)} / 日${cleanerNote}`,
     button: locked
       ? `人口 ${n(next.population)} 人で改良できる`
       : `${n(next.cost)} で段 ${level + 1} に改良する`,
+    service: view.service,
+    level: level + 1,
+    capacity: [view.capacity, next.capacity],
+    upkeepPerDay: [view.upkeepPerDay, next.upkeepPerDay],
+    cleaner,
+    cost: next.cost,
+    population: next.population,
     command: locked
       ? null
       : { kind: "UpgradeFacility", x: view.target[1], y: view.target[2], level: level + 1 },
@@ -662,7 +697,7 @@ export type Inspector = {
 };
 
 /**
- * パネルの中身を作る。閉じるボタンを押したら onClose を、改良か料金のボタンを押したら、そのコマンドで onCommand を呼ぶ。
+ * パネルの中身を作る。改良の説明とボタンの絵は draw が HTML で返す。閉じるボタンを押したら onClose を、改良か料金のボタンを押したら、そのコマンドで onCommand を呼ぶ。
  * 行の要素は題が変わるか行の並びが変わるときだけ作り直し、そのほかは値が変わった文だけ書き換える。
  * 読み上げ（aria-live）は題に付け、パネルを開いたときと題が変わったときだけ読まれるようにする。
  */
@@ -672,6 +707,7 @@ export function setupInspector(
   onCommand: (
     command: NonNullable<UpgradeOffer["command"]> | ReturnType<typeof lotFeeCommand>,
   ) => void,
+  draw: (offer: UpgradeOffer) => { note: string; button: string },
 ): Inspector {
   const title = panel.querySelector<HTMLElement>("[data-inspector-title]");
   const list = panel.querySelector<HTMLElement>("[data-inspector-rows]");
@@ -699,15 +735,23 @@ export function setupInspector(
   let values: HTMLElement[] = [];
   let offer: UpgradeOffer | null = null;
   let restUntil = 0;
+  let drawn = "";
   const showOffer = (next: UpgradeOffer | null) => {
     offer = next;
     upgrade.hidden = next === null;
     upgradeButton.disabled = next === null || next.command === null || Date.now() < restUntil;
-    if (next !== null && upgradeButton.textContent !== next.button) {
-      upgradeButton.textContent = next.button;
+    if (next === null) {
+      return;
     }
-    if (next !== null && upgradeNote.textContent !== next.note) {
-      upgradeNote.textContent = next.note;
+    // 中身が同じあいだは書き換えず、押している途中のボタンの絵を差し替えない
+    const { note, button } = draw(next);
+    if (drawn !== note + button) {
+      drawn = note + button;
+      upgradeNote.innerHTML = note;
+      upgradeButton.innerHTML = button;
+      upgradeNote.title = next.note;
+      upgradeButton.title = next.button;
+      upgradeButton.setAttribute("aria-label", next.button);
     }
   };
   upgradeButton.addEventListener("click", () => {

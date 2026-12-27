@@ -956,6 +956,8 @@ struct Noted {
 pub struct Finished {
     /// 行き先に着いたか。次の区切りの経路が見つからず消えた移動と、通れなくなって消えた移動は `false`。
     pub reached: bool,
+    /// 走る途中で止まったままになり、行き先に着いたことにした車か。
+    pub rescued: bool,
     pub departed: Tick,
     /// 移動の手段。
     pub via: Via,
@@ -1597,6 +1599,20 @@ impl Trips {
             .collect()
     }
 
+    /// 走っている移動を、いま着いたことにして消す。
+    #[cfg(test)]
+    pub(crate) fn finish_for_test(&mut self, id: TripId, rescued: bool) {
+        let t = self.get(id).expect("走っている移動がない");
+        let done = Finished {
+            reached: true,
+            rescued,
+            departed: t.departed,
+            via: t.via,
+        };
+        self.finished.insert(id, done);
+        self.remove(id);
+    }
+
     /// 休ませている移動を終える。結果は `reached`（行き先に着いたか）で残す。
     pub fn finish_suspended(&mut self, id: TripId, reached: bool, started: Tick, via: Via) {
         if !self.is_suspended(id) {
@@ -1606,6 +1622,7 @@ impl Trips {
             id,
             Finished {
                 reached,
+                rescued: false,
                 departed: started,
                 via,
             },
@@ -1894,6 +1911,9 @@ impl Trips {
                     id,
                     Finished {
                         reached,
+                        rescued: t.mode == LaneMode::Car
+                            && !t.waiting
+                            && t.stalled > junction::RESCUE,
                         departed: t.departed,
                         via: t.via,
                     },
@@ -2162,6 +2182,7 @@ impl Trips {
                     *id,
                     Finished {
                         reached: false,
+                        rescued: false,
                         departed,
                         via,
                     },

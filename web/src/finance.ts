@@ -33,6 +33,9 @@ const PUBLIC_AT = POLICIES_AT + 3 * POLICIES.length;
 /** 住宅の税収のうち、学校で増えた分の位置。公共サービスの維持費のあとにある。 */
 const SCHOOLED_AT = PUBLIC_AT + PUBLIC_SERVICES.length;
 
+/** 荷の遅れで減った税収の位置。 */
+const LATE_AT = SCHOOLED_AT + 1;
+
 /** 街の政策 1 つの状態。 */
 export type PolicyState = {
   on: boolean;
@@ -52,6 +55,8 @@ export type Finance = {
   taxes: number[];
   /** 住宅の税収のうち、学校で増えた分。taxes に含まれている。 */
   schooledTaxes: number;
+  /** 荷の遅れで、店と工場の税収が減った額。taxes は、減ったあとの額である。 */
+  lateLoss: number;
   roadUpkeep: number;
   powerUpkeep: number;
   waterUpkeep: number;
@@ -103,6 +108,7 @@ export function parseFinance(values: ArrayLike<number>): Finance | null {
     permille: [at(1), at(2), at(3), at(4)],
     taxes,
     schooledTaxes: at(SCHOOLED_AT),
+    lateLoss: at(LATE_AT),
     roadUpkeep: at(9),
     powerUpkeep: at(10),
     waterUpkeep: at(11),
@@ -547,6 +553,13 @@ export function setupFinance(
     make("span", "うち学校で増えた分", "finance-name"),
     schooledAmount,
   );
+  // 荷の遅れは店と工場の両方の税収を減らすので、どちらの色も付けず、税収の行の最後に出す
+  const late = make("div", "", "finance-row finance-part");
+  late.dataset.late = "";
+  late.title =
+    "荷を運ぶトラックが遅れて、商業と工業の税収が減った分。上の税収は、減ったあとの額。荷が 1 時間で着くうちは減らない。道の渋滞を減らすか、店と工場を高速道路の近くに置くと戻る。";
+  const lateAmount = make("span", "", "finance-amount");
+  late.append(icon("i-truck"), make("span", "荷の遅れの損", "finance-name"), lateAmount);
   TAX_ZONES.forEach(({ zone, label }, i) => {
     const row = make("div", "", "finance-row");
     row.dataset.zone = zone;
@@ -577,6 +590,9 @@ export function setupFinance(
     taxList.append(row);
     if (zone === "Residential") {
       taxList.append(schooled);
+    }
+    if (zone === "Office") {
+      taxList.append(late);
     }
     rateLabels.push(rate);
     amounts.push(amount);
@@ -770,6 +786,8 @@ export function setupFinance(
     root.dataset.deficit = String(isDeficit(finance));
     schooled.hidden = finance.schooledTaxes === 0;
     showAmount(schooledAmount, formatSigned(finance.schooledTaxes), finance.schooledTaxes, most);
+    late.hidden = finance.lateLoss === 0;
+    showAmount(lateAmount, formatSigned(-finance.lateLoss), finance.lateLoss, most);
     TAX_ZONES.forEach(({ zone }, i) => {
       const rate = rateLabels[i];
       if (rate !== undefined) {
