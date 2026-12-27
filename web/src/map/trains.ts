@@ -177,6 +177,18 @@ void main() {
   color = vec4(mix(vec3(0.235, 0.25, 0.263), c, cover / alpha), alpha * u_alpha);
 }`;
 
+/** いまの枠の車両の真ん中（マス）。`words` は SnapshotReader の cars が返す並び。 */
+export function trainCarTiles(
+  header: Pick<SnapshotHeader, "trainBaseCx" | "trainBaseCy">,
+  words: Uint32Array,
+): { x: number; y: number }[] {
+  const floats = new Float32Array(words.buffer, words.byteOffset, words.length);
+  return Array.from({ length: words.length / layout.moverWords }, (_, i) => ({
+    x: header.trainBaseCx * CHUNK_SIDE + (floats[i * layout.moverWords + layout.mover.x] ?? 0),
+    y: header.trainBaseCy * CHUNK_SIDE + (floats[i * layout.moverWords + layout.mover.y] ?? 0),
+  }));
+}
+
 export class TrainLayer {
   readonly #gl: WebGL2RenderingContext;
   readonly #program: WebGLProgram;

@@ -129,6 +129,7 @@ import {
 } from "./map/palette.ts";
 import { ParkedCache, parseIndoorParked, parseParked } from "./map/parked.ts";
 import { Fingers } from "./map/pinch.ts";
+import { PlatformCrowd, parsePlatforms } from "./map/platform-crowd.ts";
 import { buildingAt, pressableAt, type TileBox } from "./map/pressable.ts";
 import {
   type CrossingMeshes,
@@ -182,6 +183,7 @@ import {
   zoneDepthFrom,
 } from "./map/snap.ts";
 import { showsFine } from "./map/stages.ts";
+import { stationCrowds } from "./map/station-crowd.ts";
 import {
   type Junction,
   nearestTarget,
@@ -238,6 +240,7 @@ import {
   upgradeRoadCommand,
 } from "./map/tools.ts";
 import { TrafficLines } from "./map/traffic.ts";
+import { trainCarTiles } from "./map/trains.ts";
 import {
   householdsText,
   parseRailStats,
@@ -587,6 +590,10 @@ let knownBusLines = new Set<string>();
 const detail = new DetailCache();
 // 駐車場に停まっている車の並び（寄りの段から、見えている範囲のぶんだけ作る）
 const parkedCars = new ParkedCache();
+const platformCrowd = new PlatformCrowd();
+/** 駅の輪と札を数え直す間隔（ミリ秒）。数字を読めるよう、ホームの人より間を空ける。 */
+const STATION_CROWD_MS = 500;
+let stationCrowdAt = Number.NEGATIVE_INFINITY;
 // 主題図。選んだものはブラウザに覚えさせ、次に開いたときも同じものにする
 let chosenTheme: ThemeId = loadTheme(themeStorage());
 // いま出している主題図。施設の道具を持っているあいだは、選んだものの代わりに、その施設の主題図を出す
@@ -845,6 +852,7 @@ mapCanvas.addEventListener("webglcontextrestored", () => {
   closedKey = null;
   detail.invalidate();
   parkedCars.invalidate();
+  platformCrowd.setStations(railStations);
   applyTheme();
   updatePreview();
 });
@@ -945,6 +953,8 @@ function drawShot(shot: Shot, reader: SnapshotReader, header: SnapshotHeader | n
   if (header !== null) {
     const now = performance.now();
     renderer.movers.draw(cam, vp, header, reader.movers(header.moverCount), now, moverPaths);
+    rebuildCrowd(reader, header, vp, cam);
+    renderer.movers.drawCrowd(cam, vp);
     renderer.trains.draw(cam, vp, header, reader.cars(header.trainCarCount), now, trainPaths);
   }
   return composeImage(mapCanvas, labels.image(cam, vp, dpr), SHARE_ADDRESS);
@@ -998,6 +1008,9 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
   }
   rebuildDetail(vp, camera);
   rebuildParked(vp, camera);
+  if (header !== null) {
+    rebuildCrowd(reader, header, vp, camera);
+  }
   updateThemeLegend();
   const drawn = renderer?.draw(camera, vp, range) ?? 0;
   labels.frame(camera, vp, performance.now());
@@ -1013,6 +1026,7 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
           performance.now(),
           moverPaths,
         ) ?? 0);
+  mapCanvas.dataset.drawnCrowd = String(renderer?.movers.drawCrowd(camera, vp) ?? 0);
   const trainStart = performance.now();
   const trains =
     header === null
@@ -1104,6 +1118,38 @@ function rebuildParked(vp: Viewport, camera: Camera): void {
   mapCanvas.dataset.parkedMs = (performance.now() - started).toFixed(2);
   mapCanvas.dataset.parkedBuilds = String(parkedCars.builds);
   mapCanvas.dataset.parkedCars = String(cars.count);
+}
+
+/** ホームで待つ人を、いまの枠の人数にそろえる。駅の記号の輪と札は、間を空けて直す。 */
+function rebuildCrowd(
+  reader: SnapshotReader,
+  header: SnapshotHeader,
+  vp: Viewport,
+  camera: Camera,
+): void {
+  const now = performance.now();
+  const records = parsePlatforms(reader.platforms(header.platformCount));
+  const min = camera.screenToWorld(0, 0, vp);
+  const max = camera.screenToWorld(vp.width, vp.height, vp);
+  const people = platformCrowd.update(
+    records,
+    { tick: header.tick, speed: header.speed, paused: header.paused, now },
+    camera.zoom,
+    { minX: min.x, minY: min.y, maxX: max.x, maxY: max.y },
+    () => trainCarTiles(header, reader.cars(header.trainCarCount)),
+  );
+  if (people !== null) {
+    renderer?.movers.setCrowd(people);
+  }
+  if (now - stationCrowdAt >= STATION_CROWD_MS) {
+    stationCrowdAt = now;
+    const crowds = stationCrowds(railStations, records);
+    labels.setCrowds(crowds);
+    // 手元で見た目を確かめるときに読む。輪の段と、乗り損ねた人の数
+    mapCanvas.dataset.stationCrowds = [...crowds.values()]
+      .map((c) => `${c.fill}/${c.missed}`)
+      .join(",");
+  }
 }
 
 /** 寄りか細部の段に入っていて、画面が前に作った範囲を出たか、形が変わっていれば、描き足すものの頂点を作り直す。 */
@@ -1210,6 +1256,8 @@ function drawGhostBar(): void {
 
 // 左のボタンは、この距離（CSS ピクセル）より動かしたら地図を引きずる操作とみなす。中のボタンはいつも引きずる
 const CLICK_SLOP_PX = 4;
+/** 指は押すだけでも揺れるので、マウスより大きく取る。 */
+const TOUCH_SLOP_PX = 12;
 // 区画を塗る長方形の色。街区の面・建物の色の 70% に、建物の縁の色の縁を付ける
 const ZONE_CODE: Partial<Record<ZoneName, number>> = {
   Residential: 1,
@@ -1387,12 +1435,15 @@ let pointer: {
   id: number;
   x: number;
   y: number;
-  mode: "click" | "pan" | "area";
+  /** draw は、指で道路か線路を引いているあいだ。 */
+  mode: "click" | "pan" | "area" | "draw";
   /** 押した所から、指やマウスの揺れより大きく動いたか。 */
   dragged: boolean;
   /** 押した所の、マスより細かい位置。 */
   startPoint: { x: number; y: number };
   start: Tile;
+  /** 引きはじめる前に、押して選んであった始点。引かずにやめたら戻す。 */
+  pickedStart: Tile | null;
 } | null = null;
 
 // 地図の上で最後に見た、ポインターの画面での位置と、そのときのカメラ
@@ -1669,7 +1720,7 @@ function updatePreview(): void {
     const to = roadStart === null ? cursor : snapToEightDirections(roadStart, cursor);
     geometry = new Geometry(from);
     if (roadStart === null) {
-      info = "線路の始点のマスを押す。縦横と 45 度に引ける";
+      info = toolHint(tool, touchScreen.matches);
     } else if (to.x !== from.x || to.y !== from.y) {
       const key = requestRailProbe(from, to);
       const answer = railShown?.key === key ? railShown : null;
@@ -2090,7 +2141,7 @@ function updatePreview(): void {
   mapCanvas.toggleAttribute("data-pressable", pressable !== null);
   mapCanvas.toggleAttribute("data-panning", pointer?.mode === "pan");
   renderer?.roads.setPreview(geometry);
-  toolInfo.textContent = infoText || info || toolHint(tool);
+  toolInfo.textContent = infoText || info || toolHint(tool, touchScreen.matches);
   cursorTag.show(tag);
 }
 
@@ -2480,6 +2531,24 @@ function placeGhost(): void {
   ghost.sent = placeService(tool.service, ghost.at);
 }
 
+/** 指で押した所から、道路か線路を引きはじめる。押して選んだ始点があっても、押した所から引く。 */
+function startDrawingLine(from: NonNullable<typeof pointer>): void {
+  from.mode = "draw";
+  from.pickedStart = roadStart;
+  // 前に引いた続きが断られても、いま引いている始点を動かさない
+  chained.clear();
+  roadStart = null;
+  roadStart = tool.kind === "road" ? roadAt(from.start).from : from.start;
+}
+
+/** 引いている途中の道路や線路、塗っている途中の範囲を、確定させずに捨てる。 */
+function dropDrag(): void {
+  if (pointer?.mode === "draw") {
+    roadStart = pointer.pickedStart;
+  }
+  pointer = null;
+}
+
 /** 指で施設を置いているか。仮に置いたものは、指を動かして地図を動かしても付いてこない。 */
 const placesByTouch = (event: PointerEvent): boolean =>
   event.pointerType === "touch" && tool.kind === "service";
@@ -2492,7 +2561,7 @@ function cancelTool(): void {
   lineDraft = EMPTY_DRAFT;
   busDraft = EMPTY_BUS_DRAFT;
   showLines();
-  if (pointer?.mode === "area") {
+  if (pointer?.mode === "area" || pointer?.mode === "draw") {
     pointer = null;
   }
   devWalks?.cancel();
@@ -2765,13 +2834,14 @@ function liftFinger(id: number): void {
       start: screenToTile(camera, rest.at.x, rest.at.y, viewport()),
       dragged: true,
       startPoint: camera.screenToWorld(rest.at.x, rest.at.y, viewport()),
+      pickedStart: null,
     };
   }
 }
 mapCanvas.addEventListener("pointerdown", (event) => {
   fingers.down(event.pointerId, fingerAt(event));
   if (fingers.count > 1) {
-    pointer = null;
+    dropDrag();
     mapCanvas.setPointerCapture(event.pointerId);
     updatePreview();
     return;
@@ -2792,10 +2862,11 @@ mapCanvas.addEventListener("pointerdown", (event) => {
     mode,
     start: tileAt(event),
     startPoint: pointAt(event),
+    pickedStart: null,
     dragged: false,
   };
   if (!placesByTouch(event)) {
-    cursorTag.move(fingerAt(event));
+    cursorTag.move(fingerAt(event), event.pointerType === "touch");
   } else if (ghost === null) {
     // 前の道具で触った所に、仮の表示を出さない
     hover = null;
@@ -2820,7 +2891,7 @@ mapCanvas.addEventListener("pointermove", (event) => {
     // マウスに持ち替えたら、指すだけの仮の表示に戻す
     dropGhost();
     hover = fingerAt(event);
-    cursorTag.move(hover);
+    cursorTag.move(hover, event.pointerType === "touch");
   }
   const at = byTouch ? (ghost?.at ?? null) : tileAt(event);
   cursorPoint = pointAt(event);
@@ -2842,10 +2913,17 @@ mapCanvas.addEventListener("pointermove", (event) => {
   }
   const dx = event.clientX - pointer.x;
   const dy = event.clientY - pointer.y;
-  if (!pointer.dragged && Math.hypot(dx, dy) > CLICK_SLOP_PX) {
+  if (
+    !pointer.dragged &&
+    Math.hypot(dx, dy) > (event.pointerType === "touch" ? TOUCH_SLOP_PX : CLICK_SLOP_PX)
+  ) {
     pointer.dragged = true;
     if (pointer.mode === "click") {
-      pointer.mode = "pan";
+      if (event.pointerType === "touch" && (tool.kind === "road" || tool.kind === "rail")) {
+        startDrawingLine(pointer);
+      } else {
+        pointer.mode = "pan";
+      }
     }
     updatePreview();
   }
@@ -2884,6 +2962,17 @@ mapCanvas.addEventListener("pointerup", (event) => {
   if (done.mode === "click") {
     cursorPoint = pointAt(event);
     clickTile(tileAt(event));
+  } else if (done.mode === "draw") {
+    const end = tileAt(event);
+    if (end.x === done.start.x && end.y === done.start.y) {
+      // 同じマスで離したら、指が揺れただけなので、押したものとして扱う
+      roadStart = done.pickedStart;
+      clickTile(end);
+    } else {
+      clickTile(end);
+      // 引き終えたあとに押した所まで、続けて引かない
+      roadStart = null;
+    }
   } else if (done.mode === "area") {
     const end = tileAt(event);
     if (tool.kind === "zone") {
@@ -2916,7 +3005,7 @@ mapCanvas.addEventListener("pointerleave", (event) => {
 mapCanvas.addEventListener("pointercancel", (event) => {
   liftFinger(event.pointerId);
   if (pointer?.id === event.pointerId) {
-    pointer = null;
+    dropDrag();
     updatePreview();
   }
 });
@@ -3249,6 +3338,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     rail = railMeshes(tracks, stations, parseCrossovers(message.crossovers));
     renderer?.roads.setRail(rail);
     railStations = stations;
+    platformCrowd.setStations(stations);
+    stationCrowdAt = Number.NEGATIVE_INFINITY;
     refreshIdleTools();
     if (tool.kind === "none" && cursor !== null) {
       updatePreview();

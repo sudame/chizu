@@ -7,7 +7,7 @@ fn at(x: i64, y: i64) -> TilePos {
 }
 
 /// y = 10 の道路に面した駅 2 つ（駅の線路は y = 8 の x 3〜12 と x 53〜62）を線路で結び、路線を作った街。
-fn shuttle(trains: u8) -> Sim {
+pub(crate) fn shuttle(trains: u8) -> Sim {
     let world = World::new_with_money(0, Money(1_000_000_000)).with_unlimited_land();
     let mut sim = Sim::from_parts(world, CommandLog::new());
     let mut submit = |c: Command| {

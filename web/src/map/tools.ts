@@ -100,14 +100,14 @@ export function buildRoadCommand(kind: RoadKindName, from: Tile, to: Tile): Comm
 }
 
 /** 道具を選んだばかりで、見積もりも始点もないときに出す使い方。路線と横断歩道は、選んだときから別の案内を出す。 */
-export function toolHint(tool: Tool): string {
+export function toolHint(tool: Tool, touch = false): string {
   switch (tool.kind) {
     case "none":
       return "";
     case "road":
-      return "始点、終点の順に押して引く";
+      return touch ? "指でなぞって引く" : "始点、終点の順に押して引く";
     case "rail":
-      return "始点、終点の順に押して引く。縦横と 45 度";
+      return touch ? "指でなぞって引く。縦横と 45 度" : "始点、終点の順に押して引く。縦横と 45 度";
     case "upgrade":
       return "道路を押すと、その区間の種類が変わる。なぞると続けて変わる";
     case "line":
