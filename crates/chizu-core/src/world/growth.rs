@@ -21,6 +21,7 @@ use crate::clock::TICKS_PER_DAY;
 use crate::command::ServiceKind;
 use crate::command::{Density, Zone, ZoneKind};
 use crate::id::BuildingId;
+use crate::movement::Place;
 use crate::network::{DIAGONAL_TILE_MM, Dir, LaneMode, LinkId, SegmentId, TILE_MM};
 use crate::rail::STATION_TRACK_ROW;
 use crate::rng::{RngPurpose, rng};
@@ -909,7 +910,12 @@ impl World {
             .iter()
             .map(|f| self.frontage(f.front, f.toward_road).map(|(link, _)| link))
             .collect();
+        // 道路から切れた公園には、もう誰も行けない。
+        let mut cut_off = Vec::new();
         for (f, entrance) in self.facilities.iter_mut().zip(facilities) {
+            if entrance.is_none() && f.entrance.is_some() && f.kind.park().is_some() {
+                cut_off.push(Place::Park(f.area.min));
+            }
             f.entrance = entrance;
         }
         let stations: Vec<_> = self
@@ -938,6 +944,9 @@ impl World {
             }
         }
         self.raze(&removed);
+        if !cut_off.is_empty() {
+            self.vacate_errands(&cut_off);
+        }
     }
 
     /// 建物を消し、敷地のうち建物の残っているマスを区画の空き地に戻す。住む世帯と働く住民と、その建物の火事も片付ける。
@@ -956,7 +965,8 @@ impl World {
         }
         self.fires.forget(removed);
         self.vacate(removed);
-        self.vacate_errands(removed);
+        let places: Vec<Place> = removed.iter().map(|b| Place::Building(*b)).collect();
+        self.vacate_errands(&places);
         // 道路と施設の変化は、その場で供給に映す。
         self.update_supply();
     }
@@ -968,6 +978,14 @@ impl World {
         self.facilities = kept;
         for f in gone.iter().filter(|f| f.kind.is_parking()) {
             self.forget_shared_lot(f.area.min);
+        }
+        let parks: Vec<Place> = gone
+            .iter()
+            .filter(|f| f.kind.park().is_some())
+            .map(|f| Place::Park(f.area.min))
+            .collect();
+        if !parks.is_empty() {
+            self.vacate_errands(&parks);
         }
         let freed: Vec<_> = gone
             .iter()

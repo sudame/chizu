@@ -12,6 +12,7 @@
 use std::path::PathBuf;
 
 use chizu_core::movement::signal;
+use chizu_core::movement::{Place, park_facility};
 
 use chizu_core::{
     Activity, BuildingId, ChunkCoord, CitizenRow, Command, CommandLog, DenyReason, Heading,
@@ -1180,8 +1181,11 @@ fn assert_errands_consistent(world: &World, when: &str) {
     for (id, shop) in world.errands() {
         assert!(p.citizen(id).is_some(), "{when}：いない住民の用");
         assert!(
-            world.buildings().get(shop).is_some(),
-            "{when}：消えた建物への用"
+            match shop {
+                Place::Building(b) => world.buildings().get(b).is_some(),
+                Place::Park(c) => park_facility(world.facilities(), c).is_some(),
+            },
+            "{when}：消えた場所への用"
         );
     }
 }
@@ -1192,9 +1196,9 @@ fn shop_errands(world: &World, moving: bool) -> usize {
     world
         .errands()
         .filter(|(id, to)| {
-            let shop = world
-                .buildings()
-                .get(*to)
+            let shop = to
+                .building()
+                .and_then(|b| world.buildings().get(b))
                 .is_none_or(|b| b.zone.kind() == ZoneKind::Commercial);
             let trip = world.population().citizen(*id).and_then(|r| r.trip);
             let going = trip
