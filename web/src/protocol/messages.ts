@@ -352,6 +352,8 @@ export type MainToWorker =
   | { kind: "watch-happiness"; active: boolean };
 
 export type WorkerToMain =
+  /** WASM のうち、届いた割合（0 から 1）。 */
+  | { kind: "download"; ratio: number }
   | {
       kind: "ready";
       /** WASM のメモリ。三重バッファはこの中の snapshotOffset の位置にある。 */
@@ -620,6 +622,8 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
   }
   const v = value as Record<string, unknown>;
   switch (v.kind) {
+    case "download":
+      return typeof v.ratio === "number";
     case "ready":
       return (
         v.memory instanceof SharedArrayBuffer &&

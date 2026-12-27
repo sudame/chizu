@@ -662,7 +662,7 @@ function currentLook(): SaveLook {
     population: overview?.population ?? 0,
   };
 }
-setupSaves(worker, element<HTMLElement>("#controls"), currentLook, (isNew, view) => {
+setupSaves(worker, element<HTMLElement>("#controls"), loadingScreen, currentLook, (isNew, view) => {
   firstSteps.begin(isNew);
   frameStart = isNew;
   frameCityAfter = new Set(isNew || view !== null ? [] : (["roads", "buildings"] as const));
@@ -3392,6 +3392,10 @@ function setNoSnap(on: boolean): void {
   }
 }
 window.addEventListener("keydown", (event) => {
+  // 覆いの裏の街を、見えないまま止めたり動かしたりさせない
+  if (loadingScreen.covering()) {
+    return;
+  }
   setNoSnap(event.altKey);
   // 文字を打っているあいだは、道具のキーとして扱わない
   const target = event.target;
@@ -3982,6 +3986,10 @@ for (const button of speedButtons) {
 worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   const message = event.data;
   if (!isWorkerToMain(message)) {
+    return;
+  }
+  if (message.kind === "download") {
+    loadingScreen.advance((p) => p.download(message.ratio));
     return;
   }
   if (message.kind === "chunks") {
