@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  agesText,
   formatHappiness,
   formatNextMilestone,
   formatPopulation,
@@ -38,12 +39,21 @@ const at = (population: number, milestone: number, slots: number, rewards = 0) =
   ]);
 
 describe("overview", () => {
+  test("年齢の区分ごとに、割合と人数を出す", () => {
+    expect(agesText([600, 2100, 300])).toEqual([
+      { percent: "20%", text: "子ども 600 人（20%）" },
+      { percent: "70%", text: "働く年齢の人 2,100 人（70%）" },
+      { percent: "10%", text: "高齢の人 300 人（10%）" },
+    ]);
+    expect(agesText([0, 0, 0])).toEqual([]);
+  });
+
   test("overview の並びを読む", () => {
     expect(
       parseOverview([
         ...[300, 64, 80, 90, 41, 1, 600, 9, 13],
         ...blocks,
-        ...[70, 55, 75_000, 1, 95, 10_000, 30_000, 60],
+        ...[70, 55, 75_000, 1, 95, 10_000, 30_000, 60, 60, 210, 30],
       ]),
     ).toEqual({
       population: 300,
@@ -63,6 +73,7 @@ describe("overview", () => {
       publicFunding: 60,
       chunkPrice: 75_000,
       bought: 1,
+      ages: [60, 210, 30],
     });
   });
 

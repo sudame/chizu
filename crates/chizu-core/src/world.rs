@@ -292,6 +292,7 @@ pub mod fire;
 pub mod freight;
 pub mod growth;
 pub mod happiness_causes;
+pub mod life;
 pub mod people;
 pub mod public;
 mod ride;
