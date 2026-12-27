@@ -19,6 +19,8 @@ const STATION: RailStation = {
   toward: { x: 0, y: 1 },
 };
 const VIEW = { minX: 0, minY: 0, maxX: 40, maxY: 40 };
+/** 道路の側のホームに面した線路に、列車が止まっている。 */
+const TRAIN = () => [{ x: 15, y: 21.7 }];
 const record = (over: Partial<PlatformRecord> = {}): PlatformRecord => ({
   x: 10,
   y: 20,
@@ -90,24 +92,28 @@ describe("standingAt", () => {
 
 describe("PlatformCrowd", () => {
   it("待っている人を 1 人ずつ立たせ、先に並んだ乗り損ねた人を赤にする", () => {
-    const got = people(crowd().update([record({ waiting: 30, missed: 8 })], at(0), 20, VIEW));
+    const got = people(
+      crowd().update([record({ waiting: 30, missed: 8 })], at(0), 20, VIEW, TRAIN),
+    );
     expect(got).toHaveLength(30);
     expect(got.map((p) => p.kind === KIND_MISSED)).toEqual(got.map((_, i) => i < 8));
     expect(got.every((p) => p.still && p.y > 21.5 && p.y < 23)).toBe(true);
-    const back = people(crowd().update([record({ waiting: 3, front: false })], at(0), 20, VIEW));
+    const back = people(
+      crowd().update([record({ waiting: 3, front: false })], at(0), 20, VIEW, TRAIN),
+    );
     expect(back.every((p) => p.kind === KIND_WALK && p.y > 20 && p.y < 21.5)).toBe(true);
   });
 
   it("人が減ると、列車の扉へ歩いてから消える。止めているあいだは動かない", () => {
     const c = crowd();
-    c.update([record({ waiting: 30 })], at(0), 20, VIEW);
-    expect(people(c.update([], at(100), 20, VIEW))).toHaveLength(30);
+    c.update([record({ waiting: 30 })], at(0), 20, VIEW, TRAIN);
+    expect(people(c.update([], at(100), 20, VIEW, TRAIN))).toHaveLength(30);
     let now = 100;
     const run = (ms: number, paused = false) => {
       let last: ParkedCars | null = null;
       for (const end = now + ms; now < end; ) {
         now += 100;
-        last = c.update([], at(now, paused), 20, VIEW) ?? last;
+        last = c.update([], at(now, paused), 20, VIEW, TRAIN) ?? last;
       }
       return people(last);
     };
@@ -116,14 +122,36 @@ describe("PlatformCrowd", () => {
     expect(run(1000, true)).toEqual(midway);
     expect(run(4000)).toHaveLength(0);
     const builds = c.builds;
-    c.update([], at(now + 100), 20, VIEW);
+    c.update([], at(now + 100), 20, VIEW, TRAIN);
     expect(c.builds).toBe(builds);
+  });
+
+  it("列車がいないのに減った人は、線路へ降りずにホームの外へ出る", () => {
+    for (const cars of [[], [{ x: 15, y: 21.3 }], [{ x: 25, y: 21.7 }]]) {
+      const c = crowd();
+      c.update([record({ waiting: 10 })], at(0), 20, VIEW, () => cars);
+      const walking: number[] = [];
+      for (let now = 100; now < 1500; now += 100) {
+        const p = c.update([record({ waiting: 4 })], at(now), 20, VIEW, () => cars);
+        walking.push(...people(p).map((q) => q.y));
+      }
+      expect(Math.min(...walking)).toBeGreaterThan(22);
+      expect(Math.max(...walking)).toBeGreaterThan(22.6);
+    }
+  });
+
+  it("引いているあいだに人がいなくなった駅へ、寄り直しても前の人を残さない", () => {
+    const c = crowd();
+    expect(c.update([record({ waiting: 10 })], at(0), 20, VIEW, TRAIN)?.count).toBe(10);
+    expect(c.update([], at(100), 8, VIEW, TRAIN)).toBeNull();
+    expect(c.update([], at(200), 20, VIEW, TRAIN)?.count).toBe(0);
+    expect(c.update([], at(300), 20, VIEW, TRAIN)).toBeNull();
   });
 
   it("あとから来た人は、前からいる人を動かさずに加わる", () => {
     const c = crowd();
-    const before = people(c.update([record({ waiting: 10 })], at(0), 20, VIEW));
-    const after = people(c.update([record({ waiting: 12 })], at(100), 20, VIEW));
+    const before = people(c.update([record({ waiting: 10 })], at(0), 20, VIEW, TRAIN));
+    const after = people(c.update([record({ waiting: 12 })], at(100), 20, VIEW, TRAIN));
     expect(after.slice(0, 10)).toEqual(before);
     expect(after.slice(10).every((p) => !p.still)).toBe(true);
   });
@@ -131,11 +159,11 @@ describe("PlatformCrowd", () => {
   it("引いているあいだと、画面の外の駅では描かず、人数には上限を付ける", () => {
     const c = crowd();
     const full = [record({ waiting: 5000, missed: 5000 })];
-    expect(c.update(full, at(0), 8, VIEW)).toBeNull();
-    expect(c.update(full, at(0), 20, { ...VIEW, maxX: 5 })).toBeNull();
-    expect(c.update(full, at(0), 20, VIEW)?.count).toBe(MAX_DRAWN_FRONT);
+    expect(c.update(full, at(0), 8, VIEW, TRAIN)).toBeNull();
+    expect(c.update(full, at(0), 20, { ...VIEW, maxX: 5 }, TRAIN)?.count).toBe(0);
+    expect(c.update(full, at(0), 20, VIEW, TRAIN)?.count).toBe(MAX_DRAWN_FRONT);
     // 画面から出たら、並びを空にする
-    expect(c.update(full, at(100), 20, { ...VIEW, maxX: 5 })?.count).toBe(0);
+    expect(c.update(full, at(100), 20, { ...VIEW, maxX: 5 }, TRAIN)?.count).toBe(0);
   });
 });
 

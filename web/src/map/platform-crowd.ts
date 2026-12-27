@@ -2,6 +2,7 @@
 // 待っている人の数と、乗り損ねた人の数は中核が数え（chizu-wasm の platforms）、どこに立つかは画面が決める。
 // 1 人を 1 人として描くので、混んだ駅ではホームが人で埋まる。乗り損ねた人は赤い服にする。
 // 列車が着くと、待っていた人がホームから列車の扉へ歩き、列車の下に隠れて消える。
+// 列車が来ないうちに待ちきれなくなった人は、ホームの外へ歩いて出ていく。
 // 描画だけで、乱数は使わない。歩く人と同じシェーダー（movers.ts）で描く。
 
 import { layout } from "../protocol/snapshot.ts";
@@ -24,6 +25,9 @@ const DOORS = [-4.35, -3.15, -1.85, -0.65, 0.65, 1.85, 3.15, 4.35];
 /** 乗る人が消える所の、線路の中心からの幅（マス）。列車の車体の下になる。 */
 const DOOR_AT = 0.24;
 
+/** 来る人が歩き始め、出ていく人が消える、線路の中心からの幅（マス）。ホームの外の側になる。 */
+const OUTSIDE = 1.45;
+
 /** 1 人が立つ所まで歩いてくる時間と、乗るときに歩く時間、最初の人から最後の人までが歩き出す幅（tick）。 */
 const ENTER_TICKS = 5;
 const BOARD_TICKS = 5;
@@ -35,6 +39,8 @@ type Person = {
   /** 歩き始めた tick。 */
   from: number;
   leaving: boolean;
+  /** 出ていくときに、列車に乗るか。乗らない人はホームの外へ歩く。 */
+  boards: boolean;
 };
 
 type Platform = {
@@ -124,34 +130,53 @@ const smooth = (t: number) => t * t * (3 - 2 * t);
 const overlaps = (r: TileRect, st: RailStation) =>
   st.max.x + 1 >= r.minX && st.min.x <= r.maxX && st.max.y + 1 >= r.minY && st.min.y <= r.maxY;
 
+/** 位置 `c` の車両が、ホーム `p` に面した線路にいるか。複線の、ホームに近い側の線路に止まる。 */
+function atPlatform(c: { x: number; y: number }, { station: st, front }: Platform): boolean {
+  if (c.x < st.min.x || c.x > st.max.x + 1 || c.y < st.min.y || c.y > st.max.y + 1) {
+    return false;
+  }
+  const dx = c.x - (st.min.x + st.max.x + 1) / 2;
+  const dy = c.y - (st.min.y + st.max.y + 1) / 2;
+  return dx * st.toward.x + dy * st.toward.y > 0 === front;
+}
+
 export class PlatformCrowd {
   #stations = new Map<string, RailStation>();
   readonly #platforms = new Map<string, Platform>();
   #clock = 0;
   #last: number | null = null;
   #lastTick = 0;
+  /** 覚えている人を捨てたので、前に渡した並びが古い。 */
+  #stale = false;
   /** 並びを作り直した数。動きがなければ増えない。 */
   builds = 0;
 
   setStations(stations: readonly RailStation[]): void {
     this.#stations = new Map(stations.map((s) => [`${s.min.x},${s.min.y}`, s]));
+    this.#forget();
+  }
+
+  #forget(): void {
     this.#platforms.clear();
+    this.#stale = true;
   }
 
   /**
    * 見えているホームの人の並び。前と同じなら null を返す。寄りの段より引いているあいだは、何も並べない。
    * 画面に入ったばかりのホームと、時刻が戻った街では、歩いてくるところを見せずに立たせる。
+   * `cars` は、いまの枠の列車の車両の位置を返す。人が減ったときだけ呼ぶ。
    */
   update(
     records: readonly PlatformRecord[],
     frame: { tick: number; speed: number; paused: boolean; now: number },
     zoom: number,
     view: TileRect,
+    cars: () => readonly { x: number; y: number }[],
   ): ParkedCars | null {
     const passed = this.#last === null ? 0 : Math.min(frame.now - this.#last, 250);
     this.#last = frame.now;
     if (!showsMovers(zoom)) {
-      this.#platforms.clear();
+      this.#forget();
       return null;
     }
     if (!frame.paused) {
@@ -159,10 +184,11 @@ export class PlatformCrowd {
     }
     // 取り消しや読み込みで街が替わった
     if (frame.tick < this.#lastTick) {
-      this.#platforms.clear();
+      this.#forget();
     }
     this.#lastTick = frame.tick;
-    let changed = false;
+    let changed = this.#stale;
+    this.#stale = false;
     const seen = new Set<string>();
     for (const r of records) {
       const station = this.#stations.get(`${r.x},${r.y}`);
@@ -171,14 +197,14 @@ export class PlatformCrowd {
       }
       const key = `${r.x},${r.y},${r.front}`;
       seen.add(key);
-      changed = this.#settle(key, station, r) || changed;
+      changed = this.#settle(key, station, r, cars) || changed;
     }
     for (const [key, p] of this.#platforms) {
       if (!overlaps(view, p.station)) {
         this.#platforms.delete(key);
         changed = true;
       } else if (!seen.has(key)) {
-        changed = this.#leave(p, p.people.length) || changed;
+        changed = this.#leave(p, p.people.length, cars) || changed;
         p.missed = 0;
       }
       changed = this.#finish(p) || changed;
@@ -191,7 +217,12 @@ export class PlatformCrowd {
   }
 
   /** ホームの人の数を記録にそろえる。変わったか、歩いている人がいれば true。 */
-  #settle(key: string, station: RailStation, r: PlatformRecord): boolean {
+  #settle(
+    key: string,
+    station: RailStation,
+    r: PlatformRecord,
+    cars: () => readonly { x: number; y: number }[],
+  ): boolean {
     const known = this.#platforms.get(key);
     const p: Platform = known ?? {
       station,
@@ -208,7 +239,7 @@ export class PlatformCrowd {
     const same = known !== undefined && waiting === target && p.missed === missed;
     p.missed = missed;
     if (waiting > target) {
-      this.#leave(p, waiting - target);
+      this.#leave(p, waiting - target, cars);
     }
     let slot = 0;
     for (let k = waiting; k < target; k++) {
@@ -217,13 +248,17 @@ export class PlatformCrowd {
       }
       p.taken.add(slot);
       const from = known === undefined ? this.#clock - ENTER_TICKS : this.#clock;
-      p.people.push({ slot, id: p.next++ >>> 0, from, leaving: false });
+      p.people.push({ slot, id: p.next++ >>> 0, from, leaving: false, boards: false });
     }
     return !same;
   }
 
-  /** 先に並んだ人から `count` 人を、少しずつずらして列車へ歩かせる。 */
-  #leave(p: Platform, count: number): boolean {
+  /** 先に並んだ人から `count` 人を、少しずつずらして歩かせる。このホームに列車がいれば扉へ、いなければ外へ向かう。 */
+  #leave(p: Platform, count: number, cars: () => readonly { x: number; y: number }[]): boolean {
+    if (p.people.every((q) => q.leaving)) {
+      return false;
+    }
+    const boards = cars().some((c) => atPlatform(c, p));
     let k = 0;
     for (const q of p.people) {
       if (k >= count) {
@@ -231,6 +266,7 @@ export class PlatformCrowd {
       }
       if (!q.leaving) {
         q.leaving = true;
+        q.boards = boards;
         q.from = this.#clock + (BOARD_SPREAD * k) / Math.max(count, 1);
         k++;
       }
@@ -274,7 +310,9 @@ export class PlatformCrowd {
         let to = { s: stand.s + (((q.id * 7) % 11) - 5) * 0.06, d: 0 };
         let moving = false;
         if (q.leaving && t > 0) {
-          to = { s: nearestDoor(stand.s), d: side * DOOR_AT };
+          to = q.boards
+            ? { s: nearestDoor(stand.s), d: side * DOOR_AT }
+            : { s: stand.s, d: side * OUTSIDE };
           const k = Math.min(t / BOARD_TICKS, 1);
           at = { s: stand.s + (to.s - stand.s) * k, d: stand.d + (to.d - stand.d) * k };
           moving = k < 1;
@@ -282,7 +320,7 @@ export class PlatformCrowd {
           // ホームの外の側から、立つ所まで歩いてくる
           const k = smooth(Math.max(t, 0) / ENTER_TICKS);
           to = stand;
-          at = { s: stand.s, d: stand.d + side * (1 - k) * (1.45 - Math.abs(stand.d)) };
+          at = { s: stand.s, d: stand.d + side * (1 - k) * (OUTSIDE - Math.abs(stand.d)) };
           moving = true;
         }
         const missed = !q.leaving && order < p.missed;

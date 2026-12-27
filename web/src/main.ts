@@ -236,6 +236,7 @@ import {
   upgradeRoadCommand,
 } from "./map/tools.ts";
 import { TrafficLines } from "./map/traffic.ts";
+import { trainCarTiles } from "./map/trains.ts";
 import {
   householdsText,
   parseRailStats,
@@ -1104,6 +1105,7 @@ function rebuildCrowd(
     { tick: header.tick, speed: header.speed, paused: header.paused, now },
     camera.zoom,
     { minX: min.x, minY: min.y, maxX: max.x, maxY: max.y },
+    () => trainCarTiles(header, reader.cars(header.trainCarCount)),
   );
   if (people !== null) {
     renderer?.movers.setCrowd(people);
