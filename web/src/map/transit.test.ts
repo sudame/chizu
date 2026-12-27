@@ -212,6 +212,24 @@ describe("メッシュ", () => {
     expect(m[piece + 4]).toBeGreaterThan(q[piece + 4] ?? 0);
   });
 
+  test("高架と坂を通る路線は、床版の上に描くメッシュに分ける", () => {
+    const stats = parseRailStats(0, data([station()], [line({ 8: 1 })], [0]));
+    const mesh = (high: boolean) =>
+      transitMeshes(
+        [
+          info({
+            tracks: [{ a: { x: 0, y: 0 }, b: high ? { x: 9, y: 0, high } : { x: 9, y: 0 } }],
+          }),
+        ],
+        sites,
+        stats,
+      );
+    const [ground, ramp] = [mesh(false), mesh(true)];
+    expect(ground.highLines.vertexCount).toBe(0);
+    expect(ramp.lines.vertexCount).toBe(0);
+    expect(ramp.highLines.vertexCount).toBe(ground.lines.vertexCount);
+  });
+
   test("止まっている路線と、列車のいない路線には縁取りを付けない", () => {
     const stats = parseRailStats(0, data([station()], [line({ 8: 1 })], [1000]));
     const count = (over: Partial<RailLineInfo>) =>

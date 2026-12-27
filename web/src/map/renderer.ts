@@ -597,10 +597,6 @@ export class MapRenderer {
     // 停まっている車は、走る車と違って主題図の下に描く
     this.movers.drawParked(camera, viewport);
     this.layers.draw(camera, viewport, range);
-    // 主題図が地図を薄めるときは、高架も一緒に薄め、路線の線をその上に見せる。ふだんは drawAbove で描く
-    if (this.#washed) {
-      this.roads.draw(camera, viewport, "high");
-    }
     if (this.demand !== null) {
       this.#drawDemand(camera, viewport, range, this.demand);
     }
@@ -618,19 +614,22 @@ export class MapRenderer {
 
   /** 高架の上の列車を、地上の列車と分けて描くか。高架がない街では分けず、描く回数を増やさない。 */
   get splitsLevels(): boolean {
-    return !this.#washed && this.roads.hasViaduct;
+    return this.roads.hasViaduct;
   }
 
   /**
    * 地上の車と人と列車のあとに呼び、その上を通る高架、高架の上の列車、駅の通路と、道具の仮の表示を描く。
-   * 主題図が地図を薄めているときは、通路の色も同じ割合で薄める。画像には仮の表示を入れない。
+   * 主題図が地図を薄めているときは、高架と通路の色も同じ割合で薄め、
+   * 公共交通の路線の線は、高架の床版の上に重ねる。画像には仮の表示を入れない。
    */
   drawAbove(camera: Camera, viewport: Viewport, forImage = false): void {
+    const tint = this.#washed ? 1 - WASH : 1;
     if (this.splitsLevels) {
-      this.roads.draw(camera, viewport, "high");
+      this.roads.draw(camera, viewport, "high", tint);
+      this.roads.draw(camera, viewport, "themeHigh");
       this.trains.drawHigh(camera);
     }
-    this.roads.draw(camera, viewport, "over", this.#washed ? 1 - WASH : 1);
+    this.roads.draw(camera, viewport, "over", tint);
     if (!forImage) {
       this.roads.draw(camera, viewport, "preview");
     }

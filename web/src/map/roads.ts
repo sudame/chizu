@@ -1648,6 +1648,7 @@ const MESH_NAMES = [
   "transitCircles",
   "transitLines",
   "transitStations",
+  "transitHighLines",
   "preview",
 ] as const;
 export type MeshName = (typeof MESH_NAMES)[number];
@@ -1656,8 +1657,11 @@ export type MeshName = (typeof MESH_NAMES)[number];
 const DETAIL_MESH_NAMES = ["ridges", "nearTrees", "roofs", "streets", "lamps"] as const;
 type DetailMeshName = (typeof DETAIL_MESH_NAMES)[number];
 
-/** メッシュを描く順の区分。`high` は高架で、地上の車と人と列車より上に描く。`over` は、高架の列車よりも上に描く。 */
-type DrawPart = "map" | "high" | "over" | "theme" | "preview";
+/**
+ * メッシュを描く順の区分。`high` は高架で、地上の車と人と列車より上に描く。`themeHigh` は、公共交通の主題図のうち
+ * 高架の床版の上に描く路線である。`over` は、高架の列車よりも上に描く。
+ */
+type DrawPart = "map" | "high" | "over" | "theme" | "themeHigh" | "preview";
 
 function drawPart(name: MeshName): DrawPart {
   if (name === "railStationOver") {
@@ -1668,6 +1672,9 @@ function drawPart(name: MeshName): DrawPart {
   }
   if (name === "preview") {
     return "preview";
+  }
+  if (name === "transitHighLines") {
+    return "themeHigh";
   }
   return name.startsWith("transit") ? "theme" : "map";
 }
@@ -1747,6 +1754,7 @@ export function roadDrawOrder(zoom: number, blink: 0 | 1 = 0): [MeshName, number
     ["transitCircles", 1],
     ["transitLines", 1],
     ["transitStations", 1],
+    ["transitHighLines", 1],
     ["preview", 1],
   ];
   // 小の道路は不透明に描き、色を地面の色に寄せて薄くする
@@ -1925,11 +1933,17 @@ export class RoadLayer {
 
   /** 公共交通の主題図（transit.ts）。null なら消す。 */
   setTransit(
-    meshes: { circles: MeshSource; lines: MeshSource; stations: MeshSource } | null,
+    meshes: {
+      circles: MeshSource;
+      lines: MeshSource;
+      highLines: MeshSource;
+      stations: MeshSource;
+    } | null,
   ): void {
     const empty = new Geometry({ x: 0, y: 0 });
     this.#upload("transitCircles", meshes?.circles ?? empty);
     this.#upload("transitLines", meshes?.lines ?? empty);
+    this.#upload("transitHighLines", meshes?.highLines ?? empty);
     this.#upload("transitStations", meshes?.stations ?? empty);
   }
 
