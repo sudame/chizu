@@ -15,8 +15,8 @@ use chizu_core::world::happiness_causes::HappinessCause;
 use chizu_core::zone::ZONE_DEPTH;
 use chizu_core::{
     ApplyOutcome, BuildingId, CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Command, CommandLog, DenyReason,
-    GameTime, Layer, Line, NodeControl, SegmentKind, ServiceKind, SiteBlock, SitePreview,
-    StateHasher, TerrainTiles, Tick, TilePos, TileRect, TileUse, World, terrain,
+    Dir, GameTime, Heading, Layer, Line, NodeControl, SegmentKind, ServiceKind, SiteBlock,
+    SitePreview, StateHasher, TerrainTiles, Tick, TilePos, TileRect, TileUse, World, terrain,
 };
 
 use crate::rail_course::RailCourse;
@@ -240,6 +240,7 @@ impl Sim {
                 command,
                 Command::BuildRoad { .. }
                     | Command::UpgradeRoad { .. }
+                    | Command::SetOneWay { .. }
                     | Command::SetCrosswalk { .. }
             )
         {
@@ -529,8 +530,8 @@ impl Sim {
         self.screen_version(self.world.network().version())
     }
 
-    /// 道路の区間を、1 本につき `[a の x, a の y, b の x, b の y, 種類]` の 5 つの数で返す。
-    /// 種類は [`segment_kind_code`] の番号である。
+    /// 道路の区間を、1 本につき `[a の x, a の y, b の x, b の y, 種類, 車の通る向き]` の 6 つの数で返す。
+    /// 種類は [`segment_kind_code`] の番号、車の通る向きは [`flow_code`] の番号である。
     /// 座標はマスの座標で、JS の数で誤差なく表せる範囲にある。
     pub fn road_segments(&self) -> Vec<f64> {
         let network = self.world.network();
@@ -542,7 +543,10 @@ impl Sim {
                 [line.start.x, line.start.y, end.x, end.y]
                     .map(|v| v as f64)
                     .into_iter()
-                    .chain([f64::from(segment_kind_code(segment.kind))]),
+                    .chain([
+                        f64::from(segment_kind_code(segment.kind)),
+                        f64::from(flow_code(network.one_way(id))),
+                    ]),
             );
         }
         out
@@ -550,7 +554,7 @@ impl Sim {
 
     /// 信号の腕を、1 本につき `[ノードの x, ノードの y, 腕の向きの x, 腕の向きの y, 灯火]` の 5 つの数で返す。
     /// 腕の向きはノードから出ていく 1 歩で、灯火は `Light` の値（0 が青、1 が黄、2 が赤）である。
-    /// 灯火は、直前に進めた tick に効いた段階を表す。ノードの ID、区間の ID の順に並べる。
+    /// 車が出ていくだけの一方通行の腕は入れない。灯火は、直前に進めた tick に効いた段階を表す。ノードの ID、区間の ID の順に並べる。
     pub fn signal_lights(&self) -> Vec<f64> {
         let net = self.world.network();
         let lights = self.world.trips().lights();
@@ -561,6 +565,16 @@ impl Sim {
             }
             let t = node.tile();
             for ((dx, dy), light) in lights.arm_lights(net, id) {
+                // 車が出ていくだけの一方通行の腕には、灯火を見る車がいない
+                let leaves = Heading::of_step((dx, dy))
+                    .and_then(|h| net.arm_segment(id, h))
+                    .is_some_and(|s| {
+                        let away = net.segment(s).is_some_and(|row| row.a == id);
+                        net.one_way(s).is_some_and(|d| (d == Dir::Forward) == away)
+                    });
+                if leaves {
+                    continue;
+                }
                 out.extend([t.x, t.y, dx, dy].map(|v| v as f64));
                 out.push(f64::from(light as u8));
             }
@@ -1608,6 +1622,15 @@ pub fn segment_kind_code(kind: SegmentKind) -> u8 {
     }
 }
 
+/// 画面に渡す、区間の車の通る向きの番号。両方の向きに通れば 0、端 a から b への一方通行は 1、b から a へは -1 にする。
+pub fn flow_code(one_way: Option<Dir>) -> i8 {
+    match one_way {
+        None => 0,
+        Some(Dir::Forward) => 1,
+        Some(Dir::Backward) => -1,
+    }
+}
+
 /// 画面に出す、コマンドを受け付けなかった理由。
 pub fn deny_text(reason: DenyReason) -> &'static str {
     match reason {
@@ -1659,6 +1682,8 @@ pub fn deny_text(reason: DenyReason) -> &'static str {
         DenyReason::NoBusRoad => "バスは道路に停まる",
         DenyReason::NoBusStopSpace => "交差点か踏切に近く、バスが停まれない",
         DenyReason::NoBusRoute => "バスが走れる道がない",
+        DenyReason::OneWayUnchanged => "道路はもうその向きになっている",
+        DenyReason::OneWayTraps => "車が出られないか、入れない所ができる",
     }
 }
 
@@ -2952,8 +2977,11 @@ mod tests {
         assert!(sim.world().money() < money);
         // 外部接続の高速道路は最初からあるので、引いた道路はそのあとに並ぶ
         let segments = sim.road_segments();
-        assert_eq!(segments[4], 4.0);
-        assert_eq!(segments[segments.len() - 5..], [0.0, 0.0, 4.0, 0.0, 1.0]);
+        assert_eq!(segments[4..6], [4.0, 0.0]);
+        assert_eq!(
+            segments[segments.len() - 6..],
+            [0.0, 0.0, 4.0, 0.0, 1.0, 0.0]
+        );
         let nodes = sim.road_nodes();
         assert_eq!(
             nodes[nodes.len() - 10..],

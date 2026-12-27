@@ -181,6 +181,7 @@ export type RoadView = {
   target: InspectTarget;
   /** 道路の種類の名前。 */
   name: string;
+  highway: boolean;
   /** いまの混み具合。0（空いている）〜3（詰まっている）。 */
   congestion: number;
 };
@@ -214,7 +215,9 @@ export function parseInspect(numbers: ArrayLike<number>): InspectView | null {
   const target: InspectTarget = [at(0), at(INSPECT_LENGTH - 2), at(INSPECT_LENGTH - 1)];
   if (at(0) === 4) {
     const name = ROAD_NAMES[at(1)];
-    return name === undefined ? null : { kind: "road", target, name, congestion: at(2) };
+    return name === undefined
+      ? null
+      : { kind: "road", target, name, highway: at(1) === 0, congestion: at(2) };
   }
   if (at(0) === 3) {
     const count = Math.min(Math.max(at(7), 0), STATION_LINES);

@@ -2,14 +2,15 @@
 //!
 //! 数えるのは中核の [`World::road_use`] で、ここでは画面に渡す数に並べる。
 
-use chizu_core::{Line, RoadEnd, RoadUse, SegmentId, SegmentKind, TilePos, World};
+use chizu_core::{Heading, Line, NodeId, RoadEnd, RoadUse, SegmentId, SegmentKind, TilePos, World};
 
 use crate::inspect_detail::{LINK, MAX_LINKS, Role, center, spread};
+use crate::sim::flow_code;
 
 /// 地図に描く道筋の区間の数の上限。通る数の多い区間から残す。
 pub const MAX_PATHS: usize = 400;
 /// [`encode`] の見出しの数の個数。
-pub const HEADER: usize = 70;
+pub const HEADER: usize = 78;
 /// 道筋の区間 1 つの数の個数。
 pub const PATH: usize = 6;
 
@@ -31,7 +32,8 @@ fn ends_of(line: Line) -> [f64; 4] {
 /// 見出し（[`HEADER`] 個）：`[区間のマスを囲む長方形の min の x, y, max の x, y（max のマスの右下の角）, 区間の両端の x, y, x, y,
 /// いまの時間帯, 時間帯ごとの、直近 24 時間の車の台数 × 24, 混んでいるほうの向きの、流せる台数に対する割合（千分率）× 24,
 /// 歩く人, 駅へ行き来する人, 車, トラック, 宅配の車の数, 送る道筋の数, 送る行き先の数, 削る前の行き先の数,
-/// 区間と道筋と行き先をすべて囲む長方形の min の x, y, max の x, y]`。
+/// 区間と道筋と行き先をすべて囲む長方形の min の x, y, max の x, y, 区間を含むまっすぐな通りの両端の x, y, x, y（区間の両端と同じ向き）,
+/// 区間の車の通る向き（[`flow_code`]）, 区間を変えられる向き（[`choices`]）, 通りの向き（区間ごとに違えば [`MIXED`]）, 通りを変えられる向き]`。
 /// 街の外へ延びる長い高速道路は、囲む長方形に街の側の端だけを入れる。続いて道筋ごとに `[両端の x, y, x, y, この区間に着くまでに通る数, 抜けてから通る数]`（[`PATH`] 個）、
 /// 行き先ごとに `[x, y, 区画（街の外は 0、建物が分からなければ 255）, 役割, 数]`（[`LINK`] 個）が並ぶ。
 pub fn encode(world: &World, id: SegmentId) -> Vec<f64> {
@@ -66,10 +68,68 @@ pub fn encode(world: &World, id: SegmentId) -> Vec<f64> {
     let shown = &ends[..ends.len().min(MAX_LINKS)];
     out.extend([paths.len() as f64, shown.len() as f64, ends.len() as f64]);
     out.extend(bounds);
+    let (street, flow) = street(world, id);
+    out.extend(ends_of(street));
+    out.extend([
+        f64::from(flow_code(net.one_way(id))),
+        choices(world, &line),
+        flow,
+        choices(world, &street),
+    ]);
     debug_assert_eq!(out.len(), HEADER);
     out.extend(paths.iter().flatten());
     out.extend(shown.iter().flatten());
     out
+}
+
+/// 通りの区間ごとに、車の通る向きが違う。
+pub const MIXED: f64 = 2.0;
+
+/// `line` の道路を変えられる向きのビット。1 は始まりから終わりへの一方通行、2 は逆向きの一方通行、4 は両方の向きである。
+/// もうその向きになっているものと、車が出られない所ができるものは立てない。
+fn choices(world: &World, line: &Line) -> f64 {
+    let back = Line::straight(line.end(), line.start).expect("直線を逆にたどれない");
+    let can = |line: &Line, on| world.check_one_way(line, on).is_ok();
+    let bits = [can(line, true), can(&back, true), can(line, false)];
+    bits.iter()
+        .zip([1.0, 2.0, 4.0])
+        .map(|(ok, bit)| if *ok { bit } else { 0.0 })
+        .sum()
+}
+
+/// 区間 `id` から両側へ、曲がらずに続く道路の端まで延ばした直線と、その車の通る向き。高速道路には延ばさない。
+fn street(world: &World, id: SegmentId) -> (Line, f64) {
+    let net = world.network();
+    let line = net.segment_line(id).expect("区間がない");
+    let s = net.segment(id).expect("区間がない");
+    let mut flows = vec![flow_code(net.one_way(id))];
+    if s.kind == SegmentKind::Highway {
+        return (line, 0.0);
+    }
+    // ノードから `ahead` の向きへまっすぐ続く区間を端までたどり、最後のノードのマスを返す
+    let mut walk = |mut node: NodeId, ahead: (i64, i64)| {
+        let ahead = Heading::of_step(ahead).expect("8 方向の直線でない");
+        while let Some(next) = net.arm_segment(node, ahead) {
+            let row = net.segment(next).expect("腕の区間がない");
+            if row.kind == SegmentKind::Highway {
+                break;
+            }
+            // 通りの向きにそろえて比べる
+            let same = net.segment_line(next).is_some_and(|l| l.step == line.step);
+            flows.push(flow_code(net.one_way(next)) * if same { 1 } else { -1 });
+            node = if row.a == node { row.b } else { row.a };
+        }
+        net.node(node).expect("端のノードがない").tile()
+    };
+    let (dx, dy) = line.step;
+    let (a, b) = (walk(s.a, (-dx, -dy)), walk(s.b, (dx, dy)));
+    // 道路のコマンドで指せる長さを超える通りは、押した区間だけにする
+    let Ok(whole) = Line::between(a, b) else {
+        return (line, f64::from(flows[0]));
+    };
+    let uniform = flows.iter().all(|f| *f == flows[0]);
+    let flow = if uniform { f64::from(flows[0]) } else { MIXED };
+    (whole, flow)
 }
 
 /// 高速道路の、街の側の端。ほかの道路では `None`。
@@ -147,6 +207,7 @@ mod tests {
     use super::*;
     use crate::inspect::tests::town;
     use crate::sim::Sim;
+    use chizu_core::{Command, RoadKind};
 
     /// いま通る主体がいちばん多い区間。
     fn busiest(world: &World) -> (SegmentId, RoadUse) {
@@ -190,6 +251,48 @@ mod tests {
         for e in v[HEADER + paths * PATH..].chunks(LINK) {
             assert!(v[66] <= e[0] && e[0] <= v[68] && v[67] <= e[1] && e[1] <= v[69]);
         }
+    }
+
+    #[test]
+    fn a_road_tells_its_street_and_the_ways_it_can_turn() {
+        let t = TilePos::new;
+        let mut sim = Sim::new(0);
+        // 2 本の縦の道でつないだ、上下 2 本の通り。下の通りの先は行き止まりになる
+        for (from, to) in [
+            (t(10, 10), t(30, 10)),
+            (t(10, 20), t(40, 20)),
+            (t(10, 10), t(10, 20)),
+            (t(30, 10), t(30, 20)),
+            (t(20, 10), t(20, 20)),
+        ] {
+            sim.submit(Command::BuildRoad {
+                from,
+                to,
+                kind: RoadKind::Small,
+            })
+            .unwrap();
+        }
+        let seen = |sim: &Sim, x, y| {
+            let world = sim.world();
+            let v = encode(world, road_at(world, t(x, y)).expect("道路がない"));
+            <[f64; 8]>::try_from(&v[70..HEADER]).unwrap()
+        };
+        // 上の通りは区間も通りも、どちらへも一方通行にできる
+        let top = seen(&sim, 15, 10);
+        assert_eq!(top, [10.5, 10.5, 30.5, 10.5, 0.0, 3.0, 0.0, 3.0]);
+        // 下の通りは行き止まりまで続くので、通りごとでは変えられない
+        let bottom = seen(&sim, 15, 20);
+        assert_eq!(bottom, [10.5, 20.5, 40.5, 20.5, 0.0, 3.0, 0.0, 0.0]);
+        sim.submit(Command::SetOneWay {
+            from: t(20, 10),
+            to: t(10, 10),
+            on: true,
+        })
+        .unwrap();
+        // 変えた区間は、逆向きと両方の向きを選べ、通りは向きが混ざる
+        let top = seen(&sim, 15, 10);
+        assert_eq!(top[4..], [-1.0, 5.0, MIXED, 7.0]);
+        assert_eq!(seen(&sim, 25, 10)[4..], [0.0, 3.0, MIXED, 7.0]);
     }
 
     #[test]

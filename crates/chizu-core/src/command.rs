@@ -421,6 +421,14 @@ pub enum Command {
         to: TilePos,
         kind: RoadKind,
     },
+    /// `from` から `to` への直線と同じ 1 歩を通る道路の区間を、区間ごと、`from` から `to` への一方通行にする
+    /// （`on` が `true`）か、両方の向きに通すように戻す。道幅と車線の合計の本数は変えず、歩く人はどちらへも歩ける。
+    /// 費用はかからない。高速道路は変えない。
+    SetOneWay {
+        from: TilePos,
+        to: TilePos,
+        on: bool,
+    },
     /// `from` から `to` へ、複線の線路を引く。直線の形と長さの上限は道路と同じである。
     BuildRail {
         from: TilePos,
@@ -578,6 +586,7 @@ impl Command {
         match *self {
             Command::BuildRoad { from, to, .. }
             | Command::UpgradeRoad { from, to, .. }
+            | Command::SetOneWay { from, to, .. }
             | Command::BuildRail { from, to }
             | Command::CreateBusLine { from, to } => from.in_world() && to.in_world(),
             Command::Bulldoze { area } | Command::PaintZone { area, .. } => area.in_world(),
@@ -640,6 +649,7 @@ impl Command {
             }
             Command::BuildRoad { from, to, .. }
             | Command::UpgradeRoad { from, to, .. }
+            | Command::SetOneWay { from, to, .. }
             | Command::BuildRail { from, to } => Line::between(from, to).map(|_| ()),
             Command::PlaceBuilding { rotation, .. } => {
                 if rotation <= 3 {

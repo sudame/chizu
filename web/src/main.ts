@@ -44,7 +44,13 @@ import {
 import { setupHudPanel, trackHeight } from "./hud-panel.ts";
 import { burningCard, inspectCard, setupInspectCard } from "./inspect-card.ts";
 import { type InspectDetail, parseInspectDetail } from "./inspect-detail.ts";
-import { parseRoadDetail, type RoadDetail, roadCard } from "./inspect-road.ts";
+import {
+  flowCommand,
+  parseRoadDetail,
+  type RoadDetail,
+  type RoadScope,
+  roadCard,
+} from "./inspect-road.ts";
 import { parseStationDetail, type StationSide, stationCard } from "./inspect-station.ts";
 import { applyInspectReply, type InspectView, setupInspector } from "./inspector.ts";
 import { keyAction, PanKeys } from "./keys.ts";
@@ -2363,7 +2369,14 @@ let inspected: InspectQuery | null = null;
 let inspectedDetail: Pick<InspectDetail | RoadDetail, "bounds"> | null = null;
 /** 駅の欄で見ている側。 */
 let stationSide: StationSide = "board";
-/** 最後に出した答え。駅の側を切り替えたときに出し直す。 */
+/** 道路の欄で、向きを変える範囲。 */
+let roadScope: RoadScope = "segment";
+/**
+ * 最後に出した道路の、真ん中のマス。種類や向きを変えた道路と、取り消しで戻った道路は、別の区間に作り直されて識別子が変わる。
+ * 区間が見つからなくなったら、このマスで引き直す。
+ */
+let roadMiddle: Tile | null = null;
+/** 最後に出した答え。駅の側か、道路の向きを変える範囲を切り替えたときに出し直す。 */
 let inspectShown: { view: InspectView | null; data: number[] } = { view: null, data: [] };
 const inspectorPanel = element<HTMLElement>("#inspector");
 const inspectLinks = new InspectLinks(element<SVGSVGElement>("#inspect-links"));
@@ -2385,6 +2398,19 @@ const showCard = setupInspectCard(
     if (byKeyboard) {
       // 道具を持つと欄が閉じるので、中にあったフォーカスを道具の帯へ移す
       menuToggleOf(name)?.focus();
+    }
+  },
+  (pick) => {
+    const road = inspectShown.view?.kind === "road" ? parseRoadDetail(inspectShown.data) : null;
+    if (road === null) {
+      return;
+    }
+    if ("scope" in pick) {
+      roadScope = pick.scope;
+      showInspected(inspectShown.view, inspectShown.data);
+    } else if (road.flows[roadScope].now !== pick.way) {
+      sendCommand(flowCommand(road.flows[roadScope], pick.way));
+      requestInspect();
     }
   },
 );
@@ -2413,8 +2439,8 @@ function showInspected(view: InspectView | null, data: number[] = []): void {
   if (view?.kind === "road") {
     const road = parseRoadDetail(data);
     inspectedDetail = road;
-    showCard(road === null ? "" : roadCard(view, road));
-    inspectLinks.showRoad(road);
+    showCard(road === null ? "" : roadCard(view, road, roadScope));
+    inspectLinks.showRoad(road, roadScope);
     return;
   }
   const detail = view === null ? null : parseInspectDetail(data);
@@ -2768,6 +2794,8 @@ function clickTile(at: Tile): void {
   } else if (tool.kind === "none") {
     // 何もないところを押すと、答えが空で返ってきてパネルが閉じる
     inspected = { kind: "tile", x: at.x, y: at.y };
+    roadMiddle = null;
+    roadScope = "segment";
     tapped = cursorPoint;
     requestInspect();
   }
@@ -3235,6 +3263,7 @@ const DONE: Record<CommandMessage["kind"], string> = {
   RemoveLine: "路線を消した",
   SetLineTrains: "本数を変えた",
   UpgradeRoad: "道路の種類を変えた",
+  SetOneWay: "車の通る向きを変えた",
   Bulldoze: "取り壊した",
   BuyChunk: "土地を買った",
   PaintZone: "区画を塗った",
@@ -3681,6 +3710,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     if (command !== undefined && command !== "SetSimSpeed") {
       showOutcome(command, message.outcome, message.reason);
     }
+    if (command === "SetOneWay") {
+      requestInspect();
+    }
     return;
   }
   if (message.kind === "history") {
@@ -3712,7 +3744,21 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     // 押し直したあとに、前の問い合わせの答えが遅れて届くことがある
     const result = applyInspectReply(inspected, message.query, message.info);
     if (!result.stale) {
+      if (result.view === null && roadMiddle !== null) {
+        inspected = { kind: "tile", ...roadMiddle };
+        roadMiddle = null;
+        requestInspect();
+        return;
+      }
       inspected = result.query;
+      const road = result.view?.kind === "road" ? parseRoadDetail(message.detail) : null;
+      roadMiddle =
+        road === null
+          ? null
+          : {
+              x: Math.floor((road.line.ax + road.line.bx) / 2),
+              y: Math.floor((road.line.ay + road.line.by) / 2),
+            };
       inspector.show(result.view);
       showInspected(result.view, message.detail);
       revealTapped(result.view !== null);

@@ -3,6 +3,7 @@
 
 import { BURN_MINUTES, BURNING_MINUTE_TICKS, type Burning, savedLikely } from "./fires.ts";
 import type { Happiness, InspectDetail, InspectLink, LifeStage } from "./inspect-detail.ts";
+import type { FlowWay, RoadScope } from "./inspect-road.ts";
 import {
   type BuildingView,
   type FacilityView,
@@ -314,6 +315,7 @@ export function setupInspectCard(
   onFit: () => void,
   onSide: (side: "board" | "alight") => void,
   onTool: (name: string) => void,
+  onRoad: (pick: { way: FlowWay } | { scope: RoadScope }) => void,
 ) {
   let shown = "";
   box.addEventListener("click", (event) => {
@@ -330,6 +332,14 @@ export function setupInspectCard(
     const tool = event.target.closest<HTMLElement>("[data-inspect-tool]")?.dataset.inspectTool;
     if (tool !== undefined) {
       onTool(tool);
+    }
+    const road = event.target.closest<HTMLElement>("[data-road-way], [data-road-scope]")?.dataset;
+    const { roadWay: way, roadScope: scope } = road ?? {};
+    if (way === "both" || way === "along" || way === "back") {
+      onRoad({ way });
+    }
+    if (scope === "segment" || scope === "street") {
+      onRoad({ scope });
     }
   });
   return (html: string) => {

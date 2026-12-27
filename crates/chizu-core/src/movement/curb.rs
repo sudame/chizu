@@ -90,11 +90,13 @@ fn curb_range(net: &Network, link: LinkId) -> Option<(u32, u32)> {
 pub fn curb_spot(net: &Network, door: SidewalkPos) -> Option<SidewalkPos> {
     let (link, offset) = door.resolve_on(net, LaneMode::Car)?;
     let len = pos::link_geometry(net, link)?.2.0;
-    let (back, _) = flip(net, (link, offset))?;
-    let (from, to) = curb_range(net, link)?;
-    let (b_from, b_to) = curb_range(net, back)?;
-    let from = from.max(len.checked_sub(b_to)?);
-    let to = to.min(len.checked_sub(b_from)?);
+    let (mut from, mut to) = curb_range(net, link)?;
+    // 一方通行の道路には、逆の向きから来る車がいない。
+    if let Some((back, _)) = flip(net, (link, offset)) {
+        let (b_from, b_to) = curb_range(net, back)?;
+        from = from.max(len.checked_sub(b_to)?);
+        to = to.min(len.checked_sub(b_from)?);
+    }
     // 路肩に寄せるあいだに進む分も空ける。
     let (from, to) = (from + PULL_IN_MM, to.checked_sub(PULL_IN_MM)?);
     let at = (from <= to).then(|| offset.0.clamp(from, to))?;
@@ -296,12 +298,13 @@ impl Trips {
                 let back = u32::try_from(mix(i64::from(s.pulled), 0)).ok()?;
                 let at =
                     SidewalkPos::on_any_link(net, link, LaneOffset(offset.0.saturating_sub(back)))?;
-                let lane = lane_shift::target(net, link, s.at.step, 0);
-                let curb = lane_shift::curb(net, link, s.at.step);
+                let step = pos::link_geometry(net, link)?.1;
+                let lane = lane_shift::target(net, link, step, 0);
+                let curb = lane_shift::curb(net, link, step);
                 Some(Mover {
                     id: *id,
                     pos: at.world(),
-                    heading: s.at.step,
+                    heading: step,
                     mode: LaneMode::Car,
                     vehicle: match s.user {
                         CurbUser::Van => VehicleKind::Van,

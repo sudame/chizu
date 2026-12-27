@@ -18,7 +18,7 @@ describe("isWorkerToMain", () => {
   const roads = {
     kind: "roads",
     revision: 1,
-    segments: new Float64Array([0, 0, 4, 0, 1]),
+    segments: new Float64Array([0, 0, 4, 0, 1, 0]),
     nodes: new Float64Array([0, 0, 1, 0, 0, 4, 0, 1, 0, 0]),
   };
   const chunk = { cx: -1, cy: 2, version: 3, owned: true, tiles: new ArrayBuffer(CHUNK_AREA) };

@@ -1037,10 +1037,7 @@ type Ends = (Spot, Spot);
 /// 歩道の位置 `(link, offset)` を、同じ区間の逆向きの歩道のリンクの上で表したもの。
 fn flip(net: &Network, (link, offset): Spot) -> Option<Spot> {
     let back = LinkId {
-        dir: match link.dir {
-            Dir::Forward => Dir::Backward,
-            Dir::Backward => Dir::Forward,
-        },
+        dir: link.dir.reversed(),
         ..link
     };
     let len = pos::link_geometry(net, back)?.2;

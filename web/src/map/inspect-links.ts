@@ -3,7 +3,7 @@
 
 import { zoneIcon } from "../inspect-card.ts";
 import type { InspectDetail, InspectLink, Rect } from "../inspect-detail.ts";
-import type { RoadDetail, RoadPath } from "../inspect-road.ts";
+import type { RoadDetail, RoadFlow, RoadPath, RoadScope } from "../inspect-road.ts";
 import type { StationDetail, StationSide } from "../inspect-station.ts";
 import { patchMarkup } from "../patch-dom.ts";
 import type { Camera, Viewport } from "./camera.ts";
@@ -123,6 +123,26 @@ function countBadge(count: number): string {
   return `<g transform="translate(${4 + w / 2} -11)"><rect class="count" x="${-w / 2}" y="-8" width="${w}" height="16" rx="8" /><text y="3.5">${text}</text></g>`;
 }
 
+/** 地図の 1 点に、画面で決まった大きさのまま置く、向きの山形。 */
+type Chevron = Point & { angle: number };
+
+/** 山形を並べる間隔（マス）。 */
+const CHEVRON_SPACING = 5;
+
+/** 一方通行の道路の線に、車の通る向きの山形を並べる。両方の向きに通る道路には置かない。 */
+export function chevrons({ line, now }: RoadFlow): Chevron[] {
+  if (now !== "along" && now !== "back") {
+    return [];
+  }
+  const [dx, dy] = [line.bx - line.ax, line.by - line.ay];
+  const angle = (Math.atan2(dy, dx) * 180) / Math.PI + (now === "back" ? 180 : 0);
+  const count = Math.max(1, Math.round(Math.hypot(dx, dy) / CHEVRON_SPACING));
+  return Array.from({ length: count }, (_, k) => {
+    const t = (k + 0.5) / count;
+    return { x: line.ax + dx * t, y: line.ay + dy * t, angle };
+  });
+}
+
 /** 地図に重ねる SVG。`show` で中身を、`frame` で毎フレームの位置を合わせる。 */
 export class InspectLinks {
   readonly #svg: SVGSVGElement;
@@ -162,18 +182,22 @@ export class InspectLinks {
     );
   }
 
-  /** 道路を通る人と車の道筋を、道路に沿った帯で描く。来る道は灰色、行く道は青で、太いほど多い。 */
-  showRoad(road: RoadDetail | null): void {
+  /**
+   * 道路を通る人と車の道筋を、道路に沿った帯で描く。来る道は灰色、行く道は青で、太いほど多い。
+   * 押した道路は、向きを変える範囲 `scope` の線で示し、一方通行なら車の通る向きの山形を重ねる。
+   */
+  showRoad(road: RoadDetail | null, scope: RoadScope = "segment"): void {
     if (road === null) {
       this.#clear();
       return;
     }
-    const { area, line, paths, ends } = road;
-    if (!this.#changed([line, paths, ends], area)) {
+    const { area, paths, ends } = road;
+    const flow = road.flows[scope];
+    if (!this.#changed([flow.line, flow.now, paths, ends], area)) {
       return;
     }
     const bands = bundlePaths(paths, this.#origin);
-    const own = straight(line, this.#origin);
+    const own = straight(flow.line, this.#origin);
     this.#draw(
       [
         ...bands.map((b) => path("halo", b.width + 3, "#fff", b.d)),
@@ -182,6 +206,8 @@ export class InspectLinks {
         path("picked", 9, ONWARD_COLOR, own),
       ],
       ends,
+      [],
+      chevrons(flow),
     );
   }
 
@@ -259,6 +285,7 @@ export class InspectLinks {
     lines: readonly string[],
     links: readonly InspectLink[],
     stops: readonly LinkEnd[] = [],
+    ways: readonly Chevron[] = [],
   ): void {
     const withIcons = links.length <= MAX_ICON_ENDS;
     // 長さ 0 の線は、丸い端だけが残って点になる
@@ -284,15 +311,22 @@ export class InspectLinks {
       (m) =>
         `<g class="end"><circle r="13" fill="${m.color}" /><use href="#i-${m.icon}" x="-8" y="-8" width="16" height="16" />${m.count > 1 ? countBadge(m.count) : ""}</g>`,
     );
+    const heads = ways.map(
+      (w) =>
+        `<g class="way-head"><path d="M-2 -3L1.5 0L-2 3" transform="rotate(${w.angle})" /></g>`,
+    );
     patchMarkup(
       this.#svg,
-      `<g class="world">${lines.join("")}${dots.join("")}</g>${ends.join("")}`,
+      `<g class="world">${lines.join("")}${dots.join("")}</g>${heads.join("")}${ends.join("")}`,
     );
     this.#world = this.#svg.querySelector(".world");
-    this.#ends = [...this.#svg.querySelectorAll<SVGGElement>(".end")].flatMap((el, i) => {
-      const at = marks[i];
-      return at === undefined ? [] : [{ el, at }];
-    });
+    const placed: Point[] = [...ways, ...marks];
+    this.#ends = [...this.#svg.querySelectorAll<SVGGElement>(".way-head, .end")].flatMap(
+      (el, i) => {
+        const at = placed[i];
+        return at === undefined ? [] : [{ el, at }];
+      },
+    );
     // test:wasm が読む
     this.#svg.dataset.links = String(links.length);
   }

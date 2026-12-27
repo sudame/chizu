@@ -15,12 +15,12 @@ use crate::command::{Command, Detail, RoadKind, SimSpeed, Zone, ZoneKind};
 use crate::happiness::{CitizenContext, update_citizen};
 use crate::id::{BuildingId, CitizenId, TripId};
 use crate::movement::{Mover, SidewalkPos, Trips};
-use crate::network::{Line, Network, TILE_MM, road_cost};
+use crate::network::{FlowChange, Line, Network, TILE_MM, road_cost};
 use crate::policy::{Policies, Policy};
 use crate::public_service::PublicState;
 use crate::rail::{LineId, Rail, StationId, rail_cost};
 use crate::rng::{RngPurpose, mix_words};
-use crate::routing::{AstarRouter, BAND_TICKS, Delays, GraphError};
+use crate::routing::{AstarRouter, BAND_TICKS, Delays, GraphError, strands_cars};
 use crate::schedule::bucket_at;
 use crate::state_hash::{StateHash, StateHasher};
 use crate::tile::{CHUNK_SIDE, ChunkCoord, TilePos, TileRect, WORLD_LIMIT, local_index};
@@ -153,10 +153,14 @@ pub enum DenyReason {
     NoBusStopSpace = 38,
     /// バスが停留所のあいだを走れる道がない。
     NoBusRoute = 39,
+    /// 直線が通る道路が、どれもすでにその向きの一方通行か、両方の向きに通れる道路である。
+    OneWayUnchanged = 40,
+    /// 一方通行にすると、車が出られないか、入れない所ができる（行き止まりや、街でただ 1 本の高速道路への道など）。
+    OneWayTraps = 41,
 }
 
 impl DenyReason {
-    pub const ALL: [DenyReason; 40] = [
+    pub const ALL: [DenyReason; 42] = [
         DenyReason::NotOwned,
         DenyReason::Water,
         DenyReason::NotEnoughMoney,
@@ -197,6 +201,8 @@ impl DenyReason {
         DenyReason::NoBusRoad,
         DenyReason::NoBusStopSpace,
         DenyReason::NoBusRoute,
+        DenyReason::OneWayUnchanged,
+        DenyReason::OneWayTraps,
     ];
 
     pub fn index(self) -> usize {
@@ -821,6 +827,33 @@ impl World {
         ApplyOutcome::Applied
     }
 
+    fn set_one_way(&mut self, from: TilePos, to: TilePos, on: bool) -> ApplyOutcome {
+        let Ok(line) = Line::between(from, to) else {
+            return ApplyOutcome::Rejected;
+        };
+        let changes = match self.check_one_way(&line, on) {
+            Ok(changes) => changes,
+            Err(reason) => return ApplyOutcome::Denied(reason),
+        };
+        self.trips
+            .note_before_change(&self.network, &changes.iter().map(|c| c.segment).collect());
+        self.network.change_one_way(&changes);
+        self.refresh_buildings();
+        let lost = self.trips.reroute(&self.network, &mut self.router.router);
+        self.end_commutes(lost);
+        ApplyOutcome::Applied
+    }
+
+    /// 直線 `line` の道路を一方通行にするか戻すときに、変わる区間。できなければ断る理由を返す。状態は変えない。
+    /// 画面が、選べる向きを示すために公開してある。
+    pub fn check_one_way(&self, line: &Line, on: bool) -> Result<Vec<FlowChange>, DenyReason> {
+        let changes = self.network.plan_one_way(line, on)?;
+        if on && strands_cars(&self.network, &changes) {
+            return Err(DenyReason::OneWayTraps);
+        }
+        Ok(changes)
+    }
+
     // 消した道路の建設費は払い戻さない。
     // 施設と建物も道路と同じく、長方形にかかれば取り除く。建物の下の区画は残すので、需要があればまた建つ。
     fn bulldoze(&mut self, area: TileRect) -> ApplyOutcome {
@@ -1083,6 +1116,7 @@ impl World {
                 command,
                 Command::BuildRoad { .. }
                     | Command::UpgradeRoad { .. }
+                    | Command::SetOneWay { .. }
                     | Command::BuildRail { .. }
                     | Command::Bulldoze { .. }
                     // 停まれる所は停止線から測り、停止線の位置は横断歩道の有無で変わる。
@@ -1108,6 +1142,7 @@ impl World {
             Command::BuyChunk { .. }
             | Command::BuildRoad { .. }
             | Command::UpgradeRoad { .. }
+            | Command::SetOneWay { .. }
             | Command::BuildRail { .. }
             | Command::CreateLine { .. }
             | Command::ExtendLine { .. }
@@ -1131,7 +1166,10 @@ impl World {
     fn apply_valid(&mut self, command: &Command) -> ApplyOutcome {
         if matches!(
             command,
-            Command::BuildRoad { .. } | Command::UpgradeRoad { .. } | Command::Bulldoze { .. }
+            Command::BuildRoad { .. }
+                | Command::UpgradeRoad { .. }
+                | Command::SetOneWay { .. }
+                | Command::Bulldoze { .. }
         ) {
             self.trips.catch_up(&self.network);
         }
@@ -1157,6 +1195,7 @@ impl World {
             Command::BuyChunk { coord } => self.buy_chunk(coord),
             Command::BuildRoad { from, to, kind } => self.build_road(from, to, kind),
             Command::UpgradeRoad { from, to, kind } => self.upgrade_road(from, to, kind),
+            Command::SetOneWay { from, to, on } => self.set_one_way(from, to, on),
             Command::BuildRail { from, to } => self.build_rail(from, to),
             Command::CreateLine { from, to } => {
                 outcome(self.rail.create_line(from, to).map(|_| ()))
@@ -1547,10 +1586,12 @@ mod tests {
             | DenyReason::AlreadyBuilt
             | DenyReason::NoBusRoad
             | DenyReason::NoBusStopSpace
-            | DenyReason::NoBusRoute => DenyReason::ALL.contains(&r),
+            | DenyReason::NoBusRoute
+            | DenyReason::OneWayUnchanged
+            | DenyReason::OneWayTraps => DenyReason::ALL.contains(&r),
         };
         assert!(DenyReason::ALL.into_iter().all(listed));
-        assert_eq!(DenyReason::ALL.len(), 40);
+        assert_eq!(DenyReason::ALL.len(), 42);
     }
     use crate::command::MAX_TAX_PERMILLE;
 

@@ -801,9 +801,9 @@ mod tests {
         .unwrap();
         let values = traffic_segment_values(sim.world());
         let segments = sim.road_segments();
-        assert_eq!(values.len() * 5, segments.len());
+        assert_eq!(values.len() * 6, segments.len());
         let highways = segments
-            .chunks(5)
+            .chunks(6)
             .filter(|s| s[4] == f64::from(crate::sim::segment_kind_code(SegmentKind::Highway)))
             .count();
         // 高速道路は 0、ほかの区間は車がいなければ「空いている」

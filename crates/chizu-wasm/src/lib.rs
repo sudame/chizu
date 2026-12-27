@@ -179,7 +179,8 @@ impl Simulation {
         self.0.network_version() as f64
     }
 
-    /// 区間ごとに `[a の x, a の y, b の x, b の y, 種類]`。座標はマスの座標で、種類は `sim::segment_kind_code`。
+    /// 区間ごとに `[a の x, a の y, b の x, b の y, 種類, 車の通る向き]`。座標はマスの座標で、
+    /// 種類は `sim::segment_kind_code`、向きは `sim::flow_code`。
     pub fn road_segments(&self) -> Vec<f64> {
         self.0.road_segments()
     }

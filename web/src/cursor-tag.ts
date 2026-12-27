@@ -40,6 +40,7 @@ const REASON_ICONS: readonly (readonly [string, string])[] = [
   ["信号", "i-signal"],
   ["交差点", "i-signal"],
   ["横断歩道", "i-signal"],
+  ["車が出られない", "i-car"],
   ["道路", "i-road"],
   ["駐車場", "i-parking"],
   ["施設", "i-service"],

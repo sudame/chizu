@@ -762,6 +762,7 @@ city.rec（種 0）を 80 日まで再生した街では、足す前と後で、
 pub enum Command {
     BuildRoad { from: TilePos, to: TilePos, kind: RoadKind },
     UpgradeRoad { from: TilePos, to: TilePos, kind: RoadKind },  // 直線が通る既存の区間の種類を、区間ごと変える
+    SetOneWay { from: TilePos, to: TilePos, on: bool },  // 直線が通る既存の区間を、区間ごと from から to への一方通行にするか戻す
     Bulldoze { area: TileRect },
     PaintZone { area: TileRect, zone: Option<ZoneKind> },   // None で区画を消す
     PlaceBuilding { kind: ServiceKind, at: TilePos, rotation: u8 },
@@ -775,6 +776,7 @@ pub enum Command {
 - 画面は JSON に近いオブジェクトで送り、`chizu-wasm` が `Command` に直す。値の範囲の検証は中核の `Command::validate` が行い、`chizu-wasm` はそれを呼んで不正なコマンドを捨てる。記録も同じ検証を通すので、記録に入ったコマンドは必ず読み戻せる。
 - Worker は受け取った順に番号を振り、まだ step していないいまの tick に `(tick, 番号, Command)` として記録し、その場で適用する。tick T の状態は「tick が T 以下のコマンドを番号順に適用し、step を T 回済ませたもの」と決める。再生（`replay`）で T tick 進めると、最後の step のあとで tick T のコマンドまで適用して終えるので、受けてすぐ適用した状態と一致する。一時停止中も同じで、止めたまま建てられる。`World` は適用済みの記録の次の番号を状態に持ち、途中の状態から続きを再生するときは、その番号より後の記録だけを適用する。再現に必要なのは、種とこの記録だけである。
 - `UpgradeRoad` は CS2 のアップグレードの道具にならい、形とノードを変えずに種類だけを変える。費用は建設費の差額で、下げても払い戻さない。区間は作り直すので ID が変わり、建物の出入口は付け直し、走っている移動は区間が分かれたときと同じく、いまの位置から経路を探し直す。車線が減って重なる車は、空くまで出発を待つ車にする。
+- `SetOneWay` は、区間の車の車線をすべて同じ向きに作り直す。道幅も車線の合計の本数も変えず、費用はかからない。向きは車線が持ち、区間には別に持たないので、書き出しの形は変わらない（`Network::one_way`）。逆向きの車のリンクは車線が 0 本になり、経路のグラフに出ない。歩道は両側に残る。バス通りのバスの車線は、進む向きの左端の 1 本になる。種類を変えても、途中で分けても、向きは残る。変えたあとの車のグラフで、出入りできなくなる区間ができれば `OneWayTraps` で断る（`routing::graph` の `strands_cars`）。画面は、詳細パネルの道路の欄で選べる向きを示すために、同じ見積もり `World::check_one_way` を読む
 - 計算の細かさは速度で変わり、結果も少し変わる。そのため速度の変更（`SetSimSpeed`）もコマンドとして記録する。
 - 画面の範囲はコマンドにしない。見ている人ごとに範囲が違っても、同じ記録から同じ街を再現できるようにするためである。
 - 一時停止は tick を進めないだけなので、記録しない。

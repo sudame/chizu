@@ -101,6 +101,11 @@ export type CommandMessage =
       toX: number;
       toY: number;
     }
+  /**
+   * 直線と同じ 1 歩を通る道路の区間を、区間ごと from から to への一方通行にするか（on が true）、
+   * 両方の向きに通れるように戻す。
+   */
+  | { kind: "SetOneWay"; fromX: number; fromY: number; toX: number; toY: number; on: boolean }
   /** 線路を (fromX, fromY) から (toX, toY) の直線に引く。駅の線路は駅を置くと同時にできる。 */
   | { kind: "BuildRail"; fromX: number; fromY: number; toX: number; toY: number }
   | { kind: "Bulldoze"; minX: number; minY: number; maxX: number; maxY: number }
@@ -161,7 +166,7 @@ export type CommandMessage =
 export type Outcome = "Applied" | "AppliedPartly" | "Denied" | "Rejected" | "NotImplemented";
 
 /** 区間 1 本の数の個数。chizu-wasm の road_segments と同じ。 */
-export const SEGMENT_STRIDE = 5;
+export const SEGMENT_STRIDE = 6;
 /** 線路 1 本の数の個数。chizu-wasm の rail_tracks と同じ。 */
 export const RAIL_TRACK_STRIDE = 7;
 /** 踏切 1 つの数の個数。chizu-wasm の rail_crossings と同じ。 */
