@@ -446,8 +446,8 @@ pub fn traffic_segment_values(world: &World) -> Vec<u8> {
 /// 軸が 2 つの信号の 1 周（ms）。交差点を抜けるのにこれより長くかかる車は、1 回の青では抜けられない列に並んでいる。
 const SIGNAL_CYCLE_MS: u64 = 2 * chizu_core::movement::signal::PHASE * 1_000;
 
-/// 区間ごとの、1 日のうち混むときに車が待たされる長さの段階。1 は短い、2 は信号 1 周の半分より長い、
-/// 3 は 1 周より長い、0 は高速道路である。並びは `Sim::road_segments` と同じである。
+/// 区間ごとの、1 日のうち混むときに車が待たされる長さの段階。1 は短い、2 は信号 1 周の半分以上、
+/// 3 は 1 周以上、0 は高速道路である。並びは `Sim::road_segments` と同じである。
 /// いまの待ちだけで見ると、夜には混む道が分からないので、ふだんの 1 日で決める。
 /// 1 時間だけの長い待ちは続かないので、2 番めに長い時間帯で見る。交通量で決めると、信号で待つだけで流れている道まで
 /// 入り、そこをバス通りにしても移動は速くならない。
@@ -459,15 +459,18 @@ pub fn day_waiting(world: &World) -> Vec<u8> {
             if s.kind == SegmentKind::Highway {
                 return 0;
             }
-            let mut waits = world.trips().road_waits(id);
-            waits.sort_unstable();
-            match waits[waits.len() - 2] {
-                SIGNAL_CYCLE_MS.. => 3,
-                w if w * 2 >= SIGNAL_CYCLE_MS => 2,
-                _ => 1,
-            }
+            waiting_level(world.trips().road_waits(id))
         })
         .collect()
+}
+
+fn waiting_level(mut waits: [u64; 24]) -> u8 {
+    waits.sort_unstable();
+    match waits[waits.len() - 2] {
+        SIGNAL_CYCLE_MS.. => 3,
+        w if w * 2 >= SIGNAL_CYCLE_MS => 2,
+        _ => 1,
+    }
 }
 
 fn traffic_value(level: Option<Congestion>) -> u8 {
@@ -746,6 +749,20 @@ mod tests {
         // 発電所は足り、浄水場のない網だけが残る
         assert_eq!(utility_gaps(sim.world()), [0, 1, 0, 0]);
         assert_eq!(sim.city_stats()[12..16], [0.0, 1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn waiting_level_needs_two_long_hours() {
+        let level = |hours: &[u64]| {
+            let mut waits = [0; 24];
+            waits[7..7 + hours.len()].copy_from_slice(hours);
+            waiting_level(waits)
+        };
+        assert_eq!(level(&[200_000]), 1);
+        assert_eq!(level(&[200_000, 34_999]), 1);
+        assert_eq!(level(&[200_000, 35_000]), 2);
+        assert_eq!(level(&[200_000, 69_999]), 2);
+        assert_eq!(level(&[70_000, 0, 200_000]), 3);
     }
 
     #[test]

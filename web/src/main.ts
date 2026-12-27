@@ -1401,7 +1401,7 @@ function upgradeLine(): { from: Tile; to: Tile } | null {
   return picked;
 }
 
-/** 混んだ道の印の縁の太さと、バスの通る道の線の、半分の太さ（マス）と下限（ピクセル）。 */
+/** 長く待たされる道の印の縁の太さと、バスの通る道の線の、半分の太さ（マス）と下限（ピクセル）。 */
 const BUS_STREET_EDGE_PX = 4;
 const BUS_ROUTE_HALF = 0.3;
 const BUS_ROUTE_PX = 2;

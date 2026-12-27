@@ -120,6 +120,13 @@ impl Row {
         self.delay_scaled(hour, self.scale_at(hour, u64::from(self.usual[hour])))
     }
 
+    /// 時間帯 `hour` に測った、ふだんの交通量での余計にかかる時間（ms）。測っていなければ 0 である。
+    /// 経路の計算と違って上限を掛けないので、短い道でも、実際に待たされた長さになる。
+    fn measured_wait(&self, hour: usize) -> u64 {
+        let scale = self.scale_at(hour, u64::from(self.usual[hour]));
+        (u64::from(self.took[hour]) * scale / 1_000).saturating_sub(self.free)
+    }
+
     /// 時間帯 `hour` に `n` 台が流れるときの、測った時間に掛ける補正（千分率）。
     fn scale_at(&self, hour: usize, n: u64) -> u64 {
         if self.capacity == 0 {
@@ -375,6 +382,7 @@ impl LinkStats {
     }
 
     /// 区間 `segment` の時間帯ごとの、ふだんの交通量で車が余計に待たされる時間（ms）。長いほうの向きを返す。
+    /// 車を測っていない時間帯は 0 である。
     pub(super) fn road_waits(&self, segment: SegmentId) -> [u64; HOURS] {
         let mut out = [0; HOURS];
         for dir in [Dir::Forward, Dir::Backward] {
@@ -385,7 +393,7 @@ impl LinkStats {
             };
             let Some(r) = self.row(link) else { continue };
             for (hour, wait) in out.iter_mut().enumerate() {
-                *wait = r.usual_delay(hour).max(*wait);
+                *wait = r.measured_wait(hour).max(*wait);
             }
         }
         out
@@ -490,7 +498,10 @@ mod tests {
         s.passed(back, 100, Tick(0));
         s.close_hour(Tick(HOUR_TICKS), true);
         let free = s.row(back).expect("リンクの行がない").free;
-        assert_eq!(s.road_waits(link.segment)[0], 100 * MS_PER_TICK - free);
+        let waits = s.road_waits(link.segment);
+        assert_eq!(waits[0], 100 * MS_PER_TICK - free);
+        // 測っていない時間帯を、測った時間帯の値で埋めない
+        assert!(waits[1..].iter().all(|w| *w == 0));
     }
 
     #[test]
