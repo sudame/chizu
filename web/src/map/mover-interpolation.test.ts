@@ -136,6 +136,9 @@ describe("MoverInterpolator", () => {
     run(i, TICK_MS * 4, 13, at(7));
     run(i, TICK_MS * 4.5, 13, at(7));
     expect([i.isStill(0), i.isStill(1)]).toEqual([true, true]);
+    // 補間しないほど tick が飛んだら、前の位置を忘れるので、止まっているとみなさない
+    run(i, TICK_MS * 5, 100, at(7));
+    expect([i.isStill(0), i.isStill(1)]).toEqual([false, false]);
   });
 
   it("速度の値ではなく、tick が届いた時刻の差から区間を測る", () => {

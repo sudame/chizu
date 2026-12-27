@@ -1,5 +1,5 @@
 // 主題図「公共交通」（docs/map-style.md の「主題図」）。駅まで歩く範囲の円、路線、駅を、薄めた地図の上に重ねる。
-// 値は chizu-wasm の rail_stats が、1 秒ほどごとに送る。列車ごとの混み具合は、列車の描き方（trains.ts）が窓の濃さで見せる。
+// 値は chizu-wasm の rail_stats が、1 秒ほどごとに送る。列車ごとの混み具合は、列車の描き方（trains.ts）が屋根の濃さで見せる。
 
 import { BUS_WALK_RADIUS, type BusStats, type BusStop } from "./bus.ts";
 import { laneLayout, lineColorCode, MAX_LANES, type RailLineInfo } from "./lines.ts";
