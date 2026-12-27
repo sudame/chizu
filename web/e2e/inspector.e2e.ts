@@ -77,7 +77,8 @@ test("住民のいる家を押すと、住民と、職場への線が出て、�
 });
 
 test("通勤の帯を押すと、行き先がすべて画面に入るまで地図を引く", async ({ page, game }) => {
-  await game.open(CONNECTED, 32, 3 * 7200);
+  // 職場が隣でも画面からはみ出すほど寄って始める
+  await game.open(CONNECTED, 96, 3 * 7200);
   const { x, y } = await game.firstBuilding();
   await game.panTo(x, y);
   const before = (await game.camera()).zoom;
