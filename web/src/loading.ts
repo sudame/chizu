@@ -6,11 +6,18 @@ import { type LoadingProgress, loadingProgress } from "./loading-progress.ts";
 /** 溶けて消える長さ。index.html の #loading の transition に、余裕を足した値。 */
 const FADE_MS = 400;
 
+/** 待たせている理由。ダウンロードの理由は、スクリプトが届く前から出せるように index.html に書いてある。 */
+const REASONS = {
+  adjust: "新しいバージョン向けに、セーブデータを調整しています",
+};
+
 export interface LoadingScreen {
   /** まだ画面を覆っているか。 */
   covering: () => boolean;
   /** 進んだ所を伝え、バーを伸ばす。 */
   advance: (step: (progress: LoadingProgress) => void) => void;
+  /** 待たせている理由をバーの下に出す。すぐ終わるときに見せないよう、少したってから現れる。null なら消す。 */
+  explain: (reason: keyof typeof REASONS | null) => void;
   /** 地図が見えたので、読み込み画面を消す。2 回目からは何もしない。 */
   finish: () => void;
   /** 始められなかったことを示す。もう消したあとと、2 回目からは何もしない。 */
@@ -20,6 +27,7 @@ export interface LoadingScreen {
 export function setupLoading(root: HTMLElement): LoadingScreen {
   const detail = root.querySelector<HTMLElement>("#loading-error-detail");
   const bar = root.querySelector<HTMLElement>("#loading-bar");
+  const reasonText = root.querySelector<HTMLElement>("#loading-reason");
   const progress = loadingProgress();
   const advance = (step: (progress: LoadingProgress) => void) => {
     step(progress);
@@ -32,6 +40,13 @@ export function setupLoading(root: HTMLElement): LoadingScreen {
   return {
     covering: () => open,
     advance,
+    explain: (reason) => {
+      if (reasonText === null || reasonText.dataset.reason === (reason ?? "")) {
+        return;
+      }
+      reasonText.dataset.reason = reason ?? "";
+      reasonText.textContent = reason === null ? "" : REASONS[reason];
+    },
     finish: () => {
       if (!open) {
         return;

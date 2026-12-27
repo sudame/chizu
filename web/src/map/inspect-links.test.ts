@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { InspectLink } from "../inspect-detail.ts";
-import { bundleLinks, bundlePaths, chevrons, linkPath } from "./inspect-links.ts";
+import {
+  bundleLinks,
+  bundlePaths,
+  chevrons,
+  drawnLinks,
+  linkPath,
+  MAX_LINES,
+} from "./inspect-links.ts";
 
 const link = (over: Partial<InspectLink>): InspectLink => ({
   x: 20,
@@ -12,6 +19,27 @@ const link = (over: Partial<InspectLink>): InspectLink => ({
 });
 const self = { x: 10, y: 10 };
 const origin = { x: 8, y: 8 };
+
+describe("drawnLinks", () => {
+  const many = (n: number, over: Partial<InspectLink> = {}) =>
+    Array.from({ length: n }, (_, k) => link({ x: 20 + k, count: k + 1, ...over }));
+
+  it("受け持つ家が多いときは、線を引かない", () => {
+    expect(drawnLinks(many(MAX_LINES, { role: "service" }))).toHaveLength(MAX_LINES);
+    expect(drawnLinks(many(MAX_LINES + 1, { role: "service" }))).toEqual([]);
+    expect(drawnLinks(many(MAX_LINES + 1, { role: "parking" }))).toEqual([]);
+  });
+
+  it("駅を使う人は、人数の多い建物だけに引く", () => {
+    const drawn = drawnLinks(many(100, { role: "travel" }));
+    expect(drawn).toHaveLength(MAX_LINES);
+    expect(Math.min(...drawn.map((l) => l.count))).toBe(61);
+  });
+
+  it("通勤と用事の線は、いくつあってもすべて引く", () => {
+    expect(drawnLinks(many(100))).toHaveLength(100);
+  });
+});
 
 describe("bundleLinks", () => {
   it("家からは行き先へ、職場へは家から描く", () => {

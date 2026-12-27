@@ -1,3 +1,4 @@
+import { setupBgm } from "./bgm/panel.ts";
 import {
   type CityStats,
   demandBar,
@@ -872,11 +873,17 @@ const layerPanel = element<HTMLElement>("#layer-panel");
 new MutationObserver(() => {
   document.body.toggleAttribute("data-layers-open", !layerPanel.hidden);
 }).observe(layerPanel, { attributes: true, attributeFilter: ["hidden"] });
-// 通知センターの一覧を開いているあいだも、狭い画面で隅の部品と知らせが重なるので、CSS で隠す
-const noticePanel = element<HTMLElement>("#notice-panel");
-new MutationObserver(() => {
-  document.body.toggleAttribute("data-notices-open", !noticePanel.hidden);
-}).observe(noticePanel, { attributes: true, attributeFilter: ["hidden"] });
+setupBgm(popovers);
+// 右上のボタンで開く欄（通知センターの一覧と音楽）を開いているあいだも、狭い画面で隅の部品と知らせが重なるので、CSS で隠す
+const cornerPanels = [element<HTMLElement>("#notice-panel"), element<HTMLElement>("#bgm-panel")];
+for (const panel of cornerPanels) {
+  new MutationObserver(() => {
+    document.body.toggleAttribute(
+      "data-corner-open",
+      cornerPanels.some((p) => !p.hidden),
+    );
+  }).observe(panel, { attributes: true, attributeFilter: ["hidden"] });
+}
 const zoomInButton = element<HTMLButtonElement>("#zoom-in");
 const zoomOutButton = element<HTMLButtonElement>("#zoom-out");
 /** 主題図を画面と Worker に伝える。 */
@@ -3992,6 +3999,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   }
   if (message.kind === "download") {
     loadingScreen.advance((p) => p.download(message.ratio));
+    if (message.ratio === 1) {
+      loadingScreen.explain(null);
+    }
     return;
   }
   if (message.kind === "chunks") {

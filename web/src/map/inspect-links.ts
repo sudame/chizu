@@ -28,6 +28,11 @@ const LINK_COLORS: Record<number, string> = {
 };
 /** 絵つきの丸を付ける線の数の上限。これより多ければ点にする。 */
 export const MAX_ICON_ENDS = 12;
+/**
+ * 受け持つ家と、駅を使う人の建物に引く線の数の上限。大きな街の埋立地や学校は 100 棟以上を受け持ち、
+ * すべてに線を引くと、地図を塗りつぶして、どこを受け持つのかも読めなくなる。
+ */
+export const MAX_LINES = 40;
 /** 線のふくらみ。両端の距離に対する割合。 */
 const BEND = 0.14;
 
@@ -57,6 +62,25 @@ export function linkPath(a: Point, b: Point): string {
 /** 線の束。色、太さ、破線の形の同じ線は 1 つの path にまとめる。 */
 export type LinkBundle = { color: string; width: number; dotted: boolean; d: string };
 
+/**
+ * 線を引く相手を選ぶ。引かない相手も、先の点は残る。受け持つ家は、多ければどれも引かない。線はどれも同じ施設へ
+ * 向かい、点だけで伝わる。駅を使う人は、太さが人数を伝えるので、人数の多い建物だけに引く。
+ */
+export function drawnLinks(links: readonly InspectLink[]): readonly InspectLink[] {
+  if (links.length <= MAX_LINES) {
+    return links;
+  }
+  const service = (l: InspectLink) => l.role === "service" || l.role === "parking";
+  const many = links.filter(service).length > MAX_LINES;
+  const busiest = new Set(
+    links
+      .filter((l) => l.role === "travel")
+      .sort((a, b) => b.count - a.count)
+      .slice(0, MAX_LINES),
+  );
+  return links.filter((l) => (service(l) ? !many : l.role !== "travel" || busiest.has(l)));
+}
+
 /** 線を束にまとめる。座標は `origin` からの距離で、人の向かう向き（家から行き先）に描く。 */
 export function bundleLinks(
   links: readonly InspectLink[],
@@ -66,7 +90,7 @@ export function bundleLinks(
 ): LinkBundle[] {
   const bundles = new Map<string, LinkBundle>();
   const local = (p: Point) => ({ x: p.x - origin.x, y: p.y - origin.y });
-  for (const l of links) {
+  for (const l of drawnLinks(links)) {
     const color = LINK_COLORS[l.zone] ?? "#5f6368";
     const width = linkWidth(l);
     const dotted = l.role === "errand";

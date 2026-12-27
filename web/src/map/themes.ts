@@ -7,6 +7,7 @@ import type { LayerCode, ServiceName } from "../protocol/messages.ts";
 import { PUBLIC_ICONS, PUBLIC_SERVICES, type PublicServiceId } from "../public-services.ts";
 import { HIGHWAY_CODE } from "./lanes.ts";
 import {
+  CARLESS_LEVELS,
   GREEN_LAYER,
   GREEN_LEVELS,
   LAND_LAYER,
@@ -390,12 +391,16 @@ export function themeLegend(
     }
     case "parking":
       return [
-        {
-          label: "車を持てない世帯の家",
-          kind: "hatch",
-          color: cssColor(THEME_COLORS.carlessHome),
-          accent: cssColor(THEME_COLORS.carlessHatch),
-        },
+        ...onScale(
+          CARLESS_LEVELS.map(
+            (l): ThemeLegendItem => ({
+              label: `車を持てない世帯：${l.label}`,
+              kind: "fill",
+              color: cssColor(l.color),
+            }),
+          ),
+          ["車を持てない 少ない", "とても多い"],
+        ),
         ...onScale(
           PARKING_LOT_LEVELS.map(
             (l): ThemeLegendItem => ({
@@ -486,7 +491,7 @@ export function renderThemeLegend(
     compact && items.some((item) => item.scale !== undefined),
   );
   container.replaceChildren(
-    ...items.map((item) => {
+    ...items.flatMap((item, i) => {
       const li = document.createElement("li");
       li.dataset.kind = item.kind;
       if (compact && item.scale !== undefined) {
@@ -509,7 +514,13 @@ export function renderThemeLegend(
       text.className = "theme-label";
       text.textContent = compact ? (item.short ?? item.label) : item.label;
       li.append(sample, text);
-      return li;
+      // 2 本目の物差しは、次の行から始める
+      if (compact && item.scale === "first" && items[i - 1]?.scale !== undefined) {
+        const line = document.createElement("li");
+        line.setAttribute("aria-hidden", "true");
+        return [line, li];
+      }
+      return [li];
     }),
   );
 }

@@ -54,7 +54,21 @@ async function expectMoverDrawn(game: Game, keys: MoverKey[]): Promise<void> {
 test("6 日の記録を Worker で再生すると、chizu-cli と同じ状態ハッシュになる", async ({ game }) => {
   // 通勤、日をまたぐ処理、建物の段階の上がり、家のない世帯が出ていく処理、電気と水道、取り壊しが入る
   test.setTimeout(180_000);
-  await game.load(replayRecord(`${GOLDEN}/long_run.rec`, SEED, 6 * TICKS_PER_DAY), 120_000);
+  const save = replayRecord(`${GOLDEN}/long_run.rec`, SEED, 6 * TICKS_PER_DAY);
+  await game.start();
+  await game.putSave("manual-1", save);
+  await game.page.reload();
+  // 再生が終わると消えるので、押す前から待つ
+  const explained = game.page.waitForFunction(() =>
+    document
+      .querySelector("#loading-reason")
+      ?.textContent?.includes("セーブデータを調整しています"),
+  );
+  await game.page.locator('#save-start button[data-load="manual-1"]').click();
+  await explained;
+  await expect(game.saveOpen).toHaveAttribute("data-loaded-hash", save.meta.stateHash, {
+    timeout: 120_000,
+  });
   await expect(game.saveOpen).toHaveAttribute("data-from-state", "false");
   await expect(game.saveOpen).toHaveAttribute("data-rules-changed", "false");
   // 再生するあいだ、進み具合が届いている

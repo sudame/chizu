@@ -97,6 +97,7 @@ const STATES: {
   },
   { name: "レイヤー", open: [press("#layers-open")], shown: ["#layer-panel"] },
   { name: "通知センター", open: [notices], shown: ["#notice-panel"] },
+  { name: "音楽", open: [press("#bgm-open")], shown: ["#bgm-panel"] },
   // 狭い幅では、一覧が検査の欄や詳細の欄を隠す
   { name: "検査の欄と通知センター", open: [inspector, notices], shown: ["#notice-panel"] },
   { name: "詳細と通知センター", open: [details, notices], shown: ["#notice-panel"] },
@@ -139,7 +140,7 @@ function measure(page: Page) {
     };
     const covered = [
       ...document.querySelectorAll<HTMLElement>(
-        "#hudbar button, #toolbar button, #map-controls .map-button, #notice-bell, #share-open, #feedback-open, .tool-menu button, #layer-panel button",
+        "#hudbar button, #toolbar button, #map-controls .map-button, #notice-bell, #share-open, #bgm-open, #feedback-open, .tool-menu button, #layer-panel button",
       ),
     ]
       .filter((b) => {
@@ -166,6 +167,8 @@ function measure(page: Page) {
       "#notice-panel",
       "#notice-bell",
       "#share-open",
+      "#bgm-open",
+      "#bgm-panel",
       "#feedback-open",
       "#tool-status",
       ".tool-menu:not([hidden])",
@@ -228,7 +231,7 @@ for (const { name, city, open, shown } of STATES) {
 }
 
 /** 横向きのスマホで見る並び。2 つを同時に開くものは、この高さには収まらない。 */
-const LANDSCAPE = ["道路の 2 段目", "サービスの 2 段目", "通知センター", "レイヤー"];
+const LANDSCAPE = ["道路の 2 段目", "サービスの 2 段目", "通知センター", "音楽", "レイヤー"];
 /** 地図の左に開き、中を読む欄。 */
 const READ = ["詳細", "収支", "検査の欄"];
 
@@ -274,6 +277,27 @@ for (const { name, open, shown } of STATES.filter((s) =>
     }
   });
 }
+
+test("背の低い横向きのスマホでも、右上のボタンがレイヤーのボタンを覆わない", async ({
+  page,
+  game,
+}) => {
+  await game.start();
+  // 本番のビルドでは、同じ所に GitHub へのリンクがいつも出る
+  await page.locator("#feedback-open").evaluate((el) => {
+    (el as HTMLElement).hidden = false;
+  });
+  for (const [width, height] of [
+    [844, 340],
+    [740, 360],
+    [667, 335],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await afterFrames(page);
+    const { covered } = await measure(page);
+    expect.soft(covered, `${width}×${height} で覆われたボタン`).toEqual([]);
+  }
+});
 
 // 知らせや警告が出ると凡例は譲るので、出ていないときの重なりを見る
 test("スマホで項目の多い凡例を浮かべても、部品が重ならない", async ({ page, game }) => {
