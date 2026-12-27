@@ -120,6 +120,7 @@ main に入ったコミットは、CI（`.github/workflows/ci.yml`）がすべ�
 - SharedArrayBuffer を使うので、`_headers` で全パスに COOP と COEP を付ける。値は `web/vite.config.ts` の開発サーバーとそろえる。
 - ゾーン `sudame.net` のルート `chizu.sudame.net/*` で受ける。DNS のレコードは別のリポジトリで持つので、ここでは作らない（`custom_domain` は使わない）。`workers.dev` とプレビューの URL は出さない。
 - 公開のワークフローは、CI を通ったコミットから `mise run build:web` で本番の形をビルドし直す。CI の `build` ジョブが作る `web/dist` は e2e のモードなので使わない。`deploy:upload` は、本番のビルドでない `web/dist` を断る。
+- 配る WASM に入るライブラリのライセンスの文は、`build:wasm` が `scripts/licenses.mjs` で `web/public/` に書き出し、<https://chizu.sudame.net/licenses.txt> で読める。Git には入れない。画面の絵、音、フォントなど、ほかから持ってきたものを足すときは、使ってよい条件を確かめ、文を添える必要があればここに足す。
 - 応答のキャッシュは Cloudflare の既定（毎回 ETag で確かめる）に任せる。`_headers` の規則は 404 の応答にも付くので、`/assets/*` に長いキャッシュを付けると、版が入れ替わる途中の 404 をブラウザが覚えてしまう。
 - main の CI は取り消さずに 1 本ずつ走る。CI を通ったコミットは、公開中の版より古くなければ、main の先頭でなくても出す。マージが続いても公開が止まらず、古い CI を再実行しても新しい版を上書きしない。
 - 公開中のコミットは、`deploy:upload` が一緒に置く <https://chizu.sudame.net/version.txt> で分かる。前後の判定は `scripts/deploy-newer.sh` にある。main にないコミットを手元から出すと、次からの公開は比べられずに落ちる。main を取り出して `mise run deploy` で出し直せば直る。

@@ -810,6 +810,14 @@
         color: var(--bad);
       }
       /* 公開する本番のビルドだけに出す、開発中であることの断り。道具の 2 段目と地図のボタンに重ならない幅で折り返す */
+      #licenses-link {
+        padding: 2px 8px;
+        font-size: 11px;
+        color: var(--ink-sub);
+        pointer-events: auto;
+        background: rgb(255 255 255 / 85%);
+        border-radius: var(--r-button);
+      }
       #dev-notice {
         box-sizing: border-box;
         max-width: 164px;
@@ -5433,6 +5441,7 @@
       <!-- /dev-only -->
       <!-- prod-only -->
       <p id="dev-notice">開発中のため、保存したデータは予告なく消えることがある</p>
+      <a id="licenses-link" href="/licenses.txt" target="_blank" rel="noopener">ライセンス</a>
       <!-- /prod-only -->
       <p id="status" data-state="loading"></p>
       <div id="scale">

@@ -77,6 +77,9 @@ test("本番のビルドを開くと、街が動き、開発中の断りが見�
   await openProd(page, async () => {
     await expect(page.locator("#dev-notice")).toBeVisible();
     await expect(page.locator("#dev-notice")).toHaveText(NOTICE);
+    // 文そのものは build:wasm が書き出すので、ここではリンクだけを見る
+    await expect(page.locator("#licenses-link")).toBeVisible();
+    await expect(page.locator("#licenses-link")).toHaveAttribute("href", "/licenses.txt");
     // 動いているあいだは、スレッドの本数のような作る人向けの文を出さない
     await expect(page.locator("#status")).toBeHidden();
     await expect(
@@ -85,7 +88,9 @@ test("本番のビルドを開くと、街が動き、開発中の断りが見�
   });
 });
 
-test("開発中の断りが、道具の 2 段目と地図のボタンに重ならない", async ({ page }) => {
+test("開発中の断りとライセンスのリンクが、道具の 2 段目と地図のボタンに重ならない", async ({
+  page,
+}) => {
   await openProd(page, async () => {
     // 2 段目はそれぞれ幅が違うので、すべて開いて見る
     const menus = await page
@@ -175,16 +180,17 @@ function overlapped(page: Page): Promise<string[]> {
         ? null
         : r;
     };
-    const notice = visibleBox("#dev-notice");
+    const notes = [visibleBox("#dev-notice"), visibleBox("#licenses-link")];
     return ["#toolstack", "#map-controls", "#hudbar"].filter((selector) => {
       const box = visibleBox(selector);
-      return (
-        notice !== null &&
-        box !== null &&
-        notice.left < box.right &&
-        box.left < notice.right &&
-        notice.top < box.bottom &&
-        box.top < notice.bottom
+      return notes.some(
+        (note) =>
+          note !== null &&
+          box !== null &&
+          note.left < box.right &&
+          box.left < note.right &&
+          note.top < box.bottom &&
+          box.top < note.bottom,
       );
     });
   });

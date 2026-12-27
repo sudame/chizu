@@ -5,3 +5,7 @@
 
 # /assets/* に長いキャッシュは付けない。この規則は 404 の応答にも付くので、版が入れ替わる途中の 404 をブラウザが覚えてしまう。
 # 付けなければ、Cloudflare は毎回 ETag で確かめさせる
+
+# 日本語の文が化けないよう、文字の符号を示す
+/licenses.txt
+  Content-Type: text/plain; charset=utf-8

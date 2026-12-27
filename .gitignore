@@ -8,6 +8,9 @@ feedback/
 # wasm-bindgen が作るつなぎのコード。package.json だけは手で書いたものを置く
 web/wasm/*
 !web/wasm/package.json
+# scripts/licenses.mjs が書き出す、配るライブラリのライセンスの文
+web/public/licenses.txt
+web/public/licenses-rust-std.html
 
 # wrangler が手元に置く一時ファイル
 .wrangler/
