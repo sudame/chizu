@@ -1042,6 +1042,11 @@ impl Network {
         })
     }
 
+    /// 直線 `line` の 1 歩を、どれかの区間が通るか。高架を道路の真上に沿わせないために使う。
+    pub(crate) fn shares_steps(&self, line: &Line) -> bool {
+        (0..line.len).any(|k| self.shares_step(line.tile(k), line.tile(k + 1)))
+    }
+
     /// 斜めの直線 `line` が、どれかの斜めの区間とマスの角で交わるか。線路を引くときに道路と比べるのに使う。
     pub(crate) fn crosses_corner(&self, line: &Line) -> bool {
         line.is_diagonal()

@@ -278,6 +278,7 @@ pub fn command_name(command: &Command) -> &'static str {
         Command::UpgradeRoad { .. } => "UpgradeRoad",
         Command::SetOneWay { .. } => "SetOneWay",
         Command::BuildRail { .. } => "BuildRail",
+        Command::BuildElevatedRail { .. } => "BuildElevatedRail",
         Command::CreateLine { .. } => "CreateLine",
         Command::ExtendLine { .. } => "ExtendLine",
         Command::InsertLineStation { .. } => "InsertLineStation",

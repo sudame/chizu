@@ -17,9 +17,11 @@ use std::collections::BTreeSet;
 use smallvec::SmallVec;
 
 use super::{DenyReason, World};
+use crate::chunk::Layer;
 use crate::command::Heading;
 use crate::movement::RailCrossings;
 use crate::network::Line;
+use crate::rail::RailPlan;
 use crate::tile::TilePos;
 use crate::units::Tick;
 
@@ -168,22 +170,33 @@ impl World {
             }
             Command::BuildRail { from, to } => {
                 let line = Line::between(*from, *to).ok()?;
-                self.check_rail_crossings_detailed(&line).err()
+                let plan = self.rail.plan_rail(&line, Layer::Ground);
+                self.check_rail_crossings_detailed(&plan).err()
             }
             _ => None,
         }
     }
 
-    /// 線路の直線 `line` が道路を横切る所を確かめ、踏切の両隣としてノードを置く歩数を返す。
-    /// 道路のマスはまだ確かめていない前提で、踏切にできない横切り方なら理由を返す。
-    pub(crate) fn check_rail_crossings(&self, line: &Line) -> Result<BTreeSet<u64>, DenyReason> {
-        self.check_rail_crossings_detailed(line)
+    /// 地上に引く線路の計画 `plan` が道路を横切る所を確かめ、踏切の両隣としてノードを置く歩数を返す。
+    /// 道路のマスはまだ確かめていない前提で、踏切にできない横切り方なら理由を返す。高架は踏切を作らない。
+    pub(crate) fn check_rail_crossings(
+        &self,
+        plan: &RailPlan,
+    ) -> Result<BTreeSet<u64>, DenyReason> {
+        self.check_rail_crossings_detailed(plan)
             .map_err(|d| d.reason)
     }
 
     /// [`Self::check_rail_crossings`] で、断る場所も返すもの。
-    fn check_rail_crossings_detailed(&self, line: &Line) -> Result<BTreeSet<u64>, CrossingDenial> {
-        let ks: Vec<u64> = (0..=line.len)
+    fn check_rail_crossings_detailed(
+        &self,
+        plan: &RailPlan,
+    ) -> Result<BTreeSet<u64>, CrossingDenial> {
+        let line = &plan.line;
+        let Some((lo, hi)) = plan.level().filter(|_| plan.layer == Layer::Ground) else {
+            return Ok(BTreeSet::new());
+        };
+        let ks: Vec<u64> = (lo..=hi)
             .filter(|k| self.network.is_road_tile(line.tile(*k)))
             .collect();
         let tiles: Vec<TilePos> = ks.iter().map(|k| line.tile(*k)).collect();
@@ -195,11 +208,7 @@ impl World {
                 return Err(DenyReason::Occupied.into());
             }
             // 既にある踏切のマスを通ると、そこに線路のノードができる。
-            if k == 0
-                || k == line.len
-                || self.network.node_at(c).is_some()
-                || self.rail.is_crossing(c)
-            {
+            if k == lo || k == hi || self.network.node_at(c).is_some() || self.rail.is_crossing(c) {
                 return Err(DenyReason::NodeOnCrossing.into());
             }
             let s = self.network.segment(seg).expect("区間がない");
@@ -230,6 +239,13 @@ impl World {
 
     /// [`Self::check_road_crossings`] で、断る場所も返すもの。
     fn check_road_crossings_detailed(&self, line: &Line) -> Result<Vec<TilePos>, CrossingDenial> {
+        if line.tiles().any(|t| self.rail.is_ramp_tile(t)) {
+            return Err(DenyReason::RampBlocked.into());
+        }
+        // 高架の真下に沿う道路は、見えなくなるので断る。横切るのはよい。
+        if self.rail.runs_above(line) {
+            return Err(DenyReason::Occupied.into());
+        }
         let ks: Vec<u64> = (0..=line.len)
             .filter(|k| self.rail.is_rail_tile(line.tile(*k)))
             .collect();

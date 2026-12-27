@@ -188,30 +188,32 @@ fn turns_at(rail: &Rail, node: RailNodeId) -> bool {
     !bends(&arms).is_empty()
 }
 
-/// 点 `p` に、線路の曲線が張り出してはいけないものがあるか。
-fn blocked(world: &World, p: V) -> bool {
+/// 点 `p` に、層 `layer` の線路の曲線が張り出してはいけないものがあるか。高架は、道路と水辺の上へ張り出してよい。
+fn blocked(world: &World, on: Layer, p: V) -> bool {
     let t = TilePos::new(p.0.floor() as i64, p.1.floor() as i64);
     let Some(chunk) = t.chunk().and_then(|c| world.chunk(c)) else {
         return false;
     };
     let (lx, ly) = t.local();
+    let high = on == Layer::Elevated;
     if chunk.terrain().is_water(lx, ly) {
-        return true;
+        return !high;
     }
     let Some(layer) = chunk.layer(Layer::Ground) else {
         return false;
     };
     match layer.occupancy[chizu_core::tile::local_index(lx, ly)] {
-        TileUse::Empty | TileUse::Rail => false,
+        TileUse::Empty | TileUse::Rail | TileUse::Viaduct => false,
         TileUse::Building => [p.0, p.1]
             .iter()
             .all(|v| (BUILDING_INSET..=1.0 - BUILDING_INSET).contains(&v.rem_euclid(1.0))),
-        TileUse::Road | TileUse::Facility | TileUse::Station | TileUse::Crossing => true,
+        TileUse::Road | TileUse::Crossing => !high,
+        TileUse::Facility | TileUse::Station => true,
     }
 }
 
 /// 曲がりの内側の縁が、何にもかからないか。
-fn is_clear(world: &World, corner: V, (d0, d1): (V, V), cut: f64) -> bool {
+fn is_clear(world: &World, on: Layer, corner: V, (d0, d1): (V, V), cut: f64) -> bool {
     let side = (d0.0 * d1.1 - d0.1 * d1.0).signum();
     // 円弧の両端の近くは直線とほとんど重なるので、張り出しの大きい真ん中だけを見る
     (2..=14).all(|k| {
@@ -219,7 +221,7 @@ fn is_clear(world: &World, corner: V, (d0, d1): (V, V), cut: f64) -> bool {
         let edge = (p.0 - d.1 * side * CLEAR_HALF, p.1 + d.0 * side * CLEAR_HALF);
         // まっすぐな線路のマスの中なら、曲げなくてもそこを通る
         let t = TilePos::new(edge.0.floor() as i64, edge.1.floor() as i64);
-        world.rail().is_rail_tile(t) || !blocked(world, edge)
+        !world.rail().tracks_on(on, t).is_empty() || !blocked(world, on, edge)
     })
 }
 
@@ -240,9 +242,10 @@ fn cut_at(world: &World, node: RailNodeId) -> Option<f64> {
             if rail.track(*id)?.station.is_some() {
                 limit = limit.min(CUT_IN_STATION);
             }
-            // 踏切はノードの隣のマスにだけある
+            // 踏切はノードの隣のマスにだけある。高架は踏切の上を越えるだけである
             let line = rail.track_line(*id)?;
-            for t in line.tiles().filter(|t| rail.is_crossing(*t)) {
+            let low = rail.track(*id)?.layer == Layer::Ground;
+            for t in line.tiles().filter(|t| low && rail.is_crossing(*t)) {
                 let (c, at) = (center(t), center(n.tile));
                 limit = limit.min((c.0 - at.0).hypot(c.1 - at.1) - CROSSING_CLEAR);
             }
@@ -255,10 +258,11 @@ fn cut_at(world: &World, node: RailNodeId) -> Option<f64> {
     }
     let limit = arms.iter().map(|a| a.limit).fold(f64::INFINITY, f64::min);
     let corner = center(n.tile);
-    let wide = CUTS
-        .iter()
-        .map(|c| c.min(limit))
-        .find(|c| bends.iter().all(|b| is_clear(world, corner, *b, *c)));
+    let wide = CUTS.iter().map(|c| c.min(limit)).find(|c| {
+        bends
+            .iter()
+            .all(|b| is_clear(world, n.layer, corner, *b, *c))
+    });
     Some(wide.unwrap_or(CUT_TIGHT.min(limit)))
 }
 
@@ -569,6 +573,12 @@ impl RailCourse {
         rail.track(id).map_or([0.0; 2], |t| {
             [t.a, t.b].map(|n| self.cuts.get(&n).copied().unwrap_or(0.0))
         })
+    }
+
+    /// 路線 `line` の道筋の、始まりからの道のり `s`（マス。0 以上で 1 周より短い）が、進路の何番目の要素にあるか。
+    pub fn leg_at(&self, line: LineId, s: f64) -> Option<usize> {
+        let (bases, _) = self.lines.get(&line)?;
+        bases.partition_point(|b| *b <= s).checked_sub(1)
     }
 
     /// 路線 `line` の、ホームの選び方が `bays` の列車が通る道筋と、進路の要素 `pos` の始まりまでの道のり（マス）。

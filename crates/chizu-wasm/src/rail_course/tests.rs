@@ -192,3 +192,26 @@ fn a_stopped_line_has_no_course() {
     let course = RailCourse::of(&w);
     assert!(course.paths.is_empty() && course.crossovers.is_empty());
 }
+
+/// 高架の曲がりは、下の道路にはばまれずに緩く曲がる。
+#[test]
+fn viaducts_curve_over_roads() {
+    let mut w = World::new_with_money(0, Money(1_000_000_000)).with_unlimited_land();
+    let high = |from: (i64, i64), to: (i64, i64)| Command::BuildElevatedRail {
+        from: at(from.0, from.1),
+        to: at(to.0, to.1),
+    };
+    let road = |from: (i64, i64), to: (i64, i64)| Command::BuildRoad {
+        from: at(from.0, from.1),
+        to: at(to.0, to.1),
+        kind: RoadKind::Small,
+    };
+    apply(&mut w, [high((0, 8), (20, 8)), high((20, 8), (40, 28))]);
+    let cut = |w: &World| {
+        let node = w.rail().node_on(Layer::Elevated, at(20, 8)).unwrap();
+        RailCourse::of(w).cuts[&node]
+    };
+    assert_eq!(cut(&w), CUTS[0]);
+    apply(&mut w, [road((18, 0), (18, 20)), road((21, 0), (21, 20))]);
+    assert_eq!(cut(&w), CUTS[0]);
+}

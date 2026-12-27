@@ -19,8 +19,8 @@ export const MAX_ROAD_TILES = 1024;
 export type Tool =
   | { kind: "none" }
   | { kind: "road"; road: RoadKindName }
-  /** 線路を、始点と終点のマスを押して直線に引く。 */
-  | { kind: "rail" }
+  /** 線路を、始点と終点のマスを押して直線に引く。high なら高架で引く。 */
+  | { kind: "rail"; high: boolean }
   /** 駅を 1 つずつ押して、路線を作る・延ばす。 */
   | { kind: "line" }
   /** 道路を順に押して、バスの路線を作る・延ばす。 */
@@ -132,8 +132,9 @@ export function toolHint(tool: Tool, touch = false): string {
   }
 }
 
-export function buildRailCommand(from: Tile, to: Tile): CommandMessage {
-  return { kind: "BuildRail", fromX: from.x, fromY: from.y, toX: to.x, toY: to.y };
+export function buildRailCommand(high: boolean, from: Tile, to: Tile): CommandMessage {
+  const kind = high ? "BuildElevatedRail" : "BuildRail";
+  return { kind, fromX: from.x, fromY: from.y, toX: to.x, toY: to.y };
 }
 
 /** 駅まで歩く範囲（マス）。chizu-core の設計（docs/design.md の 3.10）の `STATION_WALK_RADIUS` と同じ。 */

@@ -37,6 +37,8 @@ function encode(
     turnLimit?: [number, number, number, number];
     /** 上限を決めているものの [種類(0 なし、1 待てる所、2 区画の分け前), 区画の枠, 路線の分, 分け合う路線の数]。 */
     capLimit?: [number, number, number, number];
+    /** 線路の高さの番号。 */
+    level?: number;
     /** 折り返せる本数を区画の分で抑えているときの [区画の枠, 路線の分, 分け合う路線の数]。 */
     turnZone?: [number, number, number];
   } = {},
@@ -65,7 +67,7 @@ function encode(
       ...(opts.turnZone ? [1, ...opts.turnZone] : [0, 0, 0, 0]),
     ],
     ...[0, 0, 30, 0],
-    ...[3, 5, 25, 5],
+    ...[3, 5, 25, 5, opts.level ?? 0],
     ...(opts.shared ?? []).flat(),
   ];
 }
@@ -86,7 +88,7 @@ describe("路線の一覧", () => {
       { x: 30, y: 0 },
     ]);
     expect(lines[0]?.tracks).toEqual([{ a: { x: 3, y: 5 }, b: { x: 25, y: 5 } }]);
-    expect(encode(0).length).toBe(LINE_HEADER + 4 + 4);
+    expect(encode(0).length).toBe(LINE_HEADER + 4 + 5);
   });
 
   test("途中で切れた並びは、読めたところまでにする", () => {
@@ -111,6 +113,14 @@ describe("路線の一覧", () => {
     const one = lineMeshes(parseLines(encode(0)));
     expect(meshes.far.vertexCount).toBe(one.far.vertexCount * 2);
     expect(lineMeshes([]).far.vertexCount).toBe(0);
+  });
+
+  test("高架を通る路線は、地上と分けたメッシュに描く", () => {
+    const ground = lineMeshes(parseLines(encode(0)));
+    const high = lineMeshes(parseLines(encode(0, { level: 3 })));
+    expect([ground.highFar.vertexCount, ground.highNear.vertexCount]).toEqual([0, 0]);
+    expect([high.far.vertexCount, high.near.vertexCount]).toEqual([0, 0]);
+    expect(high.highFar.vertexCount).toBe(ground.far.vertexCount);
   });
 
   test("同じ線路を何本の路線が通っても、線は有限で線路の幅に収まる", () => {

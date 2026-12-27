@@ -22,18 +22,34 @@ export type CoursePiece = {
    * 出る線路の 2 本である。
    */
   tracks: readonly { track: number; forward: boolean }[];
+  /** 片の始まりと終わりの高さ。地上は 0、高架は 1 で、坂はそのあいだを変わる。 */
+  heights: readonly [number, number];
 };
+
+/** 片が、地上より高い所を通るか。 */
+export const isHigh = (piece: Pick<CoursePiece, "heights">): boolean =>
+  piece.heights[0] > 0 || piece.heights[1] > 0;
 
 /** 円弧 1 つを分ける数。 */
 const ARC_STEPS = 12;
 
-export const tileKey = (t: Tile): string => `${t.x},${t.y}`;
+/** 線路の端のマス。高架の端は `high` を立てる。同じマスでも、地上と高架の端は別のノードである。 */
+export type RailEnd = Tile & { high?: true };
+
+/** chizu-wasm の高さの番号（a の端が高架なら 1、b の端が高架なら 2 の和）を付けた、線路の両端。 */
+export function railEnds(ax: number, ay: number, bx: number, by: number, level: number) {
+  const end = (x: number, y: number, high: boolean): RailEnd =>
+    high ? { x, y, high: true } : { x, y };
+  return { a: end(ax, ay, (level & 1) !== 0), b: end(bx, by, (level & 2) !== 0) };
+}
+
+export const tileKey = (t: RailEnd): string => `${t.x},${t.y}${t.high ? ",high" : ""}`;
 
 /** 折れるノードごとの、円弧の端をノードから離す長さ（マス）。 */
 export type NodeCuts = ReadonlyMap<string, number>;
 
 export function nodeCuts(
-  tracks: readonly { a: Tile; b: Tile; cutA: number; cutB: number }[],
+  tracks: readonly { a: RailEnd; b: RailEnd; cutA: number; cutB: number }[],
 ): NodeCuts {
   const out = new Map<string, number>();
   for (const t of tracks) {
@@ -96,7 +112,7 @@ const PASSABLE = 0.5;
  * ので、路線が通る線路だけを渡せば、路線が通らない分岐の先へは延びない。
  */
 export function coursePieces(
-  tracks: readonly { a: Tile; b: Tile }[],
+  tracks: readonly { a: RailEnd; b: RailEnd }[],
   cuts: NodeCuts,
 ): CoursePiece[] {
   const pieces: CoursePiece[] = [];
@@ -120,7 +136,7 @@ export function coursePieces(
     }
   });
   // つなぎの相手が並びの中にない端は、円弧に譲らずにノードの中心まで描く
-  const cutOf = (track: number, tile: Tile): number => {
+  const cutOf = (track: number, tile: RailEnd): number => {
     const arms = nodes.get(tileKey(tile)) ?? [];
     const self = arms.find((arm) => arm.track === track);
     const joined =
@@ -146,6 +162,7 @@ export function coursePieces(
         points,
         length: length - cutA - cutB,
         tracks: [{ track, forward: true }],
+        heights: [a.high ? 1 : 0, b.high ? 1 : 0],
       });
     }
   });
@@ -170,6 +187,7 @@ export function coursePieces(
             { track: from.track, forward: from.end === "b" },
             { track: to.track, forward: to.end === "a" },
           ],
+          heights: key.endsWith("high") ? [1, 1] : [0, 0],
         });
       }
     });
@@ -179,7 +197,8 @@ export function coursePieces(
 
 /**
  * 片に沿った帯を描く。中心線から右へ、始まりで `offset0`、終わりで `offset1`（マス）ずらす。`style` の
- * `period` は破線の周期で、正なら画面のピクセル、負なら世界の距離（マス）である。
+ * `period` は破線の周期で、正なら画面のピクセル、負なら世界の距離（マス）である。`extra` は、片の始まりと終わりで
+ * 半分の太さに足す画面のピクセル数である。
  */
 export function ribbon(
   g: Geometry,
@@ -190,12 +209,14 @@ export function ribbon(
   color: Color,
   min: number,
   period = 0,
+  extra: readonly [number, number] = [0, 0],
 ): void {
   g.ribbon(
     piece.points.map((p) => {
       const t = piece.length > 0 ? p.along / piece.length : 0;
       const o = offset0 + (offset1 - offset0) * t;
-      return { ...p, x: p.x + p.nx * o, y: p.y + p.ny * o };
+      const wide = extra[0] + (extra[1] - extra[0]) * t;
+      return { ...p, x: p.x + p.nx * o, y: p.y + p.ny * o, extra: wide };
     }),
     half,
     color,

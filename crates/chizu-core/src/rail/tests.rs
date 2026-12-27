@@ -3,7 +3,7 @@ use crate::chunk::TileUse;
 use crate::command::{Command, RoadKind};
 use crate::record::{CommandLog, replay};
 use crate::units::Tick;
-use crate::world::{ApplyOutcome, World};
+use crate::world::{ApplyOutcome, DenyReason, World};
 
 fn at(x: i64, y: i64) -> TilePos {
     TilePos::new(x, y)
@@ -14,7 +14,7 @@ fn line(fx: i64, fy: i64, tx: i64, ty: i64) -> Line {
 }
 
 fn build(r: &mut Rail, fx: i64, fy: i64, tx: i64, ty: i64) -> Result<(), DenyReason> {
-    r.build_rail(&line(fx, fy, tx, ty), &BTreeSet::new())
+    r.build_plan(&RailPlan::ground(&line(fx, fy, tx, ty)), &BTreeSet::new())
 }
 
 fn degree(r: &Rail, x: i64, y: i64) -> usize {

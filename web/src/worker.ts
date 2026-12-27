@@ -511,9 +511,14 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
         break;
       }
       case "probe-rail": {
-        const { x0, y0, x1, y1 } = message;
-        const [reason, cost] = sim.rail_probe(x0, y0, x1, y1) as [string | null, number];
-        reply({ kind: "rail-probe", x0, y0, x1, y1, reason, cost });
+        const { x0, y0, x1, y1, high } = message;
+        const [reason, cost, a, b] = sim.rail_probe(x0, y0, x1, y1, high) as [
+          string | null,
+          number,
+          number,
+          number,
+        ];
+        reply({ kind: "rail-probe", x0, y0, x1, y1, high, reason, cost, ramps: [a, b] });
         break;
       }
       case "day-waiting": {
