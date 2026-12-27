@@ -1,8 +1,10 @@
 //! ブラウザの中に保存するデータの取り出しと、保存データからの作り直し。
 //!
 //! 保存するのは種、tick、コマンドの記録と、街の状態（`World::to_snapshot`）である。
-//! 読み込むときは、街の状態を読み戻せればそこから開く。状態がないか、読み戻せないか、読み戻した街が
-//! 保存データの種、tick、記録の件数、状態ハッシュと食い違えば、種から作った街に記録を再生して作り直す。
+//! 読み込むときは、街の状態を読み戻せればそこから開く。前の版で書いた状態も、いまの形に読み替えて開く。
+//! 状態がないか、読み戻せないか、読み戻した街が保存データの種、tick、記録の件数と食い違えば、種から作った街に
+//! 記録を再生して作り直す。記録を再生した街は、保存したあとにシミュレーションの規則が変わっていると、
+//! 保存したときと違う街になる。
 //! 記録は、フィードバックの再現と、状態から読めない保存データのために残す。
 //! 再生は長くかかりうるので、[`Restore::step`] で少しずつ進め、そのあいだに Worker が進み具合を送れるようにする。
 
@@ -113,8 +115,8 @@ pub struct Restored {
     pub sim: Sim,
     /// 記録を再生せずに、街の状態から開いた。
     pub from_state: bool,
-    /// 作り直した街の状態ハッシュが、保存したときと違う。記録を読めても、シミュレーションの規則が
-    /// 変わっていると違う街になる。読み込みは止めず、画面で知らせる。
+    /// 記録を再生した街の状態ハッシュが、保存したときと違う。記録を読めても、シミュレーションの規則が
+    /// 変わっていると違う街になる。読み込みは止めず、画面で知らせる。街の状態から開いたときは偽である。
     pub rules_changed: bool,
 }
 
@@ -196,7 +198,7 @@ impl Restore {
     /// 再生し終えていないと panic する。
     pub fn finish(self) -> Restored {
         assert!(self.done(), "再生し終えていない");
-        let rules_changed = self.world.state_hash() != self.saved_hash;
+        let rules_changed = !self.from_state && self.world.state_hash() != self.saved_hash;
         Restored {
             sim: Sim::from_parts(self.world, self.log),
             from_state: self.from_state,
@@ -207,14 +209,13 @@ impl Restore {
 
 /// 街の状態を読み戻す。読み戻せないか、保存データのほかの欄と食い違えば `None` を返し、記録の再生に任せる。
 ///
-/// 状態ハッシュも比べる。状態の形を変えたのに版を上げ忘れていても、読み違えた街から始めないためである。
-/// 比べるのは経路探索のグラフを作る前である。
+/// 状態ハッシュは比べない。欄を足したり規則を変えたりすると、同じ街でも値が変わるためである。
+/// 中身が壊れていないことは、バイト列の検査の値で確かめてある。
 fn world_from_state(data: &SaveData, state: &[u8]) -> Option<World> {
     World::from_snapshot_where(state, |world| {
         world.seed() == data.seed
             && world.tick().0 == data.tick
             && world.next_seq() == data.command_count
-            && world.state_hash() == data.state_hash
     })
     .ok()
 }
@@ -615,10 +616,11 @@ mod tests {
         let mut data = SaveData::of(&sim);
         data.state_hash ^= 1;
         let restored = restore(&data, 1_000);
-        assert!(restored.rules_changed);
-        // 状態ハッシュの食い違う状態からは開かず、記録を再生する
-        assert!(!restored.from_state);
+        // 規則が変わっても、街の状態から同じ街を開く
+        assert!(restored.from_state && !restored.rules_changed);
         assert_eq!(restored.sim.world().state_hash(), sim.world().state_hash());
+        let replayed = restore(&without_state(data), 1_000);
+        assert!(!replayed.from_state && replayed.rules_changed);
     }
 
     #[test]

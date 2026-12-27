@@ -263,6 +263,9 @@ enum CommandJson {
         at: [i64; 2],
         level: u8,
     },
+    SetLoan {
+        amount: u32,
+    },
     SetPolicy {
         policy: PolicyJson,
         on: bool,
@@ -451,6 +454,7 @@ impl From<Command> for CommandJson {
                 at: [at.x, at.y],
                 level,
             },
+            Command::SetLoan { amount } => CommandJson::SetLoan { amount },
             Command::SetPolicy { policy, on } => CommandJson::SetPolicy {
                 policy: policy.into(),
                 on,
@@ -599,6 +603,7 @@ impl CommandJson {
                 at: TilePos::new(at[0], at[1]),
                 level,
             },
+            CommandJson::SetLoan { amount } => Command::SetLoan { amount },
             CommandJson::SetPolicy { policy, on } => Command::SetPolicy {
                 policy: policy.into(),
                 on,
@@ -672,6 +677,7 @@ fn explain_out_of_range(value: &Value) -> Option<String> {
         "SetFare" | "SetLineFare" => {
             int_field("fare", "運賃", 0, chizu_core::rail::MAX_FARE.into())
         }
+        "SetLoan" => int_field("amount", "借りる額", 0, u32::MAX.into()),
         "UpgradeFacility" => int_field(
             "level",
             "施設の段",
@@ -727,6 +733,7 @@ mod tests {
             json!({"type":"SetLineFare","line":{"index":0,"generation":0},"fare":20}),
             json!({"type":"SetLineFare","line":{"index":0,"generation":0},"fare":null}),
             json!({"type":"UpgradeFacility","at":[4,4],"level":2}),
+            json!({"type":"SetLoan","amount":50000}),
             json!({"type":"SetPolicy","policy":"QuietRoads","on":true}),
             json!({"type":"SetLotFee","at":[4,4],"fee":25}),
             json!({"type":"SetLotFee","at":[4,4],"fee":null}),
@@ -954,6 +961,7 @@ mod tests {
                 at: TilePos::new(-3, 7),
                 level: 3,
             },
+            Command::SetLoan { amount: 50_000 },
             Command::SetPolicy {
                 policy: Policy::ParkCare,
                 on: false,
@@ -1001,9 +1009,10 @@ mod tests {
                 Command::SetOneWay { .. } => 27,
                 Command::SetTurnLane { .. } => 28,
                 Command::BuildElevatedRail { .. } => 29,
+                Command::SetLoan { .. } => 30,
             }
         }
-        let mut seen = [false; 30];
+        let mut seen = [false; 31];
         for c in commands {
             seen[kind(&c)] = true;
             let json = to_json(c);
@@ -1062,6 +1071,10 @@ mod tests {
             (
                 json!({"type":"SetFare","fare":21}),
                 "運賃 21 は 0 から 20 の外にある",
+            ),
+            (
+                json!({"type":"SetLoan","amount":-1}),
+                "借りる額 -1 は 0 から 4294967295 の外にある",
             ),
             (
                 json!({"type":"UpgradeFacility","at":[0,0],"level":4}),

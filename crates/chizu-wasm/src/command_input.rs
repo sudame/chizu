@@ -231,6 +231,12 @@ pub fn parse(
                 level,
             })
         }
+        "SetLoan" => {
+            // 上限の検査は中核に任せる
+            let amount = integer(&field, "amount")
+                .and_then(|v| u32::try_from(v).map_err(|_| InputError::BadInteger("amount")))?;
+            Ok(Command::SetLoan { amount })
+        }
         "SetPolicy" => {
             let policy = match field("policy") {
                 Field::Text(t) => match t.as_str() {
@@ -1055,6 +1061,20 @@ mod tests {
         );
         for bad in [Field::Missing, Field::Number(-1.0), Field::Number(256.0)] {
             assert_eq!(up(bad), Err(InputError::BadInteger("level")));
+        }
+    }
+
+    #[test]
+    fn accepts_set_loan() {
+        let set =
+            |amount: Field| object(&[("kind", Field::Text("SetLoan".into())), ("amount", amount)]);
+        let amount = 120_000;
+        assert_eq!(
+            set(Field::Number(120_000.0)),
+            Ok(Command::SetLoan { amount })
+        );
+        for bad in [Field::Missing, Field::Number(-1.0), Field::Number(1e12)] {
+            assert_eq!(set(bad), Err(InputError::BadInteger("amount")));
         }
     }
 

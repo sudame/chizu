@@ -1,5 +1,5 @@
 // 収支のパネル。1 日あたりの差し引きと、収入と支出の内訳を色で分けた 2 本の帯を上に出す。その下に、区画の種類ごとの税収、
-// 共同の駐車場の料金の収入、公共交通の運賃の収入、道具の帯と同じまとまりごとの維持費を並べ、税率と駐車場の料金と運賃を上げ下げし、街の政策を入れるか切ることができる。
+// 共同の駐車場の料金の収入、公共交通の運賃の収入、道具の帯と同じまとまりごとの維持費を並べ、税率と駐車場の料金と運賃と、街が借りる額を上げ下げし、街の政策を入れるか切ることができる。
 // DOM に触るのは setupFinance だけで、数の読み方と文言は Vitest で確かめられる。
 
 import type { Notice } from "./notice-center.ts";
@@ -35,6 +35,12 @@ const SCHOOLED_AT = PUBLIC_AT + PUBLIC_SERVICES.length;
 
 /** 荷の遅れで減った税収の位置。 */
 const LATE_AT = SCHOOLED_AT + 1;
+
+/** 借りている額の位置。借りられる上限と、1 日の利子が続く。 */
+const LOAN_AT = LATE_AT + 1;
+
+/** 借りる額のボタン 1 回で動かす額は、借りられる上限のこの分の 1 である。 */
+const LOAN_STEPS = 10;
 
 /** 街の政策 1 つの状態。 */
 export type PolicyState = {
@@ -82,6 +88,12 @@ export type Finance = {
   fares: number;
   /** 街の政策。並びは POLICIES と同じ。 */
   policies: PolicyState[];
+  /** 街が借りている額。 */
+  loan: number;
+  /** 借りられる額の上限。 */
+  loanLimit: number;
+  /** 借りている額の利子。 */
+  loanInterest: number;
   income: number;
   expenses: number;
   /** 収入から支出を引いた額。負なら赤字。 */
@@ -102,7 +114,16 @@ export function parseFinance(values: ArrayLike<number>): Finance | null {
   const policyCosts = policies.reduce((sum, p) => sum + (p.on ? p.cost : 0), 0);
   const publicUpkeep = PUBLIC_SERVICES.map((_, i) => at(PUBLIC_AT + i));
   const publicCosts = publicUpkeep.reduce((a, b) => a + b, 0);
-  const expenses = at(9) + at(10) + at(11) + at(12) + at(16) + at(20) + publicCosts + policyCosts;
+  const expenses =
+    at(9) +
+    at(10) +
+    at(11) +
+    at(12) +
+    at(16) +
+    at(20) +
+    publicCosts +
+    policyCosts +
+    at(LOAN_AT + 2);
   return {
     maxPermille: at(0),
     permille: [at(1), at(2), at(3), at(4)],
@@ -123,6 +144,9 @@ export function parseFinance(values: ArrayLike<number>): Finance | null {
     maxFare: at(18),
     fares: at(19),
     policies,
+    loan: at(LOAN_AT),
+    loanLimit: at(LOAN_AT + 1),
+    loanInterest: at(LOAN_AT + 2),
     income,
     expenses,
     net: income - expenses,
@@ -190,7 +214,7 @@ export function debtNotices(funding: number): Notice[] {
       headline: "借金で公共サービスが縮んでいる",
       details: [
         `所持金が足りず、医療や学校などが ${funding}% しか動いていない`,
-        "税を上げるか、維持費のかかる施設を減らして、所持金を 0 以上に戻す",
+        "税を上げるか、維持費のかかる施設を減らすか、収支の欄でお金を借りて、所持金を 0 以上に戻す",
       ],
       jump: null,
     },
@@ -236,6 +260,33 @@ export function formatFare(fare: number): string {
 
 export function fareCommand(fare: number): { kind: "SetFare"; fare: number } {
   return { kind: "SetFare", fare };
+}
+
+/**
+ * 借りる額を 1 刻み動かした値。0 と上限のあいだに収める。
+ * 上限が増えて刻みが変わっても、刻みの倍数にそろえる。least は返せるだけ返したときの額で、それより下げない。
+ */
+export function steppedLoan(current: number, direction: 1 | -1, limit: number, least = 0): number {
+  const step = Math.max(1, Math.round(limit / LOAN_STEPS));
+  if (direction === 1) {
+    return Math.max(current, Math.min(limit, (Math.floor(current / step) + 1) * step));
+  }
+  const next = Math.max(0, least, (Math.ceil(current / step) - 1) * step);
+  return Math.min(current, next);
+}
+
+/** 借り入れの行の下に出す文。借りていれば利率も出す。 */
+export function loanNote(finance: Pick<Finance, "loan" | "loanLimit" | "loanInterest">): string {
+  const limit = `${formatMoney(finance.loanLimit)} まで借りられる`;
+  if (finance.loan === 0) {
+    return `${limit}。利子は借りた額の 1 日 3〜10% で、多く借りるほど高い。`;
+  }
+  const rate = ((finance.loanInterest / finance.loan) * 100).toFixed(1);
+  return `${limit}。いまの利子は 1 日 ${rate}%。`;
+}
+
+export function loanCommand(amount: number): { kind: "SetLoan"; amount: number } {
+  return { kind: "SetLoan", amount };
 }
 
 export function taxCommand(
@@ -365,7 +416,38 @@ export class PendingFee {
   }
 }
 
+/** 押した先の借りる額を、中核が反映するまで覚えておく。考え方は PendingRates と同じ。 */
+export class PendingLoan {
+  private wanted: number | null = null;
+
+  shown(received: number): number {
+    return this.wanted ?? received;
+  }
+
+  /** 1 刻み動かした先を覚えて返す。動かせない（端）ときは null。 */
+  press(direction: 1 | -1, received: number, limit: number, money: number): number | null {
+    const current = this.shown(received);
+    const next = steppedLoan(current, direction, limit, received - Math.max(0, money));
+    if (next === current) {
+      return null;
+    }
+    this.wanted = next;
+    return next;
+  }
+
+  receive(loan: number): void {
+    if (this.wanted === loan) {
+      this.wanted = null;
+    }
+  }
+
+  reject(): void {
+    this.wanted = null;
+  }
+}
+
 export type FinanceCommand =
+  | ReturnType<typeof loanCommand>
   | ReturnType<typeof taxCommand>
   | ReturnType<typeof parkingFeeCommand>
   | ReturnType<typeof fareCommand>
@@ -373,7 +455,7 @@ export type FinanceCommand =
 
 export type FinancePanel = {
   update(finance: Finance): void;
-  /** SetTaxRate、SetParkingFee、SetFare、SetPolicy が断られたときに呼ぶ。 */
+  /** SetTaxRate、SetParkingFee、SetFare、SetPolicy、SetLoan が断られたときに呼ぶ。 */
   rejected(): void;
 };
 
@@ -426,6 +508,7 @@ const COLORS = {
   park: "#1f9d57",
   service: "#b0306a",
   policy: "#2f8fd8",
+  loan: "#5c6670",
 } as const;
 
 /** 維持費のまとまり。道具の帯の分け方と絵にそろえる。rows は `financeRows` の expenses の番号。 */
@@ -494,6 +577,13 @@ export function breakdown(finance: Finance): { income: Slice[]; expenses: Slice[
         amount: rows.reduce((sum, i) => sum + (spending[i] ?? 0), 0),
       })),
       { id: "policy", label: "政策", icon: "i-flag", color: COLORS.policy, amount: policies },
+      {
+        id: "loan",
+        label: "利子",
+        icon: "i-coin",
+        color: COLORS.loan,
+        amount: finance.loanInterest,
+      },
     ],
   };
 }
@@ -517,12 +607,13 @@ function showAmount(el: HTMLElement, text: string, amount: number, most: number)
 
 /**
  * 開け閉めするパネルを組む。税率のボタンは SetTaxRate を、駐車場の料金のボタンは SetParkingFee を、運賃のボタンは
- * SetFare を send に渡す。
+ * SetFare を send に渡す。money は所持金を返す。
  * 返事が届くまでに続けて押しても 1 つ飛ばさないよう、押した先の値を覚えておき、次の finance が届いたら捨てる。
  */
 export function setupFinance(
   root: HTMLElement,
   send: (command: FinanceCommand) => void,
+  money: () => number,
 ): FinancePanel {
   const summary = root.querySelector<HTMLElement>("[data-finance-summary]");
   const body = root.querySelector<HTMLElement>("[data-finance-body]");
@@ -699,6 +790,44 @@ export function setupFinance(
     }
     expenseList.append(group);
   }
+  const pendingLoan = new PendingLoan();
+  const loanList = make("div", "", "finance-list");
+  const loanRow = make("div", "", "finance-row");
+  loanRow.dataset.loan = "";
+  loanRow.style.setProperty("--c", COLORS.loan);
+  loanRow.title =
+    "街が借りているお金と、1 日の利子。借りるとすぐ所持金が増え、返すと減る。上限は、街の人口が節目に届くと増える。";
+  const loanMinus = make("button", "−");
+  const loanPlus = make("button", "＋");
+  loanMinus.type = "button";
+  loanPlus.type = "button";
+  loanMinus.setAttribute("aria-label", "お金を返す");
+  loanPlus.setAttribute("aria-label", "お金を借りる");
+  const loanLabel = make("span", "", "finance-rate");
+  const loanAmount = make("span", "", "finance-amount");
+  const loanText = make("p", "", "finance-note finance-effect");
+  const changeLoan = (direction: 1 | -1) => {
+    if (latest === null) {
+      return;
+    }
+    const next = pendingLoan.press(direction, latest.loan, latest.loanLimit, money());
+    if (next === null) {
+      return;
+    }
+    loanLabel.textContent = formatMoney(next);
+    send(loanCommand(next));
+  };
+  loanMinus.addEventListener("click", () => changeLoan(-1));
+  loanPlus.addEventListener("click", () => changeLoan(1));
+  loanRow.append(
+    icon("i-coin"),
+    make("span", "借金", "finance-name"),
+    loanMinus,
+    loanLabel,
+    loanPlus,
+    loanAmount,
+  );
+  loanList.append(loanRow, loanText);
   const policyList = make("div", "", "finance-list");
   const policyRows = POLICIES.map(({ policy, label, effect }, i) => {
     const row = make("div", "", "finance-row finance-policy");
@@ -763,6 +892,8 @@ export function setupFinance(
     taxList,
     make("h3", "維持費"),
     expenseList,
+    make("h3", "借り入れ"),
+    loanList,
     make("h3", "政策"),
     policyList,
     make("p", "1 日あたりの見込み。運賃は直近 24 時間の分。", "finance-note"),
@@ -823,6 +954,10 @@ export function setupFinance(
         showAmount(value, r.value, -(spending[i] ?? 0), most);
       }
     });
+    loanLabel.textContent = formatMoney(pendingLoan.shown(finance.loan));
+    loanText.textContent = loanNote(finance);
+    showAmount(loanAmount, formatSigned(-finance.loanInterest), finance.loanInterest, most);
+    loanRow.dataset.loan = String(finance.loan);
     policyRows.forEach(({ row, button, note }, i) => {
       const state = finance.policies[i];
       if (state === undefined) {
@@ -853,12 +988,14 @@ export function setupFinance(
       pending.receive(finance.permille);
       pendingFee.receive(finance.parkingFee);
       pendingFare.receive(finance.fare);
+      pendingLoan.receive(finance.loan);
       render(finance);
     },
     rejected() {
       pending.reject();
       pendingFee.reject();
       pendingFare.reject();
+      pendingLoan.reject();
       if (latest !== null) {
         render(latest);
       }

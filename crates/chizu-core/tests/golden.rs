@@ -2123,9 +2123,8 @@ fn snapshot_bytes_match_the_golden() {
         .unwrap_or_else(|e| panic!("{} を読めない: {e}", path.display()));
     assert_eq!(
         expected, got,
-        "街の状態を書き出したバイト列が変わった。World の欄を足したり、型や順番を変えたりしたなら、\
-         chizu_core::SNAPSHOT_VERSION を上げる。そのうえで（シミュレーションの規則だけを変えたときも）\
-         CHIZU_UPDATE_GOLDEN=1 cargo test -p chizu-core --test golden で書き直す"
+        "街の状態を書き出したバイト列が変わった。World の形を変えたなら、前の形も読めるようにして\
+         （chizu_core の src/snapshot.rs の先頭）、mise run golden:update で書き直す"
     );
 }
 

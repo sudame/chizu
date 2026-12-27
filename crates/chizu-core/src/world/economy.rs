@@ -1,7 +1,7 @@
 //! 財政と人口のマイルストーン。
 //!
 //! - 収支：住民の賃金（教育の届く家ほど高い）と職場の利益に区画の種類ごとの税率をかけた税収と、共同の駐車場の料金から、
-//!   道路、施設、鉄道の維持費と、街の政策（[`crate::policy`]）の費用を引く。
+//!   道路、施設、鉄道の維持費と、街の政策（[`crate::policy`]）の費用と、借りたお金の利子（[`super::loan`]）を引く。
 //!   1 日あたりの見込みを [`World::finances`] で出し、ゲーム内の 1 時間ごとにその 1/24 を所持金に足す。
 //!   24 で割り切れない端数は持ち越すので、何時間たっても 1 日あたりの見込みとずれない。
 //!   鉄道の運賃は、乗った tick に所持金へ入れる。見込みの運賃の行は直近 24 時間の収入で、1 時間ごとの足し引きには入れない。
@@ -184,6 +184,8 @@ pub struct Finances {
     pub rail_upkeep: Money,
     /// 入れている街の政策の費用。添え字は [`Policy::index`]。
     pub policies: [Money; Policy::ALL.len()],
+    /// 街が借りている額の利子。
+    pub loan_interest: Money,
 }
 
 impl Finances {
@@ -199,7 +201,11 @@ impl Finances {
             .chain(&self.public_upkeep)
             .chain(&self.policies)
             .fold(
-                self.road_upkeep + self.parking_upkeep + self.park_upkeep + self.rail_upkeep,
+                self.road_upkeep
+                    + self.parking_upkeep
+                    + self.park_upkeep
+                    + self.rail_upkeep
+                    + self.loan_interest,
                 |a, b| a + *b,
             )
     }
@@ -380,6 +386,7 @@ impl World {
                 None => f.parking_upkeep = f.parking_upkeep + upkeep,
             }
         }
+        f.loan_interest = self.loan_interest();
         if self.policies.any() {
             let costs = self.policy_costs();
             for p in Policy::ALL.into_iter().filter(|p| self.policies.is_on(*p)) {
