@@ -50,7 +50,7 @@ pub const BUS_STOP_COST: Money = Money(200);
 pub const BUS_STOP_UPKEEP_PER_DAY: Money = Money(5);
 
 /// バス 1 台の 1 日の維持費。
-pub const BUS_UPKEEP_PER_DAY: Money = Money(60);
+pub const BUS_UPKEEP_PER_DAY: Money = Money(300);
 
 /// 新しい路線を走らせる台数。引いたらすぐに走り出すようにする。
 pub const NEW_LINE_BUSES: u8 = 2;
@@ -580,8 +580,13 @@ impl Rail {
     /// 停まっているバス `id` が、台数を減らしたために要らなくなり、ここで消えてよいか。終点か、環状の路線の最初の停留所で
     /// 消える。
     pub(crate) fn bus_retires(&self, id: TrainId) -> bool {
-        let stopped = |b: &Bus| b.state != BusState::Driving;
-        self.bus.buses.get(id).is_some_and(stopped) && self.bus_ends_here(id)
+        let Some(b) = self.bus.buses.get(id) else {
+            return false;
+        };
+        // 乗せたあとに台数が減ったときは、その人たちを運んでから、次の終点で消える。環状の路線は空になる所がないので待たない。
+        let looped = self.bus.lines.get(b.line).is_some_and(|l| l.looped);
+        let free = looped || self.aboard(id).is_empty();
+        b.state != BusState::Driving && free && self.bus_ends_here(id)
     }
 
     /// バス `id` が、向かっているか停まっている所で消える余りか。

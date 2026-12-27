@@ -358,3 +358,26 @@ fn added_buses_come_out_on_a_short_line() {
         }
     }
 }
+
+/// 終点で人を乗せたバスは、台数を減らしても、その人たちを運んでから消える。
+#[test]
+fn a_loaded_bus_carries_its_riders_before_leaving() {
+    let (mut w, line) = bus_town(6);
+    let loaded = |w: &World| {
+        let calls = w.rail().bus_line(line).unwrap().calls();
+        w.rail().buses().any(|(id, b)| {
+            b.state != BusState::Driving
+                && calls[b.next as usize].terminal
+                && w.rail().riders().any(|(_, r)| r.train == Some(id))
+        })
+    };
+    while !loaded(&w) {
+        w.step();
+        assert!(w.tick().0 < 4 * TICKS_PER_DAY, "だれも乗らない");
+    }
+    let evicted = w.rail().ride_tally().evicted;
+    ok(w.apply(&Command::SetLineTrains { line, trains: 1 }));
+    run(&mut w, 1000);
+    assert_eq!(w.rail().ride_tally().evicted, evicted);
+    assert_eq!(w.rail().buses().count(), 1);
+}

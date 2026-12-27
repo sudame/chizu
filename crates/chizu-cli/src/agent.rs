@@ -495,7 +495,7 @@ observe の bus（路線バス）:
     nextStop 向かっているか停まっている停留所の id、riders 乗っている人。
   バスは道路を車と一緒に走り、渋滞に巻き込まれる。住民はバス停まで直線で 40 マスまで歩き、鉄道と同じ物差し（歩く時間、待ち、
   乗る時間、混み具合、運賃）で、歩きと車と比べて選ぶ。運賃は鉄道と同じで、乗り継いでも 1 回分である。
-  バスの運賃と乗る人の数は financesPerDay.fares と rail.riders に、維持費（バス停 1 日 5、バス 1 台 1 日 60）は
+  バスの運賃と乗る人の数は financesPerDay.fares と rail.riders に、維持費（バス停 1 日 5、バス 1 台 1 日 300）は
   financesPerDay.railUpkeep に、鉄道の分と合わせて出る。
 
 observe の removedCrosswalks:

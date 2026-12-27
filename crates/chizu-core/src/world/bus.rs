@@ -74,7 +74,7 @@ impl World {
         if let Some(id) = self.stop_near(at) {
             return Ok(BusCall::Existing(id));
         }
-        // 交差点を避けてずらした先でも確かめる。ずらした位置を指し直しても、同じ答えになる。
+        // 交差点を避けてずらした先でも確かめる。ずらした位置を指し直しても、同じ停留所になる。
         self.road_spots(at)
             .filter_map(|p| self.bus_curb(p))
             .find(|p| self.clear_of_crossings(*p) && self.owns_tile(p.tile))
