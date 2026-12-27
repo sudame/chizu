@@ -597,6 +597,8 @@ export class MapRenderer {
     // 停まっている車は、走る車と違って主題図の下に描く
     this.movers.drawParked(camera, viewport);
     this.layers.draw(camera, viewport, range);
+    // 駅の線路をまたぐ通路は、列車と人の上に描く
+    this.roads.draw(camera, viewport, "over");
     if (this.demand !== null) {
       this.#drawDemand(camera, viewport, range, this.demand);
     }

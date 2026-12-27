@@ -169,12 +169,11 @@ fn flows_tell_where_riders_come_from_and_go() {
 fn catchment_counts_households_by_the_door_tile() {
     let (mut w, _, west, east) = rail_town(5, 1);
     run(&mut w, 2 * crate::clock::TICKS_PER_DAY);
-    let doors = [
-        w.station_door(west).expect("西の駅の出入口がない"),
-        w.station_door(east).expect("東の駅の出入口がない"),
-    ];
+    let doors = [w.station_doors(west), w.station_doors(east)];
     // 出入口は駅の敷地の外の道路側（y = 0 の通りの近く）にある
-    assert!((-1..=1).contains(&doors[0].y), "{:?}", doors[0]);
+    assert!((-1..=1).contains(&doors[0][0].y), "{:?}", doors[0]);
+    assert!(doors.iter().all(|d| d.len() == 1), "裏に道路はない");
+    let doors = doors.map(|d| [d[0]]);
     let got = w.catchments(&doors);
     let p = w.population();
     let mut want = [(0_u32, 0_u32); 2];
@@ -188,7 +187,7 @@ fn catchment_counts_households_by_the_door_tile() {
             continue;
         };
         for (i, d) in doors.iter().enumerate() {
-            if choice::in_walk_range(front, *d) {
+            if choice::in_walk_range(front, d[0]) {
                 want[i].0 += 1;
                 want[i].1 += u32::from(w.car_places().get(h).is_none() && w.owns_car(h));
             }
@@ -212,7 +211,7 @@ fn catchment_counts_households_by_the_door_tile() {
             continue;
         };
         for (i, d) in doors.iter().enumerate() {
-            workers[i] += u32::from(choice::in_walk_range(front, *d));
+            workers[i] += u32::from(choice::in_walk_range(front, d[0]));
         }
     }
     assert!(workers[1] > 0, "東の駅の徒歩圏に職場の住民がいない");
@@ -220,7 +219,7 @@ fn catchment_counts_households_by_the_door_tile() {
     let all = w
         .carless_households()
         .iter()
-        .filter(|c| choice::in_walk_range(c.front, doors[0]))
+        .filter(|c| choice::in_walk_range(c.front, doors[0][0]))
         .count();
     assert_eq!(got[0].carless as usize, all);
 }
@@ -230,10 +229,10 @@ fn catchment_counts_households_by_the_door_tile() {
 fn catchment_counts_households_shared_with_other_doors() {
     let (mut w, _, west, _) = rail_town(5, 1);
     run(&mut w, 2 * crate::clock::TICKS_PER_DAY);
-    let door = w.station_door(west).expect("西の駅の出入口がない");
+    let door = w.station_doors(west)[0];
     let far = at(door.x + 10_000, door.y);
-    let alone = w.catchments(&[door]);
-    let twin = w.catchments(&[door, door, far]);
+    let alone = w.catchments(&[[door]]);
+    let twin = w.catchments(&[[door], [door], [far]]);
     assert!(alone[0].households > 0, "徒歩圏に世帯がいない");
     assert_eq!(alone[0].shared, 0);
     assert_eq!(twin[0].shared, twin[0].households);
@@ -247,15 +246,176 @@ fn station_door_before_placing_matches_the_placed_one() {
     let (mut w, _, _, _) = rail_town(5, 1);
     // 通りの北側。南側は y = 2 の線路が通る
     let spot = at(-100, -1);
-    let before = w.station_door_if_placed(spot, 2).expect("置ける所のはず");
+    let before = w.station_doors_if_placed(spot, 2);
+    assert_eq!(before.len(), 1);
     ok(w.apply(&Command::PlaceBuilding {
         kind: ServiceKind::Station,
         at: spot,
         rotation: 2,
     }));
     let id = w.rail().station_at(spot).expect("駅がない");
-    assert_eq!(w.station_door(id), Some(before));
-    assert_eq!(w.station_door_if_placed(spot, 2), None);
+    assert_eq!(w.station_doors(id), before);
+    assert!(w.station_doors_if_placed(spot, 2).is_empty());
+}
+
+/// [`rail_town`] の西の駅の裏（南）に、駅の西を回って通りとつながる道路を引き、その南に家を建てる区画を塗る。
+/// 駅の表側にある区画の家から駅へは、裏の道路を使わない。
+fn build_behind_west(w: &mut World) {
+    for (from, to) in [(at(-160, 0), at(-160, 4)), (at(-160, 4), at(-110, 4))] {
+        ok(w.apply(&Command::BuildRoad {
+            from,
+            to,
+            kind: RoadKind::Medium,
+        }));
+    }
+    let c = w.apply(&Command::PaintZone {
+        area: TileRect::from_corners(at(-158, 5), at(-110, 10)),
+        zone: Some(Zone::Residential),
+    });
+    assert!(matches!(
+        c,
+        ApplyOutcome::Applied | ApplyOutcome::AppliedPartly(_)
+    ));
+}
+
+/// 駅の裏に道路を引くと、表の出入口の真向かいに 2 つ目の出入口が付き、道路を消すとなくなる。表の道路だけを消すと、
+/// 裏の出入口だけが残る。
+#[test]
+fn a_road_behind_a_station_opens_a_second_door() {
+    let (mut w, _, west, _) = rail_town(5, 1);
+    let front = w.station_doors(west);
+    assert_eq!(front.len(), 1);
+    build_behind_west(&mut w);
+    let both = w.station_doors(west);
+    let site = w.rail().station(west).unwrap().site();
+    let across = front[0].x.clamp(site.area.min.x, site.area.max.x);
+    assert_eq!(both, [front[0], at(across, 4)]);
+    let mut back_only = w.clone();
+    ok(w.apply(&Command::Bulldoze {
+        area: TileRect::from_corners(at(-145, 4), at(-125, 4)),
+    }));
+    assert_eq!(w.station_doors(west), front);
+    ok(back_only.apply(&Command::Bulldoze {
+        area: TileRect::from_corners(at(-145, 0), at(-125, 0)),
+    }));
+    let left = back_only.station_doors(west);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].y, 4);
+    assert!((site.area.min.x..=site.area.max.x).contains(&left[0].x));
+}
+
+/// 裏の道路が敷地の一部にだけ沿っていれば、沿っている所に出入口が付く。突き当たる道路には付かない。
+#[test]
+fn the_back_door_sits_where_the_road_runs_along() {
+    let (w, _, west, _) = rail_town(5, 1);
+    let area = w.rail().station(west).unwrap().area;
+    let road = |w: &mut World, from, to| {
+        ok(w.apply(&Command::BuildRoad {
+            from,
+            to,
+            kind: RoadKind::Medium,
+        }));
+    };
+    for (a, b) in [(-160, area.min.x + 2), (area.max.x - 2, area.max.x + 20)] {
+        let mut w = w.clone();
+        road(&mut w, at(a, 4), at(b, 4));
+        let doors = w.station_doors(west);
+        assert_eq!(doors.len(), 2);
+        assert_eq!(doors[1].y, 4);
+        assert!((a..=b).contains(&doors[1].x));
+        assert!((area.min.x..=area.max.x).contains(&doors[1].x));
+    }
+    let mut w = w.clone();
+    road(&mut w, at(-136, 4), at(-136, 20));
+    assert_eq!(w.station_doors(west).len(), 1);
+}
+
+/// 裏に住む人は裏の出入口から、表に住む人は表の出入口から乗る。降りた人も、行き先に近い側から出る。
+#[test]
+fn riders_use_the_door_on_their_side() {
+    let (mut w, _, west, _) = rail_town(5, 3);
+    build_behind_west(&mut w);
+    let doors = w.rail().stop_doors(w.network(), west);
+    assert_eq!(doors.len(), 2);
+    let mut seen = [0_u32; 2];
+    for _ in 0..3 * crate::clock::TICKS_PER_DAY {
+        w.step();
+        check(&w);
+        for (_, r) in w.rail().riders() {
+            if r.since + 1 < w.tick().0 || r.leg > 0 || r.plan.board != west {
+                continue;
+            }
+            let home = w.buildings().get(r.plan.origin).unwrap().front;
+            let side = usize::from(home.y > 4);
+            // 通りの端の家は、駅の西を回るほうが近いことがあるので、駅の近くだけを見る。
+            if (-145..=-125).contains(&home.x) {
+                assert_eq!(r.door, doors[side], "{home:?}");
+                seen[side] += 1;
+            }
+        }
+    }
+    assert!(seen.iter().all(|n| *n > 0), "{seen:?}");
+    let homes: Vec<_> = w
+        .buildings()
+        .iter()
+        .filter(|(_, b)| (-145..=-125).contains(&b.front.x))
+        .map(|(_, b)| {
+            (
+                b.front.y > 4,
+                crate::movement::building_spot(w.network(), b).unwrap(),
+            )
+        })
+        .collect();
+    assert!(homes.iter().any(|h| h.0) && homes.iter().any(|h| !h.0));
+    for (south, home) in homes {
+        let walks = w.exit_walks(crate::rail::ExitFrom::Station(west), &[home]);
+        assert_eq!(walks.len(), 2);
+        assert_eq!(walks[0], (doors[usize::from(south)], home));
+    }
+}
+
+/// 待っているあいだに、入ってきた側の道路が消えても、待つのをやめた人はもう一方の出入口から歩き出す。
+#[test]
+fn a_waiting_rider_leaves_by_the_other_door_when_theirs_is_gone() {
+    let (mut w, line, west, _) = rail_town(5, 1);
+    build_behind_west(&mut w);
+    let back = w.rail().stop_doors(w.network(), west)[1];
+    let mut trip = None;
+    for _ in 0..3 * crate::clock::TICKS_PER_DAY {
+        w.step();
+        let waiting = |r: &&Rider| r.train.is_none() && r.leg == 0 && r.door == back;
+        trip = w
+            .rail()
+            .riders()
+            .map(|(_, r)| r)
+            .find(waiting)
+            .map(|r| r.trip);
+        if trip.is_some() {
+            break;
+        }
+    }
+    let trip = trip.expect("裏から入って待つ人がいない");
+    ok(w.apply(&Command::Bulldoze {
+        area: TileRect::from_corners(at(-145, 4), at(-125, 4)),
+    }));
+    assert_eq!(w.station_doors(west).len(), 1);
+    assert!(w.rail().rider_of(trip).is_some());
+    ok(w.apply(&Command::RemoveLine { line }));
+    assert_eq!(w.rail().rider_of(trip), None);
+    assert!(w.trips().get(trip).is_some(), "移動が消えた");
+}
+
+/// 出入口が 2 つある駅の徒歩圏は、どちらかの出入口に近い家を 1 回だけ数える。
+#[test]
+fn catchment_counts_a_household_once_per_station() {
+    let (mut w, _, west, _) = rail_town(5, 1);
+    run(&mut w, 2 * crate::clock::TICKS_PER_DAY);
+    let door = w.station_doors(west)[0];
+    let far = at(door.x + 10_000, door.y);
+    let one = w.catchments(&[[door]])[0];
+    assert!(one.households > 0, "徒歩圏に世帯がいない");
+    assert_eq!(w.catchments(&[[door, door]])[0], one);
+    assert_eq!(w.catchments(&[[far, door]])[0], one);
 }
 
 /// 乗る人と移動の整合。乗る人は休ませた移動を 1 つずつ持ち、その移動の住民がいる。待っている人は待ち行列に、
