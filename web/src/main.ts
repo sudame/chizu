@@ -562,7 +562,7 @@ let knownLines = new Set<string>();
 let knownBusLines = new Set<string>();
 // 細部の段で描き足すもの。細部の段に入っているときだけ、見えている範囲のぶんを作る
 const detail = new DetailCache();
-// 駐車場に停まっている車の頂点（寄りの段から、見えている範囲のぶんだけ作る）
+// 駐車場に停まっている車の並び（寄りの段から、見えている範囲のぶんだけ作る）
 const parkedCars = new ParkedCache();
 // 主題図。選んだものはブラウザに覚えさせ、次に開いたときも同じものにする
 let chosenTheme: ThemeId = loadTheme(themeStorage());

@@ -44,9 +44,9 @@ const CAR_MARGIN_PX = "2.0";
 export const CAR_FRONT_WINDOW = [0.14, 0.46] as const;
 export const CAR_REAR_WINDOW = [-0.76, -0.56] as const;
 /** 窓の半分の幅。前の窓は、屋根の側がこの幅で、鼻先の側へ広がる。 */
-export const CAR_WINDOW_SIDE = 0.66;
+const CAR_WINDOW_SIDE = 0.66;
 /** 屋根を白へ寄せる割合。 */
-export const CAR_ROOF_LIGHTEN = 0.16;
+const CAR_ROOF_LIGHTEN = 0.16;
 /** 車、バス、電車の窓。 */
 export const GLASS_COLOR = hexRgb("#2f3b48");
 export const HEADLIGHT_COLOR = hexRgb("#ffdf7a");
