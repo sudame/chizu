@@ -42,6 +42,7 @@ import { setupHudPanel, trackHeight } from "./hud-panel.ts";
 import { inspectCard, setupInspectCard } from "./inspect-card.ts";
 import { type InspectDetail, parseInspectDetail } from "./inspect-detail.ts";
 import { parseRoadDetail, type RoadDetail, roadCard } from "./inspect-road.ts";
+import { parseStationDetail, type StationSide, stationCard } from "./inspect-station.ts";
 import { applyInspectReply, type InspectView, setupInspector } from "./inspector.ts";
 import { keyAction, PanKeys } from "./keys.ts";
 import { renderLegend } from "./legend.ts";
@@ -2122,14 +2123,25 @@ function serviceChoice(service: ServiceName, { at, rotation }: FacilitySpot) {
 const INSPECT_INTERVAL_MS = 400;
 // 最初はマスで引き、答えが届いたら押したものの識別子で引く。消えたら閉じる
 let inspected: InspectQuery | null = null;
-let inspectedDetail: InspectDetail | RoadDetail | null = null;
+let inspectedDetail: Pick<InspectDetail | RoadDetail, "bounds"> | null = null;
+/** 駅の欄で見ている側。 */
+let stationSide: StationSide = "board";
+/** 最後に出した答え。駅の側を切り替えたときに出し直す。 */
+let inspectShown: { view: InspectView | null; data: number[] } = { view: null, data: [] };
 const inspectorPanel = element<HTMLElement>("#inspector");
 const inspectLinks = new InspectLinks(element<SVGSVGElement>("#inspect-links"));
-const showCard = setupInspectCard(element<HTMLElement>("#inspector [data-inspector-card]"), () => {
-  if (inspectedDetail !== null) {
-    camera.fit(inspectedDetail.bounds, viewport(), fitInset());
-  }
-});
+const showCard = setupInspectCard(
+  element<HTMLElement>("#inspector [data-inspector-card]"),
+  () => {
+    if (inspectedDetail !== null) {
+      camera.fit(inspectedDetail.bounds, viewport(), fitInset());
+    }
+  },
+  (side) => {
+    stationSide = side;
+    showInspected(inspectShown.view, inspectShown.data);
+  },
+);
 /** 行き先を見渡すときに空ける、画面の端の幅。広い画面では、左の欄に隠れない所に収める。 */
 function fitInset() {
   const box = inspectorPanel.getBoundingClientRect();
@@ -2143,6 +2155,14 @@ function fitInset() {
 }
 /** 押したものの絵と、地図の線を出す。null なら消す。`data` は inspect_detail の数の並び。 */
 function showInspected(view: InspectView | null, data: number[] = []): void {
+  inspectShown = { view, data };
+  if (view?.kind === "station") {
+    const station = parseStationDetail(data);
+    inspectedDetail = station?.[stationSide] ?? null;
+    showCard(station === null ? "" : stationCard(view, station, stationSide, stationLabel));
+    inspectLinks.showStation(station, stationSide);
+    return;
+  }
   if (view?.kind === "road") {
     const road = parseRoadDetail(data);
     inspectedDetail = road;

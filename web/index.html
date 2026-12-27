@@ -1717,13 +1717,128 @@
         background: var(--bad);
         border-radius: 50%;
       }
-      #inspector .line-chip {
-        display: grid;
-        place-items: center;
-        width: 28px;
-        height: 28px;
+      /* 駅の欄。どの数にも言葉を添え、直近 24 時間の人の流れを棒で比べる */
+      #inspector .station-head > :last-child {
+        flex: 1;
+        margin-left: 0;
+        font-size: 15px;
+      }
+      #inspector .line-pill {
+        padding: 1px 8px;
+        font-size: 12px;
+        font-weight: 600;
         color: #fff;
-        border-radius: 50%;
+        border-radius: 999px;
+      }
+      #inspector section {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding-top: 10px;
+        border-top: 1px solid var(--line);
+      }
+      #inspector h3,
+      #inspector h4,
+      #inspector .flow-none {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      #inspector h4 {
+        margin-top: 4px;
+        color: var(--ink-sub);
+      }
+      #inspector .flow-none {
+        color: var(--tone, var(--ink-sub));
+      }
+      #inspector .fact {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        color: var(--tone, inherit);
+      }
+      #inspector .fact b,
+      #inspector .flow-row b {
+        margin-left: auto;
+        text-align: right;
+        white-space: nowrap;
+      }
+      #inspector .flow-tabs {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+      }
+      #inspector .flow-tabs button {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        align-items: flex-start;
+        padding: 6px 8px;
+        cursor: pointer;
+        background: none;
+        border: 1px solid var(--line);
+        border-radius: var(--r-button);
+      }
+      #inspector .flow-tabs button:hover {
+        background: var(--hover);
+      }
+      #inspector .flow-tabs button[aria-pressed="true"] {
+        color: var(--accent);
+        background: var(--accent-bg);
+        border-color: var(--accent);
+      }
+      #inspector .flow-tabs span,
+      #inspector .flow-name {
+        display: flex;
+        gap: 4px;
+        align-items: center;
+      }
+      #inspector .flow-tabs b {
+        font-size: 16px;
+      }
+      #inspector .flow-body {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      #inspector .flow-row {
+        display: grid;
+        grid-template-columns: 112px 1fr minmax(42px, auto);
+        gap: 6px;
+        align-items: center;
+      }
+      #inspector .flow-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        padding: 1px 6px;
+        white-space: nowrap;
+        border-radius: 6px;
+      }
+      #inspector .flow-track {
+        height: 10px;
+        overflow: hidden;
+        background: var(--hover);
+        border-radius: 4px;
+      }
+      #inspector .flow-track i {
+        display: block;
+        height: 100%;
+        background: var(--accent);
+      }
+      #inspector .flow-fit {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        justify-content: center;
+        min-height: 32px;
+        margin-top: 4px;
+        cursor: pointer;
+        background: none;
+        border: 1px solid var(--line);
+        border-radius: var(--r-button);
+      }
+      #inspector .flow-fit:hover {
+        background: var(--hover);
       }
       #inspector details {
         margin-top: 8px;
@@ -1755,6 +1870,9 @@
       #inspect-links .halo {
         stroke: #fff;
         stroke-opacity: 0.85;
+      }
+      #inspect-links .end rect {
+        stroke: #fff;
       }
       #inspect-links rect.halo {
         stroke-width: 7px;
@@ -2697,7 +2815,11 @@
       }
 
       /* 幅 900px 以下では、下の道具の帯が左下と右下の部品に届くので、部品を帯の上へ上げる */
+      /* 狭い画面では、駅の欄を短くして送り、下に地図の線を見せる */
       @media (max-width: 900px) {
+        #overlay > #inspector:has(.station-head) {
+          max-height: 46dvh;
+        }
         /* 下の部品（左下の隅の部品と道具の帯）の上までに収める */
         #overlay {
           max-height: calc(
