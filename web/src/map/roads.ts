@@ -534,6 +534,34 @@ export class Geometry {
     }
   }
 
+  /**
+   * 半径 `radius`（マス）の円を `centers` のそれぞれに置いた、どれかに入る範囲。重なりは二重に塗らず、縁は外側だけに引く。
+   * 中心どうしは半径よりずっと近いこと。駅の 2 つの出入口のどちらかから歩ける範囲を見せるのに使う。
+   */
+  reach(centers: readonly Tile[], radius: number, fill: Color, edge: Color, edgePx: number): void {
+    const n = Math.max(centers.length, 1);
+    const cx = centers.reduce((sum, c) => sum + c.x, 0) / n;
+    const cy = centers.reduce((sum, c) => sum + c.y, 0) / n;
+    // 重心から角ごとに、いちばん遠くまで届く円の縁までの長さをとる
+    const points = CIRCLE_CORNERS.map(([dx, dy]): [number, number] => {
+      const far = centers.map((c) => {
+        const [ox, oy] = [c.x - cx, c.y - cy];
+        const along = ox * dx + oy * dy;
+        return along + Math.sqrt(Math.max(along * along - ox * ox - oy * oy + radius * radius, 0));
+      });
+      const r = Math.max(0, ...far);
+      return [cx + dx * r, cy + dy * r];
+    });
+    for (let k = 0; k < CIRCLE_SIDES; k++) {
+      const [p, q] = [points[k], points[k + 1]];
+      if (centers.length === 0 || p === undefined || q === undefined) {
+        continue;
+      }
+      this.polygon([[cx, cy], p, q], fill);
+      this.line(p[0], p[1], q[0], q[1], 0, edge, edgePx / 2);
+    }
+  }
+
   /** 角のマスを両端に含む長方形。inset（マス）だけ内側に縮める。 */
   rect(min: Tile, max: Tile, color: Color, inset = 0): void {
     this.box(min.x + inset, min.y + inset, max.x + 1 - inset, max.y + 1 - inset, color);
@@ -1425,6 +1453,7 @@ const MESH_NAMES = [
   "railSleepers",
   "railStation",
   "railStationFine",
+  "railStationOver",
   "railLines",
   "railLinesNear",
   "busStops",
@@ -1455,8 +1484,13 @@ export type MeshName = (typeof MESH_NAMES)[number];
 const DETAIL_MESH_NAMES = ["ridges", "nearTrees", "roofs", "streets", "lamps"] as const;
 type DetailMeshName = (typeof DETAIL_MESH_NAMES)[number];
 
-/** メッシュを描く順の区分。 */
-function drawPart(name: MeshName): "map" | "theme" | "preview" {
+/** メッシュを描く順の区分。`over` は、列車と人より上に描く。 */
+type DrawPart = "map" | "over" | "theme" | "preview";
+
+function drawPart(name: MeshName): DrawPart {
+  if (name === "railStationOver") {
+    return "over";
+  }
   if (name === "preview") {
     return "preview";
   }
@@ -1498,6 +1532,7 @@ export function roadDrawOrder(zoom: number, blink: 0 | 1 = 0): [MeshName, number
     ["railSleepers", w.fine],
     ["railStation", w.detail],
     ["railStationFine", w.fine],
+    ["railStationOver", w.detail],
     // 路線の色の線は、引きと標準で線路の上に太く、寄りに入るにつれて複線の真ん中の細い線に替わる（lines.ts）
     ["railLines", 1 - w.detail],
     ["railLinesNear", w.detail],
@@ -1624,6 +1659,7 @@ export class RoadLayer {
     sleepers: MeshSource;
     station: MeshSource;
     stationFine: MeshSource;
+    stationOver: MeshSource;
   }): void {
     this.#upload("railFar", meshes.far);
     this.#upload("railMid", meshes.mid);
@@ -1632,6 +1668,7 @@ export class RoadLayer {
     this.#upload("railSleepers", meshes.sleepers);
     this.#upload("railStation", meshes.station);
     this.#upload("railStationFine", meshes.stationFine);
+    this.#upload("railStationOver", meshes.stationOver);
   }
 
   /** 路線の色の線（lines.ts）。 */
@@ -1706,7 +1743,7 @@ export class RoadLayer {
    * 公共交通の主題図だけを、"preview" なら仮の表示だけを描く。公共交通の主題図は、下の地図を薄めたあとに描く。
    * 仮の表示は、主題図（電気、水道、需要の面）より上に出すので、主題図のあとに分けて描く。
    */
-  draw(camera: Camera, viewport: Viewport, part: "map" | "theme" | "preview" = "map"): void {
+  draw(camera: Camera, viewport: Viewport, part: DrawPart = "map"): void {
     const gl = this.#gl;
     gl.useProgram(this.#program);
     gl.uniform1f(this.#u.zoom, camera.zoom);

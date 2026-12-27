@@ -115,7 +115,7 @@ describe("道路を押して引く", () => {
 describe("歩いて乗り換えられる所", () => {
   const net = parseBusNetwork(NETWORK);
   const other = { ...EMPTY_BUS_DRAFT, first: { x: 100, y: 100 } };
-  const preview = (x: number, doors: { x: number; y: number }[] = []) =>
+  const preview = (x: number, doors: { x: number; y: number }[][] = []) =>
     busPreview(net, other, { at: { x, y: 0 }, ok: true }, doors).vertexCount;
 
   it("届いた組を読み、主題図で点につなぐ", () => {
@@ -130,8 +130,11 @@ describe("歩いて乗り換えられる所", () => {
   it("置く前に、200m 以内の停留所と駅へだけ点を出す", () => {
     const alone = preview(-40);
     expect(preview(-10)).toBeGreaterThan(alone);
-    expect(preview(-40, [{ x: -40, y: 20 }])).toBeGreaterThan(alone);
-    expect(preview(-40, [{ x: -40, y: 30 }])).toBe(alone);
+    expect(preview(-40, [[{ x: -40, y: 20 }]])).toBeGreaterThan(alone);
+    expect(preview(-40, [[{ x: -40, y: 30 }]])).toBe(alone);
+    // 出入口が 2 つある駅は、近いほうへだけ出す
+    const near = { x: -40, y: 16 };
+    expect(preview(-40, [[{ x: -40, y: 20 }, near]])).toBe(preview(-40, [[near]]));
   });
 
   it("延ばしている路線だけが停まる所には点を出さず、ほかの路線も停まる所には出す", () => {

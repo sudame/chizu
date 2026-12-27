@@ -406,7 +406,8 @@ observe の rail（線路と駅）:
   tiles 駅の外の線路のマスの数、tracks 駅の外の線路の区間（ノードからノードまで）の数、
   deadEnds 線路が 1 本だけつながるノード（線路の端。外へつないでいない駅の線路の端も入る）のマス、branches 分岐（3 本がつながる）のノードのマス、
   stations 駅ごとの id、at（置いたときの at）、area 敷地の角、ends 駅の線路の両端のマス（ここから外へ線路を引く）、
-  facesRoad 面した道路があるか。financesPerDay.railUpkeep は線路と駅と列車の 1 日の維持費である。
+  facesRoad 面した道路があるか、doors 出入口のマス（駅舎の側、線路をはさんだ反対側の順。反対側は、敷地の裏の縁に沿う道路があれば
+    自動で付く。乗り降りする人は近いほうを使う）、door その 1 つ目。financesPerDay.railUpkeep は線路と駅と列車の 1 日の維持費である。
   lines 路線ごとの id、stations 止まる駅の id の順、looped 環状か、
   trains 遊ぶ人が決めた本数（SetLineTrains の値。cap が下がって列車が消えても変わらない）、cap 行き詰まりを防ぐ本数の上限
     （共有の区画を通る路線は、区画の枠のうち自分の分で運べる本数までにする。それより多く走らせても、区画の手前で待つだけである。
@@ -472,7 +473,7 @@ observe の rail（線路と駅）:
     待ち行列の先頭で 600 tick より長く待った人は、歩いて行き先へ向かう。
   stations の waiting 待っている人（乗り換えを待つ人も含む）、missed そのうち直前の列車が満員で乗り損ねた人、boarded と alighted 始まりからの乗った数と降りた数
     （乗り換えも 1 回ずつ数える）、last24h 直近 24 時間に乗った数と降りた数と、1 本でも乗り損ねた人の数、transfers 始まりからこの駅で乗り換えた数、transferWaiting この駅で乗り換えを待つ人、
-    households と carless 駅の徒歩圏（出入口のマスから 64 マス以内に、家の正面のマスがある）の世帯の数と、そのうち
+    households と carless 駅の徒歩圏（出入口のどれかのマスから 64 マス以内に、家の正面のマスがある）の世帯の数と、そのうち
     車を持てない世帯の数（出入口がない駅は null）、sharedHouseholds そのうち、ほかの駅の徒歩圏にも入る世帯の数、
     workers 同じ徒歩圏に職場のある住民の数（職場の建物の正面のマスで数える。働き口の空きは含まない）。households が 0 の職場側の
     駅が、降りる側として役に立つかを見る（出入口がない駅は null）、overlapPermille その千分率（世帯がいなければ null。大きいと、遠いほうの駅は使われにくい）、
@@ -2938,20 +2939,20 @@ fn rail(world: &World) -> Value {
         }
     }
     // 駅の徒歩圏の世帯。出入口のない駅は数えない
-    let doors: Vec<Option<TilePos>> = rail
+    let doors: Vec<Vec<TilePos>> = rail
         .stations()
-        .map(|(id, _)| world.station_door(id))
+        .map(|(id, _)| world.station_doors(id))
         .collect();
-    let with_door: Vec<TilePos> = doors.iter().flatten().copied().collect();
-    let mut counted = world.catchments(&with_door).into_iter();
-    let catchments: Vec<Option<chizu_core::world::Catchment>> = doors
-        .iter()
-        .map(|d| d.and_then(|_| counted.next()))
+    let catchments: Vec<Option<chizu_core::world::Catchment>> = world
+        .catchments(&doors)
+        .into_iter()
+        .zip(&doors)
+        .map(|(c, d)| (!d.is_empty()).then_some(c))
         .collect();
     let stations: Vec<Value> = rail
         .stations()
         .zip(catchments.iter().zip(&doors))
-        .map(|((id, s), (near, door))| {
+        .map(|((id, s), (near, doors))| {
             let ends = rail.track_line(s.track).map(|l| {
                 let (a, b) = (l.start.min(l.end()), l.start.max(l.end()));
                 json!([tile(a), tile(b)])
@@ -2964,7 +2965,7 @@ fn rail(world: &World) -> Value {
                 "at": tile(s.front),
                 "area": [tile(s.area.min), tile(s.area.max)],
                 "ends": ends,
-                "facesRoad": s.entrance.is_some(),
+                "facesRoad": !doors.is_empty(),
                 "waiting": waiting_at.get(&id).copied().unwrap_or(0),
                 "missed": rail.missed_at(id),
                 "boarded": boarded,
@@ -2976,7 +2977,8 @@ fn rail(world: &World) -> Value {
                 },
                 "transfers": rides.station_transfers.get(&id).copied().unwrap_or(0),
                 "transferWaiting": transfer_waiting_at.get(&id).copied().unwrap_or(0),
-                "door": door.map(tile),
+                "door": doors.first().copied().map(tile),
+                "doors": doors.iter().copied().map(tile).collect::<Vec<_>>(),
                 "households": near.map(|c| c.households),
                 "carless": near.map(|c| c.carless),
                 "workers": near.map(|c| c.workers),

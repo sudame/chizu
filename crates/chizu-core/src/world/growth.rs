@@ -22,14 +22,14 @@ use crate::command::ServiceKind;
 use crate::command::{Density, Zone, ZoneKind};
 use crate::id::BuildingId;
 use crate::movement::Place;
-use crate::network::{DIAGONAL_TILE_MM, Dir, LaneMode, LinkId, SegmentId, TILE_MM};
-use crate::rail::STATION_TRACK_ROW;
+use crate::network::{LinkId, SegmentId};
+use crate::rail::{STATION_TRACK_ROW, station_doors};
 use crate::rng::{RngPurpose, rng};
 use crate::round;
 use crate::service::{
     Facility, GrowthTurn, Headroom, IsolatedFacility, Supply, evaluate_supply, isolated_facilities,
 };
-use crate::tile::{CHUNK_SIDE, ChunkCoord, TilePos, TileRect, local_index};
+use crate::tile::{CHUNK_SIDE, ChunkCoord, TilePos, TileRect, is_diagonal, local_index, step};
 use crate::units::LaneOffset;
 use crate::world::{ApplyOutcome, DenyReason};
 use crate::zone::ZONE_DEPTH;
@@ -123,19 +123,6 @@ const FRONT_DIRS: [(i64, i64); 8] = [
     (-1, 1),
     (-1, -1),
 ];
-
-fn is_diagonal(d: (i64, i64)) -> bool {
-    d.0 != 0 && d.1 != 0
-}
-
-fn step(t: TilePos, d: (i64, i64), k: i64) -> TilePos {
-    let at = |v: i64, s: i64| {
-        s.checked_mul(k)
-            .and_then(|o| v.checked_add(o))
-            .expect("マスの座標があふれた")
-    };
-    TilePos::new(at(t.x, d.0), at(t.y, d.1))
-}
 
 /// 間口 `w`、奥行き `k` の敷地のマス。`(i, j)` は間口に沿って `i`、奥へ `j` 進んだマスである。
 /// 斜めの道路に向くときは、x の向きに道路から `i`、y の向きに道路から `j` 離れたマスである。
@@ -294,46 +281,7 @@ impl World {
         toward_road: (i64, i64),
         gone: &BTreeSet<SegmentId>,
     ) -> Option<(LinkId, LaneOffset)> {
-        let (tx, ty) = toward_road;
-        let diagonal = is_diagonal(toward_road);
-        let (p, q) = if diagonal {
-            (step(front, (tx, 0), 1), step(front, (0, ty), 1))
-        } else {
-            let road = step(front, toward_road, 1);
-            (road, road)
-        };
-        self.network.segments_through(p).into_iter().find_map(|s| {
-            if gone.contains(&s) || !self.network.segment(s)?.kind.has_sidewalks() {
-                return None;
-            }
-            let line = self.network.segment_line(s)?;
-            let (kp, kq) = (line.position_of(p)?, line.position_of(q)?);
-            let (sx, sy) = line.step;
-            if !diagonal && sx * tx + sy * ty != 0 {
-                return None;
-            }
-            // y が下向きの座標なので、進む向きの右は (-sy, sx) である。建物は道路から
-            // (-tx, -ty) の側にあり、右との内積の符号で側が決まる。斜めでは内積は ±2 になる。
-            let dir = if sy * tx - sx * ty > 0 {
-                Dir::Forward
-            } else {
-                Dir::Backward
-            };
-            let per = u64::try_from(if diagonal { DIAGONAL_TILE_MM } else { TILE_MM })
-                .expect("1 歩の長さが負");
-            let steps = match dir {
-                Dir::Forward => kp.min(kq),
-                Dir::Backward => line.len.checked_sub(kp.max(kq))?,
-            };
-            let half = if diagonal { per / 2 } else { 0 };
-            let at = steps.checked_mul(per)?.checked_add(half)?;
-            let link = LinkId {
-                segment: s,
-                dir,
-                mode: LaneMode::Sidewalk,
-            };
-            Some((link, LaneOffset(u32::try_from(at).ok()?)))
-        })
+        self.network.frontage(front, toward_road, gone)
     }
 
     /// 低密度の縦横の道路沿いで、間口 `front` を含む並びを、建てる向き（`lot_tiles` の `along`）の反対へたどった端から
@@ -783,15 +731,15 @@ impl World {
         Ok(entrance)
     }
 
-    /// 駅を `at` に `rotation` の向きで置いたときの出入口のマス。置けないなら `None`。状態は変えない。
-    /// 駅の徒歩圏の円を、置く前に出入口から描くのに使う。
-    pub fn station_door_if_placed(&self, at: TilePos, rotation: u8) -> Option<TilePos> {
-        let entrance = self
-            .check_service(ServiceKind::Station, at, rotation)
-            .ok()?;
+    /// 駅を `at` に `rotation` の向きで置いたときの出入口のマス。[`World::station_doors`] と同じ並びである。置けないなら
+    /// 空にする。状態は変えない。駅の徒歩圏と出入口を、置く前に見せるのに使う。
+    pub fn station_doors_if_placed(&self, at: TilePos, rotation: u8) -> Vec<TilePos> {
+        let Ok(entrance) = self.check_service(ServiceKind::Station, at, rotation) else {
+            return Vec::new();
+        };
         let toward_road = DIRS[usize::from(rotation)];
         let (w, k) = ServiceKind::Station.size();
-        let far = lot_tiles(at, toward_road, w, k).last().map(|(_, _, t)| t)?;
+        let far = lot_tiles(at, toward_road, w, k).last().expect("敷地が空").2;
         let site = Facility {
             kind: ServiceKind::Station,
             area: TileRect::from_corners(at, far),
@@ -800,7 +748,8 @@ impl World {
             entrance: Some(entrance),
             level: 1,
         };
-        crate::movement::facility_spot(&self.network, &site).map(|p| p.tile)
+        let doors = station_doors(&self.network, &site);
+        doors.into_iter().map(|p| p.tile).collect()
     }
 
     /// 公共の施設を置く。`at` から `DIRS[rotation]` へ 1 歩のマスが道路で、敷地は反対側へ延びる。
@@ -1026,6 +975,7 @@ mod tests {
     use crate::building::MAX_LEVEL;
     use crate::command::{Command, LOW_DENSITY_MAX_LEVEL, RoadKind};
     use crate::movement::SidewalkPos;
+    use crate::network::{Dir, TILE_MM};
     use crate::service::{UNSUPPLIED_ALLOWANCE, building_demand};
     use crate::units::{Mm, Money, Tick, WorldPos};
     use crate::world::{ApplyOutcome, SiteBlock};

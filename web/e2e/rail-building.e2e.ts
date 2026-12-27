@@ -16,9 +16,17 @@ test("駅は、置く前に置けることと出入口が分かり、押すと�
   await game.hoverTile(30, 31);
   await expect(game.map).toHaveAttribute("data-service-placeable", "true");
   // 徒歩圏の円は、中核が答える出入口から描く。出入口は道路（y = 32）の上にあり、世帯はまだいない
-  await expect(game.map).toHaveAttribute("data-station-catchment", /^\d+(\.\d+)?,32,0,0$/);
+  await expect(game.map).toHaveAttribute("data-station-catchment", "0,0");
+  await expect(game.map).toHaveAttribute("data-station-doors", /^\d+,32$/);
   await game.clickTile(30, 31);
   await expect(game.map).toHaveAttribute("data-rail-stations", "1");
+});
+
+test("駅の裏に道路があれば、反対側にも出入口が付く", async ({ page, game }) => {
+  await game.open([ROAD, { type: "BuildRoad", from: [15, 28], to: [40, 28], kind: "Small" }], 16);
+  await pickTool(page, "service-Station");
+  await game.hoverTile(30, 31);
+  await expect(game.map).toHaveAttribute("data-station-doors", /^\d+,(32 \d+,28|28 \d+,32)$/);
 });
 
 test("駅の線路の端から、見積もりを見て線路を引ける", async ({ page, game }) => {

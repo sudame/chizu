@@ -313,12 +313,17 @@ function nextStop(
   next: Next,
   color: Color,
   own: ReadonlySet<string>,
-  doors: readonly Tile[],
+  stationDoors: readonly (readonly Tile[])[],
 ): void {
   if (next?.ok) {
     // 置く前に、ここから歩いて乗り換えられる、ほかの路線の停留所と駅を見せる
+    const distance = (t: Tile) => Math.hypot(t.x - next.at.x, t.y - next.at.y);
+    // 出入口が 2 つある駅は、近いほうへ歩く
+    const doors = stationDoors.flatMap((d) =>
+      [...d].sort((a, b) => distance(a) - distance(b)).slice(0, 1),
+    );
     for (const at of [...net.stops.map((s) => s.at), ...doors]) {
-      const far = Math.hypot(at.x - next.at.x, at.y - next.at.y);
+      const far = distance(at);
       if (far > 0 && far <= CHANGE_WALK_RADIUS && !own.has(tileKey(at))) {
         changeSteps(g, { a: next.at, b: at });
       }
@@ -347,7 +352,7 @@ export function busPreview(
   net: BusNetwork,
   draft: BusDraft,
   next: Next,
-  stationDoors: readonly Tile[] = [],
+  stationDoors: readonly (readonly Tile[])[] = [],
   handles: readonly InsertHandle[] = [],
 ): Geometry {
   const target = busTarget(draft, net.lines);
@@ -381,7 +386,7 @@ export function gripPreview(
   net: BusNetwork,
   grip: BusGrip,
   next: Next,
-  stationDoors: readonly Tile[] = [],
+  stationDoors: readonly (readonly Tile[])[] = [],
 ): Geometry {
   const g = new Geometry(grip.at);
   const color = hex(grip.links[0]?.color ?? PENDING_COLOR);
