@@ -15,8 +15,9 @@ use chizu_core::world::happiness_causes::HappinessCause;
 use chizu_core::zone::ZONE_DEPTH;
 use chizu_core::{
     ApplyOutcome, BuildingId, CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Command, CommandLog, DenyReason,
-    Dir, GameTime, Heading, Layer, Line, NodeControl, SegmentKind, ServiceKind, SiteBlock,
-    SitePreview, StateHasher, TerrainTiles, Tick, TilePos, TileRect, TileUse, World, terrain,
+    Dir, GameTime, Heading, Layer, Line, NodeControl, SegmentId, SegmentKind, ServiceKind,
+    SiteBlock, SitePreview, StateHasher, TerrainTiles, Tick, TilePos, TileRect, TileUse, World,
+    terrain,
 };
 
 use crate::rail_course::RailCourse;
@@ -129,6 +130,8 @@ pub struct Sim {
     rail_course_version: u64,
     /// バスの路線が通る道の控え。`(線路と駅の版, 道)` で、版が変わったときだけ求め直す。
     bus_routes: std::cell::RefCell<Option<(u64, crate::buses::Routes)>>,
+    /// 欄を開いている道路の、変えられる向きの控え。`((道路網の版, 区間), 向き)` で、どちらかが変わったときだけ求め直す。
+    road_ways: Cell<Option<((u64, SegmentId), crate::inspect_road::Ways)>>,
     /// 取り消しとやり直しのための控え。状態にも保存データにも入れない。
     history: History,
     /// 取り消しとやり直しで街を差し替えた回数。中核の版は差し替えると前の値に戻りうるので、画面向けの版に混ぜる。
@@ -175,6 +178,7 @@ impl Sim {
             rail_course_key: None,
             rail_course_version: 0,
             bus_routes: std::cell::RefCell::new(None),
+            road_ways: Cell::new(None),
             history: History::default(),
             epoch: 0,
             edge_signatures: BTreeMap::new(),
@@ -776,9 +780,33 @@ impl Sim {
 
     /// 押したものに関わる人の内訳と線を、[`crate::inspect_detail::encode`] の形の数で返す。消えていたり読めなければ空。
     pub fn inspect_detail(&self, kind: f64, a: f64, b: f64) -> Vec<f64> {
-        crate::inspect::decode_target(kind, a, b)
-            .map(|t| crate::inspect_detail::encode(&self.world, t))
-            .unwrap_or_default()
+        match crate::inspect::decode_target(kind, a, b) {
+            Some(crate::inspect::Target::Road(id)) => {
+                crate::inspect_road::encode(&self.world, id, &self.road_ways(id))
+            }
+            Some(t) => crate::inspect_detail::encode(&self.world, t),
+            None => Vec::new(),
+        }
+    }
+
+    fn road_ways(&self, id: SegmentId) -> crate::inspect_road::Ways {
+        let key = (self.screen_version(self.world.network().version()), id);
+        if let Some((k, ways)) = self.road_ways.get()
+            && k == key
+        {
+            return ways;
+        }
+        let ways = crate::inspect_road::ways(&self.world, id);
+        self.road_ways.set(Some((key, ways)));
+        ways
+    }
+
+    /// 両端のマスが `a` と `b` の道路の様子（[`crate::inspect_road::road_between`]）。なければ空。
+    pub fn inspect_road(&self, a: TilePos, b: TilePos) -> Vec<f64> {
+        let found = crate::inspect_road::road_between(&self.world, a, b).and_then(|id| {
+            crate::inspect::inspect_target(&self.world, crate::inspect::Target::Road(id))
+        });
+        crate::inspect::encode(found)
     }
 
     /// 長方形を取り壊したときに消えるものを、状態を変えずに求める。範囲が世界の外なら空。

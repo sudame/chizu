@@ -217,7 +217,9 @@ impl Trips {
         t.take_lane(net);
         // 停まっていた側の路肩から寄せながら描く。
         let parked = ends.map_or(t.link(), |((link, _), _)| link);
-        let (from, here) = (lane_shift::curb(net, parked, stop.at.step), t.offset.0);
+        // 一方通行の道路では、停まった位置の `step` が車の向きと違うことがあるので、リンクの向きで求める。
+        let step = pos::link_geometry(net, parked).map_or(stop.at.step, |g| g.1);
+        let (from, here) = (lane_shift::curb(net, parked, step), t.offset.0);
         if self.is_coarse() {
             // 粗い計算では車線の空きを見ない。
             t.waiting = false;

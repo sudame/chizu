@@ -253,12 +253,19 @@ export type LayerCode = number;
 /** データレイヤーの、チャンク 1 つの値。values は 1 マス 1 バイトを行ごとに並べたもので、移譲して送る。 */
 export type LayerChunkData = { cx: number; cy: number; version: number; values: ArrayBuffer };
 
+/** 道路の両端のマス `[ax, ay, bx, by]`。 */
+export type RoadEnds = [number, number, number, number];
+
 /** 押したものの識別子 `[種類, a, b]`。chizu-wasm の inspect_target に渡す。建物、駅、道路の区間は添え字と世代、施設は min のマス。 */
 export type InspectTarget = [number, number, number];
 
-/** 建物や施設の問い合わせ。最初はマスで、押したものが決まってからは識別子で引く。 */
+/**
+ * 建物や施設の問い合わせ。最初はマスで、押したものが決まってからは識別子で引く。種類や向きを変えて作り直された道路は、
+ * 識別子が変わるので、両端のマス `[ax, ay, bx, by]` で引き直す。
+ */
 export type InspectQuery =
   | { kind: "tile"; x: number; y: number }
+  | { kind: "road"; ends: RoadEnds }
   | { kind: "target"; target: InspectTarget };
 
 function isInspectQuery(value: unknown): value is InspectQuery {
@@ -268,6 +275,9 @@ function isInspectQuery(value: unknown): value is InspectQuery {
   const v = value as Record<string, unknown>;
   if (v.kind === "tile") {
     return Number.isInteger(v.x) && Number.isInteger(v.y);
+  }
+  if (v.kind === "road") {
+    return Array.isArray(v.ends) && v.ends.length === 4 && v.ends.every(Number.isInteger);
   }
   return (
     v.kind === "target" &&

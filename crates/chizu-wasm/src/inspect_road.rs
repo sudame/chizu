@@ -36,7 +36,7 @@ fn ends_of(line: Line) -> [f64; 4] {
 /// 区間の車の通る向き（[`flow_code`]）, 区間を変えられる向き（[`choices`]）, 通りの向き（区間ごとに違えば [`MIXED`]）, 通りを変えられる向き]`。
 /// 街の外へ延びる長い高速道路は、囲む長方形に街の側の端だけを入れる。続いて道筋ごとに `[両端の x, y, x, y, この区間に着くまでに通る数, 抜けてから通る数]`（[`PATH`] 個）、
 /// 行き先ごとに `[x, y, 区画（街の外は 0、建物が分からなければ 255）, 役割, 数]`（[`LINK`] 個）が並ぶ。
-pub fn encode(world: &World, id: SegmentId) -> Vec<f64> {
+pub fn encode(world: &World, id: SegmentId, ways: &Ways) -> Vec<f64> {
     let net = world.network();
     let (Some(line), Some(found)) = (net.segment_line(id), world.road_use(id)) else {
         return Vec::new();
@@ -68,18 +68,33 @@ pub fn encode(world: &World, id: SegmentId) -> Vec<f64> {
     let shown = &ends[..ends.len().min(MAX_LINKS)];
     out.extend([paths.len() as f64, shown.len() as f64, ends.len() as f64]);
     out.extend(bounds);
-    let (street, flow) = street(world, id);
-    out.extend(ends_of(street));
-    out.extend([
-        f64::from(flow_code(net.one_way(id))),
-        choices(world, &line),
-        flow,
-        choices(world, &street),
-    ]);
+    out.extend(ways);
     debug_assert_eq!(out.len(), HEADER);
     out.extend(paths.iter().flatten());
     out.extend(shown.iter().flatten());
     out
+}
+
+/// 見出しの終わりの、通りの両端と、区間と通りの向き。
+pub type Ways = [f64; 8];
+
+/// 区間 `id` の [`Ways`]。道路網だけで決まる。変えられる向きは網の全体をたどって調べるので、大きい街では重い。
+/// 欄を開いているあいだ何度も求めないよう、呼ぶ側は網が変わるまで控えておく。区間がなければ 0 が並ぶ。
+pub fn ways(world: &World, id: SegmentId) -> Ways {
+    let net = world.network();
+    let Some(line) = net.segment_line(id) else {
+        return Ways::default();
+    };
+    let (street, flow) = street(world, id);
+    let own = choices(world, &line);
+    let whole = if street == line {
+        own
+    } else {
+        choices(world, &street)
+    };
+    let [ax, ay, bx, by] = ends_of(street);
+    let now = f64::from(flow_code(net.one_way(id)));
+    [ax, ay, bx, by, now, own, flow, whole]
 }
 
 /// 通りの区間ごとに、車の通る向きが違う。
@@ -202,6 +217,21 @@ pub fn road_at(world: &World, at: TilePos) -> Option<SegmentId> {
         .max_by_key(|id| (cars(id), std::cmp::Reverse(*id)))
 }
 
+/// 両端のマスが `a` と `b` の区間。どちらを始まりとしてもよい。種類や向きを変えて作り直された区間を、また見つけるのに使う。
+/// なければ、`a` と `b` の真ん中のマスを通る区間を返す。
+pub fn road_between(world: &World, a: TilePos, b: TilePos) -> Option<SegmentId> {
+    let net = world.network();
+    let same = |id: &SegmentId| {
+        net.segment_line(*id).is_some_and(|l| {
+            let ends = (l.start, l.end());
+            ends == (a, b) || ends == (b, a)
+        })
+    };
+    let middle = TilePos::new((a.x + b.x).div_euclid(2), (a.y + b.y).div_euclid(2));
+    let found = net.segments_through(a).into_iter().find(same);
+    found.or_else(|| road_at(world, middle))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,7 +272,7 @@ mod tests {
         );
         assert!(!found.flows.contains_key(&id));
 
-        let v = encode(world, id);
+        let v = encode(world, id, &ways(world, id));
         let (paths, ends) = (v[63] as usize, v[64] as usize);
         assert_eq!(v.len(), HEADER + paths * PATH + ends * LINK);
         assert_eq!(v[8], (world.tick().0 / 300 % 24) as f64);
@@ -274,7 +304,8 @@ mod tests {
         }
         let seen = |sim: &Sim, x, y| {
             let world = sim.world();
-            let v = encode(world, road_at(world, t(x, y)).expect("道路がない"));
+            let id = road_at(world, t(x, y)).expect("道路がない");
+            let v = encode(world, id, &ways(world, id));
             <[f64; 8]>::try_from(&v[70..HEADER]).unwrap()
         };
         // 上の通りは区間も通りも、どちらへも一方通行にできる
@@ -296,6 +327,48 @@ mod tests {
     }
 
     #[test]
+    fn a_road_one_tile_long_is_found_again_after_it_changes() {
+        let t = TilePos::new;
+        let mut sim = Sim::new(0);
+        // 隣り合う 2 本の縦の道が、長さ 1 マスの区間を作る。通る区間が多い側のマスだけでは、どれか決まらない
+        for (from, to) in [
+            (t(10, 10), t(31, 10)),
+            (t(10, 20), t(31, 20)),
+            (t(10, 10), t(10, 20)),
+            (t(20, 10), t(20, 20)),
+            (t(21, 10), t(21, 20)),
+            (t(31, 10), t(31, 20)),
+        ] {
+            sim.submit(Command::BuildRoad {
+                from,
+                to,
+                kind: RoadKind::Small,
+            })
+            .unwrap();
+        }
+        let (a, b) = (t(20, 10), t(21, 10));
+        let short = road_between(sim.world(), a, b).expect("区間がない");
+        sim.submit(Command::SetOneWay {
+            from: b,
+            to: a,
+            on: true,
+        })
+        .unwrap();
+        let world = sim.world();
+        assert!(world.network().segment_line(short).is_none());
+        for (a, b) in [(a, b), (b, a)] {
+            let again = road_between(world, a, b).expect("区間がない");
+            let line = world.network().segment_line(again).unwrap();
+            assert_eq!((line.start, line.end()), (t(20, 10), t(21, 10)));
+            assert!(world.network().one_way(again).is_some());
+        }
+        // その両端の区間がなければ、真ん中を通る道路にする
+        let near = road_between(world, t(12, 10), t(16, 10));
+        assert_eq!(near, road_at(world, t(14, 10)));
+        assert!(near.is_some());
+    }
+
+    #[test]
     fn a_tile_without_a_road_and_a_removed_road_give_nothing() {
         let sim = town(false);
         let world = sim.world();
@@ -304,6 +377,6 @@ mod tests {
             index: u32::MAX,
             generation: 0,
         };
-        assert!(encode(world, gone).is_empty());
+        assert!(encode(world, gone, &ways(world, gone)).is_empty());
     }
 }

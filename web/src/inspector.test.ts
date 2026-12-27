@@ -341,6 +341,12 @@ describe("sameQuery", () => {
     expect(sameQuery({ kind: "tile", x: 1, y: 2 }, { kind: "target", target: [1, 2, 3] })).toBe(
       false,
     );
+    expect(
+      sameQuery({ kind: "road", ends: [1, 2, 3, 2] }, { kind: "road", ends: [1, 2, 3, 2] }),
+    ).toBe(true);
+    expect(
+      sameQuery({ kind: "road", ends: [1, 2, 3, 2] }, { kind: "road", ends: [1, 2, 4, 2] }),
+    ).toBe(false);
   });
 });
 

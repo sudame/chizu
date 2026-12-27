@@ -615,6 +615,9 @@ export function sameQuery(a: InspectQuery, b: InspectQuery): boolean {
   if (a.kind === "tile" && b.kind === "tile") {
     return a.x === b.x && a.y === b.y;
   }
+  if (a.kind === "road" && b.kind === "road") {
+    return a.ends.every((v, i) => v === b.ends[i]);
+  }
   if (a.kind === "target" && b.kind === "target") {
     return a.target.every((v, i) => v === b.target[i]);
   }

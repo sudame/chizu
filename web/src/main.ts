@@ -278,6 +278,7 @@ import {
   FACILITY_STRIDE,
   type HistoryMove,
   type InspectQuery,
+  type RoadEnds,
   isPark,
   isParking,
   isWorkerToMain,
@@ -2372,10 +2373,10 @@ let stationSide: StationSide = "board";
 /** 道路の欄で、向きを変える範囲。 */
 let roadScope: RoadScope = "segment";
 /**
- * 最後に出した道路の、真ん中のマス。種類や向きを変えた道路と、取り消しで戻った道路は、別の区間に作り直されて識別子が変わる。
- * 区間が見つからなくなったら、このマスで引き直す。
+ * 最後に出した道路の、両端のマス。種類や向きを変えた道路と、取り消しで戻った道路は、別の区間に作り直されて識別子が変わる。
+ * 区間が見つからなくなったら、この両端で引き直す。
  */
-let roadMiddle: Tile | null = null;
+let roadEnds: RoadEnds | null = null;
 /** 最後に出した答え。駅の側か、道路の向きを変える範囲を切り替えたときに出し直す。 */
 let inspectShown: { view: InspectView | null; data: number[] } = { view: null, data: [] };
 const inspectorPanel = element<HTMLElement>("#inspector");
@@ -2794,7 +2795,7 @@ function clickTile(at: Tile): void {
   } else if (tool.kind === "none") {
     // 何もないところを押すと、答えが空で返ってきてパネルが閉じる
     inspected = { kind: "tile", x: at.x, y: at.y };
-    roadMiddle = null;
+    roadEnds = null;
     roadScope = "segment";
     tapped = cursorPoint;
     requestInspect();
@@ -3744,21 +3745,23 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     // 押し直したあとに、前の問い合わせの答えが遅れて届くことがある
     const result = applyInspectReply(inspected, message.query, message.info);
     if (!result.stale) {
-      if (result.view === null && roadMiddle !== null) {
-        inspected = { kind: "tile", ...roadMiddle };
-        roadMiddle = null;
+      if (result.view === null && roadEnds !== null) {
+        inspected = { kind: "road", ends: roadEnds };
+        roadEnds = null;
         requestInspect();
         return;
       }
       inspected = result.query;
       const road = result.view?.kind === "road" ? parseRoadDetail(message.detail) : null;
-      roadMiddle =
+      roadEnds =
         road === null
           ? null
-          : {
-              x: Math.floor((road.line.ax + road.line.bx) / 2),
-              y: Math.floor((road.line.ay + road.line.by) / 2),
-            };
+          : [
+              Math.floor(road.line.ax),
+              Math.floor(road.line.ay),
+              Math.floor(road.line.bx),
+              Math.floor(road.line.by),
+            ];
       inspector.show(result.view);
       showInspected(result.view, message.detail);
       revealTapped(result.view !== null);

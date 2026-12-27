@@ -696,6 +696,39 @@ fn walking_instead_of_driving_starts_on_the_building_side() {
     assert_eq!(walker.walk.jay, None);
 }
 
+#[test]
+fn walking_instead_of_driving_on_a_one_way_road_starts_on_the_building_side() {
+    // 出入口は北の側、西向きの歩道にある。車線がどちらを向いていても、歩き出すのは北の側である。
+    for (ends, [from, to], far) in [((0, 60), [5, 50], true), ((60, 0), [50, 5], false)] {
+        let (mut s, ids) = Street::new(&[from, to]);
+        let line = Line::between(TilePos::new(ends.0, 0), TilePos::new(ends.1, 0)).unwrap();
+        let changes = s.net.plan_one_way(&line, true).unwrap();
+        s.net.change_one_way(&changes);
+        let segment = s.net.segments_through(TilePos::new(5, 0))[0];
+        for id in &ids {
+            s.buildings.get_mut(*id).unwrap().entrance.segment = segment;
+        }
+        s.router.sync(&s.net);
+        let id = s.drive(ids[0], ids[1]).unwrap();
+        for _ in 0..10 {
+            if s.trips.get(id).is_some_and(|t| t.mode() == LaneMode::Car) {
+                break;
+            }
+            s.step();
+        }
+        let car = s.trips.get(id).unwrap();
+        assert_eq!((car.mode(), car.walk.far), (LaneMode::Car, far));
+        let mut ended = Vec::new();
+        s.trips
+            .walk_instead(&s.net, &mut s.router, vec![id.slot()], &mut ended);
+        assert!(ended.is_empty());
+        let walker = s.trips.get(id).unwrap();
+        assert_eq!(walker.mode(), LaneMode::Sidewalk);
+        assert_eq!(walker.link().dir == Dir::Backward, !walker.walk.far);
+        assert_eq!(walker.walk.jay, None);
+    }
+}
+
 /// 東西の道路の北側の、`front_x` のマスを東の端にして西へ間口 `w` マス、奥へ `h` マス延びる建物。
 fn wide(net: &Network, zone: ZoneKind, front_x: i64, (w, h): (i64, i64), level: u8) -> Building {
     let front = TilePos::new(front_x, -1);
