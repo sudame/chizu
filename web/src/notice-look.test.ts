@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
+import { BUY_POWER_REASON } from "./city-panel.ts";
 import { growthNotices, type Isolated } from "./growth-notice.ts";
-import { fixTarget, noticeLook } from "./notice-look.ts";
+import { BUY_POWER_FIX, fixTarget, noticeLook } from "./notice-look.ts";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const block = (blocked: number, noPower: number, noWater: number) => ({
@@ -77,4 +78,12 @@ describe("fixTarget", () => {
     expect(fixTarget("road-Small", [{ x: 9, y: 9 }], null)).toMatchObject({ x: 9 });
     expect(fixTarget("road-Small", [], null)).toBeNull();
   });
+});
+
+test("電気を買う政策を勧める知らせには、政策へ移るボタンが並ぶ", () => {
+  const details = ["電気が 5 足りない。発電所を足す", BUY_POWER_REASON];
+  expect(noticeLook({ id: "utility", key: "short:x", details }).tools).toEqual([
+    "service-PowerPlant",
+    BUY_POWER_FIX,
+  ]);
 });

@@ -1,4 +1,5 @@
 import {
+  type CityStats,
   demandBar,
   parseCityStats,
   renderCityStats,
@@ -13,6 +14,7 @@ import { closeEscapePanels, closeWithEscape, escapeStep, handlesEscape } from ".
 import { setupFeedback } from "./feedback.ts";
 import {
   balanceNote,
+  canBuyPower,
   compactMoney,
   debtNotices,
   deficitNote,
@@ -236,6 +238,7 @@ import {
 } from "./map/transit.ts";
 import { snapZoneToRoad, type ZoneGround } from "./map/zone-snap.ts";
 import { setupNoticeCenter } from "./notice-center.ts";
+import { BUY_POWER_FIX } from "./notice-look.ts";
 import {
   type Overview,
   parseOverview,
@@ -257,6 +260,7 @@ import {
   isWorkerToMain,
   type MainToWorker,
   type Outcome,
+  type PolicyName,
   type RoadKindName,
   SEGMENT_STRIDE,
   type ServiceName,
@@ -336,6 +340,7 @@ function sendCommand(command: CommandMessage): number {
 
 // 最後に届いた収支の見込み。所持金の横の赤字の表示に使う
 let finance: Finance | null = null;
+let cityStats: CityStats | null = null;
 const financePanel: FinancePanel = setupFinance(
   element<HTMLDetailsElement>("#finance"),
   sendCommand,
@@ -591,6 +596,23 @@ watchOverview(element<HTMLElement>("#hud-details"), (active) =>
 const pickToolByName = (name: string) => {
   document.querySelector<HTMLElement>(`#toolstack button[data-tool="${name}"]`)?.click();
 };
+/** 政策の行を光らせておく長さ（ミリ秒）。index.html の pointed-row の長さに合わせる。 */
+const POINTED_MS = 1600;
+/** 収支の欄を開き、政策の行を見える所まで送って光らせる。 */
+function showPolicy(policy: PolicyName, byKeyboard: boolean): void {
+  const panel = element<HTMLElement>("#finance");
+  if (panel.hidden) {
+    financeToggle.click();
+  }
+  const row = panel.querySelector<HTMLElement>(`[data-policy="${policy}"]`);
+  row?.scrollIntoView({ block: "center" });
+  row?.classList.add("pointed");
+  setTimeout(() => row?.classList.remove("pointed"), POINTED_MS);
+  if (byKeyboard) {
+    // 指やマウスで来たときに移すと、次に押した Space が、一時停止でなく政策を入れてしまう
+    row?.querySelector("button")?.focus({ preventScroll: true });
+  }
+}
 setupHappinessParts((fix) => {
   const byKeyboard = document.activeElement?.matches(":focus-visible") === true;
   if (narrowScreen.matches) {
@@ -642,10 +664,23 @@ const noticeCenter = setupNoticeCenter(
   () => latestTick,
   (name) => {
     // 一覧は狭い画面で置く所を覆うので、道具を持ったら閉じる
+    const byKeyboard = document.activeElement?.matches(":focus-visible") === true;
     noticePopover.close();
-    pickToolByName(name);
+    if (name === BUY_POWER_FIX) {
+      showPolicy("BuyPower", byKeyboard);
+    } else {
+      pickToolByName(name);
+    }
   },
 );
+/** 電気と水道の知らせを作り直す。街の数字か収支が届いたときに呼ぶ。 */
+function refreshUtilityNotices(): void {
+  if (cityStats !== null) {
+    const buys = canBuyPower(finance);
+    const notices = utilityNotices(cityStats, unsupplied, canUpgradeAt(milestone), buys);
+    noticeCenter.set("utility", notices);
+  }
+}
 const toolGroups = [...document.querySelectorAll<HTMLButtonElement>("button[data-menu]")].map(
   (toggle) => ({ toggle, menu: element<HTMLElement>(`#menu-${toggle.dataset.menu}`) }),
 );
@@ -3049,7 +3084,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     const stats = parseCityStats(message.stats);
     unsupplied = unsuppliedCount(message.buildings);
     renderCityStats(stats, unsupplied, message.tick);
-    noticeCenter.set("utility", utilityNotices(stats, unsupplied, canUpgradeAt(milestone)));
+    cityStats = stats;
+    refreshUtilityNotices();
     demand = [...stats.demand];
     updateDemandTheme();
     // test:wasm が読む
@@ -3084,7 +3120,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     const stats = parseCityStats(message.stats);
     refreshProbe(message.tick);
     renderCityStats(stats, unsupplied, message.tick);
-    noticeCenter.set("utility", utilityNotices(stats, unsupplied, canUpgradeAt(milestone)));
+    cityStats = stats;
+    refreshUtilityNotices();
     demand = [...stats.demand];
     updateDemandTheme();
     return;
@@ -3093,6 +3130,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     finance = parseFinance(message.values);
     if (finance !== null) {
       financePanel.update(finance);
+      refreshUtilityNotices();
     }
     return;
   }

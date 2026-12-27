@@ -1,5 +1,6 @@
 // 知らせの絵。何が困っているかの絵と、直す道具を決める。一覧は、文を読まなくても、困りごとと次の手が分かるようにする。
 
+import { BUY_POWER_REASON } from "./city-panel.ts";
 import type { Notice, Target } from "./notice-center.ts";
 
 export type NoticeLook = {
@@ -17,6 +18,9 @@ const ZONES = [
   { icon: "i-factory", tool: "zone-Industrial" },
   { icon: "i-office", tool: "zone-Office" },
 ];
+
+/** 道具の代わりに、収支の欄の政策へ移るボタンの名前。 */
+export const BUY_POWER_FIX = "policy-BuyPower";
 
 function supply(power: boolean, water: boolean): Pick<NoticeLook, "icons" | "tools"> {
   return {
@@ -45,6 +49,9 @@ export function noticeLook({ id, key, details }: Pick<Notice, "id" | "key" | "de
     case "utility": {
       const text = details.join("");
       const { icons, tools } = supply(text.includes("発電所"), text.includes("浄水場"));
+      if (details.includes(BUY_POWER_REASON)) {
+        tools.push(BUY_POWER_FIX);
+      }
       return look(key.startsWith("short") ? "bad" : "low", icons, tools);
     }
     case "stall": {

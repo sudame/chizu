@@ -27,6 +27,7 @@ const GREEN = "#188038";
 const RED = "#b3261e";
 const BLUE = "#1a73e8";
 const GRASS = "#eef3e8";
+const POWER_COLOR = "#e8a400";
 
 const rect = (x: number, y: number, w: number, h: number, fill: string, more = "") =>
   `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}" ${more}/>`;
@@ -271,6 +272,20 @@ function crosswalk(on: boolean): string {
   return rect(1, 5, W - 2, 30, "#8a8f98", 'rx="4"') + bars.join("") + badge(on ? "add" : "remove");
 }
 
+/** 街の外から電気を買う政策。差し込みと稲妻に、お金の印を添える。 */
+function buyPower(): string {
+  const use = (id: string, x: number, y: number, size: number, more: string) =>
+    `<use href="#${id}" x="${x}" y="${y}" width="${size}" height="${size}" ${more}/>`;
+  const stroke = (color: string, width: number) =>
+    `fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"`;
+  return (
+    use("i-plug", 3, 6, 28, stroke("#3c4043", 1.6)) +
+    use("i-bolt", 24, 2, 18, `fill="${POWER_COLOR}"`) +
+    disc(W - 12, H - 12, 11, "#fff") +
+    use("i-coin", W - 22, H - 22, 20, stroke("#9a6700", 1.8))
+  );
+}
+
 /** 道具の名前（data-tool）に合う絵の、SVG の中身。絵のない道具は空にする。 */
 export function toolPicture(
   tool: string,
@@ -307,6 +322,7 @@ export function toolPicture(
     "signal-off": () => signal(false),
     "crosswalk-on": () => crosswalk(true),
     "crosswalk-off": () => crosswalk(false),
+    "policy-BuyPower": buyPower,
   };
   return others[tool]?.() ?? "";
 }
