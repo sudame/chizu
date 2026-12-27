@@ -22,7 +22,7 @@ function word(text: string): HTMLElement {
 
 /** 直す道具のボタンの言葉。何をするボタンかが決まるものは、道具の名前より先に、することを書く。 */
 const fixWord = (tool: string) =>
-  tool === BUY_POWER_FIX ? "買う" : tool === CONNECT_TOOL ? "道路でつなぐ" : toolName(tool);
+  tool === BUY_POWER_FIX ? "収支で買う" : tool === CONNECT_TOOL ? "道路でつなぐ" : toolName(tool);
 
 /** 移る先のマス。 */
 export type Target = { x: number; y: number };
@@ -350,8 +350,10 @@ export function setupNoticeCenter(
       button.dataset.fix = tool;
       button.title =
         tool === BUY_POWER_FIX
-          ? "収支の欄を開き、電気を街の外から買う政策を見せる"
-          : `${toolName(tool)}の道具を持つ`;
+          ? "収支で買う：収支の欄を開き、電気を街の外から買う政策を見せる"
+          : tool === CONNECT_TOOL
+            ? "道路でつなぐ：道路の道具を持つ"
+            : `${toolName(tool)}の道具を持つ`;
       button.setAttribute("aria-label", button.title);
       button.append(toolPictureOf(tool), word(fixWord(tool)));
       return button;
