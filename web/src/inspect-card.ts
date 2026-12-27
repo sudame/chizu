@@ -261,9 +261,7 @@ function facilityCard(view: FacilityView, d: InspectDetail | null): string {
     );
   }
   if (d !== null && isPark(view.service)) {
-    body.push(
-      `<div class="places">${stat("walk", n(d.customers), "いま遊びに来ている人")}</div>`,
-    );
+    body.push(`<div class="places">${stat("walk", n(d.customers), "いま遊びに来ている人")}</div>`);
   }
   if (d !== null && d.links.length > 0) {
     body.push(
