@@ -58,7 +58,7 @@ test("6 日の記録を Worker で再生すると、chizu-cli と同じ状態ハ
   await expect(game.saveOpen).toHaveAttribute("data-from-state", "false");
   await expect(game.saveOpen).toHaveAttribute("data-rules-changed", "false");
   // 再生するあいだ、進み具合が届いている
-  const reports = await game.page.locator("#save-progress").getAttribute("data-reports");
+  const reports = await game.saveOpen.getAttribute("data-restore-reports");
   expect(Number(reports)).toBeGreaterThanOrEqual(2);
 });
 

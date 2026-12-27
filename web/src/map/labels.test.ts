@@ -351,6 +351,15 @@ describe("地区と施設の名前", () => {
     expect(near.find((c) => c.text.endsWith("発電所"))?.style.color).toBe("#a8500a");
   });
 
+  test("小さな公園の名前は寄ってから出し、大きな公園の名前は標準から出す", () => {
+    const groups = facilityLabels(0, [0, 0, 1, 1, 6, 20, 0, 23, 3, 7], () => false);
+    const vp = { width: 800, height: 300 };
+    const names = (stage: number, zoom: number) =>
+      facilityCandidates(groups, { x: 10, y: 1, zoom }, vp, stage, measure).map((c) => c.text);
+    expect(names(STAGE_STANDARD, 8)).toEqual([expect.stringMatching(/中央公園$/)]);
+    expect(names(STAGE_NEAR, 16)).toHaveLength(2);
+  });
+
   test("寄りの名前は、まとまりのいちばん右の記号から試し、標準はまとまりの記号の右から試す", () => {
     const facilities = [
       [0, 0, 1, 1, 2],

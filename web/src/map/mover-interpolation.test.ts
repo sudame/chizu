@@ -3,6 +3,7 @@ import { CHUNK_SIDE } from "../protocol/messages.ts";
 import { layout } from "../protocol/snapshot.ts";
 import {
   angleCode,
+  curveBetween,
   hasMoverPaths,
   type MoverFrame,
   MoverInterpolator,
@@ -860,5 +861,37 @@ describe("列車の道筋に沿った補間", () => {
     run(i, 0, 10, [car(99, 4)], {}, paths);
     const r = arrive(i, 11, [car(99, 6)], TICK_MS / 2, {}, paths).get(1);
     expect(r?.x).toBeCloseTo(5, 4);
+  });
+});
+
+describe("curveBetween", () => {
+  const point = { x: 0, y: 0, angle: 0 };
+
+  it("車線を移る車は、寄る側へ向いてからまっすぐに戻る", () => {
+    const from = { x: 0, y: 0, angle: 0 };
+    const to = { x: 1, y: 0.1, angle: 0 };
+    expect(curveBetween(from, to, 0.5, point)).toBe(true);
+    expect(point.x).toBeCloseTo(0.5);
+    expect(point.y).toBeCloseTo(0.05);
+    expect(point.angle).toBeGreaterThan(0.1);
+    curveBetween(from, to, 0.999, point);
+    expect(point.angle).toBeCloseTo(0, 2);
+  });
+
+  it("両端では、前後の位置と向きに合う", () => {
+    const from = { x: 2, y: 3, angle: 0.2 };
+    const to = { x: 3, y: 3.4, angle: 0.5 };
+    curveBetween(from, to, 0, point);
+    expect(point).toEqual(from);
+    curveBetween(from, to, 1, point);
+    expect(point.x).toBeCloseTo(3);
+    expect(point.y).toBeCloseTo(3.4);
+    expect(point.angle).toBeCloseTo(0.5);
+  });
+
+  it("止まっている車と、真横へ動く車は、曲線でつながない", () => {
+    const from = { x: 0, y: 0, angle: 0 };
+    expect(curveBetween(from, { x: 0.001, y: 0, angle: 0 }, 0.5, point)).toBe(false);
+    expect(curveBetween(from, { x: 0, y: 1, angle: 0 }, 0.5, point)).toBe(false);
   });
 });

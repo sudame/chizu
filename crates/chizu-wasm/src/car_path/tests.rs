@@ -99,15 +99,18 @@ fn path(link: LinkId, along: i64, prev: Option<(LinkId, (Mm, Mm))>) -> CarPath {
         len: LaneOffset(80_000),
         prev,
         lane_shift: (Mm(0), Mm(0)),
+        merge: None,
+        curb: None,
     }
 }
 
 fn at(net: &Network, p: &CarPath, shift: (Mm, Mm)) -> Drawn {
-    draw(net, &mut Paths::new(), p, shift, None, None)
+    draw(net, &mut Paths::new(), p, shift, REAR, None, None)
         .unwrap()
         .drawn
 }
 
+const REAR: f64 = 1_200.0;
 const ZERO: (Mm, Mm) = (Mm(0), Mm(0));
 const NODE: f64 = 10.0 * 8_000.0 + 4_000.0;
 
@@ -217,7 +220,9 @@ fn a_turning_car_follows_a_smooth_arc() {
     // 停止線を越えた車は、ノードの手前でも次のリンクの道筋の上に描く。
     for o in (stop - 80_000..clear).step_by(250).chain([clear]) {
         let p = path(north, o, Some((east, shown)));
-        let d = draw(net, &mut paths, &p, ZERO, None, None).unwrap().drawn;
+        let d = draw(net, &mut paths, &p, ZERO, REAR, None, None)
+            .unwrap()
+            .drawn;
         // 向きは東から北へ、少しずつ回る。
         assert!(d.angle <= last + 1e-9, "{o}: {} > {last}", d.angle);
         assert!(last - d.angle < 0.5, "{o}: 向きが飛んだ");
@@ -270,6 +275,7 @@ fn a_rerouted_car_keeps_to_the_arc_it_was_on() {
         &mut paths,
         &path(north, 3_000, Some((east, ZERO))),
         ZERO,
+        REAR,
         None,
         None,
     )
@@ -281,6 +287,7 @@ fn a_rerouted_car_keeps_to_the_arc_it_was_on() {
         &mut paths,
         &path(north, 3_000, None),
         ZERO,
+        REAR,
         Some(&entry),
         None,
     )
@@ -295,6 +302,7 @@ fn a_rerouted_car_keeps_to_the_arc_it_was_on() {
         &mut paths,
         &path(other, 3_000, None),
         ZERO,
+        REAR,
         Some(&entry),
         None,
     )
@@ -311,11 +319,29 @@ fn a_car_moving_lanes_off_its_path_is_drawn_where_the_core_has_it() {
     let mut p = path(on, 20_000, Some((east, ZERO)));
     p.lane_shift = (Mm(0), Mm(-1_920));
     // 区間の途中で車線を移っているあいだ（ノードを越えたときのずれから移るのではない）は、道筋の上にいない。
-    let placed = draw(net, &mut Paths::new(), &p, (Mm(0), Mm(800)), None, None).unwrap();
+    let placed = draw(
+        net,
+        &mut Paths::new(),
+        &p,
+        (Mm(0), Mm(800)),
+        REAR,
+        None,
+        None,
+    )
+    .unwrap();
     assert!(placed.route.is_none());
     assert!((placed.drawn.y - (NODE + 800.0)).abs() < 1e-6);
     // ノードを越えたときのずれから今の車線へ移っているあいだは、曲線から続く道筋の上にいる。
-    let settling = draw(net, &mut Paths::new(), &p, (Mm(0), Mm(-800)), None, None).unwrap();
+    let settling = draw(
+        net,
+        &mut Paths::new(),
+        &p,
+        (Mm(0), Mm(-800)),
+        REAR,
+        None,
+        None,
+    )
+    .unwrap();
     assert!(settling.route.is_some());
     assert!((settling.drawn.y - (NODE - 1_920.0)).abs() < 1e-6);
 }
@@ -327,7 +353,7 @@ fn turn_north(w: &World, paths: &mut Paths, tick: u64) -> Route {
     let east = link_toward(net, (0, 10), (10, 10));
     let north = link_toward(net, (10, 10), (10, 0));
     let p = path(north, 3_000, Some((east, ZERO)));
-    draw(net, paths, &p, ZERO, None, None)
+    draw(net, paths, &p, ZERO, REAR, None, None)
         .unwrap()
         .route
         .unwrap()
@@ -386,7 +412,7 @@ fn paths_drawn_in_the_same_pass_stay_past_the_limit() {
         links
             .iter()
             .map(|&l| {
-                draw(net, paths, &path(l, 20_000, None), ZERO, None, None)
+                draw(net, paths, &path(l, 20_000, None), ZERO, REAR, None, None)
                     .unwrap()
                     .route
                     .unwrap()
@@ -588,6 +614,8 @@ fn drive(
                 len: LaneOffset(lens[k + 1]),
                 prev: Some((link, shift_at(&entered, k, stops[k]))),
                 lane_shift: legs[k + 1].1,
+                merge: None,
+                curb: None,
             }
         } else {
             CarPath {
@@ -596,10 +624,12 @@ fn drive(
                 len: LaneOffset(lens[k]),
                 prev: (k > 0).then(|| (legs[k - 1].0, entered[k].unwrap().1)),
                 lane_shift: lane,
+                merge: None,
+                curb: None,
             }
         };
         let shift = shift_at(&entered, k, o);
-        let placed = draw(net, paths, &p, shift, entry.as_ref(), last.as_ref()).unwrap();
+        let placed = draw(net, paths, &p, shift, REAR, entry.as_ref(), last.as_ref()).unwrap();
         entry = placed.entry;
         last = placed.route.map(|r| r.last);
         out.push(placed);
@@ -719,8 +749,10 @@ fn check_move(
         len: LaneOffset(out_len),
         prev: Some((inn, shown)),
         lane_shift: lane,
+        merge: None,
+        curb: None,
     };
-    let turn = draw(net, paths, &probe, shown, None, None)
+    let turn = draw(net, paths, &probe, shown, REAR, None, None)
         .unwrap()
         .route
         .expect("曲がる道筋がない");

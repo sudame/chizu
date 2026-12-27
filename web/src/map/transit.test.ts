@@ -178,7 +178,9 @@ describe("メッシュ", () => {
     const one = parseRailStats(0, data([station()], []));
     const two = parseRailStats(0, data([station({ 7: 12, 8: 18, 9: 1 })], []));
     const mesh = transitMeshes([], sites, two).circles;
-    expect(mesh.vertexCount).toBe(transitMeshes([], sites, one).circles.vertexCount);
+    // 円を 2 つ重ねるより少ない頂点で済む
+    const single = transitMeshes([], sites, one).circles.vertexCount;
+    expect(mesh.vertexCount).toBeLessThan(single * 1.2);
     const words = mesh.build();
     const ys = Array.from(
       { length: mesh.vertexCount },

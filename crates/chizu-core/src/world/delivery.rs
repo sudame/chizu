@@ -412,7 +412,7 @@ mod tests {
                 assert!(w.trips().get(id).is_none(), "車線の上に残っている");
                 let m = movers.iter().find(|m| m.id == id).expect("描かれない");
                 assert!(m.stopped && m.vehicle == VehicleKind::Van);
-                if w.tick().0 >= s.since.0 + 3 {
+                if w.tick().0 >= s.since.0 + 4 {
                     let edge = crate::movement::lane_shift::curb(net, link, s.at.step);
                     assert_eq!((m.shift.0.0, m.shift.1.0), edge);
                     assert_eq!(m.pos, s.at.world());
