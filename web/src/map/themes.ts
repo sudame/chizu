@@ -399,7 +399,7 @@ export function themeLegend(
               color: cssColor(l.color),
             }),
           ),
-          ["車を持てない 少ない", "多い"],
+          ["車を持てない 少ない", "とても多い"],
         ),
         ...onScale(
           PARKING_LOT_LEVELS.map(

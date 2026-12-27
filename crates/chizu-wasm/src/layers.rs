@@ -10,8 +10,8 @@ use chizu_core::public_service::PublicService;
 use chizu_core::service::{Balance, SupplyBalance, supply_balance};
 use chizu_core::zone::tiles_of;
 use chizu_core::{
-    CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Congestion, Reading, SegmentId, SegmentKind, ServiceKind,
-    StateHasher, TilePos, World, crowd_level,
+    BuildingId, CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Congestion, Reading, SegmentId, SegmentKind,
+    ServiceKind, StateHasher, TilePos, World, crowd_level,
 };
 use wasm_bindgen::prelude::*;
 
@@ -135,11 +135,11 @@ pub const PUBLIC_FACILITY: u8 = 5;
 pub const PUBLIC_LEVELS: [u8; 2] = [40, 80];
 
 // 駐車場のレイヤーの値。0 は何も塗らない
-/// 車を持てない世帯のいる家で、敷地の広さのわりに少ない（[`PARKING_CARLESS_TILES`] の 1 つ目より広いマスに 1 世帯）。
+/// 車を持てない世帯のいる家で、まわりの車を持てない世帯が、[`PARKING_CARLESS_LEVELS`] の 1 つ目に満たない。
 pub const PARKING_CARLESS_FEW: u8 = 1;
-/// 1 つ目以上、2 つ目に満たない混みぐあいの家。
+/// 1 つ目以上、2 つ目に満たない家。
 pub const PARKING_CARLESS_SOME: u8 = 2;
-/// 2 つ目以上の混みぐあいの家。
+/// 2 つ目以上の家。
 pub const PARKING_CARLESS_MANY: u8 = 3;
 /// 共同の駐車場で、借りられた枠と外来の車が台数の半分に満たない。
 pub const PARKING_LOT_FREE: u8 = 4;
@@ -150,9 +150,12 @@ pub const PARKING_LOT_NEARLY_FULL: u8 = 6;
 /// 満車の共同の駐車場。
 pub const PARKING_LOT_FULL: u8 = 7;
 
-/// 車を持てない世帯の段階の境目。敷地の何マスに 1 世帯いるかで決める。
-/// 世帯の数でなく敷地の広さあたりにするのは、建物の大きさによらず、色の濃い所がそのまま困っている世帯の多い所になるようにである。
-pub const PARKING_CARLESS_TILES: [u32; 2] = [4, 2];
+/// 車を持てない世帯の段階の境目。家のまわりの、車を持てない世帯の数。
+/// 建物 1 棟で数えると、1 世帯だけの小さな家と大きな集合住宅を見比べられないので、近所でまとめて数える。
+pub const PARKING_CARLESS_LEVELS: [u32; 2] = [50, 100];
+/// 近所の世帯を数えるときの、マス目の一辺（マス）と、家のマス目から上下左右に見る数。合わせて 20 マス四方になる。
+const CARLESS_CELL: i64 = 4;
+const CARLESS_CELLS_AROUND: i64 = 2;
 
 /// 駐車場のレイヤーを作り直す間隔（tick）。世帯の枠は移住を見る間隔（60 tick）ごとに動くので、それに合わせる。
 pub const PARKING_REFRESH_TICKS: u64 = 60;
@@ -390,20 +393,49 @@ pub fn parking_lot_value(spaces: u32, taken: u32) -> u8 {
     }
 }
 
-/// 車を持てない世帯が `households` 世帯いる、敷地が `tiles` マスの家の値。
-pub fn parking_home_value(households: u32, tiles: u32) -> u8 {
-    let dense = PARKING_CARLESS_TILES
+/// 車を持てない世帯のいる家の値。`around` は、まわりの車を持てない世帯の数。
+pub fn parking_home_value(around: u32) -> u8 {
+    match PARKING_CARLESS_LEVELS
         .iter()
-        .filter(|per| households * **per >= tiles)
-        .count();
-    [
-        PARKING_CARLESS_FEW,
-        PARKING_CARLESS_SOME,
-        PARKING_CARLESS_MANY,
-    ][dense]
+        .filter(|l| around >= **l)
+        .count()
+    {
+        0 => PARKING_CARLESS_FEW,
+        1 => PARKING_CARLESS_SOME,
+        _ => PARKING_CARLESS_MANY,
+    }
 }
 
-/// 車を持てない世帯のいる家のマスを世帯の多さで、共同の駐車場を埋まり具合で塗る。
+/// 車を持てない世帯のいる家ごとの、まわりの車を持てない世帯の数。家は敷地の真ん中のマスで数える。
+fn carless_around(world: &World) -> BTreeMap<BuildingId, u32> {
+    let mut homes: BTreeMap<BuildingId, (i64, i64)> = BTreeMap::new();
+    let mut cells: BTreeMap<(i64, i64), u32> = BTreeMap::new();
+    for c in world.carless_households() {
+        let Some(b) = world.buildings().get(c.home) else {
+            continue;
+        };
+        let cell = (
+            ((b.area.min.x + b.area.max.x) / 2).div_euclid(CARLESS_CELL),
+            ((b.area.min.y + b.area.max.y) / 2).div_euclid(CARLESS_CELL),
+        );
+        homes.insert(c.home, cell);
+        *cells.entry(cell).or_insert(0) += 1;
+    }
+    let near = -CARLESS_CELLS_AROUND..=CARLESS_CELLS_AROUND;
+    homes
+        .into_iter()
+        .map(|(id, (x, y))| {
+            let around = near
+                .clone()
+                .flat_map(|dx| near.clone().map(move |dy| (x + dx, y + dy)))
+                .filter_map(|cell| cells.get(&cell))
+                .sum();
+            (id, around)
+        })
+        .collect()
+}
+
+/// 車を持てない世帯のいる家のマスをまわりの世帯の多さで、共同の駐車場を埋まり具合で塗る。
 fn parking_values(world: &World) -> LayerGrid {
     let mut grid = LayerGrid::default();
     for f in world.facilities().iter().filter(|f| f.kind.is_parking()) {
@@ -414,15 +446,11 @@ fn parking_values(world: &World) -> LayerGrid {
             grid.set(t, value);
         }
     }
-    let mut homes = BTreeMap::new();
-    for c in world.carless_households() {
-        *homes.entry(c.home).or_insert(0) += 1;
-    }
-    for (id, households) in homes {
+    for (id, around) in carless_around(world) {
         let Some(b) = world.buildings().get(id) else {
             continue;
         };
-        let value = parking_home_value(households, tiles_of(b.area).count() as u32);
+        let value = parking_home_value(around);
         for t in tiles_of(b.area) {
             grid.set(t, value);
         }
@@ -973,30 +1001,37 @@ mod tests {
         assert_eq!(road_value(Balance::default()), SUPPLY_ROAD_NONE);
     }
 
-    /// 車を持てない世帯のいる家と、その世帯の多さの値。
-    fn carless_homes(world: &World) -> BTreeMap<chizu_core::BuildingId, u8> {
-        let mut count = BTreeMap::new();
-        for c in world.carless_households() {
-            *count.entry(c.home).or_insert(0) += 1;
-        }
-        count
+    /// 車を持てない世帯のいる家と、総当たりで数えた、まわりの世帯の多さの値。
+    fn carless_homes(world: &World) -> BTreeMap<BuildingId, u8> {
+        let cell = |id: BuildingId| {
+            let a = world.buildings().get(id).unwrap().area;
+            let at = |lo: i64, hi: i64| ((lo + hi) / 2).div_euclid(CARLESS_CELL);
+            (at(a.min.x, a.max.x), at(a.min.y, a.max.y))
+        };
+        let homes: Vec<_> = world
+            .carless_households()
             .into_iter()
-            .map(|(id, n)| {
-                let area = world.buildings().get(id).unwrap().area;
-                (id, parking_home_value(n, tiles_of(area).count() as u32))
+            .map(|c| (c.home, cell(c.home)))
+            .collect();
+        homes
+            .iter()
+            .map(|(id, (x, y))| {
+                let near = |(_, (ox, oy)): &&(BuildingId, (i64, i64))| {
+                    (ox - x).abs() <= CARLESS_CELLS_AROUND && (oy - y).abs() <= CARLESS_CELLS_AROUND
+                };
+                let around = homes.iter().filter(near).count();
+                (*id, parking_home_value(around as u32))
             })
             .collect()
     }
 
     #[test]
-    fn parking_home_values_step_with_the_households_per_tile() {
-        // 敷地 12 マスなら、3 世帯から 2 段目、6 世帯から 3 段目になる
-        assert_eq!(parking_home_value(1, 12), PARKING_CARLESS_FEW);
-        assert_eq!(parking_home_value(2, 12), PARKING_CARLESS_FEW);
-        assert_eq!(parking_home_value(3, 12), PARKING_CARLESS_SOME);
-        assert_eq!(parking_home_value(5, 12), PARKING_CARLESS_SOME);
-        assert_eq!(parking_home_value(6, 12), PARKING_CARLESS_MANY);
-        assert_eq!(parking_home_value(40, 12), PARKING_CARLESS_MANY);
+    fn parking_home_values_step_with_the_households_around() {
+        assert_eq!(parking_home_value(1), PARKING_CARLESS_FEW);
+        assert_eq!(parking_home_value(49), PARKING_CARLESS_FEW);
+        assert_eq!(parking_home_value(50), PARKING_CARLESS_SOME);
+        assert_eq!(parking_home_value(99), PARKING_CARLESS_SOME);
+        assert_eq!(parking_home_value(100), PARKING_CARLESS_MANY);
     }
 
     /// 駐車場のレイヤーは、車を持てない世帯のいる家と、共同の駐車場の埋まり具合を塗る。

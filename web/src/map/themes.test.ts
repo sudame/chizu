@@ -53,7 +53,7 @@ describe("主題図の絵と物差し", () => {
     expect(items.map((i) => i.short)).toEqual([
       "車を持てない 少ない",
       undefined,
-      "多い",
+      "とても多い",
       "駐車場 空き",
       undefined,
       undefined,
