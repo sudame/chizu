@@ -375,7 +375,8 @@ export function drawToolPictures(
       // 街じゅうの稼ぎを増やす名所は、建物の絵だけでは効き目が分からないので、何が何倍になるかを添える
       const mark = document.createElement("span");
       mark.className = "tool-effect";
-      mark.title = earningsNote(effect);
+      mark.role = "img";
+      mark.ariaLabel = earningsNote(effect);
       mark.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#${effect.icon}" /></svg>×${effect.times}`;
       button.append(mark);
     }
