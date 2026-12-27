@@ -29,6 +29,15 @@ test("戻るのを待ち、戻らなければ 1 度だけ読み直して、次�
   expect(waitOut(new ContextWait(store))).toBe("give-up");
 });
 
+test("戻ったあとにまた失われたら、はじめから待つ", () => {
+  const wait = new ContextWait(memoryStore());
+  for (let t = 0; t < CONTEXT_WAIT_MS - 100; t += 100) {
+    wait.step(100);
+  }
+  wait.restart();
+  expect(wait.step(100)).toBe("wait");
+});
+
 test("地図を描けたら、また読み直せる", () => {
   const store = memoryStore();
   expect(waitOut(new ContextWait(store))).toBe("reload");

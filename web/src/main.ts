@@ -949,8 +949,11 @@ applyTheme();
 mapCanvas.addEventListener("webglcontextlost", (event) => {
   event.preventDefault();
   renderer = null;
+  // 失われた知らせより先に、描き手を作るのに失敗していることがある。失敗にせず、戻るのを待つ
+  mapError = null;
 });
 mapCanvas.addEventListener("webglcontextrestored", () => {
+  contextWait.restart();
   renderer = createRenderer();
   if (renderer !== null) {
     renderer.showZonable = tool.kind === "zone";

@@ -30,6 +30,11 @@ export class ContextWait {
     return this.#claimReload() ? "reload" : "give-up";
   }
 
+  /** コンテキストが戻った。また失われたら、はじめから待つ。 */
+  restart(): void {
+    this.#waited = 0;
+  }
+
   /** 地図を描けた。次に失われたら、また読み直せるようにする。 */
   drawn(): void {
     try {

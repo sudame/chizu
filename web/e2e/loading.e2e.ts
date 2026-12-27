@@ -119,6 +119,40 @@ test("開いた直後にコンテキストが失われていても、戻れば�
   expect(loads).toBe(1);
 });
 
+test("失われたと分かる前に描き手を作れなくても、戻れば地図を描く", async ({
+  page,
+  game,
+  previewUrl,
+}) => {
+  await page.addInitScript(loseContextAtStart, { restoreAfterMs: 1_500 });
+  await page.addInitScript(() => {
+    // 覆いは消えるので、失敗の印が一度でも出たことを残しておく
+    new MutationObserver(() => {
+      if (document.querySelector('#loading[data-state="error"]') !== null) {
+        document.documentElement.dataset.failed = "true";
+      }
+    }).observe(document, { subtree: true, childList: true, attributeFilter: ["data-state"] });
+    // 知らせが届くまで、失われていないと答える
+    let told = false;
+    addEventListener(
+      "webglcontextlost",
+      () => {
+        told = true;
+      },
+      true,
+    );
+    const isContextLost = WebGL2RenderingContext.prototype.isContextLost;
+    WebGL2RenderingContext.prototype.isContextLost = function () {
+      return told && Reflect.apply(isContextLost, this, []);
+    };
+  });
+  const loading = page.locator("#loading");
+  await page.goto(previewUrl);
+  await expect(loading).toHaveCount(0);
+  await game.waitAllDrawn();
+  expect(await page.evaluate(() => document.documentElement.dataset.failed)).toBeUndefined();
+});
+
 test("コンテキストが戻らなければ 1 度だけ読み直し、それでも戻らなければ理由と機種を出す", async ({
   page,
   previewUrl,
