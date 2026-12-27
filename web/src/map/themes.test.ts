@@ -101,9 +101,9 @@ describe("主題図の選択", () => {
     expect(themeOf("education").layer).toBe(11);
     expect(themeOf("fire").layer).toBe(12);
     expect(themeOf("police").layer).toBe(13);
-    expect((["noise", "pollution", "park", "land"] as const).map((id) => themeOf(id).layer)).toEqual([
-      5, 6, 7, 14,
-    ]);
+    expect(
+      (["noise", "pollution", "park", "land"] as const).map((id) => themeOf(id).layer),
+    ).toEqual([5, 6, 7, 14]);
   });
 
   test("初めて開いたときは交通を選ぶ", () => {
