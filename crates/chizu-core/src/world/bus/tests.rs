@@ -637,3 +637,103 @@ fn a_change_without_its_line_ends_on_foot() {
     }
     panic!("着いていない");
 }
+
+/// 路線の停留所の ID。
+fn stops(w: &World, line: LineId) -> Vec<StationId> {
+    w.rail().bus_line(line).unwrap().stops.clone()
+}
+
+/// バス停を動かしても、路線、走っているバス、待っている人と乗っている人が残る。
+#[test]
+fn a_stop_moves_with_its_lines_and_riders() {
+    let (mut w, line) = bus_town(4);
+    let (from, to) = (at(-130, 0), at(60, 0));
+    ok(w.apply(&Command::CreateBusLine { from, to }));
+    let other = w.rail().bus_lines().find(|(id, _)| *id != line).unwrap().0;
+    // 人が乗っているときに動かす。
+    let mut left = 3 * TICKS_PER_DAY;
+    while !w
+        .rail()
+        .buses()
+        .any(|(id, _)| !w.rail().aboard(id).is_empty())
+    {
+        w.step();
+        left -= 1;
+        assert!(left > 0, "だれも乗らない");
+    }
+    let before = (w.rail().buses().count(), w.rail().ride_tally().evicted);
+    let (stop, money) = (stops(&w, line)[0], w.money());
+    // 1 マスだけでも動かせる。同じ所へは動かせない。
+    for x in [-129, -110] {
+        ok(w.apply(&Command::MoveBusStop { stop, at: at(x, 0) }));
+        assert_eq!(stops(&w, line)[0], stop);
+        assert_eq!(stop_tiles(&w, line)[0], at(x, 0));
+        assert_eq!(stop_tiles(&w, other)[0], at(x, 0));
+    }
+    assert_eq!(money - w.money(), Money(2 * BUS_STOP_COST.0));
+    let after = (w.rail().buses().count(), w.rail().ride_tally().evicted);
+    assert_eq!(before, after);
+    let same = Command::MoveBusStop {
+        stop,
+        at: at(-110, 0),
+    };
+    denied(&mut w, &same, DenyReason::StationInLine);
+    let onto_the_next = Command::MoveBusStop {
+        stop,
+        at: at(130, 0),
+    };
+    denied(&mut w, &onto_the_next, DenyReason::StationInLine);
+    w.check_refs().unwrap();
+    run(&mut w, 2_000);
+    w.check_refs().unwrap();
+    assert_eq!(w.rail().buses_on(line), 4);
+}
+
+/// ほかのバス停の上へ動かすと、そこにまとまり、使わなくなったバス停は消える。
+#[test]
+fn a_stop_moved_onto_another_merges() {
+    let (mut w, line) = bus_town(3);
+    let (from, to) = (at(-60, 0), at(60, 0));
+    ok(w.apply(&Command::CreateBusLine { from, to }));
+    let other = w.rail().bus_lines().find(|(id, _)| *id != line).unwrap().0;
+    run(&mut w, 1_500);
+    let (stop, money) = (stops(&w, line)[0], w.money());
+    let c = Command::MoveBusStop {
+        stop,
+        at: at(-59, 0),
+    };
+    ok(w.apply(&c));
+    assert_eq!(w.money(), money);
+    assert_eq!(stops(&w, line)[0], stops(&w, other)[0]);
+    assert_eq!(w.rail().bus_stops().count(), 3);
+    denied(&mut w, &c, DenyReason::NoSuchStation);
+    w.check_refs().unwrap();
+    run(&mut w, 2_000);
+    w.check_refs().unwrap();
+}
+
+#[test]
+fn stops_can_be_put_between_and_taken_out() {
+    let (mut w, line) = bus_town(3);
+    let ends = stops(&w, line);
+    let insert = |after_index, x| Command::InsertBusStop {
+        line,
+        after_index,
+        at: at(x, 0),
+    };
+    denied(&mut w, &insert(2, 0), DenyReason::NoSuchStation);
+    denied(&mut w, &insert(0, 129), DenyReason::StationInLine);
+    let remove = |stop| Command::RemoveBusStop { stop };
+    denied(&mut w, &remove(ends[0]), DenyReason::TooFewStops);
+    ok(w.apply(&insert(0, 0)));
+    assert_eq!(stop_tiles(&w, line), [at(-130, 0), at(0, 0), at(130, 0)]);
+    run(&mut w, 1_500);
+    ok(w.apply(&remove(ends[0])));
+    assert_eq!(stop_tiles(&w, line), [at(0, 0), at(130, 0)]);
+    assert_eq!(w.rail().bus_stops().count(), 2);
+    denied(&mut w, &remove(ends[0]), DenyReason::NoSuchStation);
+    w.check_refs().unwrap();
+    run(&mut w, 1_500);
+    w.check_refs().unwrap();
+    assert_eq!(w.rail().buses_on(line), 3);
+}

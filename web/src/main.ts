@@ -67,11 +67,20 @@ import {
   busStopMesh,
   type ChangeWalk,
   EMPTY_BUS_DRAFT,
+  gripPreview,
+  openLines,
   parseBusNetwork,
   parseBusStats,
   parseChanges,
   pressBusStop,
 } from "./map/bus.ts";
+import {
+  type BusGrip,
+  dropCommand,
+  pickBusGrip,
+  TAKEN_REASON,
+  trashCommand,
+} from "./map/bus-grip.ts";
 import { type BusStreetUse, busStreetUses } from "./map/bus-street.ts";
 import {
   Camera,
@@ -578,6 +587,11 @@ let busNetwork: BusNetwork = { stops: [], lines: [] };
 let changeWalks: ChangeWalk[] = [];
 let busStats: BusStats | null = null;
 let busDraft: BusDraft = EMPTY_BUS_DRAFT;
+/** つまんでいるバスの停留所か路線の途中。 */
+let busGrip: BusGrip | null = null;
+/** つまんだものを、捨てる所の上に持ってきているか。 */
+let overBusTrash = false;
+const busTrash = element<HTMLElement>("#bus-trash");
 /** 指しているマスに決まる停留所。答えが届くまでは null。 */
 let busShown: Extract<WorkerToMain, { kind: "bus-probe" }> | null = null;
 let busSent = "";
@@ -1441,8 +1455,8 @@ let pointer: {
   id: number;
   x: number;
   y: number;
-  /** draw は、指で道路か線路を引いているあいだ。 */
-  mode: "click" | "pan" | "area" | "draw";
+  /** draw は、指で道路か線路を引いているあいだ。grip は、バスの停留所か路線の途中をつまんでいるあいだ。 */
+  mode: "click" | "pan" | "area" | "draw" | "grip";
   /** 押した所から、指やマウスの揺れより大きく動いたか。 */
   dragged: boolean;
   /** 押した所の、マスより細かい位置。 */
@@ -1610,6 +1624,75 @@ function busStopAt(): Tile | null {
   return segmentAt(roadSegments, cursorPoint, reach)?.near ?? cursor;
 }
 
+/** 地図の位置 `point` でつまめる、バスの停留所か路線の途中。 */
+const busGripAt = (point: { x: number; y: number }): BusGrip | null =>
+  pickBusGrip(
+    busNetwork.lines,
+    openLines(busNetwork, busDraft),
+    point,
+    Math.max(BUS_REACH_MIN, targetReach(camera.zoom, touchScreen.matches)),
+  );
+
+type BusProbe = Extract<WorkerToMain, { kind: "bus-probe" }>;
+/** 停留所を置けない理由の文。置けるなら null。 */
+function busRefusal(p: BusProbe): string | null {
+  const taken = busGrip?.taken.some((t) => t.x === p.atX && t.y === p.atY) ?? false;
+  return p.reason ?? (taken ? TAKEN_REASON : null);
+}
+
+/** 停留所をつまみ始めるか、放す。つまんでいるかで答えが変わるので、前の答えは捨てる。 */
+function holdBusGrip(grip: BusGrip | null): void {
+  busGrip = grip;
+  overBusTrash = false;
+  busSent = "";
+  busShown = null;
+}
+
+/** 捨てる所の中か。狙いやすいよう、まわりも少し含める。 */
+function isOverBusTrash(event: PointerEvent): boolean {
+  if (busTrash.hidden) {
+    return false;
+  }
+  const r = busTrash.getBoundingClientRect();
+  const slack = 12;
+  return (
+    event.clientX >= r.left - slack &&
+    event.clientX <= r.right + slack &&
+    event.clientY >= r.top - slack &&
+    event.clientY <= r.bottom + slack
+  );
+}
+
+/** つまんだものを離した。捨てる所なら路線から抜き、道路の上ならそこへ動かす。 */
+function dropBusGrip(grip: BusGrip, at: Tile, trashed: boolean): void {
+  const stop = busStopAt() ?? at;
+  const p = busShown?.x === stop.x && busShown.y === stop.y ? busShown : null;
+  const refusal = p === null ? null : busRefusal(p);
+  const to = p === null ? stop : { x: p.atX, y: p.atY };
+  holdBusGrip(null);
+  if (trashed) {
+    const command = trashCommand(grip);
+    if (command === null) {
+      refuseBusDrop("バスの停留所が 2 つ要る");
+    } else {
+      sendCommand(command);
+    }
+    return;
+  }
+  if (refusal !== null) {
+    refuseBusDrop(refusal);
+    return;
+  }
+  const command = dropCommand(grip, to);
+  if (command !== null) {
+    sendCommand(command);
+  }
+}
+function refuseBusDrop(reason: string): void {
+  showToolMessage(reason);
+  cursorTag.settle(reason);
+}
+
 /** 買った土地のチャンク。まだ届いていなければ空。 */
 let ownedLand: Land = [];
 const isOwned = (cx: number, cy: number) =>
@@ -1671,6 +1754,7 @@ function frameLand(): void {
 
 function updatePreview(): void {
   let geometry: Geometry | null = null;
+  let grippable = false;
   let info = "";
   let infoText = "";
   let tag = EMPTY_TAG;
@@ -1803,14 +1887,23 @@ function updatePreview(): void {
     const key = at === null ? "" : `${at.x},${at.y}`;
     if (at !== null && key !== busSent) {
       busSent = key;
-      send({ kind: "probe-bus", x: at.x, y: at.y });
+      const moving = busGrip?.kind === "move" ? busGrip.stop : null;
+      const ref = moving === null ? [] : [moving.index, moving.generation];
+      send({ kind: "probe-bus", x: at.x, y: at.y, moving: ref });
     }
     // 次のマスの答えが届くまでは、前の答えを出したままにして、印をちらつかせない
     const p = cursor === null ? null : busShown;
-    const next = p === null ? null : { at: { x: p.atX, y: p.atY }, ok: p.reason === null };
-    geometry = busPreview(busNetwork, busDraft, next, stationDoors());
-    if (p !== null) {
-      tag = { refused: p.reason, chips: p.cost > 0 ? [costChip(p.cost, money)] : [] };
+    const reason = p === null ? null : busRefusal(p);
+    const next = p === null ? null : { at: { x: p.atX, y: p.atY }, ok: reason === null };
+    geometry =
+      busGrip === null
+        ? busPreview(busNetwork, busDraft, next, stationDoors())
+        : gripPreview(busNetwork, busGrip, overBusTrash ? null : next, stationDoors());
+    if (p !== null && !overBusTrash) {
+      tag = { refused: reason, chips: p.cost > 0 ? [costChip(p.cost, money)] : [] };
+    }
+    if (busGrip === null && cursorPoint !== null && !touchScreen.matches) {
+      grippable = busGripAt(cursorPoint) !== null;
     }
     mapCanvas.dataset.busAt = next?.ok === true ? `${next.at.x},${next.at.y}` : "";
   } else if (tool.kind === "road" && cursor !== null) {
@@ -2145,6 +2238,11 @@ function updatePreview(): void {
     }
   }
   mapCanvas.toggleAttribute("data-pressable", pressable !== null);
+  mapCanvas.toggleAttribute("data-grippable", grippable);
+  document.body.toggleAttribute("data-bus-grip", busGrip !== null);
+  busTrash.hidden = busGrip === null || busGrip.kind !== "move";
+  busTrash.toggleAttribute("data-over", overBusTrash);
+  busTrash.toggleAttribute("data-refused", busGrip?.kind === "move" && !busGrip.removable);
   mapCanvas.toggleAttribute("data-panning", pointer?.mode === "pan");
   renderer?.roads.setPreview(geometry);
   toolInfo.textContent = infoText || info || toolHint(tool, touchScreen.matches);
@@ -2580,6 +2678,9 @@ function dropDrag(): void {
   if (pointer?.mode === "draw") {
     roadStart = pointer.pickedStart;
   }
+  if (pointer?.mode === "grip") {
+    holdBusGrip(null);
+  }
   pointer = null;
 }
 
@@ -2595,7 +2696,10 @@ function cancelTool(): void {
   lineDraft = EMPTY_DRAFT;
   busDraft = EMPTY_BUS_DRAFT;
   showLines();
-  if (pointer?.mode === "area" || pointer?.mode === "draw") {
+  if (pointer?.mode === "grip") {
+    holdBusGrip(null);
+  }
+  if (pointer?.mode === "area" || pointer?.mode === "draw" || pointer?.mode === "grip") {
     pointer = null;
   }
   devWalks?.cancel();
@@ -2756,6 +2860,7 @@ function escapeOnce(): void {
     lineDraft.insert !== null ||
     busDraft !== EMPTY_BUS_DRAFT ||
     pointer?.mode === "area" ||
+    pointer?.mode === "grip" ||
     devWalks?.pending() === true;
   if (escapeStep(drawing) === "cancel-drawing") {
     cancelTool();
@@ -2958,10 +3063,22 @@ mapCanvas.addEventListener("pointermove", (event) => {
       if (event.pointerType === "touch" && (tool.kind === "road" || tool.kind === "rail")) {
         startDrawingLine(pointer);
       } else {
-        pointer.mode = "pan";
+        const grip = tool.kind === "bus" ? busGripAt(pointer.startPoint) : null;
+        pointer.mode = grip === null ? "pan" : "grip";
+        if (grip !== null) {
+          clearToolMessage();
+          holdBusGrip(grip);
+        }
       }
     }
     updatePreview();
+  }
+  if (pointer.mode === "grip") {
+    const over = isOverBusTrash(event);
+    if (over !== overBusTrash) {
+      overBusTrash = over;
+      updatePreview();
+    }
   }
   if (pointer.mode === "pan") {
     camera.pan(dx, dy);
@@ -2998,6 +3115,8 @@ mapCanvas.addEventListener("pointerup", (event) => {
   if (done.mode === "click") {
     cursorPoint = pointAt(event);
     clickTile(tileAt(event));
+  } else if (done.mode === "grip" && busGrip !== null) {
+    dropBusGrip(busGrip, tileAt(event), isOverBusTrash(event));
   } else if (done.mode === "draw") {
     const end = tileAt(event);
     if (end.x === done.start.x && end.y === done.start.y) {
@@ -3201,6 +3320,9 @@ const DONE: Record<CommandMessage["kind"], string> = {
   InsertLineStation: "路線に駅を挿した",
   CreateBusLine: "バスが走り出した",
   ExtendBusLine: "停留所を足した",
+  MoveBusStop: "停留所を動かした",
+  InsertBusStop: "停留所を足した",
+  RemoveBusStop: "停留所を抜いた",
   RemoveLine: "路線を消した",
   SetLineTrains: "本数を変えた",
   UpgradeRoad: "道路の種類を変えた",
@@ -3227,6 +3349,9 @@ const MAP_COMMANDS: ReadonlySet<CommandMessage["kind"]> = new Set([
   "InsertLineStation",
   "CreateBusLine",
   "ExtendBusLine",
+  "MoveBusStop",
+  "InsertBusStop",
+  "RemoveBusStop",
   "UpgradeRoad",
   "Bulldoze",
   "BuyChunk",
@@ -3426,6 +3551,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     mapCanvas.dataset.busLines = busNetwork.lines
       .map((l) => `${l.stations.length}${l.looped ? "o" : ""}`)
       .join(",");
+    mapCanvas.dataset.busStops = busNetwork.stops.map((s) => `${s.at.x},${s.at.y}`).join(" ");
     mapCanvas.dataset.railRevision = String(message.revision);
     return;
   }

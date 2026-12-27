@@ -365,6 +365,11 @@ impl Rail {
         self.bus.stops.insert(at)
     }
 
+    /// バス停 `id` を動かす。待っている人は、停留所と一緒に移る。
+    pub(crate) fn move_bus_stop(&mut self, id: StationId, at: SidewalkPos) {
+        *self.bus.stops.get_mut(id).expect("バス停がない") = at;
+    }
+
     /// 停留所 2 つを結ぶ路線を引けるか。
     pub(crate) fn check_bus_line(&self, same: bool) -> Result<(), DenyReason> {
         if same {

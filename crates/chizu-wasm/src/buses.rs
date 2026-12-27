@@ -15,6 +15,8 @@ use crate::trains::line_color;
 /// バス停 1 つの数の個数。[`network`] と [`stats`] で並びは違う。
 pub const NETWORK_STOP: usize = 6;
 pub const STATS_STOP: usize = 7;
+/// 路線の停留所 1 つの数の個数。
+pub const NETWORK_CALL: usize = 6;
 /// 路線 1 本の見出しの数の個数。
 pub const NETWORK_LINE: usize = 8;
 pub const STATS_LINE: usize = 9;
@@ -33,17 +35,42 @@ pub struct Piece {
     legs: Vec<usize>,
 }
 
-/// 路線ごとの、通る道の直線。はじめに通る順に並べる。
-pub type Routes = Vec<(LineId, Vec<Piece>)>;
+/// 路線 1 本が通る道。
+#[derive(Clone, Debug)]
+pub struct Route {
+    line: LineId,
+    /// 通る道の直線。はじめに通る順に並べる。
+    pieces: Vec<Piece>,
+    /// 停留所ごとの、次の停留所までの道の真ん中。往復する路線の終点では `None`。
+    middles: Vec<Option<TilePos>>,
+}
+
+pub type Routes = Vec<Route>;
+
+/// 道 `path` を半分まで進んだマス。
+fn middle(path: &[TilePos]) -> Option<TilePos> {
+    let long = |e: &[TilePos]| ((e[1].x - e[0].x) as f64).hypot((e[1].y - e[0].y) as f64);
+    let mut left = path.windows(2).map(long).sum::<f64>() / 2.0;
+    for e in path.windows(2) {
+        let d = long(e);
+        if d > 0.0 && left <= d {
+            let on = |a: i64, b: i64| a + ((b - a) as f64 * left / d).round() as i64;
+            return Some(TilePos::new(on(e[0].x, e[1].x), on(e[0].y, e[1].y)));
+        }
+        left -= d;
+    }
+    None
+}
 
 /// すべての路線の通る道を求める。
 pub fn routes(world: &World) -> Routes {
     let lines = world.rail().bus_lines();
     lines
-        .map(|(id, _)| {
+        .map(|(id, line)| {
+            let paths = world.bus_line_paths(id);
             let mut pieces: Vec<Piece> = Vec::new();
             let mut at = BTreeMap::new();
-            for (leg, path) in world.bus_line_paths(id).iter().enumerate() {
+            for (leg, path) in paths.iter().enumerate() {
                 for ends in path.windows(2).filter(|e| e[0] != e[1]) {
                     let (a, b) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
                     let k = *at.entry((a, b)).or_insert(pieces.len());
@@ -57,14 +84,24 @@ pub fn routes(world: &World) -> Routes {
                     pieces[k].legs.push(leg);
                 }
             }
-            (id, pieces)
+            // 止まる所は 2 番目の停留所から数えるので、停留所 i を出る区間は 1 つ前の番号である
+            let leaves = |i: usize| (i + paths.len() - 1) % paths.len();
+            let last = line.stops.len() - 1;
+            let middles = (0..=last)
+                .map(|i| (line.looped || i < last).then(|| middle(&paths[leaves(i)]))?)
+                .collect();
+            Route {
+                line: id,
+                pieces,
+                middles,
+            }
         })
         .collect()
 }
 
 /// バス停と路線を、`[バス停の数, 路線の数]`、バス停ごとの `[添え字, 世代, バスの停まるマスの x, y, 道路の向きの x, y]`、路線ごとの
 /// `[添え字, 世代, 環状か, 決めた台数, 運転間隔（tick。バスがなければ 0）, 1 周の時間（tick）, 停留所の数, 道の直線の数]` と
-/// 停留所ごとの `[バスの停まるマスの x, y]` と直線ごとの `[a の x, y, b の x, y]` で返す。停留所には駅も入る。
+/// 停留所ごとの `[添え字, 世代, バスの停まるマスの x, y, 次の停留所までの道の真ん中の x, y（次がなければ NaN）]` と直線ごとの `[a の x, y, b の x, y]` で返す。停留所には駅も入る。
 pub fn network(world: &World, routes: &Routes) -> Vec<f64> {
     let rail = world.rail();
     let xy = |t: TilePos| [t.x as f64, t.y as f64];
@@ -74,12 +111,12 @@ pub fn network(world: &World, routes: &Routes) -> Vec<f64> {
         out.extend(xy(at.tile));
         out.extend([f64::from(at.step.0), f64::from(at.step.1)]);
     }
-    for (id, pieces) in routes {
-        let line = rail.bus_line(*id).expect("路線がない");
-        let spots: Vec<TilePos> = line
-            .stops
-            .iter()
-            .filter_map(|s| Some(world.bus_spot(*s)?.tile))
+    for route in routes {
+        let (id, pieces) = (route.line, &route.pieces);
+        let line = rail.bus_line(id).expect("路線がない");
+        let stops = line.stops.iter().zip(&route.middles);
+        let spots: Vec<_> = stops
+            .filter_map(|(s, mid)| Some((*s, world.bus_spot(*s)?.tile, *mid)))
             .collect();
         out.extend([
             f64::from(id.index),
@@ -91,7 +128,11 @@ pub fn network(world: &World, routes: &Routes) -> Vec<f64> {
             spots.len() as f64,
             pieces.len() as f64,
         ]);
-        out.extend(spots.into_iter().flat_map(xy));
+        for (stop, at, mid) in spots {
+            out.extend([f64::from(stop.index), f64::from(stop.generation)]);
+            out.extend(xy(at));
+            out.extend(mid.map_or([f64::NAN; 2], xy));
+        }
         out.extend(pieces.iter().flat_map(|p| [p.a, p.b]).flat_map(xy));
     }
     out
@@ -140,7 +181,8 @@ pub fn stats(world: &World, routes: &Routes) -> Vec<f64> {
         ]);
     }
     let mut crowds = Vec::new();
-    for (id, pieces) in routes {
+    for Route { line, pieces, .. } in routes {
+        let id = line;
         let id = *id;
         let mine = |(_, l, _): &(StationId, LineId, u8)| *l == id;
         let waiting = rail.queues().filter(|(k, _)| mine(k)).map(|(_, q)| q.len());
@@ -181,14 +223,15 @@ pub struct Probe {
     pub cost: i64,
 }
 
-pub fn probe(world: &World, at: TilePos) -> Probe {
+/// `moving` は、そこへ動かしている停留所である。
+pub fn probe(world: &World, at: TilePos, moving: Option<StationId>) -> Probe {
     let found = |at, existing, cost| Probe {
         reason: None,
         at,
         existing,
         cost,
     };
-    match world.bus_call(at) {
+    match world.bus_call_moving(at, moving) {
         Ok(BusCall::New(p)) => found(p.tile, false, BUS_STOP_COST.0),
         Ok(BusCall::Existing(id)) => {
             let spot = world.bus_spot(id).map_or(at, |p| p.tile);
@@ -237,8 +280,13 @@ mod tests {
         let line = &v[2 + 2 * NETWORK_STOP..];
         // 台数、停留所の数、角までと角からの 2 本の直線。
         assert_eq!((line[3], line[6], line[7]), (2.0, 2.0, 2.0));
-        assert_eq!(line.len(), NETWORK_LINE + 2 * 2 + 2 * 4);
-        let xs = &line[NETWORK_LINE + 4..];
+        assert_eq!(line.len(), NETWORK_LINE + 2 * NETWORK_CALL + 2 * 4);
+        // 曲がり角までが 32 マス、角からが 24 マスなので、真ん中は角の手前にある。
+        let calls = &line[NETWORK_LINE..];
+        assert_eq!(calls[2..6], [8.0, 0.0, 36.0, 0.0]);
+        assert_eq!(calls[8..10], [40.0, 24.0]);
+        assert!(calls[10].is_nan());
+        let xs = &line[NETWORK_LINE + 2 * NETWORK_CALL..];
         assert_eq!(xs, [40.0, 0.0, 40.0, 24.0, 8.0, 0.0, 40.0, 0.0]);
         let s = sim.bus_stats();
         assert_eq!(s.len(), 2 + 2 * STATS_STOP + STATS_LINE + 2);
@@ -263,12 +311,16 @@ mod tests {
     #[test]
     fn a_probe_tells_where_the_stop_goes() {
         let sim = town();
-        let new = sim.bus_probe(at(24, 0));
+        let new = sim.bus_probe(at(24, 0), None);
         assert_eq!((new.at, new.existing), (at(24, 0), false));
         assert!(new.reason.is_none() && new.cost > 0);
-        let old = sim.bus_probe(at(10, 0));
+        let old = sim.bus_probe(at(10, 0), None);
         assert_eq!((old.at, old.existing, old.cost), (at(8, 0), true, 0));
-        assert!(sim.bus_probe(at(20, 9)).reason.is_some());
+        assert!(sim.bus_probe(at(20, 9), None).reason.is_some());
+        // 動かしているバス停の近くへは、少しだけずらせる。
+        let own = sim.world().rail().bus_stops().next().unwrap().0;
+        let near = sim.bus_probe(at(10, 0), Some(own));
+        assert_eq!((near.at, near.existing), (at(10, 0), false));
     }
 
     /// 道路を引くと、路線の通る道も求め直す。
