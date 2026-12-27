@@ -87,7 +87,7 @@ export type BuildingView = {
   publicQuality: number[] | null;
   /** 次の段階に上がるのに要る、住む人の幸福度。住宅でないか、上がりきっていれば null。 */
   nextLevelHappiness: number | null;
-  /** 地価（0〜100）と、それによる稼ぎの割合（%）。工業の稼ぎは地価によらないので null になる。 */
+  /** 地価（0〜100）と、地価と一軒家の上乗せで決まる稼ぎの割合（%）。工業の稼ぎは地価によらないので null になる。 */
   land: { value: number; earnings: number | null };
   lot: LotInfo;
 };

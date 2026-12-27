@@ -55,11 +55,14 @@
 //! | 21 | `SetLotFee` | at `TilePos`、own `u8`（0 なら街の料金に従う。1 なら自分の料金）、fee `u16`（own が 0 なら 0） |
 //! | 22 | `CreateBusLine` | from `TilePos`、to `TilePos` |
 //! | 23 | `ExtendBusLine` | line の index `u32`、generation `u16`、at `TilePos` |
+//! | 25 | `MoveBusStop` | stop の index `u32`、generation `u16`、at `TilePos` |
+//! | 26 | `InsertBusStop` | line の index `u32`、generation `u16`、after_index `u8`、at `TilePos` |
+//! | 27 | `RemoveBusStop` | stop の index `u32`、generation `u16` |
 //!
 //! 形式を変えるときは版を上げる。種類の番号は使い回さない。種類を足すだけなら、古い記録はそのまま
 //! 読めるので版は上げない。`PaintZone` の区画に低密度の住宅（5）を足したときも、同じ理由で版を上げていない。
 //! 1 は前から住宅で、いまは高密度の住宅と読む。`BuildRail`（12）と、`PlaceBuilding` の駅（施設の種類 5）を足したときも
-//! 同じ理由で版を上げていない。路線のコマンド（13〜17）、運賃（18）、施設の改良（19）、政策（20）、駐車場ごとの料金（21）、バスの路線（22 と 23）も同じである。
+//! 同じ理由で版を上げていない。路線のコマンド（13〜17）、運賃（18）、施設の改良（19）、政策（20）、駐車場ごとの料金（21）、バスの路線（22、23、25〜27）も同じである。
 
 use core::fmt;
 
@@ -504,6 +507,28 @@ fn encode_command(w: &mut Writer, c: &Command) {
             w.u16(line.generation);
             w.tile(at);
         }
+        Command::MoveBusStop { stop, at } => {
+            w.u8(25);
+            w.u32(stop.index);
+            w.u16(stop.generation);
+            w.tile(at);
+        }
+        Command::InsertBusStop {
+            line,
+            after_index,
+            at,
+        } => {
+            w.u8(26);
+            w.u32(line.index);
+            w.u16(line.generation);
+            w.u8(after_index);
+            w.tile(at);
+        }
+        Command::RemoveBusStop { stop } => {
+            w.u8(27);
+            w.u32(stop.index);
+            w.u16(stop.generation);
+        }
         Command::RemoveLine { line } => {
             w.u8(15);
             w.u32(line.index);
@@ -677,6 +702,27 @@ fn decode_command(r: &mut Reader<'_>) -> Result<Command, DecodeError> {
                 generation: r.u16()?,
             },
             at: r.tile()?,
+        },
+        25 => Command::MoveBusStop {
+            stop: StationId {
+                index: r.u32()?,
+                generation: r.u16()?,
+            },
+            at: r.tile()?,
+        },
+        26 => Command::InsertBusStop {
+            line: LineId {
+                index: r.u32()?,
+                generation: r.u16()?,
+            },
+            after_index: r.u8()?,
+            at: r.tile()?,
+        },
+        27 => Command::RemoveBusStop {
+            stop: StationId {
+                index: r.u32()?,
+                generation: r.u16()?,
+            },
         },
         other => return Err(DecodeError::UnknownCommand(other)),
     };
@@ -869,6 +915,27 @@ mod tests {
                     generation: 1,
                 },
                 at: TilePos::new(-7, 90),
+            },
+            Command::MoveBusStop {
+                stop: StationId {
+                    index: crate::rail::bus::BUS_ID | 4,
+                    generation: 2,
+                },
+                at: TilePos::new(8, -91),
+            },
+            Command::InsertBusStop {
+                line: LineId {
+                    index: crate::rail::bus::BUS_ID | 5,
+                    generation: 3,
+                },
+                after_index: 6,
+                at: TilePos::new(-9, 92),
+            },
+            Command::RemoveBusStop {
+                stop: StationId {
+                    index: crate::rail::bus::BUS_ID | 7,
+                    generation: 4,
+                },
             },
             Command::SetFare {
                 fare: crate::rail::MAX_FARE,
@@ -1282,7 +1349,7 @@ mod tests {
                 applied: 9,
                 not_implemented: 0,
                 rejected: 0,
-                denied: 17,
+                denied: 20,
                 denied_by: {
                     let mut by = [0; DenyReason::ALL.len()];
                     by[DenyReason::NoFacilityToUpgrade.index()] = 1;
@@ -1293,8 +1360,8 @@ mod tests {
                     by[DenyReason::NothingToBulldoze.index()] = 1;
                     by[DenyReason::NotAdjacent.index()] = 1;
                     // 駅を置けていないので、路線を作れず、路線もない。
-                    by[DenyReason::NoSuchStation.index()] = 1;
-                    by[DenyReason::NoSuchLine.index()] = 5;
+                    by[DenyReason::NoSuchStation.index()] = 3;
+                    by[DenyReason::NoSuchLine.index()] = 6;
                     by[DenyReason::NoBusRoad.index()] = 1;
                     by
                 },

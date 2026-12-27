@@ -339,8 +339,51 @@
       #map:not([data-tool="none"]) {
         cursor: crosshair;
       }
-      #map[data-panning] {
+      #map[data-tool="bus"][data-grippable] {
+        cursor: grab;
+      }
+      #map[data-panning],
+      body[data-bus-grip] #map {
         cursor: grabbing;
+      }
+      /* つまんでいるあいだは道具の欄を隠し、指の行き先と捨てる所を見せる */
+      body[data-bus-grip] #toolstack {
+        visibility: hidden;
+      }
+      #bus-trash {
+        position: fixed;
+        bottom: calc(24px + env(safe-area-inset-bottom));
+        left: 50%;
+        z-index: 5;
+        display: grid;
+        place-items: center;
+        width: 72px;
+        height: 72px;
+        color: var(--ink-sub);
+        background: var(--panel);
+        border-radius: 50%;
+        box-shadow: var(--shadow);
+        translate: -50% 0;
+        transition: scale 0.12s;
+        pointer-events: none;
+      }
+      #bus-trash[hidden] {
+        display: none;
+      }
+      #bus-trash .icon {
+        width: 32px;
+        height: 32px;
+      }
+      #bus-trash[data-over] {
+        color: #ffffff;
+        background: #d93025;
+        scale: 1.2;
+      }
+      #bus-trash[data-refused] {
+        color: var(--ink-sub);
+        background: var(--panel);
+        opacity: 0.45;
+        scale: 1;
       }
 
       /* 上の帯。いつも見るもの（日時、お金と収支、人口、速度）だけを置く。右上のフィードバックの分を空ける */
@@ -4702,6 +4745,7 @@
       <div id="milestone-notice" data-map-panel role="status" hidden></div>
     </div>
     <div id="cursor-tag" aria-hidden="true" data-refused="" hidden></div>
+    <div id="bus-trash" title="ここで離すと、路線から抜く" hidden><svg class="icon" aria-hidden="true"><use href="#i-trash" /></svg></div>
     <div id="toolstack" data-map-panel>
       <div id="tool-status" class="panel">
         <span id="tool-info"></span>

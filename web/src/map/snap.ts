@@ -189,6 +189,31 @@ export function zoneDepthFrom(index: RoadIndex, road: Tile, toward: Tile): numbe
   return depth;
 }
 
+/** 斜めの道路へ向かう向き。中核と同じ順に調べる。 */
+const DIAGONALS: readonly Tile[] = [
+  { x: 1, y: -1 },
+  { x: 1, y: 1 },
+  { x: -1, y: 1 },
+  { x: -1, y: -1 },
+];
+
+/**
+ * マス front が、斜めの道路に面した間口になる向き（x と y が 1 か -1）。面していなければ null。
+ * 横と縦の隣のマスを、高速道路でない同じ斜めの区間が続けて通るときに面する（中核の `Network::frontage` と同じ）。
+ */
+export function diagonalFront(index: RoadIndex, front: Tile): Tile | null {
+  for (const toward of DIAGONALS) {
+    const across = { x: front.x, y: front.y + toward.y };
+    for (const id of index.through.get(key(front.x + toward.x, front.y)) ?? []) {
+      const s = index.segments[id];
+      if (s !== undefined && !s.highway && s.ax !== s.bx && s.ay !== s.by && onLine(s, across)) {
+        return toward;
+      }
+    }
+  }
+  return null;
+}
+
 const aligned = (from: Tile, to: Tile) => {
   const dx = Math.abs(to.x - from.x);
   const dy = Math.abs(to.y - from.y);
