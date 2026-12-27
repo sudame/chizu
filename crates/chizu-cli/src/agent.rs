@@ -20,6 +20,7 @@ use cache::Cache;
 use chizu_core::building::MAX_LEVEL;
 use chizu_core::building::{
     Building, CityStats, demand, demand_factors, jobs_kept_permille, residential_tax_pull,
+    zone_demand,
 };
 use chizu_core::policy::Policy;
 use chizu_core::service::{
@@ -1580,6 +1581,15 @@ fn by_zone<T: Into<Value>>(f: impl Fn(ZoneKind) -> T) -> Value {
     Value::Object(map)
 }
 
+/// 区画の種類ごとの需要。住宅は、低密度（`ResidentialLow`）と高密度（`ResidentialHigh`）に分けた需要も添える。
+fn zone_demands(stats: &CityStats) -> Value {
+    let demand = demand(stats);
+    let mut out = by_zone(|z| demand[z.index()]);
+    out["ResidentialLow"] = json!(zone_demand(stats, Zone::ResidentialLow));
+    out["ResidentialHigh"] = json!(zone_demand(stats, Zone::Residential));
+    out
+}
+
 /// 塗る区画（[`Zone`]）ごとの値。住宅は高密度が `Residential`、低密度が `ResidentialLow` である。
 fn by_paint_zone<T: Into<Value>>(f: impl Fn(Zone) -> T) -> Value {
     let map: Map<String, Value> = Zone::ALL
@@ -2587,7 +2597,6 @@ fn observe(world: &World, before: &CarSample) -> Value {
     let tick = world.tick();
     let time = GameTime::at(tick);
     let stats = world.city_stats();
-    let demand = demand(&stats);
     let factors = demand_factors(&stats);
     // 中核に欄が足されたらここで止まり、observe に出すかを決められるよう、`..` なしで分解する。
     let CityStats {
@@ -2595,7 +2604,9 @@ fn observe(world: &World, before: &CarSample) -> Value {
         households,
         working_age,
         employed,
+        families,
         homes,
+        low_homes,
         workplaces,
         job_slots,
         tax_permille,
@@ -2787,6 +2798,8 @@ fn observe(world: &World, before: &CarSample) -> Value {
             "housedCitizens": world.housed_citizens(),
             "households": households,
             "homes": homes,
+            "families": families,
+            "lowDensityHomes": low_homes,
             "workingAge": working_age,
             "ages": ages_json(world),
             "employed": employed,
@@ -2802,7 +2815,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
         "parking": parking(world),
         "commute": commute(world.commute_distances(), world.commute_times()),
         "migration": migration(world.migration_outlook(), world.migration_totals()),
-        "demand": by_zone(|z| demand[z.index()]),
+        "demand": zone_demands(&stats),
         "demandFactors": by_zone(|z| {
             factors.zone(z.index())
                 .iter()
