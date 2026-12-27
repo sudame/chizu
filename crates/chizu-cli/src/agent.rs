@@ -95,6 +95,9 @@ observe の unlocks: 人口のマイルストーンで使えるようになる�
   what の FacilityLevel は、発電所と浄水場をその level に上げられることを、Policy は、政策 policy を入れられることを、Landmark は、名所 kind を建てられることを表す。いまの段階は land.milestone にある。
 observe の policies: 街の政策（SetPolicy）ごとの、policy、on（入れているか）、unlocked（入れられるか）、milestone（要る人口の段階）、
   costPerDay（入れたときの、いまの街での 1 日の費用。切っていても出す）。入れている政策の費用の合計は financesPerDay.policies にある。
+observe の population.ages: 年齢の区分ごとの住民の数。children は 18 歳より下、adults は働く年齢（18〜64 歳）、elders はそれより上。
+  住民は 1 日に 1 歳ずつ年を取る。同じ時期に育てた住宅地は、35 日ほどあとに一斉に高齢になって働き手が減る。住宅を建て続けると若い世帯が越してきて和らぐ。
+  医療が求められているのに届かない家では、高齢の人が最大で 2 倍亡くなりやすい。
 observe の financesPerDay.schooledTaxes: taxes.Residential のうち、学校で増えた分。教育（publicServices.education）が満足に届く家の人は、まったく届かない家の人の 1.5 倍を稼ぐ。
 observe の fires（火事。人口が 8,000 を超えると起き始める）:
   burning 燃えている建物の、at（道路に面したマス）、zone、ticksLeft（燃え終わるまでの tick）、cover（消防の届き方。消し止める割合（%）でもある）。
@@ -294,6 +297,9 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  leftUnhappy…は幸福度が低くて出た数、leftHomeless…は家のないまま 1 日たって出た数である。どれも drives と同じく
                  始まりからの積み上げで、日ごとの数は 2 つの時点の差で求める。sinceLastObserve の changes にも
                  arrivedHouseholds、leftHouseholds などの増減が出る。幸福度を下げたあとに何世帯が出ていったかは、leftUnhappyHouseholds の増減で追える。
+                 born は街で生まれた人、died は亡くなった人、leftOrphans は大人がいなくなって街を出た子どもの積み上げである
+                 （leftOrphans は leftCitizens にも入る）。formedHouseholds は大人になった子どもが家を出て作った世帯、
+                 endedHouseholds は大人がみな亡くなってなくなった世帯で、どちらも転入と転出の世帯には入れない。
                  wantingHouseholds 移住の処理（60 tick ごと）1 回で外から来ようとする世帯の数、
                  vacantHomes 外の世界と道路でつながった住宅の空き戸数、homelessHouseholds と homelessCitizens 家がなく空き家を待つ世帯と住民、
                  blockedHouseholds 来ようとしても空き家が足りず入れない世帯の数。
@@ -2093,16 +2099,26 @@ fn migration(m: MigrationOutlook, totals: MigrationTotals) -> Value {
         left_unhappy_citizens,
         left_homeless_households,
         left_homeless_citizens,
+        born,
+        died,
+        formed_households,
+        ended_households,
+        left_orphans,
     } = totals;
     json!({
         "arrivedHouseholds": arrived_households,
         "arrivedCitizens": arrived_citizens,
         "leftHouseholds": left_unhappy_households + left_homeless_households,
-        "leftCitizens": left_unhappy_citizens + left_homeless_citizens,
+        "leftCitizens": left_unhappy_citizens + left_homeless_citizens + left_orphans,
         "leftUnhappyHouseholds": left_unhappy_households,
         "leftUnhappyCitizens": left_unhappy_citizens,
         "leftHomelessHouseholds": left_homeless_households,
         "leftHomelessCitizens": left_homeless_citizens,
+        "born": born,
+        "died": died,
+        "formedHouseholds": formed_households,
+        "endedHouseholds": ended_households,
+        "leftOrphans": left_orphans,
         "wantingHouseholds": wanting_households,
         "vacantHomes": vacant_homes,
         "homelessHouseholds": homeless_households,
@@ -2445,6 +2461,12 @@ fn facility_levels(world: &World) -> Vec<Value> {
         .collect()
 }
 
+/// 子ども、働く年齢、それより上の住民の数。
+fn ages_json(world: &World) -> Value {
+    let [children, adults, elders] = world.age_groups();
+    json!({ "children": children, "adults": adults, "elders": elders })
+}
+
 /// 燃えている建物と、直近の 1 日に終わった火事。
 fn fires_json(world: &World) -> Value {
     let fires = world.fires();
@@ -2715,6 +2737,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
             "households": households,
             "homes": homes,
             "workingAge": working_age,
+            "ages": ages_json(world),
             "employed": employed,
             "happiness": happiness,
             "happinessParts": happiness_parts(world.happiness_summary().1),
@@ -3646,6 +3669,8 @@ const WATCHED: &[&str] = &[
     "/migration/leftCitizens",
     "/migration/leftUnhappyHouseholds",
     "/migration/leftHomelessHouseholds",
+    "/migration/born",
+    "/migration/died",
     "/migration/wantingHouseholds",
     "/migration/vacantHomes",
     "/migration/homelessHouseholds",

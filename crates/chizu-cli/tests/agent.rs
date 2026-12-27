@@ -1321,11 +1321,13 @@ fn observe_gives_people_and_traffic_counts() {
         n(&m["leftUnhappyHouseholds"]) + n(&m["leftHomelessHouseholds"])
     );
     assert_eq!(
-        n(&m["arrivedHouseholds"]) - n(&m["leftHouseholds"]),
+        n(&m["arrivedHouseholds"]) + n(&m["formedHouseholds"])
+            - n(&m["leftHouseholds"])
+            - n(&m["endedHouseholds"]),
         n(&o["population"]["households"])
     );
     assert_eq!(
-        n(&m["arrivedCitizens"]) - n(&m["leftCitizens"]),
+        n(&m["arrivedCitizens"]) + n(&m["born"]) - n(&m["died"]) - n(&m["leftCitizens"]),
         n(&o["population"]["citizens"])
     );
     // 前の observe からの増減にも出る。

@@ -259,6 +259,16 @@ pub struct MigrationTotals {
     pub left_homeless_households: u64,
     /// 家のないまま長くたって街を出た住民の数。
     pub left_homeless_citizens: u64,
+    /// 街で生まれた住民の数。
+    pub born: u64,
+    /// 亡くなった住民の数。
+    pub died: u64,
+    /// 大人になった子どもが家を出て作った世帯の数。
+    pub formed_households: u64,
+    /// 大人がみな亡くなって、なくなった世帯の数。
+    pub ended_households: u64,
+    /// 大人がみな亡くなって街を出た子どもの数。
+    pub left_orphans: u64,
 }
 
 impl World {
@@ -480,6 +490,7 @@ impl World {
             // 出ていくかは蓄えにもよるので、先に動かす。
             self.update_savings();
             self.emigrate();
+            self.update_lives();
         }
         if tick % TICKS_PER_DAY == SHARED_LOT_REVIEW_TICK {
             self.review_shared_lots();
@@ -627,7 +638,7 @@ impl World {
 
     /// 道路で「外の世界」とつながった住宅のうち、空きのあるものと空きの数。建物の ID の順に並ぶ。
     /// CS2 にならい、電気や水道が届いていない家にも移り住む。届かないぶんは生活サービスの点数が下がる。
-    fn vacant_homes(&self) -> Vec<(BuildingId, u64)> {
+    pub(super) fn vacant_homes(&self) -> Vec<(BuildingId, u64)> {
         let mut comps = Components::of(&self.network);
         let outside: Vec<usize> = self
             .network
@@ -726,6 +737,7 @@ impl World {
             };
             let mut r = rng(self.seed, RngPurpose::Migration, k, self.tick);
             let (money, ages) = draw_household(&mut r, MAX_HOUSEHOLD_SIZE);
+            let ages = super::life::draw_movers(&mut r, ages);
             let h = self.population.add_household(money);
             self.population.set_home(h, Some(home), self.tick);
             self.migration_totals.arrived_households += 1;
@@ -794,7 +806,7 @@ impl World {
 
     /// 住民 `id` の職場を `workplace` にする。職場が変わるかなくなったら、その住民が家でない所に停めた
     /// 世帯の車を、どこにもないものに戻す。前の職場に停めたまま、誰も乗らずに残らないようにするためである。
-    fn set_workplace(&mut self, id: CitizenId, workplace: Option<BuildingId>) {
+    pub(super) fn set_workplace(&mut self, id: CitizenId, workplace: Option<BuildingId>) {
         let Some(row) = self.population.citizen(id) else {
             return;
         };
@@ -1360,7 +1372,10 @@ pub(crate) mod tests {
                 let Some(t) = r.schedule.depart_at.filter(|_| works_here(&w, id, &r)) else {
                     continue;
                 };
-                if before == Some(Activity::Work) && r.schedule.next != Activity::Work {
+                // 雇われた日にはまだ勤めがなく、家から用に出る人がいる。
+                let arrived_at_work =
+                    r.schedule.next != Activity::Work && !w.errands.leaves_home(id);
+                if before == Some(Activity::Work) && arrived_at_work {
                     let wait = t.0 - arrived;
                     assert!(
                         (shortest..=shortest + overtime_max).contains(&wait),
@@ -1499,7 +1514,7 @@ pub(crate) mod tests {
     }
 
     /// [`city`] に、y = 70 の通りを足して発電所と浄水場を並べ、区画を埋め切っても停電しない街。
-    fn served_city(zones: &[ZoneKind]) -> World {
+    pub(crate) fn served_city(zones: &[ZoneKind]) -> World {
         let mut w = city(zones);
         road(&mut w, (-60, 70), (20, 70));
         road(&mut w, (-60, 40), (-60, 70));
@@ -1779,13 +1794,13 @@ pub(crate) mod tests {
         let t = w.migration_totals();
         assert!(t.arrived_households > 0);
         let left_h = t.left_unhappy_households + t.left_homeless_households;
-        let left_c = t.left_unhappy_citizens + t.left_homeless_citizens;
+        let left_c = t.left_unhappy_citizens + t.left_homeless_citizens + t.left_orphans;
         assert_eq!(
-            t.arrived_households - left_h,
+            t.arrived_households + t.formed_households - left_h - t.ended_households,
             w.population().household_count() as u64
         );
         assert_eq!(
-            t.arrived_citizens - left_c,
+            t.arrived_citizens + t.born - t.died - left_c,
             w.population().citizen_ids().count() as u64
         );
         let hash = crate::state_hash_of(&w);
