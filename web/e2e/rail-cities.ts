@@ -58,6 +58,12 @@ export const CROSSING_WITHOUT_TRAIN: Command[] = [
   CROSSING_ROAD,
 ];
 
+/** TRAIN_RUNNING の駅の裏（y = 28）にも道路を引き、線路をまたぐ通路が付くようにした街。 */
+export const TRAIN_UNDER_PASSAGE: Command[] = [
+  ...TRAIN_RUNNING,
+  { type: "BuildRoad", from: [8, 28], to: [56, 28], kind: "Small" },
+];
+
 /**
  * 駅 2 つを高架でつなぎ、列車を走らせる街。線路は y = 30 で、x 30〜39 が上る坂、x 39〜52 が高架、x 52〜61 が下る坂である。
  * 高架の下を、x = 42 の小さい道路と x = 48 の大きい道路が通る。

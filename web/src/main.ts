@@ -1138,9 +1138,9 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
           trainPaths,
           renderer.splitsLevels,
         ) ?? 0);
-  renderer?.drawAbove(camera, vp);
   // test:wasm が読む。列車を描くのにかかった時間（ミリ秒）と、地図を描くのにかかった時間を、指数移動平均で均す
   trainDrawMs += (performance.now() - trainStart - trainDrawMs) * 0.1;
+  renderer?.drawAbove(camera, vp);
   mapDrawMs += (performance.now() - drawStart - mapDrawMs) * 0.1;
   mapCanvas.dataset.trainDrawMs = trainDrawMs.toFixed(3);
   mapCanvas.dataset.mapDrawMs = mapDrawMs.toFixed(3);
