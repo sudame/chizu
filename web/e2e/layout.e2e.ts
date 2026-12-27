@@ -226,3 +226,51 @@ for (const { name, city, open, shown } of STATES) {
     }
   });
 }
+
+/** 横向きのスマホで見る並び。2 つを同時に開くものは、この高さには収まらない。 */
+const LANDSCAPE = ["道路の 2 段目", "サービスの 2 段目", "通知センター", "レイヤー"];
+/** 地図の左に開き、中を読む欄。 */
+const READ = ["詳細", "収支", "検査の欄"];
+
+for (const { name, open, shown } of STATES.filter((s) =>
+  [...LANDSCAPE, ...READ].includes(s.name),
+)) {
+  test(`横向きのスマホで${name}を開いても、部品が重ならず、読める高さがある`, async ({
+    page,
+    game,
+  }) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    await game.start();
+    for (const step of open) {
+      await step(page);
+    }
+    for (const part of shown) {
+      await expect(page.locator(part)).toBeVisible();
+    }
+    await fillNotices(page);
+    // 閉じるまで残る、長い警告
+    await page.locator("#notices").evaluate((el) => {
+      const alert = document.createElement("div");
+      alert.className = "save-alert";
+      alert.textContent = "別のタブで遊んでいるので、このタブでは自動で保存しない。".repeat(2);
+      el.append(alert);
+    });
+    for (const [width, height] of [
+      [844, 390],
+      [667, 375],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await afterFrames(page);
+      const { covered, overlaps } = await measure(page);
+      expect.soft(covered, `幅 ${width} で覆われたボタン`).toEqual([]);
+      expect.soft(overlaps, `幅 ${width} で重なる部品`).toEqual([]);
+      if (READ.includes(name)) {
+        // 検査の欄は、確かめ用の中身が短い
+        const box = await page.locator(shown[0] ?? "").boundingBox();
+        expect
+          .soft(box?.height, `幅 ${width} での高さ`)
+          .toBeGreaterThan(name === "検査の欄" ? 60 : 180);
+      }
+    }
+  });
+}

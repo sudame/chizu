@@ -4353,6 +4353,53 @@
           visibility: hidden;
         }
       }
+      /* 横向きのスマホ。高さが足りないので、上の帯を左に寄せ、開いた欄を道具の帯の上まで使う */
+      @media (min-width: 561px) and (max-width: 1040px) and (max-height: 500px) {
+        #hudbar {
+          max-width: 600px;
+        }
+        #overlay {
+          max-height: calc(100vh - 2 * var(--edge) - var(--toolbar-h, 64px) - var(--gap));
+        }
+        #overlay > #inspector:has(.station-head) {
+          max-height: none;
+        }
+        body:has(:is(#inspector, #hud-details, #finance):not([hidden])) #map-meta {
+          visibility: hidden;
+        }
+        body[data-menu-open] #first-steps,
+        body[data-menu-open] #notices {
+          visibility: hidden;
+        }
+        /* レイヤーは、上の帯と道具の帯のあいだを使い、横に多く並べる */
+        #layer-panel {
+          position: fixed;
+          top: calc(var(--hudbar-h, 64px) + var(--edge) + var(--gap));
+          right: calc(var(--edge) + 40px + var(--gap));
+          bottom: calc(var(--bar-h, 64px) + var(--edge) + var(--gap));
+          max-height: none;
+          width: min(560px, calc(100vw - 2 * var(--edge) - 40px - var(--gap)));
+        }
+        #layers {
+          grid-template-columns: repeat(9, 1fr);
+        }
+        /* 新しい知らせは絵だけにし、上の帯の下の右に置く */
+        #notices {
+          top: calc(var(--hudbar-h, 64px) + var(--edge) + var(--gap));
+          bottom: auto;
+          left: auto;
+          align-items: flex-end;
+          /* 左に開くいちばん広い欄（詳細）の右に収める */
+          max-width: min(28em, calc(100vw - 508px));
+        }
+        #notice-toast {
+          padding: 6px;
+        }
+        #notice-toast > span:last-child {
+          position: absolute;
+          clip-path: inset(50%);
+        }
+      }
       /* 街をシェアする画面。写す範囲は、実際の画像の札で選ぶ */
       #share {
         width: min(720px, calc(100vw - 2 * var(--edge)));
