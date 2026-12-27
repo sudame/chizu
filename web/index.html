@@ -2046,6 +2046,42 @@
         rotate: 45deg;
         content: "";
       }
+      /* 指で仮に置いた施設のそばの、やめる、回す、決めるのボタン */
+      #ghost-bar {
+        position: absolute;
+        top: 0;
+        left: 0;
+        display: flex;
+        gap: 8px;
+      }
+      #ghost-bar[hidden] {
+        display: none;
+      }
+      .ghost-button {
+        /* 続けて回しても、ページのほうを拡大させない */
+        touch-action: manipulation;
+        display: grid;
+        place-items: center;
+        width: 48px;
+        height: 48px;
+        padding: 0;
+        color: var(--ink);
+        background: var(--panel);
+        border: 0;
+        border-radius: 50%;
+        box-shadow: var(--shadow);
+      }
+      .ghost-button > svg {
+        width: 24px;
+        height: 24px;
+      }
+      #ghost-place {
+        color: #fff;
+        background: var(--accent);
+      }
+      #ghost-place.refused {
+        background: #9aa0a6;
+      }
       /* 判断はカーソルのそばの札でできるので、文は控えめに添える */
       #tool-info {
         font-size: 12px;
@@ -4164,6 +4200,12 @@
     <div id="fire-marks" aria-hidden="true"></div>
     <div id="land-marks" aria-hidden="true"></div>
     <div id="first-marker" aria-hidden="true" hidden></div>
+    <!-- 欄を開いたら、その下に隠れるように、overlay より前に置く -->
+    <div id="ghost-bar" role="toolbar" aria-label="仮に置いた施設" hidden>
+      <button type="button" class="ghost-button" id="ghost-cancel" aria-label="やめる" title="やめる"><svg class="icon" aria-hidden="true"><use href="#i-close" /></svg></button>
+      <button type="button" class="ghost-button" id="ghost-rotate" aria-label="回す" title="回す"><svg class="icon" aria-hidden="true"><use href="#i-rotate" /></svg></button>
+      <button type="button" class="ghost-button" id="ghost-place" aria-label="ここに建てる" title="ここに建てる"><svg class="icon" aria-hidden="true"><use href="#i-check" /></svg></button>
+    </div>
     <div id="overlay">
       <div id="hudbar" data-map-panel>
         <!-- お金や日数の文字が伸びてもボタンが動かないように、ボタンを先に置く。押すあいだに動くと、押したことにならない -->

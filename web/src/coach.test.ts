@@ -35,6 +35,9 @@ describe("coachTarget", () => {
     expect(coachTarget(water, "service-PowerPlant", open)).toBe(
       'button[data-tool="service-WaterPump"]',
     );
+    expect(coachTarget(water, "service-WaterPump", closed)).toBe("map");
+    // 指で仮に置いたあとは、決めるボタンを指す
+    expect(coachTarget(water, "service-WaterPump", closed, true)).toBe("#ghost-place");
     const jobs = step({ id: "zones", homes: true });
     expect(coachTarget(jobs, "zone-Residential", open)).toBe('button[data-tool="zone-Commercial"]');
     expect(coachTarget(jobs, "zone-Office", open)).toBe("map");
