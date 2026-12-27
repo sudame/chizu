@@ -110,8 +110,13 @@ fn heading(step: (i8, i8)) -> u8 {
 }
 
 /// 道路の格。大きいほど優先する。
-pub(super) fn class(kind: SegmentKind) -> u8 {
+///
+/// バス通りは、路線バス（`bus`）には中の道路、ほかの車には小の道路の格にする。車の車線は小の道路と同じ 1 本なので、
+/// 車まで優先すると、流せる台数は増えないまま横の道だけが待たされる。
+/// 格は曲がり方より先に比べるので、右折するバスも、同じ通りの対向の車より先に通る。
+pub(super) fn class(kind: SegmentKind, bus: bool) -> u8 {
     match kind {
+        SegmentKind::Road(RoadKind::Bus) if !bus => 1,
         SegmentKind::Road(RoadKind::Small) => 1,
         SegmentKind::Road(RoadKind::Medium | RoadKind::Bus) => 2,
         SegmentKind::Road(RoadKind::Large) => 3,
@@ -221,7 +226,7 @@ pub(super) struct Approach {
     pub lane: LaneId,
     /// 出ていくリンクで入る車線。
     pub to_lane: LaneId,
-    /// 入ってくるリンクの道路の格。
+    /// 入ってくるリンクの道路と、バスかどうかで決まる格（[`class`]）。
     pub class: u8,
     /// 停止線で止めると、減速の上限を破るか。
     pub committed: bool,

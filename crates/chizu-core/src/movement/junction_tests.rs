@@ -112,31 +112,46 @@ impl Cars {
     }
 }
 
-#[test]
-fn a_car_on_the_minor_road_yields_to_the_main_road() {
-    // 中くらいの道路を東へ走る車と、北から来て右へ曲がり、西へ向かう小さい道路の車。右折は東へ走る車の
-    // 道筋と、どの車線を走っていても交わる。
+/// 種類 `kind` の道路を東へ走る車（`bus` なら路線バス）と、その左手の北から南へ渡る小さい道路の車のうち、
+/// 先に交差点を抜けるのが東へ走る車か。
+fn main_road_goes_first(kind: RoadKind, bus: bool) -> bool {
     let mut n = Network::new();
-    road(&mut n, (0, 10), (30, 10), RoadKind::Medium);
-    road(&mut n, (10, 0), (10, 10), RoadKind::Small);
+    road(&mut n, (0, 10), (30, 10), kind);
+    road(&mut n, (10, 0), (10, 20), RoadKind::Small);
     let mut c = Cars::new(n);
     let main = c.drive(at(5, 10, (1, 0), 0), at(25, 10, (1, 0), 0));
-    let side = c.drive(at(10, 8, (0, 1), 4_000), at(2, 10, (-1, 0), 0));
-    let (main_first, side_first) = (
-        c.trips.get(main).unwrap().link(),
-        c.trips.get(side).unwrap().link(),
-    );
+    if bus {
+        let t = c.trips.rows.iter_mut().flatten().next().unwrap();
+        t.then = parking::Then::Bus;
+        t.take_lane(&c.net);
+    }
+    let side = c.drive(at(10, 8, (0, 1), 4_000), at(10, 18, (0, 1), 0));
+    let firsts = [main, side].map(|id| (id, c.trips.get(id).unwrap().link()));
     let mut order = Vec::new();
     for _ in 0..40 {
         c.step();
-        for (id, first) in [(main, main_first), (side, side_first)] {
+        for (id, first) in firsts {
             if c.trips.get(id).is_some_and(|t| t.link() != first) && !order.contains(&id) {
                 order.push(id);
             }
         }
     }
+    assert_eq!(order.len(), 2, "交差点を抜けていない");
+    order[0] == main
+}
+
+#[test]
+fn a_car_on_the_minor_road_yields_to_the_main_road() {
     // 小さい道路の車は、先に着いていても中くらいの道路の車を先に通す。
-    assert_eq!(order, [main, side]);
+    assert!(main_road_goes_first(RoadKind::Medium, false));
+}
+
+/// バス通りで先に通すのは路線バスだけで、ほかの車は小さい道路どうしと同じ順に通る。
+#[test]
+fn only_the_bus_has_priority_on_a_bus_street() {
+    assert!(!main_road_goes_first(RoadKind::Small, false));
+    assert!(!main_road_goes_first(RoadKind::Bus, false));
+    assert!(main_road_goes_first(RoadKind::Bus, true));
 }
 
 #[test]

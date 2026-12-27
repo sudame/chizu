@@ -1318,7 +1318,7 @@ fn look(
         to: next,
         lane,
         to_lane,
-        class: junction::class(seg.kind),
+        class: junction::class(seg.kind, t.is_bus()),
         committed: committed(net, t),
         room,
         waited: t.waited,
