@@ -41,6 +41,21 @@ export function revealShift(
   return { dx: covered ? corner.right + MARGIN * 2 - at.x : 0, dy: y - at.y };
 }
 
+/**
+ * 点 `at` を、部品に隠れていない範囲 `free` の真ん中へ出すためにずらす量（px）。もう範囲の中にあれば null にする。
+ */
+export function centerShift(at: Point, free: Box): { dx: number; dy: number } | null {
+  if (
+    at.x >= free.left + MARGIN &&
+    at.x <= free.right - MARGIN &&
+    at.y >= free.top + MARGIN &&
+    at.y <= free.bottom - MARGIN
+  ) {
+    return null;
+  }
+  return { dx: (free.left + free.right) / 2 - at.x, dy: (free.top + free.bottom) / 2 - at.y };
+}
+
 /** 地図を滑らせる時間（ミリ秒）。 */
 const GLIDE_MS = 260;
 
