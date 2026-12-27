@@ -497,6 +497,8 @@ export type PaintButton = {
   text: string;
   value: number | null;
   wanted: boolean;
+  /** 区画の絵と違う絵にするとき。 */
+  icon?: string;
 };
 
 /**
@@ -523,7 +525,7 @@ export function paintButtons(stats: CityStats, zone: number): PaintButton[] {
   });
   return [
     button("zone-ResidentialLow", "低密度", low, high),
-    button("zone-Residential", "高密度", high, low),
+    { ...button("zone-Residential", "高密度", high, low), icon: "#i-city" },
   ];
 }
 
@@ -573,7 +575,7 @@ function renderFactors(): void {
     el.dataset.wanted = String(button.wanted);
     el.setAttribute("aria-label", button.name);
     el.style.setProperty("--c", zone.color);
-    el.querySelector("use")?.setAttribute("href", zone.icon);
+    el.querySelector("use")?.setAttribute("href", button.icon ?? zone.icon);
     const text = el.querySelector("[data-paint-text]");
     if (text !== null) {
       text.textContent =
