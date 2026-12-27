@@ -119,7 +119,7 @@ pub mod testing {
     thread_local! {
         /// 立てると、工場の住民もみな昼に働き、夜の外出も、仕事中の用も、休みも、物流のトラックもない。
         pub(crate) static DAYTIME_ONLY: Cell<bool> = const { Cell::new(false) };
-        /// 立てると、空き家がすぐに埋まり、不満で街を出る世帯がない。
+        /// 立てると、空き家がすぐに埋まり、不満で街を出る世帯がなく、住宅の段階が幸福度を問わずに上がる。
         pub(crate) static ALWAYS_FULL: Cell<bool> = const { Cell::new(false) };
     }
 
@@ -128,7 +128,7 @@ pub mod testing {
         DAYTIME_ONLY.with(|d| d.set(on));
     }
 
-    /// このスレッドで、空き家をすぐに埋め、不満で街を出る世帯をなくすかを決める。人の多い街を早く作るのに使う。
+    /// このスレッドで、空き家をすぐに埋め、不満で街を出る世帯をなくし、住宅の段階を幸福度を問わずに上げるかを決める。人の多い街を早く作るのに使う。
     pub fn set_always_full(on: bool) {
         ALWAYS_FULL.with(|d| d.set(on));
     }
@@ -145,14 +145,14 @@ pub(super) fn daytime_only() -> bool {
     testing::DAYTIME_ONLY.with(std::cell::Cell::get)
 }
 
-/// 空き家をすぐに埋め、不満で街を出る世帯をなくすか。ベンチマークで人の多い街を早く作るのに使い、ふつうは偽である。
+/// 空き家をすぐに埋め、不満で街を出る世帯をなくし、住宅の段階を幸福度を問わずに上げるか。ベンチマークで人の多い街を早く作るのに使い、ふつうは偽である。
 #[cfg(not(any(test, feature = "test-util")))]
-fn always_full() -> bool {
+pub(super) fn always_full() -> bool {
     false
 }
 
 #[cfg(any(test, feature = "test-util"))]
-fn always_full() -> bool {
+pub(super) fn always_full() -> bool {
     testing::ALWAYS_FULL.with(std::cell::Cell::get)
 }
 

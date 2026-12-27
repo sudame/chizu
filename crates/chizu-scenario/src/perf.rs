@@ -133,10 +133,10 @@ pub fn city_ticks(city: &World, speed: SimSpeed, ticks: u64, now: &dyn Fn() -> u
 
 /// 住民が `citizens` 人に届くまで、最高速で育てた街。
 ///
-/// 街は [`serviced_grid_city`] で、空き家をすぐに埋めて育てる。ふつうの転入では、10 万人に届くまでに
-/// ずっと長く回すことになるためである。届いたらふつうの転入と転出に戻し、
+/// 街は [`serviced_grid_city`] で、空き家をすぐに埋め、住宅の段階を幸福度を問わずに上げて育てる。
+/// ふつうに育てると、この街の幸福度では 6 万人あたりで増えなくなるためである。届いたらふつうの転入と転出に戻し、
 /// 越してきたばかりの人の暮らしが落ち着くまで 1 日回す。
-fn grown_city(citizens: usize) -> World {
+pub fn grown_city(citizens: usize) -> World {
     /// 育てるのをあきらめる日数。
     const MAX_DAYS: u64 = 15;
     let mut w = serviced_grid_city(SEED);
