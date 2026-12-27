@@ -82,6 +82,21 @@ describe("inspectCard", () => {
     };
     expect(inspectCard(clinic, null)).toContain('class="gauge bad" title="受け持つ住民"');
   });
+
+  it("公園は、いま遊びに来ている人の数を出す", () => {
+    const park: FacilityView = {
+      kind: "facility",
+      target: [2, 1, 1],
+      service: "SmallPark",
+      capacity: 0,
+      upkeepPerDay: 100,
+      parking: null,
+      upgrade: null,
+      public: null,
+    };
+    expect(inspectCard(park, DETAIL)).toContain("いま遊びに来ている人");
+    expect(inspectCard({ ...park, service: "Landfill" }, DETAIL)).not.toContain("いま遊びに");
+  });
 });
 
 describe("toneOf", () => {

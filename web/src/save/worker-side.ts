@@ -12,8 +12,8 @@ import {
   type SaveBody,
   type SaveFromWorker,
   type SaveMeta,
+  type SaveTarget,
   type SaveToWorker,
-  type SlotId,
 } from "./protocol.ts";
 
 /** 再生を一続きに回す時間の上限（ミリ秒）。過ぎたら進み具合を送り、ほかのメッセージに譲る。 */
@@ -93,9 +93,9 @@ function payloadOf(sim: Simulation): { meta: SaveMeta; commands: ArrayBuffer; st
 
 const metaOf = (sim: Simulation) => JSON.parse(sim.save_meta()) as SaveMeta;
 
-function sendSave(sim: Simulation, slot: SlotId): void {
+function sendSave(sim: Simulation, target: SaveTarget): void {
   const { meta, commands, state } = payloadOf(sim);
-  post({ kind: "save:data", slot, meta, commands, state }, [commands, state]);
+  post({ kind: "save:data", target, meta, commands, state }, [commands, state]);
 }
 
 // ゲーム内の日が変わったとき、または実時間で 1 分たって何か変わっていたときに自動保存する
@@ -164,7 +164,7 @@ export function startSimulation(): Promise<Simulation> {
           void begin(message);
         }
       } else if (sim !== null) {
-        sendSave(sim, message.slot);
+        sendSave(sim, message.target);
       }
     });
     post({ kind: "save:hello", formatVersion: record_format_version() });

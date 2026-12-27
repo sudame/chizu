@@ -1,10 +1,19 @@
 // 保存の枠を IndexedDB に置く。1 枠 1 件で、枠の名前を鍵にする。
 
-import { isSaveRecord, isSlotId, type SaveRecord, type SlotId } from "./protocol.ts";
+import {
+  isSaveContent,
+  isSaveRecord,
+  isSlotId,
+  type SaveContent,
+  type SaveRecord,
+  type SlotId,
+} from "./protocol.ts";
 
 const DB_NAME = "chizu";
 const DB_VERSION = 1;
 const STORE = "saves";
+/** ページを読み直したあとに開く街を預ける鍵。枠ではないので、枠を並べるときには出ない。 */
+const HANDOVER = "handover";
 
 function promised<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -31,9 +40,31 @@ export class SaveStore {
     return new SaveStore(await promised(request));
   }
 
-  async put(record: SaveRecord): Promise<void> {
+  put(record: SaveRecord): Promise<void> {
+    return this.write((store) => store.put(record));
+  }
+
+  /** ページを読み直したあとに開く街を預ける。 */
+  putHandover(content: SaveContent): Promise<void> {
+    return this.write((store) => store.put({ ...content, slot: HANDOVER }));
+  }
+
+  /** 預けた街を取り出し、消す。なければ null。 */
+  async takeHandover(): Promise<SaveContent | null> {
+    let row: unknown;
+    await this.write((store) => {
+      const get = store.get(HANDOVER);
+      get.onsuccess = () => {
+        row = get.result;
+      };
+      store.delete(HANDOVER);
+    });
+    return isSaveContent(row) ? row : null;
+  }
+
+  private async write(change: (store: IDBObjectStore) => void): Promise<void> {
     const tx = this.db.transaction(STORE, "readwrite");
-    tx.objectStore(STORE).put(record);
+    change(tx.objectStore(STORE));
     await new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);

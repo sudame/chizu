@@ -7,8 +7,8 @@
 use super::World;
 use crate::chunk::Layer;
 use crate::id::TripId;
-use crate::movement::Trip;
 use crate::movement::curb::CurbUser;
+use crate::movement::{Place, Trip, park_facility};
 use crate::rail::BusState;
 use crate::routing;
 use crate::snapshot::SnapshotError;
@@ -151,6 +151,7 @@ impl World {
     fn citizens_are_consistent(&self) -> bool {
         let p = &self.population;
         let exists = |b| self.buildings.get(b).is_some();
+        let park = |at: &TilePos| park_facility(&self.facilities, *at).is_some();
         let mut moving = 0;
         let citizens = p.citizen_ids().all(|id| {
             p.citizen(id).is_some_and(|row| {
@@ -170,7 +171,14 @@ impl World {
             // いなくなった住民の用は、次に掃除するまで残ることがある。
             && self
                 .errands()
-                .all(|(id, to)| p.citizen(id).is_none() || exists(to))
+                .all(|(id, to)| {
+                    p.citizen(id).is_none()
+                        || match to {
+                            Place::Building(b) => exists(b),
+                            Place::Park(c) => park(&c),
+                        }
+                })
+            && self.park_visitors().keys().all(park)
     }
 }
 
