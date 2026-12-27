@@ -108,6 +108,12 @@ pub const LAYERS: &[DataLayer] = &[
         version: public_version,
         values: |w| public_values(w, PublicService::Police),
     },
+    DataLayer {
+        code: 14,
+        version: environment_version,
+        // 地価のない土地はないので、いちばん安い土地も最初の段で塗る。
+        values: |w| environment_values(w, |r| r.land_value().max(ENVIRONMENT_LEVELS[0])),
+    },
 ];
 
 /// 騒音、汚染、公園のレイヤーの段階の下の端。0〜100 の値を、下回る段階から順に 0（塗らない）、1、2、3、4 にする。
@@ -308,17 +314,18 @@ fn environment_version(sim: &Sim) -> u64 {
     sim.screen_version(sim.world().environment().version())
 }
 
-/// 住民の幸福度に使うのと同じ、マスごとの騒音、汚染、緑を段階に直して塗る。
+/// 住民の幸福度や建物の稼ぎに使うのと同じ、マスごとの環境の値を段階に直して塗る。
 fn environment_values(world: &World, pick: fn(&Reading) -> u8) -> LayerGrid {
     let mut grid = LayerGrid::default();
+    let blank = environment_level(pick(&Reading::default()));
     for c in world.chunks().filter(|c| c.owned()) {
-        let Some(readings) = world.environment().chunk_readings(c.coord()) else {
-            continue;
+        let values: Vec<u8> = match world.environment().chunk_readings(c.coord()) {
+            Some(readings) => readings
+                .iter()
+                .map(|r| environment_level(pick(r)))
+                .collect(),
+            None => vec![blank; CHUNK_AREA],
         };
-        let values: Vec<u8> = readings
-            .iter()
-            .map(|r| environment_level(pick(r)))
-            .collect();
         if values.iter().any(|v| *v != 0) {
             grid.chunks.insert(c.coord(), values);
         }
@@ -690,6 +697,18 @@ mod tests {
         let side = CHUNK_SIDE as i64;
         let i = (t.y - i64::from(c.cy) * side) * side + (t.x - i64::from(c.cx) * side);
         cache.grid(sim, layer).chunk(c)[i as usize]
+    }
+
+    /// 騒音などのまったくない土地にも地価はある。騒音の主題図では塗らない。
+    #[test]
+    fn untouched_land_has_a_value_but_no_noise() {
+        let sim = Sim::new(0);
+        let of = |code| {
+            let layer = DATA_LAYERS.iter().find(|l| l.code == code).unwrap();
+            value_at(&mut LayerCache::default(), &sim, layer, TilePos::new(5, 5))
+        };
+        assert_eq!(of(14), 1);
+        assert_eq!(of(5), 0);
     }
 
     #[test]

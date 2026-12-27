@@ -67,7 +67,7 @@ describe("主題図の選択", () => {
     expect(toolTheme({ kind: "none" })).toBeNull();
   });
 
-  test("なし、交通、歩く人、電気、水道、医療、ゴミ処理、教育、消防、警察、駐車場、公共交通、騒音、汚染、公園、需要の順に並び、交通だけが交通のレイヤーを Worker に頼む", () => {
+  test("なし、交通、歩く人、電気、水道、医療、ゴミ処理、教育、消防、警察、駐車場、公共交通、騒音、汚染、公園、地価、需要の順に並び、交通だけが交通のレイヤーを Worker に頼む", () => {
     expect(THEMES.map((t) => t.label)).toEqual([
       "なし",
       "交通",
@@ -84,6 +84,7 @@ describe("主題図の選択", () => {
       "騒音",
       "汚染",
       "公園",
+      "地価",
       "需要",
     ]);
     // 公共交通の値は rail_stats で別に届くので、データレイヤーは頼まない
@@ -100,8 +101,8 @@ describe("主題図の選択", () => {
     expect(themeOf("education").layer).toBe(11);
     expect(themeOf("fire").layer).toBe(12);
     expect(themeOf("police").layer).toBe(13);
-    expect((["noise", "pollution", "park"] as const).map((id) => themeOf(id).layer)).toEqual([
-      5, 6, 7,
+    expect((["noise", "pollution", "park", "land"] as const).map((id) => themeOf(id).layer)).toEqual([
+      5, 6, 7, 14,
     ]);
   });
 

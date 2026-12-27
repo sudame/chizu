@@ -444,7 +444,7 @@ fn building_info(world: &World, id: BuildingId) -> Option<BuildingInfo> {
 }
 
 /// 画面に渡す数の個数。
-pub const INSPECT_LENGTH: usize = 29 + PublicService::ALL.len();
+pub const INSPECT_LENGTH: usize = 31 + PublicService::ALL.len();
 
 /// 駅の欄に並べる、止まる路線の数の上限。
 pub const STATION_LINES: usize = 10;
@@ -458,11 +458,12 @@ const STATION_WALK_AT: usize = 8 + STATION_LINES;
 /// 生活サービスの点数, 暮らし向きの点数, 通勤の所要時間（時計の秒）, 自宅の枠の数, 自宅の枠を持つ世帯,
 /// 共同の駐車場の枠を借りている世帯, 車を持つ世帯のうち枠を持たない世帯, 駐車場の点数, 駐車場の平面の台数,
 /// 建物の中の台数, 平面に停めてある台数, 建物の中に停めてある台数, 環境の点数, 騒音, 汚染, 公園の緑, 医療の届き方の質, ゴミ処理の届き方の質, 教育の届き方の質, 消防の届き方の質, 警察の届き方の質,
-/// 次の段階に上がるのに要る幸福度]`。自宅の枠の数から枠を持たない世帯までの 4 つは
+/// 次の段階に上がるのに要る幸福度, 地価, 地価による稼ぎの割合（%）]`。自宅の枠の数から枠を持たない世帯までの 4 つは
 /// 住宅だけで、ほかは -1 である。駐車場の点数は、住民のいる住宅だけで、ほかは -1 である。
 /// 環境の点数からあとの 4 つ（22〜25 番目）は、その建物の場所のいまの値（どれも 0〜100）で、住民がいなくても、住宅でなくても入る。
 /// サービスの届き方の質（26〜30 番目）は住宅だけで、ほかは -1 である。
 /// 次の段階に上がるのに要る幸福度（31 番目）は、上がりきっていない住宅だけで、ほかは -1 である。
+/// 地価（32 番目）はどの建物にも入り、稼ぎの割合（33 番目）は、地価が稼ぎに効かない工業では -1 である。
 /// 施設：`[2, 施設の種類, 供給量, 1 日の維持費, 台数, 貸した枠, 停まっている台数, 外来の車,
 /// 段, 次の段に上げる費用, その供給量, その維持費, その騒音と汚染の割合（%）, 上げられるようになる人口（もう上げられるなら 0）,
 /// 料金（借りた枠 1 つの 1 日の額）, 自分の料金を決めているか（0 か 1）, 料金の上限,
@@ -561,6 +562,10 @@ pub fn encode(found: Option<Found>) -> Vec<f64> {
             }
             if let Some(h) = b.next_level_happiness {
                 out[26 + PublicService::ALL.len()] = f64::from(h);
+            }
+            out[27 + PublicService::ALL.len()] = f64::from(b.environment.land_value());
+            if b.zone.kind() != ZoneKind::Industrial {
+                out[28 + PublicService::ALL.len()] = f64::from(b.environment.earnings_percent());
             }
             out[..7].copy_from_slice(&[
                 1.0,

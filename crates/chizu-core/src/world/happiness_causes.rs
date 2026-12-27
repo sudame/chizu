@@ -406,6 +406,7 @@ mod tests {
                         noise,
                         pollution,
                         green,
+                        bustle: 0,
                     };
                     let mut l = [0; CAUSES];
                     environment_losses(&mut l, r);

@@ -9,6 +9,8 @@ import { HIGHWAY_CODE } from "./lanes.ts";
 import {
   GREEN_LAYER,
   GREEN_LEVELS,
+  LAND_LAYER,
+  LAND_LEVELS,
   NOISE_LAYER,
   NOISE_LEVELS,
   PARKING_LAYER,
@@ -41,6 +43,7 @@ export type ThemeId =
   | "noise"
   | "pollution"
   | "park"
+  | "land"
   | "demand";
 
 export type Theme = {
@@ -138,6 +141,13 @@ export const THEMES: readonly Theme[] = [
     layer: GREEN_LAYER,
     icon: "i-leaf",
     swatch: levelColor(GREEN_LEVELS, 2),
+  },
+  {
+    id: "land",
+    label: "地価",
+    layer: LAND_LAYER,
+    icon: "i-coin",
+    swatch: levelColor(LAND_LEVELS, 2),
   },
   { id: "demand", label: "需要", layer: null, icon: "i-zone", swatch: hex("#5b7f3a") },
 ];
@@ -435,6 +445,8 @@ export function themeLegend(
       return levelLegend(POLLUTION_LEVELS);
     case "park":
       return levelLegend(GREEN_LEVELS);
+    case "land":
+      return levelLegend(LAND_LEVELS);
     case "demand":
       return ZONE_LABELS.map((label, i) => ({
         label,

@@ -16,7 +16,7 @@ import {
 import { PUBLIC_SERVICES } from "./public-services.ts";
 
 /** chizu-wasm の inspect が返す数の個数。 */
-export const INSPECT_LENGTH = 29 + PUBLIC_SERVICES.length;
+export const INSPECT_LENGTH = 31 + PUBLIC_SERVICES.length;
 
 /** 駅の欄に並べる、止まる路線の数の上限。chizu-wasm の inspect::STATION_LINES と同じ。 */
 export const STATION_LINES = 10;
@@ -87,6 +87,8 @@ export type BuildingView = {
   publicQuality: number[] | null;
   /** 次の段階に上がるのに要る、住む人の幸福度。住宅でないか、上がりきっていれば null。 */
   nextLevelHappiness: number | null;
+  /** 地価（0〜100）と、それによる稼ぎの割合（%）。工業の稼ぎは地価によらないので null になる。 */
+  land: { value: number; earnings: number | null };
   lot: LotInfo;
 };
 
@@ -306,6 +308,10 @@ export function parseInspect(numbers: ArrayLike<number>): InspectView | null {
     publicQuality: isHome(zone) ? PUBLIC_SERVICES.map((_, i) => Math.max(at(26 + i), 0)) : null,
     nextLevelHappiness:
       at(26 + PUBLIC_SERVICES.length) >= 0 ? at(26 + PUBLIC_SERVICES.length) : null,
+    land: {
+      value: at(27 + PUBLIC_SERVICES.length),
+      earnings: at(28 + PUBLIC_SERVICES.length) >= 0 ? at(28 + PUBLIC_SERVICES.length) : null,
+    },
     lot: {
       surface: Math.max(at(18), 0),
       indoor: Math.max(at(19), 0),
@@ -527,6 +533,13 @@ export function describeInspect(view: InspectView): InspectText {
   rows.push(
     { label: "環境", value: `${e.score} / ${HAPPINESS_MAX}` },
     { label: "　騒音・汚染・緑", value: `${e.noise}・${e.pollution}・${e.green}` },
+    {
+      label: "地価",
+      value:
+        view.land.earnings === null
+          ? `${view.land.value} / ${HAPPINESS_MAX}`
+          : `${view.land.value} / ${HAPPINESS_MAX}（稼ぎ ${view.land.earnings}%）`,
+    },
   );
   const c = view.carPlaces;
   if (c !== null) {

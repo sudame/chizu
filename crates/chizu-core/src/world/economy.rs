@@ -215,6 +215,21 @@ fn add(a: i64, b: i64) -> i64 {
 }
 
 impl World {
+    /// 家のある世帯の、家のある場所の稼ぎの割合（%）の平均。住民の賃金は、住む所の地価が高いほど上がるものとする。
+    /// 家のある世帯がいなければ 100 である。
+    fn home_earnings_percent(&self) -> i64 {
+        let p = &self.population;
+        let [sum, housed] = p.sum_households(|h| {
+            let home = p.home(h).flatten().and_then(|b| self.buildings.get(b));
+            home.map_or([0; 2], |b| {
+                let percent = self.environment.at(b.front).earnings_percent();
+                [u64::from(percent), 1]
+            })
+        });
+        sum.checked_div(housed)
+            .map_or(100, |v| i64::try_from(v).expect("割合があふれた"))
+    }
+
     /// 教育で増える賃金の合計。`wages` は、教育がないときの賃金の合計である。
     /// 職場ごとの賃金の差は見ず、職のある住民への教育の届き方の平均で決める。
     fn schooled_wages(&self, wages: i64) -> i64 {
@@ -252,12 +267,23 @@ impl World {
             let hired = i64::try_from(hired).expect("働く住民の数があふれた");
             let r = ZoneKind::Residential.index();
             base[r] = add(base[r], mul(hired, wage_per_day(b.level)));
-            base[z] = add(base[z], mul(hired, PROFIT_PER_WORKER_PER_DAY[z]));
+            let profit = mul(hired, PROFIT_PER_WORKER_PER_DAY[z]);
+            // 工業の稼ぎは場所によらない。地価の安い所に置いても損をしない。
+            let percent = if b.zone.kind() == ZoneKind::Industrial {
+                100
+            } else {
+                i64::from(self.environment.at(b.front).earnings_percent())
+            };
+            base[z] = add(base[z], mul(profit, percent) / 100);
         }
         // 教育の届く家の住民は、賃金が高い。
         let homes = ZoneKind::Residential.index();
         let raised = self.schooled_wages(base[homes]);
         base[homes] = add(base[homes], raised);
+        // 学校で増えた分も、地価の割合を受ける。
+        let land = self.home_earnings_percent();
+        base[homes] = mul(base[homes], land) / 100;
+        let raised = mul(raised, land) / 100;
         let wages = base[homes];
         // 名所は、街じゅうの同じ区画の稼ぎを増やす。
         let landmarks = self.facilities.iter().filter_map(|f| f.kind.landmark());
@@ -496,6 +522,20 @@ mod tests {
         }
     }
 
+    /// 地価の高い所の店ほど稼ぐ。工業の稼ぎは、場所によらない。
+    #[test]
+    fn earnings_depend_on_the_land_except_for_industry() {
+        let mut w = grown_city();
+        w.refresh_environment();
+        let before = w.finances().taxes;
+        w.environment = crate::environment::Environment::default();
+        let plain = w.finances().taxes;
+        let industry = ZoneKind::Industrial.index();
+        assert_eq!(before[industry], plain[industry]);
+        let shops = ZoneKind::Commercial.index();
+        assert!(before[shops] != plain[shops]);
+    }
+
     fn check_landmark(mut w: World, kind: ServiceKind, zone: ZoneKind, percent: i64) {
         w.money = Money(10_000_000);
         w.milestone = 0;
@@ -510,6 +550,8 @@ mod tests {
             ApplyOutcome::Denied(DenyReason::NotUnlocked)
         );
         w.milestone = kind.landmark().unwrap().milestone;
+        // 施設を置くと地価も求め直すので、先に求め直しておき、名所の効き目だけを見る。
+        w.refresh_environment();
         let accounts = |w: &World| {
             let f = w.finances();
             (f.taxes.map(|t| t.0), f.park_upkeep.0)
@@ -638,6 +680,8 @@ mod tests {
         assert_eq!(w, before);
 
         w.milestone = clean.milestone();
+        // 政策を切り替えると環境を求め直すので、先に求め直しておき、政策の費用だけを比べる。
+        w.refresh_environment();
         let (hash, base, version) = (w.state_hash(), w.finances(), w.environment.version());
         assert_eq!(set(&mut w, clean, true), ApplyOutcome::Applied);
         assert_ne!(w.state_hash(), hash);
