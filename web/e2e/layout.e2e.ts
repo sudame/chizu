@@ -1,7 +1,7 @@
 // どの幅でも、帯と地図の部品のボタンが覆われず、開いた欄どうしが重ならないことを確かめる。
 
 import type { Page } from "@playwright/test";
-import { openLines } from "../scripts/ui.ts";
+import { chooseLayer, openLines } from "../scripts/ui.ts";
 import { ROAD } from "./cities.ts";
 import type { Command } from "./city.ts";
 import { afterFrames, expect, test } from "./fixtures.ts";
@@ -274,6 +274,41 @@ for (const { name, open, shown } of STATES.filter((s) =>
     }
   });
 }
+
+// 知らせや警告が出ると凡例は譲るので、出ていないときの重なりを見る
+test("スマホで項目の多い凡例を浮かべても、部品が重ならない", async ({ page, game }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await game.start();
+  await chooseLayer(page, "water");
+  const legend = page.locator("#theme-legend");
+  for (const [width, height] of [
+    [390, 844],
+    [360, 640],
+    [844, 390],
+    [667, 375],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(legend).toBeVisible();
+    await afterFrames(page);
+    const { covered, overlaps } = await measure(page);
+    expect.soft(covered, `幅 ${width} で覆われたボタン`).toEqual([]);
+    expect
+      .soft(
+        // 凡例は、レイヤーのボタンのまとまりの中に浮く
+        overlaps.filter((pair) => pair !== "#theme-legend と #map-controls"),
+        `幅 ${width} で重なる部品`,
+      )
+      .toEqual([]);
+  }
+  // 閉じるまで残る警告が出たら、文を隠さないよう譲る
+  await page.locator("#notices").evaluate((el) => {
+    const alert = document.createElement("div");
+    alert.className = "save-alert";
+    alert.textContent = "確かめ用の警告";
+    el.append(alert);
+  });
+  await expect(legend).toBeHidden();
+});
 
 test("どの幅でも、道具の帯の名前が見えて、ボタンからはみ出さない", async ({ page, game }) => {
   await game.start();

@@ -388,6 +388,10 @@ const financeToggle = element<HTMLButtonElement>("#finance-toggle");
 const hudMoney = element<HTMLElement>("#hud-money");
 /** 上の帯を 2 行に決める幅。index.html の @media とそろえる。 */
 const narrowScreen = window.matchMedia("(max-width: 480px)");
+// レイヤーのパネルが地図のほとんどを覆う画面。選んだら閉じて、塗り分けた地図と凡例を見せる
+const smallScreen = window.matchMedia(
+  "(max-width: 480px), (min-width: 561px) and (max-width: 1040px) and (max-height: 500px)",
+);
 const hudDeficit = element<HTMLElement>("#hud-deficit");
 const speedButtons = [...document.querySelectorAll<HTMLButtonElement>("button[data-speed]")];
 const hudSpeed = element<HTMLElement>("#hud-speed");
@@ -789,7 +793,10 @@ const popovers = createPopovers();
 for (const toggle of document.querySelectorAll<HTMLButtonElement>("button[data-menu]")) {
   popovers.add(toggle, element<HTMLElement>(`#menu-${toggle.dataset.menu}`));
 }
-popovers.add(element<HTMLElement>("#layers-open"), element<HTMLElement>("#layer-panel"));
+const layersPopover = popovers.add(
+  element<HTMLElement>("#layers-open"),
+  element<HTMLElement>("#layer-panel"),
+);
 popovers.add(element<HTMLElement>("#finance-toggle"), element<HTMLElement>("#finance"));
 // 警告の知らせは通知センターにまとめる。
 const noticePopover = popovers.add(
@@ -909,6 +916,14 @@ const showThemeButton = setupThemePanel(element<HTMLElement>("#layers"), theme, 
   theme = id;
   saveTheme(themeStorage(), id);
   applyTheme();
+  if (smallScreen.matches) {
+    // キーボードで来たときだけ、開いたボタンへ戻す
+    const byKeyboard = document.activeElement?.matches(":focus-visible") === true;
+    layersPopover.close();
+    if (byKeyboard) {
+      element<HTMLElement>("#layers-open").focus({ preventScroll: true });
+    }
+  }
 });
 applyTheme();
 
