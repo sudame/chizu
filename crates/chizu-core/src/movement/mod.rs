@@ -192,10 +192,25 @@ pub enum Via {
 pub struct Boarding {
     pub trip: TripId,
     pub plan: crate::rail::RidePlan,
+    /// 何回目の乗車か（0 から数える）。
+    pub leg: u8,
     /// 最初の区切りの出発の tick。
     pub started: Tick,
     /// 着いた駅の出入口。
     pub door: SidewalkPos,
+}
+
+/// 駅を離れて、歩く移動に戻す人（[`Trips::resume_walks`]）。
+#[derive(Clone, Copy, Debug)]
+pub struct ResumedWalk {
+    pub trip: TripId,
+    pub from: SidewalkPos,
+    pub to: SidewalkPos,
+    /// 最初の区切りの出発の tick。
+    pub started: Tick,
+    pub via: Via,
+    /// 別の駅まで歩いて乗り換える人の、鉄道の計画。
+    pub change: Option<crate::rail::RidePlan>,
 }
 
 /// [`Trip::origin`]。比べると常に等しい。
@@ -278,7 +293,7 @@ impl Trip {
     ) -> bool {
         let Some((lot, to)) = (match self.then {
             parking::Then::Arrive
-            | parking::Then::Ride(_)
+            | parking::Then::Ride { .. }
             | parking::Then::Unload
             | parking::Then::Curb
             | parking::Then::Base
@@ -421,7 +436,7 @@ impl Trip {
     /// 駅へ歩いている移動の、鉄道の計画。
     pub fn ride_plan(&self) -> Option<crate::rail::RidePlan> {
         match self.then {
-            parking::Then::Ride(plan) => Some(plan),
+            parking::Then::Ride { plan, .. } => Some(plan),
             _ => None,
         }
     }
@@ -1493,19 +1508,21 @@ impl Trips {
             && !self.curb.contains_key(&id)
     }
 
-    /// 休ませている移動を、`from` から `to` へ歩く移動として作り直す。出発の tick は `started` にする。
+    /// 休ませている移動を、`from` から `to` へ歩く移動として作り直す。出発の tick は `started` にする。鉄道の計画が
+    /// あれば、`to` は乗り換える駅の出入口で、着いたら 2 回目の乗車を待つ。
     /// まとめて経路を探し、作り直せたかを依頼の順に返す。休ませていない移動と、経路のない移動は作り直さない。
     pub fn resume_walks(
         &mut self,
         net: &Network,
         router: &mut AstarRouter,
-        walks: &[(TripId, SidewalkPos, SidewalkPos, Tick, Via)],
+        walks: &[ResumedWalk],
     ) -> Vec<bool> {
         router.sync(net);
         let resolved: Vec<Option<Ends>> = walks
             .iter()
-            .map(|(id, a, b, _, _)| {
-                if !self.is_suspended(*id) {
+            .map(|w| {
+                let ResumedWalk { from: a, to: b, .. } = w;
+                if !self.is_suspended(w.trip) {
                     return None;
                 }
                 Some((
@@ -1519,7 +1536,7 @@ impl Trips {
         resolved
             .iter()
             .zip(walks)
-            .map(|(e, (id, _, to, started, via))| {
+            .map(|(e, w)| {
                 if e.is_none() {
                     return false;
                 }
@@ -1527,11 +1544,14 @@ impl Trips {
                 else {
                     return false;
                 };
-                let mut t = make_trip(net, route, e, *to, *started, jay);
-                t.via = *via;
-                self.rows[id.slot()] = Some(t);
+                let mut t = make_trip(net, route, e, w.to, w.started, jay);
+                t.via = w.via;
+                if let Some(plan) = w.change {
+                    t.then = parking::Then::Ride { plan, leg: 1 };
+                }
+                self.rows[w.trip.slot()] = Some(t);
                 if self.is_coarse() {
-                    self.schedule(net, id.slot());
+                    self.schedule(net, w.trip.slot());
                 }
                 true
             })

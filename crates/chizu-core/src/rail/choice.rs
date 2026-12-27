@@ -79,6 +79,14 @@ pub const STATION_WALK_LIMIT_MM: u64 =
 /// ホームを移る手間と、待ちの見積もりが外れる備えである（設計 3.10 の「作る順の 7 で決めた細部」）。
 pub const TRANSFER_SECONDS: u64 = 60;
 
+/// 降りた駅から歩いて乗り換えられる、駅の出入口のあいだの直線の距離（マス）。200m である。交わる通りの停留所が
+/// 交差点の手前と先に離れていても、乗り換えられる広さにする。
+pub const CHANGE_WALK_RADIUS: i64 = 25;
+
+/// 乗り換えで歩く道のりの上限（mm）。直線の 1.5 倍で、駅まで歩く上限と同じ決め方である。
+const CHANGE_WALK_LIMIT_MM: u64 =
+    CHANGE_WALK_RADIUS.unsigned_abs() * TILE_MM.unsigned_abs() * 3 / 2;
+
 /// 歩く道のりを、直線の距離から見積もる割合（分子、分母）。碁盤の目の街で直線より遠回りする分である。
 pub const WALK_DETOUR: (u64, u64) = (13, 10);
 
@@ -171,11 +179,14 @@ pub struct Direct {
     pub alight: u16,
 }
 
-/// 乗り換え 1 回の進路。乗る駅から `first` に乗って駅 `at` で降り、`second` に乗り換えて降りる駅へ向かう。
+/// 乗り換え 1 回の進路。乗る駅から `first` に乗って駅 `at` で降り、駅 `then` まで `walk` 秒歩き（同じ駅なら 0）、
+/// `second` に乗り換えて降りる駅へ向かう。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TransferRoute {
     pub first: Direct,
     pub at: StationId,
+    pub then: StationId,
+    pub walk: u32,
     pub second: Direct,
 }
 
@@ -359,6 +370,16 @@ pub struct WalkTables {
     doors: Vec<(StationId, SidewalkPos)>,
     /// `doors` の順の、出入口から歩く表。
     walks: Vec<DoorWalks>,
+    /// 歩いて乗り換えられる駅の組。
+    changes: Vec<ChangeWalk>,
+}
+
+/// 降りた駅 `from` から、歩いて乗り換える駅 `to` まで歩く時間（移動の秒）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ChangeWalk {
+    from: StationId,
+    to: StationId,
+    seconds: u32,
 }
 
 impl WalkTables {
@@ -377,6 +398,8 @@ pub struct RailPlanner {
     serves: Vec<SmallVec<[(LineId, usize); 2]>>,
     /// [`STATION_WALK_RADIUS`] マス四方の区切りごとの、`doors` の添え字。
     cells: BTreeMap<(i64, i64), Vec<u32>>,
+    /// 路線の形。歩く表が決まってから `table` を作るために持つ。
+    lines: Vec<LineShape>,
     /// （乗る駅、降りる駅）の順に並べた、駅の組の表。
     table: Vec<((StationId, StationId), PairRoutes)>,
     /// 出入口から歩く表。`None` なら、駅まで歩く時間を直線の距離から見積もる。
@@ -416,7 +439,7 @@ impl RailPlanner {
         RailPlanner::build_with(rail, net, true).with_walks(net, walk)
     }
 
-    /// 駅の空間索引と駅の組の表だけを作る。駅まで歩く表は、[`RailPlanner::with_walks`] か
+    /// 駅の空間索引だけを作る。駅まで歩く表と駅の組の表は、[`RailPlanner::with_walks`] か
     /// [`RailPlanner::reuse_walks`] で足す。`transfers` が偽なら乗り換えの進路を表に入れない。
     pub fn build_with(rail: &Rail, net: &Network, transfers: bool) -> RailPlanner {
         let doors: Vec<(StationId, TilePos, SidewalkPos)> = rail
@@ -447,7 +470,7 @@ impl RailPlanner {
                 trains: if transfers { u32::from(line.buses) } else { 0 },
             }))
             .collect();
-        RailPlanner::from_shapes(doors, &lines)
+        RailPlanner::without_table(doors, &lines)
     }
 
     /// 駅ごとに、出入口から歩く表（[`DoorWalks`]）を作って持つ。`walk` は `net` の歩道のグラフである。駅ごとに
@@ -457,25 +480,70 @@ impl RailPlanner {
             DoorWalks::build_within(net, walk, *door, walk_limit_mm(*id), s)
         };
         #[cfg(feature = "parallel")]
-        let walks = self
+        let walks: Vec<DoorWalks> = self
             .doors
             .par_iter()
             .map_init(Scratch::default, |s, (id, _, d)| one(s, id, d))
             .collect();
         #[cfg(not(feature = "parallel"))]
-        let walks = {
+        let walks: Vec<DoorWalks> = {
             let mut s = Scratch::default();
             self.doors
                 .iter()
                 .map(|(id, _, d)| one(&mut s, id, d))
                 .collect()
         };
-        self.walks = Some(WalkTables {
+        let changes = self.change_walks(net, &walks);
+        self.hold_walks(WalkTables {
             net_version: net.version(),
             doors: self.doors.iter().map(|(id, _, d)| (*id, *d)).collect(),
             walks,
+            changes,
         });
         self
+    }
+
+    /// 歩いて乗り換えられる駅の組を、（降りる駅、乗る駅）の ID の順に返す。`walks` は駅ごとの歩く表である。
+    fn change_walks(&self, net: &Network, walks: &[DoorWalks]) -> Vec<ChangeWalk> {
+        let limit = walk_ms(CHANGE_WALK_LIMIT_MM);
+        let mut out = Vec::new();
+        for (i, (from, tile, door)) in self.doors.iter().enumerate() {
+            let end = WalkEnd::new(net, *tile, *door);
+            for j in self.doors_around(*tile) {
+                let (to, t, _) = self.doors[j as usize];
+                if j as usize == i || !within(*tile, t, CHANGE_WALK_RADIUS) {
+                    continue;
+                }
+                if let Some(ms) = walks[j as usize].to_door(&end).filter(|ms| *ms <= limit) {
+                    let seconds = narrow(ms.div_ceil(1_000));
+                    out.push(ChangeWalk {
+                        from: *from,
+                        to,
+                        seconds,
+                    });
+                }
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    /// マス `t` から [`STATION_WALK_RADIUS`] マス以内にありうる駅の、`doors` の添え字。
+    fn doors_around(&self, t: TilePos) -> impl Iterator<Item = u32> + '_ {
+        let (cx, cy) = cell_of(t);
+        (cx - 1..=cx + 1)
+            .flat_map(move |x| (cy - 1..=cy + 1).map(move |y| (x, y)))
+            .filter_map(|c| self.cells.get(&c))
+            .flatten()
+            .copied()
+    }
+
+    /// 歩く表 `tables` を持ち、駅の組の表を作る。表がもうあって、歩いて乗り換えられる組もなければ、そのまま使う。
+    fn hold_walks(&mut self, tables: WalkTables) {
+        if self.table.is_empty() || !tables.changes.is_empty() {
+            self.table = build_table(&self.lines, &tables.changes);
+        }
+        self.walks = Some(tables);
     }
 
     /// 前に作った歩く表 `tables` を、道路の網の版が `net_version` のままで、駅の出入口も同じなら持って `Ok` を返す。
@@ -491,7 +559,7 @@ impl RailPlanner {
         if !same {
             return Err(tables);
         }
-        self.walks = Some(tables);
+        self.hold_walks(tables);
         Ok(())
     }
 
@@ -524,8 +592,18 @@ impl RailPlanner {
         RailPlanner::from_shapes(doors, &shapes)
     }
 
-    /// 駅の出入口と、路線の形から作る。`doors` は駅の ID の順に、`lines` は路線の ID の順に並べる。
+    /// 駅の出入口と、路線の形から作る。`doors` は駅の ID の順に、`lines` は路線の ID の順に並べる。歩いて乗り換える
+    /// 進路は、歩く表を足すまで入らない。
     pub fn from_shapes(
+        doors: Vec<(StationId, TilePos, SidewalkPos)>,
+        lines: &[LineShape],
+    ) -> RailPlanner {
+        let mut planner = RailPlanner::without_table(doors, lines);
+        planner.table = build_table(lines, &[]);
+        planner
+    }
+
+    fn without_table(
         doors: Vec<(StationId, TilePos, SidewalkPos)>,
         lines: &[LineShape],
     ) -> RailPlanner {
@@ -548,7 +626,8 @@ impl RailPlanner {
             doors,
             serves,
             cells,
-            table: build_table(lines),
+            lines: lines.to_vec(),
+            table: Vec::new(),
             walks: None,
         }
     }
@@ -657,6 +736,24 @@ impl Hop {
     }
 }
 
+/// 歩いて乗り換えられる所まで含めた、乗り換え先に乗る駅ごとの、乗り換える前の（費用、路線の添え字、降りる駅の番号）。
+/// 路線の違う安いものを 2 つまで持つ。
+type Into2 = [(i64, u16, u32); 2];
+
+const NO_INTO: Into2 = [(i64::MAX, NO_LINE, u32::MAX); 2];
+
+/// `best` に `c` を入れる。同じ路線は安いほうだけを残し、小さい順に並べる。
+fn keep_into(best: &mut Into2, c: (i64, u16, u32)) {
+    if best[0].1 == c.1 {
+        best[0] = best[0].min(c);
+    } else if c < best[0] {
+        best[1] = best[0];
+        best[0] = c;
+    } else if c < best[1] {
+        best[1] = c;
+    }
+}
+
 /// 行き先ごとの、路線の違う安い区切りを 2 つまで。乗り換える前と後で同じ路線を選ばないよう、2 つ持つ。
 type Best2 = [Option<Hop>; 2];
 
@@ -704,14 +801,19 @@ impl LineInfo {
     }
 }
 
-/// 路線ごとの止まる所から、駅の組の表を作る。路線は ID の順に渡す。
+/// 路線ごとの止まる所と、歩いて乗り換えられる駅の組 `changes` から、駅の組の表を作る。路線は ID の順に、`changes` は
+/// 降りる駅の ID の順に渡す。
 ///
 /// 乗り換えなしの路線は、組ごとにすべて持つ。乗り換え 1 回の進路は、組ごとに見込みの費用（両方の路線の待ちと
 /// 乗る時間）がいちばん小さいもの 1 つを持つ。乗る駅ごとに、1 本で行ける駅（乗り換える駅）へは路線の違う安い
 /// 区切りを 2 つだけ残し、乗り換え先の路線ごとに止まる所を進む順に 1 度たどって選ぶ。手間は「駅の数 × 路線の
-/// 止まる所の数の和」で、組ごとに乗り換える駅をすべて試す S² × S にはならない。費用の同じ進路は（乗る路線、
-/// 乗り換える駅、乗り換え先の路線）の ID の小さい順に選ぶ。
-fn build_table(lines: &[LineShape]) -> Vec<((StationId, StationId), PairRoutes)> {
+/// 止まる所の数の和」で、組ごとに乗り換える駅をすべて試す S² × S にはならない。歩いて乗り換えられる駅へは、
+/// 乗り換える駅から歩く時間を足して安い区切りを広げておく。費用の同じ進路は（乗る路線、最初に降りる駅、乗り換え先の
+/// 路線）の ID の小さい順に選ぶ。
+fn build_table(
+    lines: &[LineShape],
+    changes: &[ChangeWalk],
+) -> Vec<((StationId, StationId), PairRoutes)> {
     let mut ids: Vec<StationId> = lines
         .iter()
         .flat_map(|l| l.stops.iter().map(|s| s.station))
@@ -720,6 +822,13 @@ fn build_table(lines: &[LineShape]) -> Vec<((StationId, StationId), PairRoutes)>
     ids.dedup();
     let n = ids.len();
     let dense = |s: StationId| ids.binary_search(&s).expect("駅の番号がない");
+    // 駅ごとの、歩いて乗り換えられる駅の番号と、歩く時間。どの路線も止まらない駅は使わない。
+    let mut near: Vec<SmallVec<[(usize, u32); 4]>> = vec![SmallVec::new(); n];
+    for c in changes {
+        if let (Ok(x), Ok(y)) = (ids.binary_search(&c.from), ids.binary_search(&c.to)) {
+            near[x].push((y, c.seconds));
+        }
+    }
     let infos: Vec<LineInfo> = lines
         .iter()
         .map(|l| {
@@ -802,17 +911,20 @@ fn build_table(lines: &[LineShape]) -> Vec<((StationId, StationId), PairRoutes)>
         .zip(&infos)
         .map(|(l, info)| info.wait.map(|w| Runs::new(l, info, w)))
         .collect();
-    // 乗り換える駅ごとの、乗る駅から行く路線の違う安い区切り 2 つ（費用と路線の添え字）。
-    let mut into: Vec<[(i64, u16); 2]> = vec![[(0, NO_LINE); 2]; n];
+    let mut into: Vec<Into2> = vec![NO_INTO; n];
     // 降りる駅ごとの、いちばんよい進路の選ぶ順（[`pack_key`]）と、乗り換え先の路線の乗る所と降りる所。
     let mut picks: Vec<u128> = vec![u128::MAX; n];
     let mut seconds: Vec<(u16, u16)> = vec![(0, 0); n];
     let mut table = Vec::new();
     for (a, row) in rows.into_iter().enumerate() {
         for (x, h) in &reach[a] {
-            for (s, hop) in h.iter().enumerate() {
-                if let Some(hop) = hop {
-                    into[*x][s] = (i64::try_from(hop.cost).expect("費用があふれた"), hop.li);
+            let from = u32::try_from(*x).expect("駅が多すぎる");
+            for hop in h.iter().flatten() {
+                let cost = i64::try_from(hop.cost).expect("費用があふれた");
+                keep_into(&mut into[*x], (cost, hop.li, from));
+                // 乗った駅へ歩いて戻って乗り換えるくらいなら、はじめから乗り換え先に乗る。
+                for (y, walk) in near[*x].iter().filter(|(y, _)| *y != a) {
+                    keep_into(&mut into[*y], (cost + i64::from(*walk), hop.li, from));
                 }
             }
         }
@@ -821,8 +933,8 @@ fn build_table(lines: &[LineShape]) -> Vec<((StationId, StationId), PairRoutes)>
                 continue;
             };
             let l2 = u16::try_from(li2).expect("路線が多すぎる");
-            // 駅 `x` で乗り換えるときの、乗り換える前の費用と路線。乗り換え先と同じ路線は使わない。
-            let board = |x: u32| -> (i64, u16) {
+            // 駅 `x` で乗り換え先に乗るときの、乗り換える前の費用と路線と降りる駅。乗り換え先と同じ路線は使わない。
+            let board = |x: u32| -> (i64, u16, u32) {
                 let h = &into[x as usize];
                 h[usize::from(h[0].1 == l2)]
             };
@@ -840,7 +952,10 @@ fn build_table(lines: &[LineShape]) -> Vec<((StationId, StationId), PairRoutes)>
             r.sweep(board, offer);
         }
         for (x, _) in &reach[a] {
-            into[*x] = [(0, NO_LINE); 2];
+            into[*x] = NO_INTO;
+            for (y, _) in &near[*x] {
+                into[*y] = NO_INTO;
+            }
         }
         // 乗り換えなしの行と乗り換えの行を、降りる駅の番号の順に合わせて並べる。
         let mut direct = row.into_iter().peekable();
@@ -865,9 +980,18 @@ fn build_table(lines: &[LineShape]) -> Vec<((StationId, StationId), PairRoutes)>
                     .direct;
                 let shape = &lines[usize::from(l2)];
                 let (board, alight) = seconds[b];
+                let y = infos[usize::from(l2)].at[usize::from(board)];
+                let walk = if y == x {
+                    0
+                } else {
+                    let hit = near[x].iter().find(|(t, _)| *t == y);
+                    hit.expect("歩いて乗り換えられない駅を選んだ").1
+                };
                 routes.transfer = Some(TransferRoute {
                     first,
                     at: ids[x],
+                    then: ids[y],
+                    walk,
                     second: Direct {
                         line: shape.line,
                         dir: shape.stops[usize::from(board)].board_dir,
@@ -887,13 +1011,13 @@ fn build_table(lines: &[LineShape]) -> Vec<((StationId, StationId), PairRoutes)>
 /// 区切りの路線がないことを表す路線の添え字。
 const NO_LINE: u16 = u16::MAX;
 
-/// 乗り換えの進路を選ぶ順を 1 つの整数に詰める。（費用、乗る路線、乗り換える駅、乗り換え先の路線）の小さい順で、
+/// 乗り換えの進路を選ぶ順を 1 つの整数に詰める。（費用、乗る路線、最初に降りる駅、乗り換え先の路線）の小さい順で、
 /// 路線の添え字は路線の ID の順、駅の番号は駅の ID の順なので、ID の代わりに比べてよい。
 fn pack_key(cost: u64, l1: u16, x: u32, l2: u16) -> u128 {
     (u128::from(cost) << 64) | (u128::from(l1) << 48) | (u128::from(x) << 16) | u128::from(l2)
 }
 
-/// [`pack_key`] で詰めた（乗る路線、乗り換える駅、乗り換え先の路線）。
+/// [`pack_key`] で詰めた（乗る路線、最初に降りる駅、乗り換え先の路線）。
 fn unpack_key(key: u128) -> (u16, u32, u16) {
     let l1 = u16::try_from((key >> 48) & 0xffff).expect("路線の添え字");
     let x = u32::try_from((key >> 16) & 0xffff_ffff).expect("駅の番号");
@@ -927,8 +1051,8 @@ struct RunStop {
     before: i64,
 }
 
-/// 乗り換えの候補。乗り換える前の費用から乗る所までの区間の時間の和を引いた値 `val` と、乗る路線、乗り換える駅、
-/// 乗り換え先の路線に乗る止まる所の番号。（`val`、乗る路線、乗り換える駅）の小さい順に選ぶ。
+/// 乗り換えの候補。乗り換える前の費用から乗る所までの区間の時間の和を引いた値 `val` と、乗る路線、最初に降りる駅、
+/// 乗り換え先の路線に乗る止まる所の番号。（`val`、乗る路線、最初に降りる駅）の小さい順に選ぶ。
 #[derive(Clone, Copy, Debug)]
 struct Boarding {
     val: i64,
@@ -995,23 +1119,23 @@ impl Runs {
         }
     }
 
-    /// 乗り換えられる駅（`board` が乗り換える前の費用と路線を返す駅。路線が [`NO_LINE`] なら乗り換えられない）から、
+    /// 乗り換えられる駅（`board` が乗り換える前の費用と路線と降りる駅を返す駅。路線が [`NO_LINE`] なら乗り換えられない）から、
     /// 乗ったまま行ける止まる所 `b` ごとに、いちばん安く乗れる候補を `offer(b, 費用, 候補)` で渡す。費用は、
     /// 乗り換える前の費用と、この路線の待ちと乗る時間の和である。
     fn sweep(
         &self,
-        board: impl Fn(u32) -> (i64, u16),
+        board: impl Fn(u32) -> (i64, u16, u32),
         mut offer: impl FnMut(&RunStop, i64, &Boarding),
     ) {
         let cand = |s: &RunStop, base: i64| -> Boarding {
-            let (c, l1) = board(s.x);
+            let (c, l1, x) = board(s.x);
             if l1 == NO_LINE {
                 Boarding::NONE
             } else {
                 Boarding {
                     val: c - base,
                     l1,
-                    x: s.x,
+                    x,
                     j: s.j,
                 }
             }
@@ -1327,11 +1451,11 @@ impl<'a> RideChoice<'a> {
                 };
                 let (Some(first), Some(second)) = (
                     self.leg_cost(sa, &t.first, ahead),
-                    self.leg_cost(t.at, &t.second, ahead),
+                    self.leg_cost(t.then, &t.second, ahead),
                 ) else {
                     continue;
                 };
-                let cost = walk + first + TRANSFER_SECONDS + second;
+                let cost = walk + first + TRANSFER_SECONDS + u64::from(t.walk) + second;
                 bound = bound.min(cost);
                 consider(
                     (
@@ -1351,6 +1475,7 @@ impl<'a> RideChoice<'a> {
                         alight: t.at,
                         door,
                         transfer: Some(Transfer {
+                            board: t.then,
                             line: t.second.line,
                             dir: t.second.dir,
                             alight: sb,
@@ -1434,6 +1559,7 @@ mod tests {
         assert_eq!(
             o.transfer,
             Some(Transfer {
+                board: station(1),
                 line: line(1),
                 dir: 0,
                 alight: station(3),
@@ -1686,7 +1812,17 @@ mod tests {
                     }
                 })
                 .collect();
-            let table = build_table(&lines);
+            let mut changes: Vec<ChangeWalk> = (0..r.below(2) * stations)
+                .map(|_| ChangeWalk {
+                    from: station(r.below(stations)),
+                    to: station(r.below(stations)),
+                    seconds: r.below(150),
+                })
+                .filter(|c| c.from != c.to)
+                .collect();
+            changes.sort_unstable();
+            changes.dedup_by_key(|c| (c.from, c.to));
+            let table = build_table(&lines, &changes);
             // すべてを試す見込みの費用。
             let hop = |l: &LineShape, from: StationId| -> Vec<(StationId, u64)> {
                 if l.trains == 0 {
@@ -1723,11 +1859,17 @@ mod tests {
                     let mut want: Option<(u64, LineId, StationId, LineId)> = None;
                     for l1 in &lines {
                         for (x, c1) in hop(l1, station(a)) {
-                            for l2 in lines.iter().filter(|l| l.line != l1.line) {
-                                for (to, c2) in hop(l2, x) {
-                                    let key = (c1 + c2, l1.line, x, l2.line);
-                                    if to == station(b) && want.is_none_or(|w| key < w) {
-                                        want = Some(key);
+                            let by_foot = changes
+                                .iter()
+                                .filter(|c| c.from == x && c.to != station(a))
+                                .map(|c| (c.to, u64::from(c.seconds)));
+                            for (y, walk) in by_foot.chain([(x, 0)]) {
+                                for l2 in lines.iter().filter(|l| l.line != l1.line) {
+                                    for (to, c2) in hop(l2, y) {
+                                        let key = (c1 + walk + c2, l1.line, x, l2.line);
+                                        if to == station(b) && want.is_none_or(|w| key < w) {
+                                            want = Some(key);
+                                        }
                                     }
                                 }
                             }
@@ -1743,8 +1885,11 @@ mod tests {
                                 let live = LineLive::new(l.trains, &l.segments);
                                 live.headway(0) / 2 + live.ride(d.board, d.alight, 0).unwrap()
                             };
+                            // 乗り換え先には、歩いて着いた駅から乗る。
+                            let l2 = lines.iter().find(|l| l.line == t.second.line).unwrap();
+                            assert_eq!(l2.stops[usize::from(t.second.board)].station, t.then);
                             (
-                                cost(&t.first) + cost(&t.second),
+                                cost(&t.first) + u64::from(t.walk) + cost(&t.second),
                                 t.first.line,
                                 t.at,
                                 t.second.line,

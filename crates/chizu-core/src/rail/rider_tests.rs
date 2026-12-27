@@ -811,7 +811,7 @@ fn riders_left_behind_add_a_headway_to_the_wait() {
             origin: NOWHERE,
             goal: NOWHERE,
         };
-        rail.add_rider(trip, crate::units::Tick(now), plan, door, now);
+        rail.add_rider(trip, crate::units::Tick(now), (plan, 0), door, now);
     }
     rail.serve_departure(train, now);
     assert_eq!(rail.aboard(train).len(), TRAIN_CAPACITY);
@@ -838,7 +838,7 @@ fn riders_left_behind_add_a_headway_to_the_wait() {
     };
     // 列車が出たあとの同じ tick に並んだ人も、その列車には乗り損ねていない
     let plan = rail.rider(rail.queues[&key][0]).unwrap().plan;
-    rail.add_rider(trip, crate::units::Tick(now), plan, door, now);
+    rail.add_rider(trip, crate::units::Tick(now), (plan, 0), door, now);
     assert_eq!(rail.missed_in(&key), missed);
     rail.serve_departure(train, now + 1);
     assert_eq!(rail.missed_in(&key), missed + 1);

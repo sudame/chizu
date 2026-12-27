@@ -32,7 +32,7 @@ function lessonOf(step: CoachStep): Lesson | null {
   }
   if (step.id === "utilities" && step.service !== null) {
     const tool = `service-${step.service}`;
-    return { menu: "service", tool, accepts: new RegExp(`^${tool}$`) };
+    return { menu: "utility", tool, accepts: new RegExp(`^${tool}$`) };
   }
   if (step.id === "zones") {
     return step.homes
@@ -50,13 +50,14 @@ export function coachTarget(
   step: CoachStep,
   tool: string,
   isMenuOpen: (menu: string) => boolean,
+  confirming = false,
 ): string | null {
   const lesson = lessonOf(step);
   if (lesson === null) {
     return step.button;
   }
   if (lesson.accepts.test(tool)) {
-    return "map";
+    return confirming ? "#ghost-place" : "map";
   }
   return isMenuOpen(lesson.menu)
     ? `button[data-tool="${lesson.tool}"]`
@@ -252,6 +253,8 @@ export type Coach = {
       step: CoachStep | null;
       tool: string;
       town: CoachTown;
+      /** 指で施設を仮に置いて、決めるのを待っているか。 */
+      confirming: boolean;
       toScreen: (p: Point) => Point;
     },
   ): void;
@@ -282,10 +285,10 @@ export function setupCoach(root: SVGSVGElement): Coach {
     el.setAttribute("transform", `translate(${p.x} ${p.y})`);
 
   return {
-    frame(now, { step, tool, town, toScreen }) {
+    frame(now, { step, tool, town, confirming, toScreen }) {
       const isMenuOpen = (menu: string) =>
         document.querySelector<HTMLElement>(`#menu-${menu}`)?.hidden === false;
-      const target = step === null ? null : coachTarget(step, tool, isMenuOpen);
+      const target = step === null ? null : coachTarget(step, tool, isMenuOpen, confirming);
       // test:wasm が読む
       if (root.dataset.target !== (target ?? "")) {
         root.dataset.target = target ?? "";

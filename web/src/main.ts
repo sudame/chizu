@@ -27,6 +27,7 @@ import {
 import { setupFireMarks } from "./fire-marks.ts";
 import { type Fires, fireNotices, parseFires } from "./fires.ts";
 import { highwayEnd, setupFirstSteps, startView } from "./first-steps.ts";
+import { setupGhostBar } from "./ghost-bar.ts";
 import {
   carlessByFee,
   growthNotices,
@@ -333,6 +334,11 @@ const pauseButton = element<HTMLButtonElement>("#pause");
 const toolInfo = element<HTMLElement>("#tool-info");
 const toolMessage = element<HTMLElement>("#tool-message");
 const cursorTag = setupCursorTag(element<HTMLElement>("#cursor-tag"));
+const ghostBar = setupGhostBar(element<HTMLElement>("#ghost-bar"), {
+  cancel: () => cancelTool(),
+  rotate: () => rotateService(),
+  place: () => placeGhost(),
+});
 const toolButtons = [...document.querySelectorAll<HTMLButtonElement>("button[data-tool]")];
 drawToolPictures(toolButtons, null);
 
@@ -621,6 +627,13 @@ setupHudPanel(
 watchOverview(element<HTMLElement>("#hud-details"), (active) =>
   send({ kind: "watch-happiness", active }),
 );
+/** 道具 name の札がある 2 段目の、入口の帯のボタン。帯に直接ある道具なら null。 */
+const menuToggleOf = (name: string) => {
+  const menu = document
+    .querySelector(`#toolstack button[data-tool="${name}"]`)
+    ?.closest(".tool-menu");
+  return document.querySelector<HTMLElement>(`button[aria-controls="${menu?.id}"]`);
+};
 /** 2 段目の札を開かずに道具を持つ。 */
 const pickToolByName = (name: string) => {
   document.querySelector<HTMLElement>(`#toolstack button[data-tool="${name}"]`)?.click();
@@ -652,7 +665,7 @@ setupHappinessParts((fix) => {
     pickToolByName(fix.tool);
     if (narrowScreen.matches && byKeyboard) {
       // 閉じた欄の中にあったフォーカスを、道具の帯へ移す
-      element<HTMLElement>('button[data-menu="service"]').focus();
+      menuToggleOf(fix.tool)?.focus();
     }
   } else if (fix.kind === "finance" && element<HTMLElement>("#finance").hidden) {
     element<HTMLElement>("#finance-toggle").click();
@@ -1065,6 +1078,7 @@ function drawFirstSteps(vp: Viewport): void {
     firstMarker.style.transform = `translate(${p.x}px, ${p.y}px)`;
   }
   coach.frame(performance.now(), {
+    confirming: ghostSite?.placeable === true && ghostBar.visible(),
     step: firstSteps.coachStep(),
     tool: mapCanvas.dataset.tool ?? "none",
     town: {
@@ -1196,6 +1210,7 @@ function startDrawing(reader: SnapshotReader): void {
       camera.pan(-step.dx, -step.dy);
     }
     followCursor();
+    drawGhostBar();
     const header = reader.acquire();
     if (header !== null) {
       draw(header);
@@ -1211,6 +1226,24 @@ function startDrawing(reader: SnapshotReader): void {
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
+}
+
+/** 仮に置いた施設のそばに、やめる、回す、決めるのボタンを出す。 */
+function drawGhostBar(): void {
+  if (ghost === null || ghostSite === null) {
+    ghostBar.hide();
+    return;
+  }
+  const vp = viewport();
+  const { min, max, placeable } = ghostSite;
+  const key = [camera.x, camera.y, camera.zoom, vp.width, vp.height, min.x, min.y, max.x, max.y];
+  const tagAt = ghostBar.show(key.join(), placeable, {
+    min: camera.worldToScreen(min.x, min.y, vp),
+    max: camera.worldToScreen(max.x + 1, max.y + 1, vp),
+  });
+  if (tagAt !== undefined) {
+    cursorTag.move(tagAt);
+  }
 }
 
 // 左のボタンは、この距離（CSS ピクセル）より動かしたら地図を引きずる操作とみなす。中のボタンはいつも引きずる
@@ -1278,6 +1311,14 @@ let roadCosts: RoadCostTable | null = null;
 let services: Record<ServiceName, ServiceInfo> | null = null;
 // 施設の向き。近くの道路に向くよう自動で決め、R キーで回すと手で決めた向きを使う
 let manualRotation: number | null = null;
+/**
+ * 指で仮に置いた施設。決めるまで建てない。マウスでは使わない。
+ * snap は置いたときの道路へ寄せる範囲で、拡大や縮小で別の道路へ飛ばないよう覚えておく。
+ * sent は建てるコマンドの番号で、結果を待っていなければ null である。
+ */
+let ghost: { at: Tile; snap: number; sent: number | null } | null = null;
+/** 仮に置いた施設の敷地と、そこに置けるか。仮の表示と一緒に求める。 */
+let ghostSite: { min: Tile; max: Tile; placeable: boolean } | null = null;
 // 施設を置けるかの、中核の答え。カーソルのマスが変わるたびに Worker に問い合わせる
 let probe: {
   service: ServiceName;
@@ -1399,6 +1440,10 @@ let hoverRadius = 0;
 /** ポインターを止めたまま地図のほうが動いたとき（キーでの移動や拡大）も、指しているマスと仮の表示を合わせる。 */
 function followCursor(): void {
   const key = `${camera.x},${camera.y},${camera.zoom}`;
+  if (ghost !== null) {
+    // 仮の表示は、指で地図を動かしても、仮に置いたマスに留める
+    return;
+  }
   if (hover === null || key === hoverCamera) {
     return;
   }
@@ -1731,7 +1776,7 @@ function updatePreview(): void {
     }
     info =
       railStations.length === 0
-        ? "駅がない。先に「施設」から駅を置く"
+        ? "駅がない。先に「公共交通」から駅を置く"
         : lineToolHint(lineDraft, stationLabel, (line) => lineName(line.index));
   } else if (tool.kind === "bus") {
     const at = busStopAt();
@@ -1868,6 +1913,7 @@ function updatePreview(): void {
     requestProbe(tool.service, at);
     const choice = serviceChoice(tool.service, spot);
     const { min, max } = serviceFootprint(at, choice.rotation, info.width, info.depth);
+    ghostSite = ghost === null ? null : { min, max, placeable: choice.placeable };
     geometry = new Geometry(min);
     const base = facilityCircleColor(serviceCode(tool.service));
     const color: Color = choice.placeable ? [base[0], base[1], base[2], 0.7] : PREVIEW_BAD_COLOR;
@@ -1933,7 +1979,7 @@ function updatePreview(): void {
     mapCanvas.dataset.serviceBlocked = String(site?.blocked.length ?? "");
     mapCanvas.dataset.serviceDemolishes = String(site?.buildings.length ?? "");
     const chips: Chip[] = [costChip(info.cost, money)];
-    let cost = `費用 ${info.cost.toLocaleString("ja-JP")}・R で回す`;
+    let cost = `費用 ${info.cost.toLocaleString("ja-JP")}${ghost === null ? "・R で回す" : ""}`;
     if (tool.service === "Station") {
       const near =
         stationDoor === null
@@ -1976,8 +2022,10 @@ function updatePreview(): void {
         ["i-office", site?.buildings.length ?? 0],
         ["i-people", site?.displacedHouseholds ?? 0],
       ]),
-      { icon: "i-rotate", text: "R", tone: "soft" },
     );
+    if (ghost === null) {
+      chips.push({ icon: "i-rotate", text: "R", tone: "soft" });
+    }
     // 答えが届くまでは、断らない
     tag = { refused: siteFresh && !choice.placeable ? choice.reason : null, chips };
     infoText = choice.placeable ? cost : `置けない：${choice.reason}・${cost}`;
@@ -2233,7 +2281,7 @@ function snappedSpot(service: ServiceName, at: Tile, rotation: number | null): F
     return null;
   }
   // 敷地の端から少し外れても寄せる。向きを決めたときは、道路の反対側にも届かせる
-  const near = Math.max(FACILITY_SNAP_RADIUS, roadSnapRadius());
+  const near = ghost?.snap ?? Math.max(FACILITY_SNAP_RADIUS, roadSnapRadius());
   const radius = rotation === null ? near : near + info.depth + 1;
   return facilitySpot(roadIndex, at, info, radius, rotation, landAt, facilitySites);
 }
@@ -2289,7 +2337,7 @@ const showCard = setupInspectCard(
     pickToolByName(name);
     if (byKeyboard) {
       // 道具を持つと欄が閉じるので、中にあったフォーカスを道具の帯へ移す
-      element<HTMLElement>('button[data-menu="service"]').focus();
+      menuToggleOf(name)?.focus();
     }
   },
 );
@@ -2435,7 +2483,47 @@ function showToolMessage(text: string): void {
   toolMessageTimer = setTimeout(clearToolMessage, TOOL_MESSAGE_MS);
 }
 
+/** 仮に置いた施設を片付ける。 */
+function dropGhost(): void {
+  if (ghost === null) {
+    return;
+  }
+  ghost = null;
+  ghostSite = null;
+  cursor = null;
+  hover = null;
+  cursorTag.move(null);
+}
+
+/** 施設を、寄せた先と向きで置く。答えの届いていないマスでも送り、置けるかは中核に決めさせる。 */
+function placeService(service: ServiceName, at: Tile): number {
+  const spot = serviceSpot(service, at);
+  return sendCommand(placeServiceCommand(service, spot.at, serviceChoice(service, spot).rotation));
+}
+
+/** 持っている施設を次の向きへ回す。 */
+function rotateService(): void {
+  if (tool.kind === "service") {
+    manualRotation = nextRotation(tool.service);
+    updatePreview();
+  }
+}
+
+/** 仮に置いた施設を建てる。断られたら直せるよう、建ったと分かるまで残す。 */
+function placeGhost(): void {
+  if (tool.kind !== "service" || ghost === null || ghost.sent !== null) {
+    return;
+  }
+  clearToolMessage();
+  ghost.sent = placeService(tool.service, ghost.at);
+}
+
+/** 指で施設を置いているか。仮に置いたものは、指を動かして地図を動かしても付いてこない。 */
+const placesByTouch = (event: PointerEvent): boolean =>
+  event.pointerType === "touch" && tool.kind === "service";
+
 function cancelTool(): void {
+  dropGhost();
   cursorTag.clear();
   roadStart = null;
   chained.clear();
@@ -2584,11 +2672,7 @@ function clickTile(at: Tile): void {
   } else if (devWalks !== null && mapCanvas.dataset.tool === DEV_WALK_TOOL) {
     devWalks.click(at);
   } else if (tool.kind === "service") {
-    // 答えの届いていないマスでも送り、置けるかは中核に決めさせる
-    const spot = serviceSpot(tool.service, at);
-    sendCommand(
-      placeServiceCommand(tool.service, spot.at, serviceChoice(tool.service, spot).rotation),
-    );
+    placeService(tool.service, at);
   } else if (tool.kind === "none") {
     // 何もないところを押すと、答えが空で返ってきてパネルが閉じる
     inspected = { kind: "tile", x: at.x, y: at.y };
@@ -2600,6 +2684,7 @@ function clickTile(at: Tile): void {
 function escapeOnce(): void {
   const drawing =
     roadStart !== null ||
+    ghost !== null ||
     lineDraft.first !== null ||
     lineDraft.extend !== null ||
     lineDraft.insert !== null ||
@@ -2651,8 +2736,7 @@ window.addEventListener("keydown", (event) => {
       escapeOnce();
     }
   } else if ((event.key === "r" || event.key === "R") && tool.kind === "service") {
-    manualRotation = nextRotation(tool.service);
-    updatePreview();
+    rotateService();
   } else if (document.querySelector("dialog[open]") === null) {
     // キーボードで選んでいる部品があれば、矢印と Space はその部品のものにする
     const onControl =
@@ -2748,7 +2832,12 @@ mapCanvas.addEventListener("pointerdown", (event) => {
     startPoint: pointAt(event),
     dragged: false,
   };
-  cursorTag.move(fingerAt(event));
+  if (!placesByTouch(event)) {
+    cursorTag.move(fingerAt(event));
+  } else if (ghost === null) {
+    // 前の道具で触った所に、仮の表示を出さない
+    hover = null;
+  }
   if (tool.kind === "none" || tool.kind === "upgrade") {
     // 指で触ると、動かさないかぎり pointermove が来ない
     cursor = tileAt(event);
@@ -2764,9 +2853,14 @@ mapCanvas.addEventListener("pointermove", (event) => {
     camera.zoomAt(pinch.center.x, pinch.center.y, pinch.factor, viewport());
     return;
   }
-  const at = tileAt(event);
-  hover = fingerAt(event);
-  cursorTag.move(hover);
+  const byTouch = placesByTouch(event);
+  if (!byTouch) {
+    // マウスに持ち替えたら、指すだけの仮の表示に戻す
+    dropGhost();
+    hover = fingerAt(event);
+    cursorTag.move(hover);
+  }
+  const at = byTouch ? (ghost?.at ?? null) : tileAt(event);
   cursorPoint = pointAt(event);
   const picked =
     // 交差点のマスの中では、どの区間に近いかがマスの中の位置で変わる
@@ -2776,7 +2870,7 @@ mapCanvas.addEventListener("pointermove", (event) => {
     (tool.kind === "signal" && !samePlace(pickJunction()?.min ?? null, shownSignal)) ||
     (tool.kind === "line" && !samePlace(pickStation()?.min ?? null, shownStation)) ||
     (tool.kind === "bus" && !samePlace(busStopAt(), busAsked));
-  if (cursor?.x !== at.x || cursor?.y !== at.y || noSnap !== event.altKey || picked) {
+  if (cursor?.x !== at?.x || cursor?.y !== at?.y || noSnap !== event.altKey || picked) {
     noSnap = event.altKey;
     cursor = at;
     updatePreview();
@@ -2806,6 +2900,21 @@ mapCanvas.addEventListener("pointerup", (event) => {
   }
   const done = pointer;
   noSnap = event.altKey;
+  if (placesByTouch(event)) {
+    if (done.mode === "click") {
+      clearToolMessage();
+      dropGhost();
+      ghost = {
+        at: tileAt(event),
+        snap: Math.max(FACILITY_SNAP_RADIUS, roadSnapRadius()),
+        sent: null,
+      };
+      cursor = ghost.at;
+    }
+    pointer = null;
+    updatePreview();
+    return;
+  }
   cursor = tileAt(event);
   cursorPoint = pointAt(event);
   const upgrade = tool.kind === "upgrade" ? upgradeLine() : null;
@@ -2920,19 +3029,24 @@ const devWalks = DEV_TOOLS
     })
   : null;
 
-// 施設の 2 段目は街を広く覆うので、選んだら閉じ、置く所を見せる
-const serviceMenu = element<HTMLElement>("#menu-service");
-serviceMenu.addEventListener("click", (event) => {
-  if (event.target instanceof Element && event.target.closest("button[data-tool]") !== null) {
-    // キーボードで選んだときは、見えなくなる札のかわりに、入口のボタンへフォーカスを移す。
-    // 通知センターもこの札を押すので、フォーカスが札にあったかも見る
-    const byKeyboard = event.detail === 0 && serviceMenu.contains(document.activeElement);
-    popovers.closeAll();
-    if (byKeyboard) {
-      element<HTMLElement>('button[data-menu="service"]').focus();
+// 施設の札は、どの 2 段目にあっても、選んだら 2 段目を閉じ、置く所を見せる
+for (const { toggle, menu } of toolGroups) {
+  menu.addEventListener("click", (event) => {
+    if (
+      event.target instanceof Element &&
+      event.target.closest('button[data-tool^="service-"]') !== null
+    ) {
+      // キーボードで選んだときは、見えなくなる札のかわりに、入口のボタンへフォーカスを移す。
+      // 通知センターもこの札を押すので、フォーカスが札にあったかも見る
+      const byKeyboard = event.detail === 0 && menu.contains(document.activeElement);
+      popovers.closeAll();
+      updateLinesPanel();
+      if (byKeyboard) {
+        toggle.focus();
+      }
     }
-  }
-});
+  });
+}
 /** 使える所がない道具を選んだときに、代わりに持つ道具。 */
 const TOOL_NEEDS: Readonly<Record<string, string>> = { line: "service-Station" };
 /** 駅のない街の路線のように、使える所がない道具の札を薄くする。駅、信号、横断歩道が届いたときに呼ぶ。 */
@@ -2959,7 +3073,7 @@ for (const button of toolButtons) {
       pickToolByName(need);
       if (byKeyboard) {
         // 2 段目が閉じるので、中にあったフォーカスを、代わりの道具の入口へ移す
-        element<HTMLElement>('button[data-menu="service"]').focus();
+        menuToggleOf(need)?.focus();
       }
       showToolMessage(button.title);
       return;
@@ -3398,6 +3512,13 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   if (message.kind === "outcome") {
     const command = sentCommands.get(message.id);
     sentCommands.delete(message.id);
+    if (ghost !== null && ghost.sent === message.id) {
+      ghost.sent = null;
+      if (message.outcome === "Applied") {
+        dropGhost();
+        updatePreview();
+      }
+    }
     const chain = chained.get(message.id);
     chained.delete(message.id);
     if (
