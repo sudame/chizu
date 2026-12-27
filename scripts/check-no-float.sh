@@ -8,10 +8,11 @@ set -euo pipefail
 
 dir="${1:-crates/chizu-core/src}"
 
-# 1 つ目は f32 と f64（`2.5_f64` や `as_secs_f64` も含む）。
+# 1 つ目は f32 と f64（`2.5_f64` や `as_secs_f64` も含む）。serde の Deserializer が必ず求める名前の
+# `deserialize_f32` と `deserialize_f64` は、値を作らないので除く。
 # 2 つ目は `0.5` や `1e3` のようなリテラル。前が `.` や英数字のものは、`t.0.1` や `0x1e3` なので除く。
 # 3 つ目は `1.` で終わるリテラル。`1..5` と `1.max(2)` は除く。
-pattern='(?:\b|_)f(?:32|64)\b|(?<![\w.])\d[\d_]*(?:\.\d|[eE][+-]?\d)|(?<![\w.])\d[\d_]*\.(?![\w.])'
+pattern='(?:\b|(?<!deserialize)_)f(?:32|64)\b|(?<![\w.])\d[\d_]*(?:\.\d|[eE][+-]?\d)|(?<![\w.])\d[\d_]*\.(?![\w.])'
 
 hits="$(rg --pcre2 --line-number --with-filename --type rust "$pattern" "$dir" | rg --invert-match '^[^:]+:[0-9]+:\s*//' || true)"
 
