@@ -8,6 +8,7 @@ import {
   buildingMeshes,
   CLUSTER_INSET,
   crosswalkArms,
+  type Disc,
   facilitySiteColor,
   facilitySiteEdgeColor,
   footprintOutline,
@@ -219,6 +220,55 @@ describe("Geometry", () => {
     const mins = [1, 2, 3, HIGHWAY_CODE].map(minOf);
     expect(mins).toEqual([...mins].sort((a, b) => a - b));
     expect(new Set(mins).size).toBe(4);
+  });
+});
+
+describe("合わせた円の範囲", () => {
+  const FILL = hex("#1a73e8", 0.12);
+  const EDGE = hex("#1a73e8", 0.5);
+  const reach = (discs: readonly Disc[]) => {
+    const fill = new Geometry({ x: 0, y: 0 });
+    fill.reach(discs, FILL, EDGE, 0);
+    const words = fill.build();
+    const at = (k: number) => [words[k * VERTEX_FLOATS] ?? 0, words[k * VERTEX_FLOATS + 1] ?? 0];
+    // 縁の太さを 0 にすると、縁の線は面積のない三角形になり、塗りの三角形だけが面積を持つ
+    const tri = Array.from({ length: fill.vertexCount / 3 }, (_, t) => [
+      at(t * 3),
+      at(t * 3 + 1),
+      at(t * 3 + 2),
+    ]);
+    const cross = (a: number[], b: number[], p: number[]) =>
+      ((b[0] ?? 0) - (a[0] ?? 0)) * ((p[1] ?? 0) - (a[1] ?? 0)) -
+      ((b[1] ?? 0) - (a[1] ?? 0)) * ((p[0] ?? 0) - (a[0] ?? 0));
+    /** 点を塗る三角形の数。 */
+    return (x: number, y: number) =>
+      tri.filter(([a = [], b = [], c = []]) => {
+        if (Math.abs(cross(a, b, c)) < 1e-6) return false;
+        const s = [cross(a, b, [x, y]), cross(b, c, [x, y]), cross(c, a, [x, y])];
+        return s.every((v) => v > 0) || s.every((v) => v < 0);
+      }).length;
+  };
+
+  test("いくつ重なっても 1 度だけ塗り、どの円にも入らない所は塗らない", () => {
+    const discs = [
+      { x: 0, y: 0, radius: 40 },
+      { x: 30, y: 7, radius: 40 },
+      { x: 12, y: 33, radius: 40 },
+      { x: 20, y: 10, radius: 64 },
+      { x: 130, y: 0, radius: 40 },
+      { x: 130, y: 0, radius: 40 },
+      { x: 131, y: 1, radius: 10 },
+    ];
+    const painted = reach(discs);
+    for (let x = -70.13; x < 180; x += 9.7) {
+      for (let y = -70.29; y < 110; y += 9.3) {
+        const deep = Math.max(...discs.map((d) => d.radius - Math.hypot(x - d.x, y - d.y)));
+        // 円を多角形で近づけた分の、縁のすぐ近くは見ない
+        if (Math.abs(deep) > 0.1) {
+          expect(painted(x, y), `(${x}, ${y})`).toBe(deep > 0 ? 1 : 0);
+        }
+      }
+    }
   });
 });
 

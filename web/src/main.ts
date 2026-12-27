@@ -2279,8 +2279,7 @@ function updatePreview(): void {
       station = fresh ? parseStationProbe(probe?.doors[choice.rotation]) : null;
       if (station !== null) {
         geometry.reach(
-          station.doors.map(tileCenter),
-          STATION_WALK_RADIUS,
+          station.doors.map((d) => ({ ...tileCenter(d), radius: STATION_WALK_RADIUS })),
           [base[0], base[1], base[2], PARKING_RANGE_FILL_ALPHA],
           [base[0], base[1], base[2], 1],
           AREA_EDGE_PX,
