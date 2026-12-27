@@ -1,6 +1,13 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { costChip, lossChips, reasonIcon, tagPlace } from "./cursor-tag.ts";
+import {
+  costChip,
+  crossingChips,
+  lossChips,
+  reasonIcon,
+  tagPlace,
+  visiblePart,
+} from "./cursor-tag.ts";
 
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -58,5 +65,45 @@ describe("tagPlace", () => {
   test("指で触っているときは、指に隠れない真上に置き、入らなければ下に置く", () => {
     expect(tagPlace({ x: 200, y: 200 }, size, view, true)).toEqual({ x: 150, y: 126 });
     expect(tagPlace({ x: 390, y: 20 }, size, view, true)).toEqual({ x: 300, y: 64 });
+  });
+});
+
+describe("visiblePart", () => {
+  const cost = [costChip(25_000, 50_000)];
+
+  test("札が値段を見せているあいだは、断った理由だけを文で見せる", () => {
+    const text = "置けない：道路に面していない・徒歩圏 64 マス・費用 25,000";
+    expect(visiblePart(text, { refused: "道路に面していない", chips: cost })).toBe(
+      "置けない：道路に面していない",
+    );
+    expect(visiblePart("費用 25,000・R で回す", { refused: null, chips: cost })).toBe("");
+  });
+
+  test("文にない理由で断るときは、理由を見せる", () => {
+    expect(visiblePart("費用 25,000", { refused: "所持金が足りない", chips: cost })).toBe(
+      "所持金が足りない",
+    );
+  });
+
+  test("札に何も出ていなければ、使い方の文をすべて見せる", () => {
+    expect(visiblePart("交差点を押す", { refused: null, chips: [] })).toBe("交差点を押す");
+  });
+});
+
+describe("crossingChips", () => {
+  test("できる踏切の数と、下がる本数の上限を並べる", () => {
+    expect(crossingChips(null)).toEqual([]);
+    expect(crossingChips({ crossings: 0, lowered: [] })).toEqual([]);
+    expect(crossingChips({ crossings: 1, lowered: [] })).toEqual([
+      { icon: "i-rail", label: "踏切", text: "+1" },
+    ]);
+    const lowered = [
+      { index: 0, generation: 0, before: 4, after: 3 },
+      { index: 1, generation: 0, before: 5, after: 3 },
+    ];
+    expect(crossingChips({ crossings: 2, lowered })).toEqual([
+      { icon: "i-rail", label: "踏切", text: "+2" },
+      { icon: "i-train", label: "本数の上限", text: "−3", tone: "bad" },
+    ]);
   });
 });
