@@ -122,8 +122,8 @@ describe("growth notice", () => {
         ]),
       ),
     );
-    expect(n?.headline).toContain("電気と水道が足りず");
-    expect(n?.headline).toContain("住宅 4・商業 2");
+    expect(n?.headline).toContain("電気と水道の余りがなく");
+    expect(n?.headline).toContain("（住宅・商業）");
     expect(n?.action).toBe("発電所と浄水場を置くか、発電所と浄水場のある道路網につなぐ");
   });
 
@@ -137,7 +137,7 @@ describe("growth notice", () => {
         ]),
       ),
     );
-    expect(n?.headline).toContain("電気が足りず");
+    expect(n?.headline).toContain("電気の余りがなく");
     expect(n?.headline).not.toContain("水道");
     expect(n?.action).toContain("発電所");
   });
@@ -177,7 +177,7 @@ describe("つながっていない施設の知らせ", () => {
   test("区画の知らせと施設の知らせは、別の知らせとして並び、移る先も別々", () => {
     const list = growthNotices(growing, parseStalls([40, 12, 3]), isolated);
     expect(list.map((n) => n.id)).toEqual(["stall", "cut"]);
-    expect(list[0]?.headline).toContain("電気が足りず");
+    expect(list[0]?.headline).toContain("電気の余りがなく");
     expect(list[0]?.jump?.targets).toHaveLength(1);
     expect(list[1]?.headline).toContain("街の道路につながっていない施設");
     expect(list[1]?.jump?.targets).toHaveLength(3);

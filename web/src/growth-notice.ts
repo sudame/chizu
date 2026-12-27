@@ -53,20 +53,17 @@ export type GrowthNotice = { headline: string; action: string };
 
 /** 止まっている間口がなければ null。 */
 export function growthNotice(blocks: GrowthBlocks): GrowthNotice | null {
-  const n = (v: number) => v.toLocaleString("ja-JP");
   const sum = (f: (b: GrowthBlocks[number]) => number) => blocks.reduce((a, b) => a + f(b), 0);
   const power = sum((b) => b.noPower) > 0;
   const water = sum((b) => b.noWater) > 0;
-  const zones = blocks.flatMap((b, z) =>
-    b.blocked > 0 ? [`${ZONE_NAMES[z]} ${n(b.blocked)}`] : [],
-  );
+  const zones = blocks.flatMap((b, z) => (b.blocked > 0 ? [ZONE_NAMES[z]] : []));
   if (zones.length === 0 || (!power && !water)) {
     return null;
   }
   const what = power && water ? "電気と水道" : power ? "電気" : "水道";
   const facility = power && water ? "発電所と浄水場" : power ? "発電所" : "浄水場";
   return {
-    headline: `${what}が足りず、新築が止まった（${zones.join("・")}）`,
+    headline: `${what}の余りがなく、新築が止まった（${zones.join("・")}）`,
     action: `${facility}を置くか、${facility}のある道路網につなぐ`,
   };
 }

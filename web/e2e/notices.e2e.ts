@@ -9,7 +9,7 @@ const notice = (page: Page, id: string) => page.locator(`#notice-list li[data-no
 test("供給の届かない建物と、建たない区画の理由が、通知センターに並ぶ", async ({ page, game }) => {
   await game.open(WITHOUT_UTILITIES, 1, UNTIL_HOMES);
   await expect(notice(page, "utility")).toContainText(/足りない|つながっていない/);
-  await expect(notice(page, "stall")).toContainText(/足りず.*新築が止まった/);
+  await expect(notice(page, "stall")).toContainText(/余りがなく.*新築が止まった/);
   const bell = page.locator("#notice-bell");
   await expect(bell).toHaveAttribute("data-count", /^([2-9]|\d\d+)$/);
   await expect(bell).toHaveAttribute("aria-label", /知らせ/);

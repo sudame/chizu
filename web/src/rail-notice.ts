@@ -347,7 +347,7 @@ export function railNotices(
       notices.push({
         id: "rail-overlap",
         key: overlapped.map((o) => stationKey(o.station)).join(","),
-        headline: `徒歩圏が隣と重なる駅（${overlapped
+        headline: `徒歩圏が隣とほぼ重なる駅（${overlapped
           .map((o) => nameOf(o.station.min))
           .join("、")}）`,
         details: overlapped.map(
