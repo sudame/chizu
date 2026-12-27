@@ -1,6 +1,6 @@
 // 三重バッファの列車の車両の欄を読み、WebGL2 で描く（docs/map-style.md の「移動体」の列車）。
 // 車両は移動体と同じ語の並びで届く。座標は枠の車両の基準のチャンクの原点からのマスの数で、
-// 補間は移動体と同じ MoverInterpolator に任せる（車両ごとに、前の tick と今の tick のあいだを動かす）。
+// 補間は移動体と同じ MoverInterpolator に任せる（車両ごとに、前の tick と今の tick のあいだを、路線の道筋に沿って動かす）。
 //
 // 段ごとの見せ方：
 // - 引き：編成ごとに 1 つの点（路線の色の丸に白い縁）
@@ -13,7 +13,7 @@ import { CHUNK_SIDE } from "../protocol/messages.ts";
 import { layout, type SnapshotHeader } from "../protocol/snapshot.ts";
 import type { Camera, Viewport } from "./camera.ts";
 import { LINE_COLORS } from "./lines.ts";
-import { MoverInterpolator } from "./mover-interpolation.ts";
+import { MoverInterpolator, type TrainPaths } from "./mover-interpolation.ts";
 import { BRAKE_COLOR, GLASS_COLOR, HEADLIGHT_COLOR } from "./movers.ts";
 import { hexRgb } from "./palette.ts";
 import { stageWeights } from "./stages.ts";
@@ -249,6 +249,7 @@ export class TrainLayer {
     header: SnapshotHeader,
     words: Uint32Array,
     now: number,
+    paths?: TrainPaths,
   ): number {
     const count = Math.min(header.trainCarCount, Math.floor(words.length / layout.moverWords));
     this.cars = count;
@@ -272,6 +273,7 @@ export class TrainLayer {
       },
       now,
       this.#floats,
+      paths,
     );
     this.first = {
       x: header.trainBaseCx * CHUNK_SIDE + (this.#floats[layout.mover.x] ?? 0),

@@ -19,6 +19,7 @@ use chizu_core::{
     StateHasher, TerrainTiles, Tick, TilePos, TileRect, TileUse, World, terrain,
 };
 
+use crate::rail_course::RailCourse;
 use crate::snapshot::{Header, Mover, TripleBuffer};
 use crate::undo::{History, Moved, Step};
 
@@ -121,6 +122,11 @@ pub struct Sim {
     fire_covers: std::cell::RefCell<(CoverKey, BTreeMap<BuildingId, u8>)>,
     /// 線路と駅の版。線路や駅を変えうるコマンドを受けるたびに上げる。画面向けで、状態には入れない。
     rail_revision: u64,
+    /// 線路の曲線と列車の道筋。描画のためだけに求める。`rail_course_key` のどれかが変わったときに求め直し、
+    /// 中身が変わったときだけ `rail_course_version` を上げる。
+    rail_course: RailCourse,
+    rail_course_key: Option<((u64, u64), u64)>,
+    rail_course_version: u64,
     /// バスの路線が通る道の控え。`(線路と駅の版, 道)` で、版が変わったときだけ求め直す。
     bus_routes: std::cell::RefCell<Option<(u64, crate::buses::Routes)>>,
     /// 取り消しとやり直しのための控え。状態にも保存データにも入れない。
@@ -165,6 +171,9 @@ impl Sim {
             utility_cache: Cell::new(None),
             fire_covers: std::cell::RefCell::default(),
             rail_revision: 0,
+            rail_course: RailCourse::default(),
+            rail_course_key: None,
+            rail_course_version: 0,
             bus_routes: std::cell::RefCell::new(None),
             history: History::default(),
             epoch: 0,
@@ -811,9 +820,39 @@ impl Sim {
         self.rail_revision
     }
 
-    /// 線路を、1 本につき `[a の x, a の y, b の x, b の y, 駅の線路か（0 か 1）]` の 5 つの数で返す。
-    /// 座標は端のノードのマスで、線路は複線の 1 組である。
-    pub fn rail_tracks(&self) -> Vec<f64> {
+    /// 線路の曲線と列車の道筋。線路、道路、建物のどれかが変わっていれば求め直す。
+    pub fn rail_course(&mut self) -> &RailCourse {
+        // 線路と路線はコマンドでだけ変わる。建物は建つ・育つでも変わるが、そのときは円弧の長さだけを確かめる
+        let commands = (self.screen_version(0), self.log.len() as u64);
+        let key = (commands, self.growth_runs());
+        if self.rail_course_key != Some(key) {
+            let same_rail = self.rail_course_key.is_some_and(|(c, _)| c == commands);
+            self.rail_course_key = Some(key);
+            let next = if same_rail {
+                self.rail_course.refreshed(&self.world)
+            } else {
+                Some(RailCourse::of(&self.world))
+            };
+            if let Some(next) = next
+                && next != self.rail_course
+            {
+                self.rail_course = next;
+                self.rail_course_version += 1;
+            }
+        }
+        &self.rail_course
+    }
+
+    /// 線路の曲線と列車の道筋の版。
+    pub fn rail_course_version(&mut self) -> u64 {
+        self.rail_course();
+        self.rail_course_version
+    }
+
+    /// 線路を、1 本につき `[a の x, a の y, b の x, b の y, 駅の線路か（0 か 1）, a の端で円弧に譲る長さ, b の端で円弧に
+    /// 譲る長さ]` の 7 つの数で返す。座標は端のノードのマスで、線路は複線の 1 組である。
+    pub fn rail_tracks(&mut self) -> Vec<f64> {
+        self.rail_course();
         let rail = self.world.rail();
         let mut out = Vec::new();
         for (id, track) in rail.tracks() {
@@ -821,6 +860,7 @@ impl Sim {
             let end = line.end();
             out.extend([line.start.x, line.start.y, end.x, end.y].map(|v| v as f64));
             out.push(f64::from(u8::from(track.station.is_some())));
+            out.extend(self.rail_course.cut(rail, id));
         }
         out
     }
@@ -1516,7 +1556,9 @@ impl Sim {
     /// 移動体が動くので、どの速度でも送る。
     pub fn publish(&mut self) {
         self.collect_movers();
-        self.cars_base = crate::trains::collect_cars(&self.world, &mut self.cars);
+        self.rail_course();
+        self.cars_base =
+            crate::trains::collect_cars(&self.world, &self.rail_course, &mut self.cars);
         let base = self.movers_base;
         let tick = self.world.tick();
         let time = GameTime::at(tick);
@@ -2397,8 +2439,8 @@ mod tests {
         assert!(sim.rail_revision() > before);
         // 駅の線路と外の線路の 2 本で、駅の線路だけ印が立つ
         let tracks = sim.rail_tracks();
-        assert_eq!(tracks.len(), 10);
-        assert_eq!(tracks.iter().skip(4).step_by(5).sum::<f64>(), 1.0);
+        assert_eq!(tracks.len(), 14);
+        assert_eq!(tracks.iter().skip(4).step_by(7).sum::<f64>(), 1.0);
         // 駅の敷地と道路へ向かう向き
         assert_eq!(sim.rail_stations(), vec![3.0, 7.0, 12.0, 9.0, 0.0, 1.0]);
         // 駅は施設の記号と名前を出すため、施設の並びの最後に添える

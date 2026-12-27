@@ -163,7 +163,7 @@ export type Outcome = "Applied" | "AppliedPartly" | "Denied" | "Rejected" | "Not
 /** 区間 1 本の数の個数。chizu-wasm の road_segments と同じ。 */
 export const SEGMENT_STRIDE = 5;
 /** 線路 1 本の数の個数。chizu-wasm の rail_tracks と同じ。 */
-export const RAIL_TRACK_STRIDE = 5;
+export const RAIL_TRACK_STRIDE = 7;
 /** 踏切 1 つの数の個数。chizu-wasm の rail_crossings と同じ。 */
 export const RAIL_CROSSING_STRIDE = 7;
 /** 駅 1 つの数の個数。chizu-wasm の rail_stations と同じ。 */
@@ -397,6 +397,8 @@ export type WorkerToMain =
    * tracks は chizu-wasm の rail_tracks、stations は rail_stations、lines は rail_lines、crossings は rail_crossings である。
    * 路線のコマンドも版を上げるので、路線の一覧も同じメッセージで送る。踏切の一覧は道路を引いても変わるので、
    * 道路網の版が変わって踏切の一覧が前と違うときも送り直す。踏切が閉じているかは、三重バッファの枠で送る。
+   * trainPaths は列車の道筋（train_paths）、crossovers は終点の駅の外のわたり線（rail_crossovers）である。線路の曲線は
+   * 内側に建物が建っても変わるので、そのときも送り直す。
    */
   | {
       kind: "rail";
@@ -405,6 +407,8 @@ export type WorkerToMain =
       stations: Float64Array;
       lines: Float64Array;
       crossings: Float64Array;
+      trainPaths: Float64Array;
+      crossovers: Float64Array;
       /** バス停とバスの路線（chizu-wasm の bus_network）。 */
       buses: Float64Array;
     }
@@ -698,6 +702,8 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
         v.lines instanceof Float64Array &&
         v.crossings instanceof Float64Array &&
         v.crossings.length % RAIL_CROSSING_STRIDE === 0 &&
+        v.trainPaths instanceof Float64Array &&
+        v.crossovers instanceof Float64Array &&
         v.buses instanceof Float64Array
       );
     case "bus-probe":

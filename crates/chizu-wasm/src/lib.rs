@@ -10,6 +10,7 @@ mod inspect_station;
 pub mod layers;
 pub mod lots;
 pub mod movers;
+pub mod rail_course;
 pub mod save;
 pub mod sim;
 pub mod snapshot;
@@ -273,8 +274,23 @@ impl Simulation {
         self.0.rail_revision() as f64
     }
 
-    /// 線路ごとに `[a の x, a の y, b の x, b の y, 駅の線路か（0 か 1）]`。
-    pub fn rail_tracks(&self) -> Vec<f64> {
+    /// 線路の曲線と列車の道筋の版。変わったときも線路の形を読み直す。
+    pub fn rail_course_version(&mut self) -> f64 {
+        self.0.rail_course_version() as f64
+    }
+
+    /// 列車の道筋。並びは `RailCourse::encode_paths` のとおりである。
+    pub fn train_paths(&mut self) -> Vec<f64> {
+        self.0.rail_course().encode_paths()
+    }
+
+    /// 終点の駅の外のわたり線。並びは `RailCourse::encode_crossovers` のとおりである。
+    pub fn rail_crossovers(&mut self) -> Vec<f64> {
+        self.0.rail_course().encode_crossovers()
+    }
+
+    /// 線路ごとに `[a の x, a の y, b の x, b の y, 駅の線路か（0 か 1）, a の端と b の端で円弧に譲る長さ（マス）]`。
+    pub fn rail_tracks(&mut self) -> Vec<f64> {
         self.0.rail_tracks()
     }
 
