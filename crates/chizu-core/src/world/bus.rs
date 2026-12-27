@@ -11,6 +11,7 @@ use crate::movement::{SidewalkPos, drive_paths, drive_ticks};
 use crate::network::LaneMode;
 use crate::rail::bus::{BUS_DWELL_TICKS, BUS_STOP_COST};
 use crate::rail::choice::within;
+use crate::rail::line::MAX_LINE_STATIONS;
 use crate::rail::{BusState, LineId, StationId, TrainId};
 use crate::routing::Graph;
 use crate::tile::TilePos;
@@ -58,6 +59,15 @@ impl World {
 
     /// マス `at` を指したときの停留所。画面が置く前に位置と断る理由を示すために公開してある。
     pub fn bus_call(&self, at: TilePos) -> Result<BusCall, DenyReason> {
+        self.bus_call_moving(at, None)
+    }
+
+    /// 停留所 `moving` をマス `at` へ動かすときの、行き先の停留所。少しだけ動かせるよう、動かすバス停にはまとめない。
+    pub fn bus_call_moving(
+        &self,
+        at: TilePos,
+        moving: Option<StationId>,
+    ) -> Result<BusCall, DenyReason> {
         if let Some(id) = self.rail.station_at(at) {
             return match self.bus_spot(id) {
                 Some(_) => Ok(BusCall::Existing(id)),
@@ -71,7 +81,7 @@ impl World {
             return Err(DenyReason::NoBusRoad);
         }
         // 駅やバス停の近くを指したら、いちばん近いものを使う。
-        if let Some(id) = self.stop_near(at) {
+        if let Some(id) = self.stop_near(at, moving) {
             return Ok(BusCall::Existing(id));
         }
         // 交差点を避けてずらした先でも確かめる。ずらした位置を指し直しても、同じ停留所になる。
@@ -79,16 +89,17 @@ impl World {
             .filter_map(|p| self.bus_curb(p))
             .find(|p| self.clear_of_crossings(*p) && self.owns_tile(p.tile))
             .map(|p| {
-                self.stop_near(p.tile)
+                self.stop_near(p.tile, moving)
                     .map_or(BusCall::New(p), BusCall::Existing)
             })
             .ok_or(DenyReason::NoBusStopSpace)
     }
 
-    /// マス `at` の近くの、バスが停まれる駅かバス停のうち、いちばん近いもの。
-    fn stop_near(&self, at: TilePos) -> Option<StationId> {
+    /// マス `at` の近くの、バスが停まれる駅かバス停のうち、いちばん近いもの。`except` は選ばない。
+    fn stop_near(&self, at: TilePos, except: Option<StationId>) -> Option<StationId> {
         let ids = self.rail.stations().map(|(id, _)| id);
         ids.chain(self.rail.bus_stops().map(|(id, _)| id))
+            .filter(|id| Some(*id) != except)
             .filter_map(|id| Some((self.bus_spot(id)?.tile, id)))
             .filter(|(t, _)| within(*t, at, MERGE_TILES))
             .min_by_key(|(t, id)| (t.x.abs_diff(at.x).pow(2) + t.y.abs_diff(at.y).pow(2), *id))
@@ -200,8 +211,120 @@ impl World {
         if !closes {
             stops.push(self.settle_call(call));
         }
-        let gone = self.rail.reshape_bus_line(line, stops, closes, segments);
+        let gone = self
+            .rail
+            .reshape_bus_line(line, stops, closes, segments, None);
         self.forget_bus_trips(gone);
+        Ok(())
+    }
+
+    /// 停留所 `stop` に停まるバスの路線と、その停留所の並び。どの路線も停まらなければ断る。
+    fn lines_at(&self, stop: StationId) -> Result<Vec<(LineId, Vec<StationId>, bool)>, DenyReason> {
+        let lines: Vec<_> = self
+            .rail
+            .bus_lines()
+            .filter(|(_, l)| l.stops.contains(&stop))
+            .map(|(id, l)| (id, l.stops.clone(), l.looped))
+            .collect();
+        if lines.is_empty() {
+            return Err(DenyReason::NoSuchStation);
+        }
+        Ok(lines)
+    }
+
+    pub(super) fn move_bus_stop(&mut self, stop: StationId, at: TilePos) -> Result<(), DenyReason> {
+        let lines = self.lines_at(stop)?;
+        let call = self.bus_call_moving(at, Some(stop))?;
+        let taken = |id| lines.iter().any(|(_, stops, _)| stops.contains(&id));
+        let to = self.call_spot(call)?;
+        if call.existing().is_some_and(taken) || self.bus_spot(stop) == Some(to) {
+            return Err(DenyReason::StationInLine);
+        }
+        let mut plans = Vec::new();
+        for (id, stops, looped) in lines {
+            let mut spots = Vec::new();
+            for s in &stops {
+                spots.push(if *s == stop {
+                    to
+                } else {
+                    self.bus_spot(*s).ok_or(DenyReason::NoBusStopSpace)?
+                });
+            }
+            plans.push((id, stops, looped, self.bus_segments(&spots, looped)?));
+        }
+        self.can_pay_stops(&[call])?;
+        // バス停は同じ ID のまま動かし、待っている人や乗っている人が降りる所を保つ。
+        let new = match call {
+            BusCall::New(spot) if stop.is_bus() => {
+                self.money = self.money - BUS_STOP_COST;
+                self.rail.move_bus_stop(stop, spot);
+                stop
+            }
+            _ => self.settle_call(call),
+        };
+        for (id, mut stops, looped, segments) in plans {
+            for s in stops.iter_mut().filter(|s| **s == stop) {
+                *s = new;
+            }
+            let gone = self
+                .rail
+                .reshape_bus_line(id, stops, looped, segments, Some((stop, new)));
+            self.forget_bus_trips(gone);
+        }
+        self.rail.sweep_bus_stops();
+        Ok(())
+    }
+
+    pub(super) fn insert_bus_stop(
+        &mut self,
+        line: LineId,
+        after_index: u8,
+        at: TilePos,
+    ) -> Result<(), DenyReason> {
+        let old = self.rail.bus_line(line).ok_or(DenyReason::NoSuchLine)?;
+        let (mut stops, looped) = (old.stops.clone(), old.looped);
+        let after = usize::from(after_index);
+        if after >= stops.len() {
+            return Err(DenyReason::NoSuchStation);
+        }
+        let call = self.bus_call(at)?;
+        if call.existing().is_some_and(|s| stops.contains(&s)) {
+            return Err(DenyReason::StationInLine);
+        }
+        if stops.len() >= MAX_LINE_STATIONS {
+            return Err(DenyReason::LineLimit);
+        }
+        let mut spots = self.spots_of(&stops)?;
+        spots.insert(after + 1, self.call_spot(call)?);
+        let segments = self.bus_segments(&spots, looped)?;
+        self.can_pay_stops(&[call])?;
+        stops.insert(after + 1, self.settle_call(call));
+        let gone = self
+            .rail
+            .reshape_bus_line(line, stops, looped, segments, None);
+        self.forget_bus_trips(gone);
+        Ok(())
+    }
+
+    pub(super) fn remove_bus_stop(&mut self, stop: StationId) -> Result<(), DenyReason> {
+        let mut plans = Vec::new();
+        for (id, mut stops, looped) in self.lines_at(stop)? {
+            stops.retain(|s| *s != stop);
+            if stops.len() < 2 {
+                return Err(DenyReason::TooFewStops);
+            }
+            let looped = looped && stops.len() > 2;
+            let spots = self.spots_of(&stops)?;
+            let segments = self.bus_segments(&spots, looped)?;
+            plans.push((id, stops, looped, segments));
+        }
+        for (id, stops, looped, segments) in plans {
+            let gone = self
+                .rail
+                .reshape_bus_line(id, stops, looped, segments, None);
+            self.forget_bus_trips(gone);
+        }
+        self.rail.sweep_bus_stops();
         Ok(())
     }
 
@@ -245,7 +368,7 @@ impl World {
             let gone = match segments {
                 None => self.rail.remove_bus_line(id).expect("路線がない"),
                 Some(_) if left == stops => Vec::new(),
-                Some(s) => self.rail.reshape_bus_line(id, left, looped, s),
+                Some(s) => self.rail.reshape_bus_line(id, left, looped, s, None),
             };
             self.forget_bus_trips(gone);
         }
