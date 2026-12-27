@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::command::{Zone, ZoneKind};
+use crate::command::{Density, Zone, ZoneKind};
 use crate::happiness::REFERENCE_TAX_PERMILLE;
 use crate::id::{BuildingId, Slots};
 use crate::network::LinkId;
@@ -622,8 +622,12 @@ pub struct CityStats {
     pub working_age: u64,
     /// 職場のある住民の数。
     pub employed: u64,
+    /// 家のある世帯のうち、子どものいる世帯の数。
+    pub families: u64,
     /// 住宅に住める世帯の数の合計。
     pub homes: u64,
+    /// `homes` のうち、低密度の住宅の分。
+    pub low_homes: u64,
     /// 区画の種類ごとの職場の数。添え字は [`ZoneKind::index`]。
     pub workplaces: [u64; 4],
     /// 区画の種類ごとの、税率のもとで雇える職場の数。税率が基準以下なら `workplaces` と同じである。
@@ -648,7 +652,9 @@ impl Default for CityStats {
             households: 0,
             working_age: 0,
             employed: 0,
+            families: 0,
             homes: 0,
+            low_homes: 0,
             workplaces: [0; 4],
             job_slots: [0; 4],
             tax_permille: [REFERENCE_TAX_PERMILLE as u16; 4],
@@ -660,11 +666,47 @@ impl Default for CityStats {
     }
 }
 
+/// 建物 `b` に住める世帯の数。低密度の住宅でなければ 0 である。
+fn low_households(b: &Building) -> u64 {
+    u64::from(b.zone.density() == Density::Low) * b.households()
+}
+
+/// 子どものいる世帯の割合と、低密度の家の割合の差が 100% のときに、低密度と高密度の需要に付ける差の半分。
+const HOUSE_SHIFT: i64 = 80;
+
+/// 低密度と高密度の住宅の需要に付ける差。正なら低密度の、負なら高密度の家が足りない。
+///
+/// 子どものいる世帯の割合だけ、低密度の家があれば釣り合う。家がその割合より少なければ正に、多ければ負になる。
+/// 割合で決めるので、街の大きさによらない。
+pub fn house_shift(s: &CityStats) -> i64 {
+    if s.homes == 0 || s.households == 0 {
+        return 0;
+    }
+    let n = |v: u64| i64::try_from(v).expect("世帯の数があふれた");
+    let (homes, households) = (n(s.homes), n(s.households));
+    HOUSE_SHIFT * n(s.families) / households - HOUSE_SHIFT * n(s.low_homes) / homes
+}
+
+/// 塗る区画の種類ごとの需要。住宅は、街全体の住宅の需要を [`house_shift`] で低密度と高密度に分ける。
+///
+/// 足りないほうには差を足し、もう一方からは引く。引くのは街全体の需要の半分までにする。片方しか塗らない街でも、
+/// 街全体の需要が正のあいだは育つようにするためである。
+pub fn zone_demand(s: &CityStats, zone: Zone) -> i64 {
+    let whole = demand(s)[zone.kind().index()];
+    let shift = match zone {
+        Zone::ResidentialLow => house_shift(s),
+        Zone::Residential => -house_shift(s),
+        Zone::Commercial | Zone::Industrial | Zone::Office => 0,
+    };
+    whole + shift.max(-whole.max(0) / 2)
+}
+
 impl CityStats {
     /// 建物を 1 つ除いたときの値。
     pub fn without(mut self, b: &Building) -> CityStats {
         let i = b.zone.kind().index();
         self.homes -= b.households();
+        self.low_homes -= low_households(b);
         self.workplaces[i] -= b.workplaces();
         self.job_slots[i] -= b.workplaces_at(self.tax_permille[i]);
         self
@@ -674,6 +716,7 @@ impl CityStats {
     pub fn with(mut self, b: &Building) -> CityStats {
         let i = b.zone.kind().index();
         self.homes += b.households();
+        self.low_homes += low_households(b);
         self.workplaces[i] += b.workplaces();
         self.job_slots[i] += b.workplaces_at(self.tax_permille[i]);
         self
@@ -958,6 +1001,37 @@ mod tests {
         assert_eq!(without.job_slots, [0; 4]);
     }
 
+    /// 子どものいる世帯の割合だけ低密度の家があれば、2 つの住宅の需要は同じになる。割合で決め、街の大きさによらない。
+    /// 足りているほうも、街全体の需要が正なら正のまま残る。
+    #[test]
+    fn homes_demand_follows_the_share_of_families() {
+        let of = |low_homes: u64, scale: u64, vacant: u64| {
+            let s = CityStats {
+                households: 100 * scale - vacant,
+                families: 40 * scale,
+                homes: 100 * scale,
+                low_homes: low_homes * scale,
+                happiness: 60,
+                ..CityStats::default()
+            };
+            let whole = demand(&s)[ZoneKind::Residential.index()];
+            let split = [Zone::ResidentialLow, Zone::Residential].map(|z| zone_demand(&s, z));
+            (whole, split.map(|d| d - whole))
+        };
+        for scale in [1, 100] {
+            let (whole, even) = of(40, scale, 0);
+            assert!(whole > 0);
+            assert_eq!(even, [0, 0]);
+            assert_eq!(of(0, scale, 0).1, [32, -(whole / 2).min(32)]);
+            assert_eq!(of(100, scale, 0).1, [-(whole / 2).min(48), 48]);
+        }
+        // 街全体の需要が負なら、足りないほうにだけ差を足す。
+        let (whole, split) = of(0, 100, 1_000);
+        assert!(whole < 0);
+        assert!(split[0] > 0 && split[1] == 0, "{split:?}");
+        assert_eq!(house_shift(&CityStats::default()), 0);
+    }
+
     #[test]
     fn a_high_tax_cuts_jobs_and_demand() {
         assert_eq!(jobs_kept_permille(0), 1_000);
@@ -1124,6 +1198,8 @@ mod tests {
                 households: next(10_000),
                 working_age: next(30_000),
                 employed: next(30_000),
+                families: 0,
+                low_homes: 0,
                 homes: next(12_000),
                 workplaces: [0, next(6_000), next(6_000), next(6_000)],
                 job_slots: slots,

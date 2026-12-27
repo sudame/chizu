@@ -312,17 +312,34 @@ impl World {
     pub fn city_stats(&self) -> CityStats {
         let p = &self.population;
         let cap = self.buildings.capacity();
-        let [households] = p.sum_households(|h| {
+        let is_low = |b: BuildingId| {
+            let b = self.buildings.get(b);
+            b.is_some_and(|b| b.zone.density() == Density::Low)
+        };
+        let [households, families, low_households] = p.sum_households(|h| {
             let home = p.home(h).flatten();
-            [u64::from(
-                home.is_some_and(|b| self.buildings.get(b).is_some()),
-            )]
+            match home.filter(|b| self.buildings.get(*b).is_some()) {
+                Some(b) => [
+                    1,
+                    u64::from(happiness::has_children(p, h)),
+                    u64::from(is_low(b)),
+                ],
+                None => [0; 3],
+            }
         });
-        let vacant: u64 = self.vacant_homes().iter().map(|(_, n)| n).sum();
+        let empty = self.vacant_homes();
+        let vacant: u64 = empty.iter().map(|(_, n)| n).sum();
+        let low_vacant: u64 = empty
+            .iter()
+            .filter(|(b, _)| is_low(*b))
+            .map(|(_, n)| n)
+            .sum();
         let mut s = CityStats {
             citizens: p.citizen_count() as u64,
             households,
+            families,
             homes: households + vacant,
+            low_homes: low_households + low_vacant,
             workplaces: cap.workplaces,
             job_slots: self.buildings.job_slots(self.tax_permille),
             tax_permille: self.tax_permille,

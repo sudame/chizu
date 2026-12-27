@@ -20,6 +20,7 @@ use cache::Cache;
 use chizu_core::building::MAX_LEVEL;
 use chizu_core::building::{
     Building, CityStats, demand, demand_factors, jobs_kept_permille, residential_tax_pull,
+    zone_demand,
 };
 use chizu_core::policy::Policy;
 use chizu_core::service::{
@@ -375,6 +376,9 @@ observe の demandFactors（demand の内訳）:
   Commercial   shoppers 住民の買い物に要る職場、tax 税率で必要な職場が変わる分（基準より高いと負、低いと正）、existing いまの商業の職場の数（負）。
   Industrial   base いつもある需要、workers 商業で働かない働き手のうち工業に回る分に要る職場、tax 税率で変わる分（高いと負、低いと正）、existing いまの工業の職場の数（負）。
   Office       workers 同じくオフィスに回る分に要る職場（学校が足りている街の値）、schooling 学校が足りないためにオフィスに勤められない分（負）、tax 税率で変わる分（高いと負、低いと正）、existing いまのオフィスの職場の数（負）。
+  demand には、住宅を低密度と高密度に分けた ResidentialLow と ResidentialHigh も出る。Residential に、子どものいる世帯（population.families）の割合と、
+               低密度の家（population.lowDensityHomes）の割合の差 × 80 を、低密度には足し、高密度からは引いたものである（引くのは Residential の半分まで）。
+               住宅を塗るときは大きいほうを選ぶ。正の側の区画にだけ建物が建ち、段階が上がる。
   職場の区画の demand は「要る職場 − いまの職場」なので、existing が要る職場（shoppers か workers）を上回ると負になる。失業者の数では決まらない。
   負のときの案内（種類ごと）:
   Residential  vacantHomes が大きく負なら、空き家が埋まるのを待つ（住宅を塗り足さない）。jobless が負なら職場を増やす。
@@ -1618,6 +1622,15 @@ fn by_zone<T: Into<Value>>(f: impl Fn(ZoneKind) -> T) -> Value {
     Value::Object(map)
 }
 
+/// 区画の種類ごとの需要。住宅は、低密度（`ResidentialLow`）と高密度（`ResidentialHigh`）に分けた需要も添える。
+fn zone_demands(stats: &CityStats) -> Value {
+    let demand = demand(stats);
+    let mut out = by_zone(|z| demand[z.index()]);
+    out["ResidentialLow"] = json!(zone_demand(stats, Zone::ResidentialLow));
+    out["ResidentialHigh"] = json!(zone_demand(stats, Zone::Residential));
+    out
+}
+
 /// 塗る区画（[`Zone`]）ごとの値。住宅は高密度が `Residential`、低密度が `ResidentialLow` である。
 fn by_paint_zone<T: Into<Value>>(f: impl Fn(Zone) -> T) -> Value {
     let map: Map<String, Value> = Zone::ALL
@@ -2625,7 +2638,6 @@ fn observe(world: &World, before: &CarSample) -> Value {
     let tick = world.tick();
     let time = GameTime::at(tick);
     let stats = world.city_stats();
-    let demand = demand(&stats);
     let factors = demand_factors(&stats);
     // 中核に欄が足されたらここで止まり、observe に出すかを決められるよう、`..` なしで分解する。
     let CityStats {
@@ -2633,7 +2645,9 @@ fn observe(world: &World, before: &CarSample) -> Value {
         households,
         working_age,
         employed,
+        families,
         homes,
+        low_homes,
         workplaces,
         job_slots,
         tax_permille,
@@ -2825,6 +2839,8 @@ fn observe(world: &World, before: &CarSample) -> Value {
             "housedCitizens": world.housed_citizens(),
             "households": households,
             "homes": homes,
+            "families": families,
+            "lowDensityHomes": low_homes,
             "workingAge": working_age,
             "ages": ages_json(world),
             "employed": employed,
@@ -2840,7 +2856,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
         "parking": parking(world),
         "commute": commute(world.commute_distances(), world.commute_times()),
         "migration": migration(world.migration_outlook(), world.migration_totals()),
-        "demand": by_zone(|z| demand[z.index()]),
+        "demand": zone_demands(&stats),
         "demandFactors": by_zone(|z| {
             factors.zone(z.index())
                 .iter()

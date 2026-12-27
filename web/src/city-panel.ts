@@ -56,6 +56,8 @@ export type CityStats = {
   /** 主の網以外で、余りが 1 割を切って成長が鈍っている道路網の数。 */
   powerTightOthers: number;
   waterTightOthers: number;
+  /** 住宅の需要を、低密度と高密度に分けたもの。 */
+  homeDemand: { low: number; high: number };
   /** 住宅・商業・工業・オフィスの順の、需要の内訳。寄与の合計がその区画の需要である。 */
   demandFactors: DemandFactor[][];
 };
@@ -114,6 +116,7 @@ export function parseCityStats(stats: number[]): CityStats {
     mainNetwork: at(26),
     powerTightOthers: at(27),
     waterTightOthers: at(28),
+    homeDemand: { low: at(29), high: at(30) },
   };
 }
 
@@ -494,6 +497,45 @@ const ZONE_TOOLS = [
   { tool: "zone-Office", icon: "#i-office", color: "#84bbc1" },
 ] as const;
 
+/** 内訳の欄に出す、塗るボタン。`value` があれば、その区画だけの需要を添える。`wanted` なら勧める印を付ける。 */
+export type PaintButton = {
+  tool: string;
+  name: string;
+  text: string;
+  value: number | null;
+  wanted: boolean;
+  /** 区画の絵と違う絵にするとき。 */
+  icon?: string;
+};
+
+/**
+ * 区画の種類ごとの、塗るボタン。住宅は低密度と高密度を選べるようにし、需要の大きいほうに印を付ける。
+ * 押すあいだに入れ替わらないよう、並びは需要で変えない。
+ */
+export function paintButtons(stats: CityStats, zone: number): PaintButton[] {
+  const tool = ZONE_TOOLS[zone]?.tool;
+  if (tool === undefined) {
+    return [];
+  }
+  if (zone !== 0) {
+    return [
+      { tool, name: `${ZONE_NAMES[zone]}の区画を塗る`, text: "塗る", value: null, wanted: false },
+    ];
+  }
+  const { low, high } = stats.homeDemand;
+  const button = (tool: string, text: string, value: number, other: number) => ({
+    tool,
+    name: `${text}の住宅の区画を塗る（需要 ${formatSigned(value)}）`,
+    text,
+    value,
+    wanted: value > 0 && value > other,
+  });
+  return [
+    button("zone-ResidentialLow", "低密度", low, high),
+    { ...button("zone-Residential", "高密度", high, low), icon: "#i-office" },
+  ];
+}
+
 let latestStats: CityStats | null = null;
 /** 内訳を出している区画。出していなければ null。 */
 let openZone: number | null = null;
@@ -503,6 +545,9 @@ function formatSigned(value: number): string {
 }
 
 const demandButtons = () => document.querySelectorAll<HTMLElement>("#demand button");
+
+const paintElements = () =>
+  document.querySelectorAll<HTMLElement>("#demand-paint, #demand-paint-more");
 
 /** 内訳の欄を、いま出す区画に合わせて作り直す。出す区画がなければ隠す。 */
 function renderFactors(): void {
@@ -525,13 +570,25 @@ function renderFactors(): void {
     ...lines.map((l) => effectRow(l.label, l.value / widest, formatSigned(l.value))),
   );
   // 塗るボタンは、押しているあいだに作り直すと押したことにならないので、中身だけを替える
-  const paint = document.querySelector<HTMLElement>("#demand-paint");
   const zone = ZONE_TOOLS[openZone];
-  if (paint !== null && zone !== undefined) {
-    paint.setAttribute("aria-label", `${ZONE_NAMES[openZone]}の区画を塗る`);
-    paint.style.setProperty("--c", zone.color);
-    paint.querySelector("use")?.setAttribute("href", zone.icon);
-  }
+  const buttons = paintButtons(latestStats, openZone);
+  paintElements().forEach((el, i) => {
+    const button = buttons[i];
+    el.hidden = button === undefined;
+    if (button === undefined || zone === undefined) {
+      return;
+    }
+    el.dataset.paint = button.tool;
+    el.dataset.wanted = String(button.wanted);
+    el.setAttribute("aria-label", button.name);
+    el.style.setProperty("--c", zone.color);
+    el.querySelector("use")?.setAttribute("href", button.icon ?? zone.icon);
+    const text = el.querySelector("[data-paint-text]");
+    if (text !== null) {
+      text.textContent =
+        button.value === null ? button.text : `${button.text} ${formatSigned(button.value)}`;
+    }
+  });
 }
 
 /** 需要の棒を押すと、その区画の内訳と塗るボタンが出るようにする。もう一度押すと隠れる。 */
@@ -542,10 +599,11 @@ export function setupDemandFactors(): void {
       renderFactors();
     });
   });
-  document.querySelector("#demand-paint")?.addEventListener("click", () => {
-    const tool = openZone === null ? undefined : ZONE_TOOLS[openZone]?.tool;
-    document.querySelector<HTMLElement>(`button[data-tool="${tool}"]`)?.click();
-  });
+  for (const el of paintElements()) {
+    el.addEventListener("click", () => {
+      document.querySelector<HTMLElement>(`button[data-tool="${el.dataset.paint}"]`)?.click();
+    });
+  }
 }
 
 /** 知らせの状態。どの理由が出ているか（電気か水道か、足りないか、孤立した網か、余りが少ないか）で決め、数は入れない。 */
