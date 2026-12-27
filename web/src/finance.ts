@@ -821,7 +821,7 @@ export function setupFinance(
   loanPlus.addEventListener("click", () => changeLoan(1));
   loanRow.append(
     icon("i-coin"),
-    make("span", "借りた額", "finance-name"),
+    make("span", "借金", "finance-name"),
     loanMinus,
     loanLabel,
     loanPlus,
