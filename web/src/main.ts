@@ -2800,6 +2800,7 @@ for (const { toggle, menu } of toolGroups) {
       // 通知センターもこの札を押すので、フォーカスが札にあったかも見る
       const byKeyboard = event.detail === 0 && menu.contains(document.activeElement);
       popovers.closeAll();
+      updateLinesPanel();
       if (byKeyboard) {
         toggle.focus();
       }
