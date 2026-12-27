@@ -677,6 +677,11 @@ impl RailPlanner {
         pairs
     }
 
+    /// 列車やバスを走らせている路線と、止まる所。
+    pub fn running_lines(&self) -> impl Iterator<Item = &LineShape> {
+        self.lines.iter().filter(|l| l.trains > 0)
+    }
+
     /// 駅の組の表の、組の数。
     pub fn pairs(&self) -> usize {
         self.table.len()
