@@ -606,6 +606,13 @@ setupHudPanel(
 watchOverview(element<HTMLElement>("#hud-details"), (active) =>
   send({ kind: "watch-happiness", active }),
 );
+/** 道具 name の札がある 2 段目の、入口の帯のボタン。帯に直接ある道具なら null。 */
+const menuToggleOf = (name: string) => {
+  const menu = document
+    .querySelector(`#toolstack button[data-tool="${name}"]`)
+    ?.closest(".tool-menu");
+  return document.querySelector<HTMLElement>(`button[aria-controls="${menu?.id}"]`);
+};
 /** 2 段目の札を開かずに道具を持つ。 */
 const pickToolByName = (name: string) => {
   document.querySelector<HTMLElement>(`#toolstack button[data-tool="${name}"]`)?.click();
@@ -637,7 +644,7 @@ setupHappinessParts((fix) => {
     pickToolByName(fix.tool);
     if (narrowScreen.matches && byKeyboard) {
       // 閉じた欄の中にあったフォーカスを、道具の帯へ移す
-      element<HTMLElement>('button[data-menu="service"]').focus();
+      menuToggleOf(fix.tool)?.focus();
     }
   } else if (fix.kind === "finance" && element<HTMLElement>("#finance").hidden) {
     element<HTMLElement>("#finance-toggle").click();
@@ -1607,7 +1614,7 @@ function updatePreview(): void {
     }
     info =
       railStations.length === 0
-        ? "駅がない。先に「施設」から駅を置く"
+        ? "駅がない。先に「公共交通」から駅を置く"
         : lineToolHint(lineDraft, stationLabel, (line) => lineName(line.index));
   } else if (tool.kind === "bus") {
     const at = busStopAt();
@@ -2782,19 +2789,23 @@ const devWalks = DEV_TOOLS
     })
   : null;
 
-// 施設の 2 段目は街を広く覆うので、選んだら閉じ、置く所を見せる
-const serviceMenu = element<HTMLElement>("#menu-service");
-serviceMenu.addEventListener("click", (event) => {
-  if (event.target instanceof Element && event.target.closest("button[data-tool]") !== null) {
-    // キーボードで選んだときは、見えなくなる札のかわりに、入口のボタンへフォーカスを移す。
-    // 通知センターもこの札を押すので、フォーカスが札にあったかも見る
-    const byKeyboard = event.detail === 0 && serviceMenu.contains(document.activeElement);
-    popovers.closeAll();
-    if (byKeyboard) {
-      element<HTMLElement>('button[data-menu="service"]').focus();
+// 施設の札は、どの 2 段目にあっても、選んだら 2 段目を閉じ、置く所を見せる
+for (const { toggle, menu } of toolGroups) {
+  menu.addEventListener("click", (event) => {
+    if (
+      event.target instanceof Element &&
+      event.target.closest('button[data-tool^="service-"]') !== null
+    ) {
+      // キーボードで選んだときは、見えなくなる札のかわりに、入口のボタンへフォーカスを移す。
+      // 通知センターもこの札を押すので、フォーカスが札にあったかも見る
+      const byKeyboard = event.detail === 0 && menu.contains(document.activeElement);
+      popovers.closeAll();
+      if (byKeyboard) {
+        toggle.focus();
+      }
     }
-  }
-});
+  });
+}
 for (const button of toolButtons) {
   button.addEventListener("click", () => {
     const name = button.dataset.tool ?? "none";

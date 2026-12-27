@@ -84,8 +84,9 @@ export function currentStep(p: Progress): { index: number; step: Step } {
       step: {
         id: "utilities",
         title: `${missing}を置く`,
-        detail: "「施設」から選び、道路のすぐ脇を押す。電気と水は、つながった道路に沿って届く。",
-        target: '[data-menu="service"]',
+        detail:
+          "「電気・水道」から選び、道路のすぐ脇を押す。電気と水は、つながった道路に沿って届く。",
+        target: '[data-menu="utility"]',
       },
     };
   }
@@ -186,6 +187,9 @@ export function isHighwayJoined(
 const END_OFFSET = 0.2;
 /** 道具の帯と、その上に開いた 2 段目が覆う、画面の下からの高さ（CSS ピクセル）。余白を含む。 */
 const TOOLS_HEIGHT = 200;
+/** 道具の帯が 2 段になる幅（index.html の 560px の区切り）と、そのときの高さ。 */
+const NARROW_WIDTH = 560;
+const NARROW_TOOLS_HEIGHT = 320;
 
 /**
  * 新しい街を見始める位置。高速道路の端を見せながら、街をつくる側（inside）を広く取る。
@@ -202,7 +206,8 @@ export function startView(end: Tile, inside: Point, viewport: Viewport, zoom: nu
   const shift = Math.min(distance, (Math.min(viewport.width, viewport.height) * END_OFFSET) / zoom);
   const at = { x: from.x + (dx / distance) * shift, y: from.y + (dy / distance) * shift };
   const endY = viewport.height / 2 + (from.y - at.y) * zoom;
-  return { x: at.x, y: at.y + Math.max(0, endY - (viewport.height - TOOLS_HEIGHT)) / zoom };
+  const tools = viewport.width <= NARROW_WIDTH ? NARROW_TOOLS_HEIGHT : TOOLS_HEIGHT;
+  return { x: at.x, y: at.y + Math.max(0, endY - (viewport.height - tools)) / zoom };
 }
 
 const STORAGE_KEY = "chizu.first-steps";
