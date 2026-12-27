@@ -14,6 +14,8 @@
 //! - ノードのあいだの長さは [`RAIL_BLOCK_MAX_TILES`] マス（400m）を超えない。長い線路には、引くときに
 //!   区切りのノードを等しい間隔で置く。
 //! - どの線路にもつながっていないノードは残さない。
+//! - 線路は地上か高架の層にある。上の決まりは層ごとに保つ。層の違うノードを結ぶ線路は坂で、途中のマスは
+//!   両方の層をふさぐ（[`plan`]）。上下の線路が同じ 1 歩を通ることはない。
 //! - 駅の線路（駅の中の真ん中の列）は、駅を置くときに作り、駅を取り壊すときに消す。
 //!
 //! 道路のマスと線路のマスは、踏切（[`crossing`]）のマスでだけ重なる。踏切にできるかは、呼ぶ側の
@@ -30,12 +32,10 @@ use smallvec::SmallVec;
 use crate::chunk::Layer;
 use crate::command::{Heading, ServiceKind};
 use crate::network::{Arena, DIAGONAL_TILE_MM, Line, LinkId, TILE_MM, impl_arena_id};
-use crate::round;
 use crate::service::Facility;
 use crate::state_hash::{StateHash, StateHasher};
 use crate::tile::{TilePos, TileRect};
 use crate::units::Money;
-use crate::world::DenyReason;
 
 /// ノードのあいだの長さの上限（マス）。400m で、列車が最高の速さから止まるまでの距離より長い。
 /// 斜めの線路は、長さが同じ 400m を超えない歩数（[`block_steps`]）で区切る。
@@ -107,6 +107,7 @@ pub mod crowd;
 mod door;
 pub mod journey;
 pub mod line;
+pub mod plan;
 pub mod rider;
 pub mod train;
 
@@ -115,6 +116,7 @@ pub use crossing::{CROSSING_WARN_TICKS, CrossingTally};
 pub use door::{StationDoors, station_doors};
 pub use journey::{StationFlow, StationFlows};
 pub use line::{CapLimit, LineCapacity, RailLine, ShortSpan, Step, StepKind, TurnLimit, ZoneShare};
+pub use plan::{ELEVATED_COST_FACTOR, RailPlan, ramp_steps};
 pub use rider::{
     Exit, ExitFrom, FARE_SECONDS, FARE_WEIGHT_POOR_PERMILLE, FARE_WEIGHT_RICH_PERMILLE,
     INITIAL_FARE, MAX_FARE, QueueKey, RAIL_GIVE_UP, RidePlan, RideTally, Rider, StationWalks,
@@ -136,6 +138,7 @@ pub struct RailNode {
 pub struct Track {
     pub a: RailNodeId,
     pub b: RailNodeId,
+    /// 坂は高架とみなす（[`Rail::is_ramp`]）。
     pub layer: Layer,
     /// 駅の中の線路なら、その駅。
     pub station: Option<StationId>,
@@ -206,7 +209,11 @@ pub struct Rail {
     lines: Arena<LineId, RailLine>,
     trains: Arena<TrainId, Train>,
     /// マスごとの、そのマスを通る線路。ID の順に並べる。線路から作り直せるので、状態ハッシュには入れない。
+    /// 地上の層のマスだけを持つ。
     tiles: BTreeMap<TilePos, SmallVec<[TrackId; 2]>>,
+    /// 高架の層の、同じ索引。線路から作り直せるので、書き出さない（[`Rail::restore_high`]）。
+    #[serde(skip)]
+    high: BTreeMap<TilePos, SmallVec<[TrackId; 2]>>,
     /// 読み取り用の数。状態ハッシュには入れない。
     tally: RailTally,
     /// 踏切のマスと、閉じていれば閉じた tick。閉じた tick は、列車が踏切に入ってよいか（閉じてから
@@ -253,13 +260,9 @@ impl Default for Rail {
     }
 }
 
-/// 線路を引くときの建設費。端数は切り上げる。
+/// 線路を地上に引くときの建設費。端数は切り上げる。
 pub fn rail_cost(line: &Line) -> Money {
-    let total = RAIL_COST_PER_TILE
-        .0
-        .checked_mul(line.length().0)
-        .expect("建設費があふれた");
-    Money(round::div_ceil(total, TILE_MM))
+    RailPlan::ground(line).cost()
 }
 
 /// 区切りのノードのあいだの歩数の上限。縦横は [`RAIL_BLOCK_MAX_TILES`]、斜めは長さが同じ 400m を超えない歩数である。
@@ -297,6 +300,15 @@ pub fn arms_ok(arms: &[Heading]) -> bool {
     }
 }
 
+/// ノードの層から決まる、線路の層。坂は高架とみなす。
+fn track_layer(a: Layer, b: Layer) -> Layer {
+    if [a, b].contains(&Layer::Elevated) {
+        Layer::Elevated
+    } else {
+        Layer::Ground
+    }
+}
+
 fn heading_of(step: (i64, i64)) -> Heading {
     Heading::of_step(step).expect("線路の 1 歩が 8 方向でない")
 }
@@ -318,6 +330,7 @@ impl Rail {
             lines: Arena::new(),
             trains: Arena::new(),
             tiles: BTreeMap::new(),
+            high: BTreeMap::new(),
             tally: RailTally::default(),
             crossings: BTreeMap::new(),
             crossing_tally: CrossingTally::default(),
@@ -362,17 +375,22 @@ impl Rail {
             let Ok(line) = Line::straight(a.tile, b.tile) else {
                 return false;
             };
-            // 壊れた座標の長い線をたどらないよう、マスの索引より長い線は先に断る。
-            if line.len >= self.tiles.len() as u64 || line.checked_length().is_none() {
+            // 壊れた座標の長い線をたどらないよう、区切りより長い線は先に断る。
+            if line.len > RAIL_BLOCK_MAX_TILES || line.checked_length().is_none() {
                 return false;
             }
-            on_tiles += line.tiles().count();
+            let high = [a.layer, b.layer].contains(&Layer::Elevated);
+            if t.layer != track_layer(a.layer, b.layer) || (high && t.station.is_some()) {
+                return false;
+            }
+            let ground = self.tiles_on(id, Layer::Ground);
+            on_tiles += ground.len();
             t.a != t.b
                 && a.tracks.contains(&id)
                 && b.tracks.contains(&id)
-                && line
-                    .tiles()
-                    .all(|t| self.tiles.get(&t).is_some_and(|l| l.contains(&id)))
+                && ground
+                    .iter()
+                    .all(|t| self.tiles.get(t).is_some_and(|l| l.contains(&id)))
                 && t.station
                     .is_none_or(|s| self.stations.get(s).is_some_and(|s| s.track == id))
         });
@@ -518,28 +536,36 @@ impl Rail {
         Some(Line::straight(a, b).expect("線路が 8 方向の直線でない"))
     }
 
-    /// 線路が通っているマスの数。駅の中の線路のマスも数える。
+    /// 線路が通っているマスの数。駅の中の線路のマスも数える。地上と高架の両方が通るマスは 1 つと数える。
     pub fn rail_tile_count(&self) -> usize {
-        self.tiles.len()
+        let only_high = self.high.keys().filter(|t| !self.tiles.contains_key(t));
+        self.tiles.len() + only_high.count()
     }
 
-    /// マス `t` を通る線路。ID の順に並ぶ。
+    /// 地上でマス `t` を通る線路。ID の順に並ぶ。高架は [`Rail::tracks_on`] で引く。
     pub fn tracks_through(&self, t: TilePos) -> &[TrackId] {
-        self.tiles.get(&t).map_or(&[], |s| s.as_slice())
+        self.tracks_on(Layer::Ground, t)
     }
 
-    /// マス `t` を線路が通っているか。
+    /// 地上でマス `t` を線路が通っているか。
     pub fn is_rail_tile(&self, t: TilePos) -> bool {
         !self.tracks_through(t).is_empty()
     }
 
-    /// マス `t` にあるノード。
+    /// 地上のマス `t` にあるノード。
     pub fn node_at(&self, t: TilePos) -> Option<RailNodeId> {
-        self.tracks_through(t).iter().find_map(|id| {
+        self.node_on(Layer::Ground, t)
+    }
+
+    /// 層 `layer` のマス `t` にあるノード。
+    pub fn node_on(&self, layer: Layer, t: TilePos) -> Option<RailNodeId> {
+        self.tracks_on(layer, t).iter().find_map(|id| {
             let tr = self.tracks.get(*id)?;
-            [tr.a, tr.b]
-                .into_iter()
-                .find(|n| self.nodes.get(*n).is_some_and(|n| n.tile == t))
+            [tr.a, tr.b].into_iter().find(|n| {
+                self.nodes
+                    .get(*n)
+                    .is_some_and(|n| n.tile == t && n.layer == layer)
+            })
         })
     }
 
@@ -561,12 +587,20 @@ impl Rail {
         })
     }
 
-    /// 隣り合うマス `p` と `q` のあいだの 1 歩を、どれかの線路が通るか。
-    fn shares_step(&self, p: TilePos, q: TilePos) -> bool {
-        self.tracks_through(p).iter().any(|id| {
-            self.track_line(*id)
-                .is_some_and(|l| l.position_of(q).is_some())
+    /// 層 `layer` で、隣り合うマス `p` と `q` のあいだの 1 歩を、どれかの線路が通るか。坂は両方の層を通るとみなす。
+    fn shares_step(&self, layer: Layer, p: TilePos, q: TilePos) -> bool {
+        // 坂の端のマスは片方の層の索引にしかないので、両方のマスから引く
+        [(p, q), (q, p)].into_iter().any(|(at, to)| {
+            self.tracks_on(layer, at).iter().any(|id| {
+                self.track_line(*id)
+                    .is_some_and(|l| l.position_of(to).is_some())
+            })
         })
+    }
+
+    /// 高架が `line` の 1 歩と同じ所を通るか。道路を引くときに、高架の真下に沿わないことを確かめるのに使う。
+    pub fn runs_above(&self, line: &Line) -> bool {
+        (0..line.len).any(|k| self.shares_step(Layer::Elevated, line.tile(k), line.tile(k + 1)))
     }
 
     /// 斜めの直線 `line` が、どれかの斜めの線路とマスの角で交わるか。道路を引くときに線路と比べるのに使う。
@@ -574,108 +608,27 @@ impl Rail {
         line.is_diagonal()
             && (0..line.len).any(|k| {
                 let (p, q) = (line.tile(k), line.tile(k + 1));
-                self.shares_step(TilePos::new(q.x, p.y), TilePos::new(p.x, q.y))
+                let (r, s) = (TilePos::new(q.x, p.y), TilePos::new(p.x, q.y));
+                self.shares_step(Layer::Ground, r, s)
             })
     }
 
-    /// マス `t` から、いまある線路が出ていく向き。ノードならその線路の向き、線路の途中なら前と後ろの 2 つである。
-    fn arms_at(&self, t: TilePos) -> SmallVec<[Heading; 4]> {
+    /// 層 `layer` のマス `t` から、いまある線路が出ていく向き。ノードならその線路の向き、線路の途中なら前と後ろの 2 つである。
+    fn arms_at(&self, layer: Layer, t: TilePos) -> SmallVec<[Heading; 4]> {
         let mut arms = SmallVec::new();
-        if let Some(n) = self.node_at(t) {
+        if let Some(n) = self.node_on(layer, t) {
             for id in &self.nodes[n].tracks {
                 let tr = &self.tracks[*id];
                 let other = if tr.a == n { tr.b } else { tr.a };
                 let o = self.nodes[other].tile;
                 arms.push(heading_of(((o.x - t.x).signum(), (o.y - t.y).signum())));
             }
-        } else if let Some(id) = self.tracks_through(t).first() {
+        } else if let Some(id) = self.tracks_on(layer, t).first() {
             let step = self.track_line(*id).expect("線路がない").step;
             arms.push(heading_of(step));
             arms.push(heading_of((-step.0, -step.1)));
         }
         arms
-    }
-
-    /// 直線のうち、ノードを置く歩数。両端と、既存の線路に当たるマスと、`extra`（踏切の両隣）である。
-    fn cuts(&self, line: &Line, extra: &BTreeSet<u64>) -> BTreeSet<u64> {
-        let mut cuts = BTreeSet::from([0, line.len]);
-        cuts.extend(extra.iter().copied().filter(|k| *k <= line.len));
-        for k in 1..line.len {
-            if self.is_rail_tile(line.tile(k)) {
-                cuts.insert(k);
-            }
-        }
-        cuts
-    }
-
-    /// 線路を引けるか確かめる。土地、道路、駅、施設とのかかわりは呼ぶ側で確かめる。
-    /// `extra` は、ほかにノードを置く歩数（踏切の両隣）である。
-    pub(crate) fn check_rail(&self, line: &Line, extra: &BTreeSet<u64>) -> Result<(), DenyReason> {
-        for k in 0..line.len {
-            let (p, q) = (line.tile(k), line.tile(k + 1));
-            if self.shares_step(p, q) {
-                return Err(DenyReason::Overlap);
-            }
-            if line.is_diagonal()
-                && self.shares_step(TilePos::new(q.x, p.y), TilePos::new(p.x, q.y))
-            {
-                return Err(DenyReason::CornerCrossing);
-            }
-        }
-        let forward = heading_of(line.step);
-        let back = heading_of((-line.step.0, -line.step.1));
-        for k in self.cuts(line, extra) {
-            let mut arms = self.arms_at(line.tile(k));
-            if k > 0 {
-                arms.push(back);
-            }
-            if k < line.len {
-                arms.push(forward);
-            }
-            if arms.len() > MAX_TRACKS_PER_NODE {
-                return Err(DenyReason::RailTooManyBranches);
-            }
-            if !arms_ok(&arms) {
-                return Err(DenyReason::RailTooSharp);
-            }
-        }
-        Ok(())
-    }
-
-    /// 線路を引く。途中で既存の線路に当たれば、そこで分けてつなぐ。長い区間には区切りのノードを置く。
-    /// `extra` の歩数（踏切の両隣）にもノードを置く。引けないときは網を変えない。
-    pub fn build_rail(&mut self, line: &Line, extra: &BTreeSet<u64>) -> Result<(), DenyReason> {
-        self.check_rail(line, extra)?;
-        let nodes: Vec<(u64, RailNodeId)> = self
-            .cuts(line, extra)
-            .into_iter()
-            .map(|k| {
-                let t = line.tile(k);
-                let n = if let Some(n) = self.node_at(t) {
-                    n
-                } else if let Some(id) = self.tracks_through(t).first().copied() {
-                    self.split_track(id, t)
-                } else {
-                    self.add_node(t)
-                };
-                (k, n)
-            })
-            .collect();
-        let max = block_steps(line.is_diagonal());
-        for w in nodes.windows(2) {
-            let ((k0, n0), (k1, n1)) = (w[0], w[1]);
-            let len = k1 - k0;
-            let pieces = len.div_ceil(max);
-            let mut prev = n0;
-            for i in 1..pieces {
-                let n = self.add_node(line.tile(k0 + len * i / pieces));
-                self.add_track(prev, n);
-                prev = n;
-            }
-            self.add_track(prev, n1);
-        }
-        self.refresh_lines(&BTreeSet::new());
-        Ok(())
     }
 
     /// 駅を置く。`ends` は駅の線路の両端のマスで、どちらにもまだ線路がないこと。
@@ -684,8 +637,8 @@ impl Rail {
             !self.is_rail_tile(ends.0) && !self.is_rail_tile(ends.1),
             "駅の線路の端に線路がある"
         );
-        let a = self.add_node(ends.0);
-        let b = self.add_node(ends.1);
+        let a = self.add_node(ends.0, Layer::Ground);
+        let b = self.add_node(ends.1, Layer::Ground);
         let track = self.add_track(a, b);
         let id = self.stations.insert(Station {
             area: site.area,
@@ -767,31 +720,32 @@ impl Rail {
         self.tracks
             .iter()
             .filter(|(_, tr)| tr.station.is_none())
-            .map(|(id, _)| {
+            .map(|(id, tr)| {
                 let line = self.track_line(id).expect("線路がない");
-                RAIL_COST_PER_TILE
-                    .0
+                let factor = match tr.layer {
+                    Layer::Elevated => ELEVATED_COST_FACTOR,
+                    Layer::Ground | Layer::Underground => 1,
+                };
+                (RAIL_COST_PER_TILE.0 * factor)
                     .checked_mul(line.length().0)
                     .expect("維持費があふれた")
             })
             .fold(0_i64, |a, b| a.checked_add(b).expect("維持費があふれた"))
     }
 
-    fn add_node(&mut self, t: TilePos) -> RailNodeId {
+    fn add_node(&mut self, t: TilePos, layer: Layer) -> RailNodeId {
         self.nodes.insert(RailNode {
             tile: t,
-            layer: Layer::Ground,
+            layer,
             tracks: Vec::new(),
         })
     }
 
     fn add_track(&mut self, a: RailNodeId, b: RailNodeId) -> TrackId {
-        let line = Line::straight(self.nodes[a].tile, self.nodes[b].tile)
-            .expect("線路が 8 方向の直線でない");
         let id = self.tracks.insert(Track {
             a,
             b,
-            layer: Layer::Ground,
+            layer: track_layer(self.nodes[a].layer, self.nodes[b].layer),
             station: None,
         });
         for n in [a, b] {
@@ -799,26 +753,39 @@ impl Rail {
             let at = list.partition_point(|x| *x < id);
             list.insert(at, id);
         }
-        for t in line.tiles() {
-            let list = self.tiles.entry(t).or_default();
-            let at = list.partition_point(|x| *x < id);
-            list.insert(at, id);
+        for layer in [Layer::Ground, Layer::Elevated] {
+            for t in self.tiles_on(id, layer) {
+                let list = self.tiles_of(layer).entry(t).or_default();
+                let at = list.partition_point(|x| *x < id);
+                list.insert(at, id);
+            }
         }
         id
     }
 
+    /// 層 `layer` のマスの索引。
+    fn tiles_of(&mut self, layer: Layer) -> &mut BTreeMap<TilePos, SmallVec<[TrackId; 2]>> {
+        match layer {
+            Layer::Elevated => &mut self.high,
+            Layer::Ground | Layer::Underground => &mut self.tiles,
+        }
+    }
+
     /// 線路を消す。端のノードは残す。
     fn remove_track(&mut self, id: TrackId) -> Track {
-        let line = self.track_line(id).expect("消す線路がない");
+        let on = [Layer::Ground, Layer::Elevated].map(|l| (l, self.tiles_on(id, l)));
         let tr = self.tracks.remove(id).expect("消す線路がない");
         for n in [tr.a, tr.b] {
             self.nodes[n].tracks.retain(|x| *x != id);
         }
-        for t in line.tiles() {
-            if let Some(list) = self.tiles.get_mut(&t) {
-                list.retain(|x| *x != id);
-                if list.is_empty() {
-                    self.tiles.remove(&t);
+        for (layer, tiles) in on {
+            let index = self.tiles_of(layer);
+            for t in tiles {
+                if let Some(list) = index.get_mut(&t) {
+                    list.retain(|x| *x != id);
+                    if list.is_empty() {
+                        index.remove(&t);
+                    }
                 }
             }
         }
@@ -835,7 +802,7 @@ impl Rail {
         let total = self.track_line(id).expect("分ける線路がない").length().0;
         let tr = self.remove_track(id);
         assert!(tr.station.is_none(), "駅の線路は分けない");
-        let n = self.add_node(t);
+        let n = self.add_node(t, tr.layer);
         let first = self.add_track(tr.a, n);
         let second = self.add_track(n, tr.b);
         self.move_trains_off(id, (first, first_len), (second, total - first_len));
@@ -935,6 +902,9 @@ mod train_tests;
 
 #[cfg(test)]
 mod crossing_tests;
+
+#[cfg(test)]
+mod viaduct_tests;
 
 #[cfg(test)]
 pub(crate) mod rider_tests;

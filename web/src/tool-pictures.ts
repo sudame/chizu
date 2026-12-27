@@ -225,6 +225,25 @@ function track(): string {
   return `${ties.join("")}${rect(2, 14, W - 4, 2.4, "#5f6b7a")}${rect(2, 23.6, W - 4, 2.4, "#5f6b7a")}`;
 }
 
+/** 道路の上を越える高架の線路。両脇の白い縁で、下の道路が途切れる。 */
+function viaduct(): string {
+  const deck = [
+    rect(-2, 9, W + 4, 22, "#7d8590"),
+    rect(-2, 10.6, W + 4, 18.8, "#fff"),
+    rect(-2, 12.6, W + 4, 14.8, "#eceae5"),
+  ];
+  const ties = [0, 1, 2, 3, 4, 5, 6].map((i) => rect(5 + i * 7, 13.5, 3, 13, "#b9a68c"));
+  const rails = [16, 22].map((y) => rect(-2, y, W + 4, 2, "#5f6b7a"));
+  return [
+    rect(20, 0, 16, H, "#c8c2b6"),
+    rect(21.5, 0, 13, H, "#fff"),
+    path(`M28 1V${H}`, 'stroke="#d9d3c7" stroke-width="1.4" stroke-dasharray="4 3"'),
+    ...deck,
+    ...ties,
+    ...rails,
+  ].join("");
+}
+
 /** 路線の色の線で、駅を 3 つつなぐ。 */
 function line(): string {
   const stop = (x: number, y: number) =>
@@ -316,6 +335,7 @@ export function toolPicture(
   }
   const others: Readonly<Record<string, () => string>> = {
     rail: track,
+    "rail-high": viaduct,
     line,
     bus,
     "signal-on": () => signal(true),

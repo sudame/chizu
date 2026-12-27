@@ -226,6 +226,7 @@ impl Sim {
         if matches!(
             command,
             Command::BuildRail { .. }
+                | Command::BuildElevatedRail { .. }
                 | Command::Bulldoze { .. }
                 | Command::PlaceBuilding { .. }
                 | Command::CreateLine { .. }
@@ -863,7 +864,8 @@ impl Sim {
     }
 
     /// 線路を、1 本につき `[a の x, a の y, b の x, b の y, 駅の線路か（0 か 1）, a の端で円弧に譲る長さ, b の端で円弧に
-    /// 譲る長さ]` の 7 つの数で返す。座標は端のノードのマスで、線路は複線の 1 組である。
+    /// 譲る長さ, 高さの番号]` の 8 つの数で返す。座標は端のノードのマスで、線路は複線の 1 組である。
+    /// 高さの番号は [`level_code`] にある。
     pub fn rail_tracks(&mut self) -> Vec<f64> {
         self.rail_course();
         let rail = self.world.rail();
@@ -874,6 +876,7 @@ impl Sim {
             out.extend([line.start.x, line.start.y, end.x, end.y].map(|v| v as f64));
             out.push(f64::from(u8::from(track.station.is_some())));
             out.extend(self.rail_course.cut(rail, id));
+            out.push(f64::from(level_code(rail, id)));
         }
         out
     }
@@ -930,7 +933,7 @@ impl Sim {
     /// 2 のとき、区画の枠, 路線の分, 枠を分けるほかの路線の数,
     /// 折り返せる本数を区画の分け直しで抑えているか（0 か 1）, 1 のとき、区画の枠, 路線の分, 枠を分けるほかの路線の数]`
     /// の 26 個の数に、駅ごとの `[敷地の min の x, y]` と、
-    /// 線路ごとの `[a の x, y, b の x, y]` と、理由に挙げる路線ごとの `[添え字, 世代]` を続けて返す。
+    /// 線路ごとの `[a の x, y, b の x, y, 高さの番号]` と、理由に挙げる路線ごとの `[添え字, 世代]` を続けて返す。
     /// 理由に挙げる路線は、上限が 0 の路線が進路を共有するほかの路線である。上限が 0 でなければ 0 本にする。
     /// 線路は進路に出てくるものを、重ならないよう最初に出てきた順に並べる。駅は路線の順である。
     /// 路線の添え字と世代は、路線のコマンドで路線を指すのにそのまま使う。
@@ -945,7 +948,8 @@ impl Sim {
                     && let Some(l) = rail.track_line(step.track)
                 {
                     let e = l.end();
-                    tracks.push([l.start.x, l.start.y, e.x, e.y]);
+                    let level = i64::from(level_code(rail, step.track));
+                    tracks.push([l.start.x, l.start.y, e.x, e.y, level]);
                 }
             }
             let stations: Vec<[i64; 2]> = line
@@ -1193,25 +1197,31 @@ impl Sim {
         crate::buses::probe(&self.world, at, moving)
     }
 
-    /// 線路を `from` から `to` に引けるかを、状態を変えずに調べる。引けないときは理由の文を、
-    /// 引けるなら `None` を返し、どちらも建設費を添える。直線の形が正しくないときの建設費は 0 である。
-    pub fn rail_probe(&self, from: TilePos, to: TilePos) -> (Option<String>, i64) {
+    /// 線路を `from` から `to` に、地上か高架（`high`）で引けるかを、状態を変えずに調べる。引けないときは理由の文を、
+    /// 引けるなら `None` を返し、どちらも建設費と、始点の側と終点の側の坂の長さ（歩数。坂にならなければ 0）を添える。
+    /// 線が坂より短くても、要る長さを返す。直線の形が正しくないときは、どれも 0 である。
+    pub fn rail_probe(&self, from: TilePos, to: TilePos, high: bool) -> (Option<String>, i64, [u32; 2]) {
         let Ok(line) = Line::between(from, to) else {
             return (
                 Some("線路は縦横か 45 度の直線で、1,024 マスまで引ける".to_string()),
                 0,
+                [0; 2],
             );
         };
-        let cost = chizu_core::rail::rail_cost(&line).0;
-        match self.world.check_build_rail(&line) {
-            Ok(_) => (None, cost),
+        let layer = if high { Layer::Elevated } else { Layer::Ground };
+        let plan = self.world.rail().plan_rail(&line, layer);
+        let steps = chizu_core::ramp_steps(line.is_diagonal()) as u32;
+        let ramps = plan.ramps.map(|r| if r { steps } else { 0 });
+        let cost = plan.cost().0;
+        match self.world.check_rail_plan(&plan) {
+            Ok(_) => (None, cost, ramps),
             Err(reason) => {
                 let command = chizu_core::Command::BuildRail { from, to };
                 let detail = self
                     .world
                     .crossing_denial(&command)
                     .filter(|d| d.reason == reason);
-                (Some(deny_text_at(reason, detail)), cost)
+                (Some(deny_text_at(reason, detail)), cost, ramps)
             }
         }
     }
@@ -1604,6 +1614,14 @@ impl Sim {
     }
 }
 
+/// 画面に渡す、線路 `id` の高さの番号。a の端が高架なら 1、b の端が高架なら 2 を足す。坂は片方だけが立つ。
+fn level_code(rail: &chizu_core::Rail, id: chizu_core::rail::TrackId) -> u8 {
+    rail.track(id).map_or(0, |t| {
+        let high = |n| rail.node(n).is_some_and(|n| n.layer == Layer::Elevated);
+        u8::from(high(t.a)) | u8::from(high(t.b)) << 1
+    })
+}
+
 /// 画面に渡す区間の種類の番号。小、中、大の道路は 1〜3、高速道路は 4、バス通りは 5 にする。
 pub fn segment_kind_code(kind: SegmentKind) -> u8 {
     match kind {
@@ -1667,6 +1685,8 @@ pub fn deny_text(reason: DenyReason) -> &'static str {
         DenyReason::NoBusStopSpace => "交差点か踏切に近く、バスが停まれない",
         DenyReason::NoBusRoute => "バスが走れる道がない",
         DenyReason::TooFewStops => "バスの停留所が 2 つ要る",
+        DenyReason::RampTooShort => "坂の長さが足りない",
+        DenyReason::RampBlocked => "坂に道路か線路がかかる",
     }
 }
 
@@ -1702,6 +1722,7 @@ pub fn deny_text_on(reason: DenyReason, site: &SitePreview) -> String {
             SiteBlock::Crossing => Some("踏切"),
             SiteBlock::Facility => Some("ほかの施設"),
             SiteBlock::Station => Some("駅"),
+            SiteBlock::Viaduct => Some("高架"),
         })
         .collect();
     if reason != DenyReason::Occupied || names.is_empty() {
@@ -2360,7 +2381,7 @@ mod tests {
         sim.submit(road((0, 10), (30, 10))).unwrap();
         let money = sim.world().money();
         // 空き地に引ける線路は、理由がなく、中核の建設費と同じ額になる
-        let (reason, cost) = sim.rail_probe(TilePos::new(2, 4), TilePos::new(12, 4));
+        let (reason, cost, _) = sim.rail_probe(TilePos::new(2, 4), TilePos::new(12, 4), false);
         assert_eq!(reason, None);
         assert_eq!(
             cost,
@@ -2370,22 +2391,50 @@ mod tests {
             .0
         );
         // 道路に沿う線路は断る。道路の区間の途中を横切る線路は踏切になる
-        let (reason, _) = sim.rail_probe(TilePos::new(5, 10), TilePos::new(15, 10));
+        let (reason, _, _) = sim.rail_probe(TilePos::new(5, 10), TilePos::new(15, 10), false);
         assert_eq!(reason.as_deref(), Some(deny_text(DenyReason::Occupied)));
-        let (reason, _) = sim.rail_probe(TilePos::new(5, 6), TilePos::new(5, 14));
+        let (reason, _, _) = sim.rail_probe(TilePos::new(5, 6), TilePos::new(5, 14), false);
         assert_eq!(reason, None);
         // 道路の端（ノード）で始まる線路は、踏切のマスにノードを置くので断る
-        let (reason, _) = sim.rail_probe(TilePos::new(0, 10), TilePos::new(0, 14));
+        let (reason, _, _) = sim.rail_probe(TilePos::new(0, 10), TilePos::new(0, 14), false);
         assert_eq!(
             reason.as_deref(),
             Some(deny_text(DenyReason::NodeOnCrossing))
         );
         // 直線でない指定は形の誤りとして断り、建設費は 0
-        let (reason, cost) = sim.rail_probe(TilePos::new(0, 0), TilePos::new(5, 2));
+        let (reason, cost, _) = sim.rail_probe(TilePos::new(0, 0), TilePos::new(5, 2), false);
         assert!(reason.is_some());
         assert_eq!(cost, 0);
         assert_eq!(sim.world().money(), money);
         assert_eq!(sim.world().rail().tracks().count(), 0);
+    }
+
+    /// 高架の線路は、坂になる端と、地上より高い建設費を引く前に示し、引いたあとは高さの番号が付く。
+    #[test]
+    fn elevated_rails_carry_their_ramps_and_levels() {
+        let mut sim = Sim::new(0);
+        let t = TilePos::new;
+        sim.submit(road((16, 0), (16, 20))).unwrap();
+        sim.submit(Command::BuildRail {
+            from: t(0, 8),
+            to: t(4, 8),
+        })
+        .unwrap();
+        let (from, to) = (t(4, 8), t(24, 8));
+        let (reason, cost, ramps) = sim.rail_probe(from, to, true);
+        assert_eq!((reason, cost, ramps), (None, 20 * 1500, [9, 0]));
+        let (reason, _, ramps) = sim.rail_probe(from, t(10, 8), true);
+        assert_eq!(reason.as_deref(), Some(deny_text(DenyReason::RampTooShort)));
+        assert_eq!(ramps, [9, 0]);
+        let before = sim.rail_revision();
+        sim.submit(Command::BuildElevatedRail { from, to }).unwrap();
+        assert!(sim.rail_revision() > before);
+        let levels: Vec<f64> = sim
+            .rail_tracks()
+            .chunks(8)
+            .map(|c| if c[0] > c[2] { -c[7] } else { c[7] })
+            .collect();
+        assert_eq!(levels, [0.0, 2.0, 3.0]);
     }
 
     #[test]
@@ -2394,7 +2443,7 @@ mod tests {
         sim.submit(road((0, 10), (30, 10))).unwrap();
         sim.submit(road((20, 0), (20, 20))).unwrap();
         // 交差点 (20, 10) の隣の踏切になる線路は、近い交差点のマスを文に添えて断る
-        let (reason, _) = sim.rail_probe(TilePos::new(10, 11), TilePos::new(30, 11));
+        let (reason, _, _) = sim.rail_probe(TilePos::new(10, 11), TilePos::new(30, 11), false);
         let reason = reason.expect("断る");
         assert!(
             reason.starts_with(deny_text(DenyReason::CrossingNearJunction)),
@@ -2405,7 +2454,7 @@ mod tests {
             "{reason}"
         );
         // 1 マス挟めば引ける
-        let (reason, _) = sim.rail_probe(TilePos::new(10, 12), TilePos::new(30, 12));
+        let (reason, _, _) = sim.rail_probe(TilePos::new(10, 12), TilePos::new(30, 12), false);
         assert_eq!(reason, None);
     }
 
@@ -2452,7 +2501,7 @@ mod tests {
         assert_eq!(data[18], 1.0);
         assert_eq!(&data[19..26], &[0.0; 7]);
         // 見出し 26 個、駅 2 つ、線路 n 本のあとに理由の路線が続かない
-        assert_eq!(data.len(), 26 + 4 + data[10] as usize * 4);
+        assert_eq!(data.len(), 26 + 4 + data[10] as usize * 5);
     }
 
     #[test]
@@ -2476,8 +2525,8 @@ mod tests {
         assert!(sim.rail_revision() > before);
         // 駅の線路と外の線路の 2 本で、駅の線路だけ印が立つ
         let tracks = sim.rail_tracks();
-        assert_eq!(tracks.len(), 14);
-        assert_eq!(tracks.iter().skip(4).step_by(7).sum::<f64>(), 1.0);
+        assert_eq!(tracks.len(), 16);
+        assert_eq!(tracks.iter().skip(4).step_by(8).sum::<f64>(), 1.0);
         // 駅の敷地と道路へ向かう向き
         let stations = sim.rail_stations();
         assert_eq!(&stations[..6], &[3.0, 7.0, 12.0, 9.0, 0.0, 1.0]);

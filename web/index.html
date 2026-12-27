@@ -3702,11 +3702,14 @@
         #hud-time {
           display: none;
         }
-        /* 公共交通の 4 枚と、信号と横断歩道の 4 枚を、それぞれ 1 段に収める。長い名前は 2 行に折る */
+        /* 公共交通の 5 枚と、信号と横断歩道の 4 枚を、それぞれ 1 段に収める。長い名前は 2 行に折る */
         #menu-rail .row,
         #menu-signal .row {
           display: grid;
           grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+        #menu-rail .row {
+          grid-template-columns: repeat(5, minmax(0, 1fr));
         }
         #menu-rail .tool-card,
         #menu-signal .tool-card {
@@ -4464,6 +4467,7 @@
         <symbol id="i-care" viewBox="0 0 20 20"><path d="M10 2.500l6.500 2.300v5c0 3.700-2.700 6.300-6.500 7.700-3.800-1.400-6.500-4-6.500-7.700v-5zM10 7v6M7 10h6" /></symbol>
         <symbol id="i-tree" viewBox="0 0 20 20"><path d="M10 17.500v-7M10 13.500l2.500-2M6.500 13.500a3.500 3.500 0 01-1.300-6.700 4.900 4.900 0 019.600 0 3.500 3.500 0 01-1.300 6.700z" /></symbol>
         <symbol id="i-rail" viewBox="0 0 20 20"><path d="M7 3l-2.5 14M13 3l2.5 14M5.8 7h8.4M5 11h10M4.3 15h11.4" /></symbol>
+        <symbol id="i-ramp" viewBox="0 0 20 20"><path d="M2.5 16h4l7-9h4M2.5 16h15M13.5 7v9" /></symbol>
         <symbol id="i-train" viewBox="0 0 20 20"><path d="M5 4.5A1.5 1.5 0 016.5 3h7A1.5 1.5 0 0115 4.5v9H5zM5 9h10M7 13.5L5 17M13 13.5l2 3.5" /><circle cx="7.6" cy="11.2" r=".6" /><circle cx="12.4" cy="11.2" r=".6" /></symbol>
         <symbol id="i-line-extend" viewBox="0 0 20 20"><path d="M5.5 10h5M15 6.5v7M11.5 10h7" /><circle cx="3.5" cy="10" r="2" /></symbol>
         <symbol id="i-line-insert" viewBox="0 0 20 20"><path d="M4.8 14.5h10.4M10 3v7M6.5 6.5h7M10 10v2" /><circle cx="3" cy="14.5" r="1.8" /><circle cx="17" cy="14.5" r="1.8" /><circle cx="10" cy="14.5" r="1.8" /></symbol>
@@ -4769,6 +4773,7 @@
         <div class="row">
           <button type="button" class="tool-card" data-tool="service-Station" aria-pressed="false">駅</button>
           <button type="button" class="tool-card" data-tool="rail" aria-pressed="false">線路を引く</button>
+          <button type="button" class="tool-card" data-tool="rail-high" aria-pressed="false">高架を引く</button>
           <button type="button" class="tool-card" data-tool="line" aria-pressed="false">路線を引く</button>
           <button type="button" class="tool-card" data-tool="bus" aria-pressed="false">バスを走らせる</button>
         </div>

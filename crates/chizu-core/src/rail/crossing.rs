@@ -32,6 +32,7 @@ use smallvec::SmallVec;
 
 use super::train::{TRAIN_ACCEL, TRAIN_DECEL, TRAIN_LEN_MM, TRAIN_MAX_SPEED, TrainState};
 use super::{Rail, RailLine, Train, TrainId};
+use crate::chunk::Layer;
 use crate::network::{DIAGONAL_TILE_MM, Dir, TILE_MM};
 use crate::tile::TilePos;
 
@@ -149,16 +150,20 @@ impl Rail {
     }
 
     /// マス `t` を踏切にできる線路の形か。駅の外の線路の途中のマスか、2 本の線路をまっすぐつなぐだけのノード
-    /// （長い線路の区切りのノードなど）のマスなら、踏切にできる。線路の端、分岐、曲がり、駅のマスにはできない。
+    /// （長い線路の区切りのノードなど）のマスなら、踏切にできる。線路の端、分岐、曲がり、坂、駅のマスにはできない。
     pub fn crossing_fits(&self, t: TilePos) -> bool {
         let through = self.tracks_through(t);
-        if through.is_empty() || through.iter().any(|id| self.tracks[*id].station.is_some()) {
+        if through.is_empty()
+            || through
+                .iter()
+                .any(|id| self.tracks[*id].station.is_some() || self.is_ramp(*id))
+        {
             return false;
         }
         match self.node_at(t) {
             None => true,
             Some(_) => {
-                let arms = self.arms_at(t);
+                let arms = self.arms_at(Layer::Ground, t);
                 arms.len() == 2 && super::spread(arms[0], arms[1]) == 4
             }
         }

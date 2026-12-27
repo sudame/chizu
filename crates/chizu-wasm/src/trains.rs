@@ -6,7 +6,7 @@
 //! 浮動小数点を使うが、描画のためだけで、状態にもハッシュにも入れない。
 
 use chizu_core::network::TILE_MM;
-use chizu_core::{CHUNK_SIDE, ChunkCoord, TilePos, World};
+use chizu_core::{CHUNK_SIDE, ChunkCoord, Layer, TilePos, World};
 
 use crate::car_path::angle_code;
 use crate::rail_course::{RailCourse, TrainPath};
@@ -19,6 +19,10 @@ pub const KIND_TRAIN: u16 = 3;
 /// 種類の上位 16 ビットのうち、混み具合の段階（0〜3）を置く位置。路線の色の番号（3 ビット）の上である。
 /// 画面の `web/src/map/trains.ts` の `LOAD_SHIFT` と同じ。
 pub const LOAD_SHIFT: u16 = 5;
+
+/// 種類の上位 16 ビットのうち、車両が高架か坂の上にいる印。混み具合の上である。
+/// 画面の `web/src/map/trains.ts` の `HIGH_TRAIN` と同じ。
+pub const HIGH_TRAIN: u16 = 1 << 7;
 
 /// 乗車率（‰）を、屋根の濃さを決める段階（0〜3）にする。25% ごとに 1 段上がる。
 pub fn load_level(permille: u64) -> u16 {
@@ -94,6 +98,15 @@ pub fn collect_cars(world: &World, course: &RailCourse, out: &mut Vec<Mover>) ->
             let behind = CAR_LEN_MM / 2 + CAR_LEN_MM * car as i64;
             let s = (head - behind as f64 / TILE_MM as f64).rem_euclid(path.total());
             let (x, y, angle) = car_on(path, s);
+            // 車両の前か後ろの端が高架にかかっていれば、下を通るものより手前に描く
+            let half = CAR_LEN_MM as f64 / TILE_MM as f64 / 2.0;
+            let high = [-half, half].iter().any(|d| {
+                course
+                    .leg_at(train.line, (s + d).rem_euclid(path.total()))
+                    .and_then(|i| rail.track(line.path[i].track))
+                    .is_some_and(|t| t.layer == Layer::Elevated)
+            });
+            let level = if high { HIGH_TRAIN } else { 0 };
             cars.push((
                 x,
                 y,
@@ -101,7 +114,7 @@ pub fn collect_cars(world: &World, course: &RailCourse, out: &mut Vec<Mover>) ->
                     x: 0.0,
                     y: 0.0,
                     heading: angle_code(angle),
-                    kind: KIND_TRAIN | ((color as u16) << 2) | (load << LOAD_SHIFT),
+                    kind: KIND_TRAIN | ((color as u16) << 2) | (load << LOAD_SHIFT) | level,
                     id: id.index * CARS_PER_TRAIN as u32 + car as u32,
                     generation: u32::from(id.generation),
                     path: path.id,

@@ -290,13 +290,14 @@ describe("施設", () => {
 
 describe("線路の道具", () => {
   test("線路を引くコマンドは、道路と同じく両端のマスを指す", () => {
-    expect(buildRailCommand({ x: 3, y: 4 }, { x: 9, y: 10 })).toEqual({
+    expect(buildRailCommand(false, { x: 3, y: 4 }, { x: 9, y: 10 })).toEqual({
       kind: "BuildRail",
       fromX: 3,
       fromY: 4,
       toX: 9,
       toY: 10,
     });
+    expect(buildRailCommand(true, { x: 3, y: 4 }, { x: 9, y: 10 }).kind).toBe("BuildElevatedRail");
   });
 
   test("駅は施設と同じコマンドで置く", () => {

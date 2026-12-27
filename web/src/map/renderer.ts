@@ -597,8 +597,11 @@ export class MapRenderer {
     // 停まっている車は、走る車と違って主題図の下に描く
     this.movers.drawParked(camera, viewport);
     this.layers.draw(camera, viewport, range);
-    // 駅の線路をまたぐ通路は、列車と人の上に描く
-    this.roads.draw(camera, viewport, "over");
+    // 主題図が地図を薄めるときは、高架と駅の通路も一緒に薄める。ふだんは drawAbove で描く
+    if (this.#washed) {
+      this.roads.draw(camera, viewport, "high");
+      this.roads.draw(camera, viewport, "over");
+    }
     if (this.demand !== null) {
       this.#drawDemand(camera, viewport, range, this.demand);
     }
@@ -606,11 +609,37 @@ export class MapRenderer {
       this.#drawWash();
       this.roads.draw(camera, viewport, "theme");
     }
-    // 道具の仮の表示は、主題図に隠れないよう最後に描く
-    if (!forImage) {
+    // 道具の仮の表示は、主題図に隠れないよう最後に描く。高架があれば、高架に隠れないよう drawAbove で描く
+    if (!forImage && !this.splitsLevels) {
       this.roads.draw(camera, viewport, "preview");
     }
     return drawn;
+  }
+
+  /** 地図を薄める主題図を出しているか。 */
+  get #washed(): boolean {
+    return this.transit || this.demand !== null;
+  }
+
+  /** 高架の上の列車を、地上の列車と分けて描くか。高架がない街では分けず、描く回数を増やさない。 */
+  get splitsLevels(): boolean {
+    return !this.#washed && this.roads.hasViaduct;
+  }
+
+  /** 地上の車と人と列車のあとに呼び、その上を通る高架、高架の上の列車、駅の通路を描く。 */
+  drawAbove(camera: Camera, viewport: Viewport, forImage = false): void {
+    if (this.#washed) {
+      return;
+    }
+    if (this.splitsLevels) {
+      this.roads.draw(camera, viewport, "high");
+      this.trains.drawHigh(camera);
+    }
+    // 駅の線路をまたぐ通路は、列車と人の上に描く
+    this.roads.draw(camera, viewport, "over");
+    if (this.splitsLevels && !forImage) {
+      this.roads.draw(camera, viewport, "preview");
+    }
   }
 
   #useGround(ground: Ground, camera: Camera, viewport: Viewport): void {

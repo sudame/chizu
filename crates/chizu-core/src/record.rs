@@ -58,11 +58,12 @@
 //! | 25 | `MoveBusStop` | stop の index `u32`、generation `u16`、at `TilePos` |
 //! | 26 | `InsertBusStop` | line の index `u32`、generation `u16`、after_index `u8`、at `TilePos` |
 //! | 27 | `RemoveBusStop` | stop の index `u32`、generation `u16` |
+//! | 29 | `BuildElevatedRail` | from `TilePos`、to `TilePos` |
 //!
 //! 形式を変えるときは版を上げる。種類の番号は使い回さない。種類を足すだけなら、古い記録はそのまま
 //! 読めるので版は上げない。`PaintZone` の区画に低密度の住宅（5）を足したときも、同じ理由で版を上げていない。
 //! 1 は前から住宅で、いまは高密度の住宅と読む。`BuildRail`（12）と、`PlaceBuilding` の駅（施設の種類 5）を足したときも
-//! 同じ理由で版を上げていない。路線のコマンド（13〜17）、運賃（18）、施設の改良（19）、政策（20）、駐車場ごとの料金（21）、バスの路線（22、23、25〜27）も同じである。
+//! 同じ理由で版を上げていない。路線のコマンド（13〜17）、運賃（18）、施設の改良（19）、政策（20）、駐車場ごとの料金（21）、バスの路線（22、23、25〜27）、高架（29）も同じである。
 
 use core::fmt;
 
@@ -470,6 +471,11 @@ fn encode_command(w: &mut Writer, c: &Command) {
             w.tile(from);
             w.tile(to);
         }
+        Command::BuildElevatedRail { from, to } => {
+            w.u8(29);
+            w.tile(from);
+            w.tile(to);
+        }
         Command::CreateLine { from, to } => {
             w.u8(13);
             w.u32(from.index);
@@ -623,6 +629,10 @@ fn decode_command(r: &mut Reader<'_>) -> Result<Command, DecodeError> {
         }
         11 => Command::SetParkingFee { fee: r.u16()? },
         12 => Command::BuildRail {
+            from: r.tile()?,
+            to: r.tile()?,
+        },
+        29 => Command::BuildElevatedRail {
             from: r.tile()?,
             to: r.tile()?,
         },
@@ -855,6 +865,10 @@ mod tests {
             Command::BuildRail {
                 from: TilePos::new(20, -3),
                 to: TilePos::new(26, 3),
+            },
+            Command::BuildElevatedRail {
+                from: TilePos::new(-7, 5),
+                to: TilePos::new(40, 5),
             },
             Command::PlaceBuilding {
                 kind: ServiceKind::Station,
@@ -1346,7 +1360,7 @@ mod tests {
         assert_eq!(
             stats,
             ReplayStats {
-                applied: 9,
+                applied: 10,
                 not_implemented: 0,
                 rejected: 0,
                 denied: 20,
@@ -1464,11 +1478,17 @@ mod tests {
                 -200_i64..200,
                 -1_i64..=1,
                 -1_i64..=1,
-                1_i64..=1_100
+                1_i64..=1_100,
+                any::<bool>(),
             )
-                .prop_map(|(x, y, sx, sy, n)| Command::BuildRail {
-                    from: TilePos::new(x, y),
-                    to: TilePos::new(x + sx * n, y + sy * n),
+                .prop_map(|(x, y, sx, sy, n, high)| {
+                    let from = TilePos::new(x, y);
+                    let to = TilePos::new(x + sx * n, y + sy * n);
+                    if high {
+                        Command::BuildElevatedRail { from, to }
+                    } else {
+                        Command::BuildRail { from, to }
+                    }
                 }),
             line_command(),
         ]

@@ -30,6 +30,7 @@ const REASON_ICONS: readonly (readonly [string, string])[] = [
   ["人口", "i-people"],
   ["水辺", "i-wave"],
   ["買っ", "i-land"],
+  ["坂", "i-ramp"],
   ["踏切", "i-rail"],
   ["線路", "i-rail"],
   ["路線", "i-rail"],

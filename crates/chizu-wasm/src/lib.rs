@@ -376,20 +376,31 @@ impl Simulation {
             .collect())
     }
 
-    /// 線路を (x0, y0) から (x1, y1) に引けるかと建設費を、`[理由の文か null, 建設費]` で返す。
-    pub fn rail_probe(&self, x0: f64, y0: f64, x1: f64, y1: f64) -> Result<js_sys::Array, JsError> {
+    /// 線路を (x0, y0) から (x1, y1) に引けるかと建設費を、`[理由の文か null, 建設費, 始点の側の坂の長さ, 終点の側の坂の長さ]` で返す。
+    /// `high` なら高架で引く。並びの意味は `sim::Sim::rail_probe` にある。
+    pub fn rail_probe(
+        &self,
+        x0: f64,
+        y0: f64,
+        x1: f64,
+        y1: f64,
+        high: bool,
+    ) -> Result<js_sys::Array, JsError> {
         let coord = |v: f64| {
             (v.fract() == 0.0 && v.abs() <= 9_007_199_254_740_991.0)
                 .then_some(v as i64)
                 .ok_or_else(|| JsError::new("マスの座標が整数でない"))
         };
-        let (reason, cost) = self.0.rail_probe(
+        let (reason, cost, ramps) = self.0.rail_probe(
             TilePos::new(coord(x0)?, coord(y0)?),
             TilePos::new(coord(x1)?, coord(y1)?),
+            high,
         );
         Ok([
             reason.map_or(JsValue::NULL, |r| JsValue::from_str(&r)),
             JsValue::from_f64(cost as f64),
+            JsValue::from_f64(f64::from(ramps[0])),
+            JsValue::from_f64(f64::from(ramps[1])),
         ]
         .into_iter()
         .collect())

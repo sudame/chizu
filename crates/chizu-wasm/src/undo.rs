@@ -276,6 +276,7 @@ pub fn command_name(command: &Command) -> &'static str {
         Command::SetParkingFee { .. } => "SetParkingFee",
         Command::UpgradeRoad { .. } => "UpgradeRoad",
         Command::BuildRail { .. } => "BuildRail",
+        Command::BuildElevatedRail { .. } => "BuildElevatedRail",
         Command::CreateLine { .. } => "CreateLine",
         Command::ExtendLine { .. } => "ExtendLine",
         Command::InsertLineStation { .. } => "InsertLineStation",

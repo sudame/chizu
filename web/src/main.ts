@@ -113,6 +113,7 @@ import {
 } from "./map/line-tool.ts";
 import {
   isBusLine,
+  type LineMeshes,
   lineColorCode,
   lineMeshes,
   lineName,
@@ -158,6 +159,7 @@ import {
   stationDoorMarks,
 } from "./map/rail.ts";
 import { type NodeCuts, nodeCuts } from "./map/rail-course.ts";
+import { type Ramps, railHeightMarks, rampReach, rampsFit } from "./map/rail-preview.ts";
 import { MapRenderer } from "./map/renderer.ts";
 import { Glide, revealShift } from "./map/reveal.ts";
 import {
@@ -565,7 +567,7 @@ let roadNodes: ArrayLike<number> = [];
 let signalLights: ArrayLike<number> = [];
 let junctions: Junction[] = [];
 let railLines: RailLineInfo[] = [];
-let lineMeshesLast: { far: Geometry; near: Geometry } | null = null;
+let lineMeshesLast: LineMeshes | null = null;
 // 最後に届いた、駅と路線の読み取り用の数。公共交通の主題図、駅の検査の欄、鉄道の知らせが読む
 let railStats: RailStats | null = null;
 const gaveUpWindow = new GaveUpWindow();
@@ -992,8 +994,10 @@ function drawShot(shot: Shot, reader: SnapshotReader, header: SnapshotHeader | n
     renderer.movers.draw(cam, vp, header, reader.movers(header.moverCount), now, moverPaths);
     rebuildCrowd(reader, header, vp, cam);
     renderer.movers.drawCrowd(cam, vp);
-    renderer.trains.draw(cam, vp, header, reader.cars(header.trainCarCount), now, trainPaths);
+    const cars = reader.cars(header.trainCarCount);
+    renderer.trains.draw(cam, vp, header, cars, now, trainPaths, renderer.splitsLevels);
   }
+  renderer.drawAbove(cam, vp, true);
   return composeImage(mapCanvas, labels.image(cam, vp, dpr), SHARE_ADDRESS);
 }
 
@@ -1075,7 +1079,9 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
           reader.cars(header.trainCarCount),
           performance.now(),
           trainPaths,
+          renderer.splitsLevels,
         ) ?? 0);
+  renderer?.drawAbove(camera, vp);
   // test:wasm が読む。列車を描くのにかかった時間（ミリ秒）と、地図を描くのにかかった時間を、指数移動平均で均す
   trainDrawMs += (performance.now() - trainStart - trainDrawMs) * 0.1;
   mapDrawMs += (performance.now() - drawStart - mapDrawMs) * 0.1;
@@ -1389,7 +1395,7 @@ let bulldozeShown: { key: string; preview: BulldozePreview | null } | null = nul
 let bulldozeSent = "";
 let bulldozeWaiting = false;
 // 線路を引けるかと建設費の、中核の答え。引く直線が変わるたびに Worker に問い合わせる
-let railShown: { key: string; reason: string | null; cost: number } | null = null;
+let railShown: { key: string; reason: string | null; cost: number; ramps: Ramps } | null = null;
 let railSent = "";
 // 道路を引いたときの踏切と路線の上限への響きの、中核の答え。道路の直線が変わるたびに Worker に問い合わせ、
 // 答えを待つあいだは次を送らない。街が変わったときと道具を変えたときは捨てる
@@ -1847,8 +1853,9 @@ function updatePreview(): void {
     if (roadStart === null) {
       info = toolHint(tool, touchScreen.matches);
     } else if (to.x !== from.x || to.y !== from.y) {
-      const key = requestRailProbe(from, to);
+      const key = requestRailProbe(from, to, tool.high);
       const answer = railShown?.key === key ? railShown : null;
+      const ramps = answer?.ramps ?? ([0, 0] as const);
       // 答えが届くまでは、引けるものとして示す
       const ok = answer === null || answer.reason === null;
       const length = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y));
@@ -1861,6 +1868,13 @@ function updatePreview(): void {
         AREA_EDGE_PX,
         ok ? 0 : DASH_PX,
       );
+      railHeightMarks(geometry, from, to, ramps, tool.high);
+      if (!rampsFit(from, to, ramps)) {
+        // 坂に要る長さまでの枠を見せて、どこまで引けばよいかを示す
+        const reach = rampReach(from, to, ramps);
+        footprintOutline(geometry, from, reach, HINT_EDGE_COLOR, AREA_EDGE_PX, DASH_PX);
+        railHeightMarks(geometry, from, reach, ramps, tool.high, HINT_EDGE_COLOR);
+      }
       const cost =
         answer === null || answer.cost === 0 ? "" : `・費用 ${answer.cost.toLocaleString("ja-JP")}`;
       info =
@@ -1873,6 +1887,7 @@ function updatePreview(): void {
       };
       // test:wasm が読む
       mapCanvas.dataset.railPlaceable = String(ok);
+      mapCanvas.dataset.railRamps = ramps.join(",");
       mapCanvas.dataset.previewCost = String(answer?.cost ?? 0);
     }
     if (roadStart !== null && info === "") {
@@ -2387,12 +2402,15 @@ function roadProbeSuffix(command: CommandMessage): string {
   return text === "" ? "" : `・${text}`;
 }
 
+const railKey = (x0: number, y0: number, x1: number, y1: number, high: boolean) =>
+  `${x0},${y0},${x1},${y1},${high}`;
+
 /** 線路を引けるかを問い合わせる。直線の印を返す。同じ直線は問い合わせ直さない。 */
-function requestRailProbe(from: Tile, to: Tile): string {
-  const key = `${from.x},${from.y},${to.x},${to.y}`;
+function requestRailProbe(from: Tile, to: Tile, high: boolean): string {
+  const key = railKey(from.x, from.y, to.x, to.y, high);
   if (key !== railSent) {
     railSent = key;
-    send({ kind: "probe-rail", x0: from.x, y0: from.y, x1: to.x, y1: to.y });
+    send({ kind: "probe-rail", x0: from.x, y0: from.y, x1: to.x, y1: to.y, high });
   }
   return key;
 }
@@ -2813,7 +2831,10 @@ function clickTile(at: Tile): void {
     } else {
       const end = snapToEightDirections(roadStart, at);
       if (end.x !== roadStart.x || end.y !== roadStart.y) {
-        chained.set(sendCommand(buildRailCommand(roadStart, end)), { start: roadStart, end });
+        chained.set(sendCommand(buildRailCommand(tool.high, roadStart, end)), {
+          start: roadStart,
+          end,
+        });
         // 道路と同じく、引いた終点から続けて引ける
         roadStart = end;
       }
@@ -3345,13 +3366,11 @@ for (const button of toolButtons) {
                 ? { kind: "signal", on: name === "signal-on" }
                 : name === "crosswalk-on" || name === "crosswalk-off"
                   ? { kind: "crosswalk", on: name === "crosswalk-on" }
-                  : name === "bulldoze" ||
-                      name === "buy" ||
-                      name === "rail" ||
-                      name === "line" ||
-                      name === "bus"
+                  : name === "bulldoze" || name === "buy" || name === "line" || name === "bus"
                     ? { kind: name }
-                    : { kind: "none" };
+                    : name === "rail" || name === "rail-high"
+                      ? { kind: "rail", high: name === "rail-high" }
+                      : { kind: "none" };
     selectTool(next, button);
   });
 }
@@ -3359,6 +3378,7 @@ for (const button of toolButtons) {
 const DONE: Record<CommandMessage["kind"], string> = {
   BuildRoad: "道路を引いた",
   BuildRail: "線路を引いた",
+  BuildElevatedRail: "高架を引いた",
   CreateLine: "路線を引いた",
   ExtendLine: "路線に駅を足した",
   InsertLineStation: "路線に駅を挿した",
@@ -3388,6 +3408,7 @@ const DONE: Record<CommandMessage["kind"], string> = {
 const MAP_COMMANDS: ReadonlySet<CommandMessage["kind"]> = new Set([
   "BuildRoad",
   "BuildRail",
+  "BuildElevatedRail",
   "CreateLine",
   "ExtendLine",
   "InsertLineStation",
@@ -3590,6 +3611,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     updateRailNotices();
     // test:wasm が読む
     mapCanvas.dataset.railTracks = String(tracks.length);
+    mapCanvas.dataset.railHighTracks = String(tracks.filter((t) => t.a.high || t.b.high).length);
     mapCanvas.dataset.railStations = String(stations.length);
     mapCanvas.dataset.railCrossings = String(crossings.length);
     mapCanvas.dataset.railLines = String(railLines.length);
@@ -3615,8 +3637,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "rail-probe") {
-    const { x0, y0, x1, y1, reason, cost } = message;
-    railShown = { key: `${x0},${y0},${x1},${y1}`, reason, cost };
+    const { x0, y0, x1, y1, high, reason, cost, ramps } = message;
+    railShown = { key: railKey(x0, y0, x1, y1, high), reason, cost, ramps };
     updatePreview();
     return;
   }

@@ -9,7 +9,7 @@ use crate::network::Dir;
 use crate::record::{CommandLog, replay};
 use crate::tile::ChunkCoord;
 use crate::units::{Money, Tick};
-use crate::world::{ApplyOutcome, World};
+use crate::world::{ApplyOutcome, DenyReason, World};
 
 fn at(x: i64, y: i64) -> TilePos {
     TilePos::new(x, y)

@@ -671,6 +671,16 @@ observe の removedCrosswalks:
       施設と駅のマスは通れない。ただし駅の線路の両端のマスでは、線路を始めても終えてもよい。建物のマスを通ると、
       その建物は取り壊される。
       ノードのあいだが 50 マス（斜めは 35 マス）を超える線路には、中核が等しい間隔で区切りのノードを置く。
+  {"type":"BuildElevatedRail","from":[x,y],"to":[x,y]}
+      複線の線路を高架で引く。建設費と維持費は地上の 3 倍で、曲がり、分岐、長さの決まりは BuildRail と同じである。
+      道路（高速道路と交差点も）、地上の線路、水辺の上を、踏切を作らずに越える。買っていない土地の上は通れない。
+      真下の道路に沿うと Denied（Occupied）、地上の線路に沿うと Denied（Overlap）、施設と駅の上も Denied（Occupied）。
+      建物は地上の線路と同じく取り壊す。高架の下には、道路と地上の線路は通せるが、建物と施設は建たず、区画も塗れない。
+      端を地上の線路の端か駅の線路の端に重ねると、その端が坂になってつながる。坂は縦横で 9 マス、斜めで 7 マスで、
+      建設費は高架と同じである。線が坂より短いと Denied（RampTooShort）、坂の途中に道路か線路がかかると
+      Denied（RampBlocked）。できた坂の途中は、道路も線路も、上も下も通れない（同じく RampBlocked）。
+      BuildRail の端を高架の線路の端に重ねても、同じように坂ができる。端が線路に重なっても、45 度までの曲がりで
+      つながらない向きなら、坂を作らずに上か下を通る。駅は地上にしか置けない。高架は map の |、坂は / で分かる。
   {"type":"CreateLine","from":{"index":n,"generation":g},"to":{"index":n,"generation":g}}
       駅 from から駅 to への路線を作る。駅は observe の rail.stations の id で指す。列車の本数は 0 で始まる。
       進路は線路の上の最短の道のりで選び、ノードで 45 度より大きく曲がる所と、途中で向きを変える所は通らない。
@@ -1418,16 +1428,18 @@ fn facility_tiles(kind: ServiceKind, at: TilePos, rotation: u8) -> Vec<TilePos> 
 /// `NotOwned` で断られたコマンドが通ろうとした、買っていない土地のマス。
 /// 断られても土地の持ち主は変わらないので、断られたあとの街で調べてよい。
 fn not_owned(world: &World, command: &Command) -> Value {
-    let tiles: Vec<TilePos> =
-        if let Command::BuildRoad { from, to, .. } | Command::BuildRail { from, to } = command {
-            Line::between(*from, *to)
-                .map(|line| line.tiles().collect())
-                .unwrap_or_default()
-        } else if let Command::PlaceBuilding { kind, at, rotation } = command {
-            facility_tiles(*kind, *at, *rotation)
-        } else {
-            Vec::new()
-        };
+    let tiles: Vec<TilePos> = if let Command::BuildRoad { from, to, .. }
+    | Command::BuildRail { from, to }
+    | Command::BuildElevatedRail { from, to } = command
+    {
+        Line::between(*from, *to)
+            .map(|line| line.tiles().collect())
+            .unwrap_or_default()
+    } else if let Command::PlaceBuilding { kind, at, rotation } = command {
+        facility_tiles(*kind, *at, *rotation)
+    } else {
+        Vec::new()
+    };
     let missing: Vec<TilePos> = tiles
         .into_iter()
         .filter(|t| t.chunk().is_none_or(|c| !world.is_owned(c)))
@@ -1469,6 +1481,7 @@ fn blocked_by(site: &SitePreview) -> Value {
                 SiteBlock::Crossing => "crossing",
                 SiteBlock::Facility => "facility",
                 SiteBlock::Station => "station",
+                SiteBlock::Viaduct => "viaduct",
             };
             json!({
                 "kind": kind,
@@ -1538,9 +1551,10 @@ fn paint_breakdown(world: &World, command: &Command) -> Option<Value> {
                 chizu_core::TileUse::Road
                     | chizu_core::TileUse::Rail
                     | chizu_core::TileUse::Crossing
+                    | chizu_core::TileUse::Viaduct
             )
         ) {
-            // 道路、線路、踏切のマスは区画を載せる所ではないので、塗れなかったマスに数えない。
+            // 道路、線路、踏切、高架の下のマスは区画を載せる所ではないので、塗れなかったマスに数えない。
         } else if matches!(
             use_,
             Some(
@@ -3002,9 +3016,17 @@ fn rail(world: &World) -> Value {
         .filter(|t| rail.station_at(*t).is_none())
         .collect::<std::collections::BTreeSet<_>>()
         .len();
+    let elevated = rail
+        .tracks()
+        .filter(|(_, tr)| tr.layer == Layer::Elevated)
+        .filter_map(|(id, _)| rail.track_line(id))
+        .flat_map(|l| l.tiles().collect::<Vec<_>>())
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
     json!({
         "tiles": tiles,
         "tracks": rail.tracks().filter(|(_, tr)| tr.station.is_none()).count(),
+        "elevatedTiles": elevated,
         "deadEnds": dead_ends,
         "branches": branches,
         "stations": stations,

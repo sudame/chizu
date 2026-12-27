@@ -389,10 +389,17 @@ export class Geometry {
 
   /**
    * ワールド座標の点を順に結ぶ帯。`nx`、`ny` は点での帯の幅の向き（長さ 1）で、隣の区切りと共有するので、曲線でも
-   * 継ぎ目が開かない。`along` は破線を数える位置で、`dash` は `strip` の `dashPx` と同じである。
+   * 継ぎ目が開かない。`extra` は点での半分の太さに足すピクセル数、`along` は破線を数える位置で、`dash` は `strip` の `dashPx` と同じである。
    */
   ribbon(
-    points: readonly { x: number; y: number; nx: number; ny: number; along: number }[],
+    points: readonly {
+      x: number;
+      y: number;
+      nx: number;
+      ny: number;
+      along: number;
+      extra?: number;
+    }[],
     half: number,
     color: Color,
     min: number,
@@ -405,7 +412,7 @@ export class Geometry {
         continue;
       }
       const v = (c: typeof p, s: number) =>
-        this.#vertex(c.x, c.y, c.nx * s, c.ny * s, half, min, color, 0, c.along, dash);
+        this.#vertex(c.x, c.y, c.nx * s, c.ny * s, half, min, color, c.extra ?? 0, c.along, dash);
       v(p, 1);
       v(p, -1);
       v(q, 1);
@@ -1457,6 +1464,13 @@ const MESH_NAMES = [
   "railLines",
   "railLinesNear",
   "busStops",
+  "railHighFar",
+  "railHighMid",
+  "railHighDeck",
+  "railHighSleepers",
+  "railHighRails",
+  "railHighLines",
+  "railHighLinesNear",
   "minor",
   "major",
   "lanes",
@@ -1484,12 +1498,15 @@ export type MeshName = (typeof MESH_NAMES)[number];
 const DETAIL_MESH_NAMES = ["ridges", "nearTrees", "roofs", "streets", "lamps"] as const;
 type DetailMeshName = (typeof DETAIL_MESH_NAMES)[number];
 
-/** メッシュを描く順の区分。`over` は、列車と人より上に描く。 */
-type DrawPart = "map" | "over" | "theme" | "preview";
+/** メッシュを描く順の区分。`high` は高架で、地上の車と人と列車より上に描く。`over` は、高架の列車よりも上に描く。 */
+type DrawPart = "map" | "high" | "over" | "theme" | "preview";
 
 function drawPart(name: MeshName): DrawPart {
   if (name === "railStationOver") {
     return "over";
+  }
+  if (name.startsWith("railHigh")) {
+    return "high";
   }
   if (name === "preview") {
     return "preview";
@@ -1536,6 +1553,14 @@ export function roadDrawOrder(zoom: number, blink: 0 | 1 = 0): [MeshName, number
     // 路線の色の線は、引きと標準で線路の上に太く、寄りに入るにつれて複線の真ん中の細い線に替わる（lines.ts）
     ["railLines", 1 - w.detail],
     ["railLinesNear", w.detail],
+    // 高架は、下を通る道路と線路の上に、地上の線路と同じ段の分け方で描く（rail.ts）
+    ["railHighFar", w.blocks],
+    ["railHighMid", w.clusters],
+    ["railHighDeck", w.detail],
+    ["railHighSleepers", w.fine],
+    ["railHighRails", w.detail],
+    ["railHighLines", 1 - w.detail],
+    ["railHighLinesNear", w.detail],
     ["minor", lines],
     ["major", lines],
     ["lanes", w.detail],
@@ -1660,6 +1685,7 @@ export class RoadLayer {
     station: MeshSource;
     stationFine: MeshSource;
     stationOver: MeshSource;
+    high: Record<"far" | "mid" | "deck" | "rails" | "sleepers", MeshSource>;
   }): void {
     this.#upload("railFar", meshes.far);
     this.#upload("railMid", meshes.mid);
@@ -1669,12 +1695,24 @@ export class RoadLayer {
     this.#upload("railStation", meshes.station);
     this.#upload("railStationFine", meshes.stationFine);
     this.#upload("railStationOver", meshes.stationOver);
+    this.#upload("railHighFar", meshes.high.far);
+    this.#upload("railHighMid", meshes.high.mid);
+    this.#upload("railHighDeck", meshes.high.deck);
+    this.#upload("railHighSleepers", meshes.high.sleepers);
+    this.#upload("railHighRails", meshes.high.rails);
   }
 
   /** 路線の色の線（lines.ts）。 */
-  setRailLines(meshes: { far: MeshSource; near: MeshSource }): void {
+  setRailLines(meshes: Record<"far" | "near" | "highFar" | "highNear", MeshSource>): void {
     this.#upload("railLines", meshes.far);
     this.#upload("railLinesNear", meshes.near);
+    this.#upload("railHighLines", meshes.highFar);
+    this.#upload("railHighLinesNear", meshes.highNear);
+  }
+
+  /** 高架の線路があるか。 */
+  get hasViaduct(): boolean {
+    return this.#meshes.railHighDeck.count > 0;
   }
 
   /** 停留所の標識（bus.ts）。 */
@@ -1739,7 +1777,7 @@ export class RoadLayer {
   }
 
   /**
-   * メッシュを下から順に描く。`part` が "map" なら道具の仮の表示と公共交通の主題図を除いて描き、"theme" なら
+   * メッシュを下から順に描く。`part` が "map" なら高架と道具の仮の表示と公共交通の主題図を除いて描き、"theme" なら
    * 公共交通の主題図だけを、"preview" なら仮の表示だけを描く。公共交通の主題図は、下の地図を薄めたあとに描く。
    * 仮の表示は、主題図（電気、水道、需要の面）より上に出すので、主題図のあとに分けて描く。
    */

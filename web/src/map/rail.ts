@@ -4,6 +4,9 @@
 // - 標準：`#5f6368` の線の中に白の破線（地理院地図の鉄道の記号）
 // - 寄り：道床の面に、上りと下りの 2 本の線路（レールは 1px の 2 本ずつ）
 // - 細部：枕木
+// 高架と坂は、地図アプリの立体交差と同じく、線路の両脇に白い縁と細い線を付けて、下を通る道路と線路を途切れさせる。
+// 寄りでは、明るい床版の両端に高欄の線を引き、下に薄い影を落とす。坂では、縁と影が高さに合わせて広がる。
+// 高架は別のメッシュにし、下を通る車と人と列車のあとに描く（renderer.ts の drawAbove）。
 // 駅の敷地の面は施設の描き方（roads.ts の facilities）が引きから描く。ここでは寄りの段で、ホームの面と駅舎を描き足す。
 
 import {
@@ -13,7 +16,16 @@ import {
 } from "../protocol/messages.ts";
 import { carriagewayHalfWidth, roadHalfWidth, SIDEWALK_WIDTH } from "./lanes.ts";
 import { hex } from "./palette.ts";
-import { coursePieces, nodeCuts, ribbon, tileKey } from "./rail-course.ts";
+import {
+  type CoursePiece,
+  coursePieces,
+  isHigh,
+  nodeCuts,
+  type RailEnd,
+  railEnds,
+  ribbon,
+  tileKey,
+} from "./rail-course.ts";
 import { Geometry, type Tile } from "./roads.ts";
 
 export const RAIL_FAR_COLOR = hex("#80868b");
@@ -22,6 +34,18 @@ export const RAIL_DASH_COLOR = hex("#ffffff");
 export const RAIL_BED_COLOR = hex("#d8d3c7");
 export const RAIL_RAIL_COLOR = hex("#80868b");
 export const RAIL_SLEEPER_COLOR = hex("#bdb6a8");
+/** 高架の床版と、両端の高欄の線と、下に落ちる影。 */
+export const DECK_COLOR = hex("#eceae5");
+export const DECK_EDGE_COLOR = hex("#7d8590");
+const DECK_SHADOW_COLOR = hex("#202124", 0.16);
+/** 引きと標準で、線の両脇に付ける白い縁と、その外の細い線の幅（ピクセル）。 */
+const CASING_COLOR = hex("#ffffff");
+const CASING_PX = 1.6;
+const CASING_EDGE_PX = 0.9;
+/** 寄りの高欄の線の幅（ピクセル）。 */
+const DECK_EDGE_PX = 1.4;
+/** 高架の影を、右下へずらす長さ（マス）。 */
+const DECK_SHADOW_SHIFT = 0.16;
 export const STATION_PLATFORM_COLOR = hex("#dadce0");
 export const STATION_BUILDING_COLOR = hex("#c5ccd5");
 export const STATION_BUILDING_EDGE_COLOR = hex("#8f98a5");
@@ -67,7 +91,13 @@ const PLATFORM_LINE_GAP = 0.08;
 const PLATFORM_LINE_HALF = 0.03;
 
 /** 線路 1 本。`cutA` と `cutB` は、a の端と b の端で円弧に譲る長さ（マス）で、折れない端は 0 である。 */
-export type RailTrack = { a: Tile; b: Tile; station: boolean; cutA: number; cutB: number };
+export type RailTrack = {
+  a: RailEnd;
+  b: RailEnd;
+  station: boolean;
+  cutA: number;
+  cutB: number;
+};
 /** 駅。`doors` は出入口の前の道路のマスで、駅舎の側、線路をはさんだ反対側の順に並べる。道路に面していない側は入らない。 */
 export type RailStation = { min: Tile; max: Tile; toward: Tile; doors: Tile[] };
 
@@ -75,12 +105,12 @@ export type RailStation = { min: Tile; max: Tile; toward: Tile; doors: Tile[] };
 export function parseTracks(data: ArrayLike<number>): RailTrack[] {
   const out: RailTrack[] = [];
   for (let i = 0; i + RAIL_TRACK_STRIDE <= data.length; i += RAIL_TRACK_STRIDE) {
+    const n = (k: number) => data[i + k] ?? 0;
     out.push({
-      a: { x: data[i] ?? 0, y: data[i + 1] ?? 0 },
-      b: { x: data[i + 2] ?? 0, y: data[i + 3] ?? 0 },
-      station: data[i + 4] === 1,
-      cutA: data[i + 5] ?? 0,
-      cutB: data[i + 6] ?? 0,
+      ...railEnds(n(0), n(1), n(2), n(3), n(7)),
+      station: n(4) === 1,
+      cutA: n(5),
+      cutB: n(6),
     });
   }
   return out;
@@ -141,6 +171,8 @@ export type RailMeshes = {
   stationFine: Geometry;
   /** 寄り。反対側の駅舎、線路をまたぐ通路、出入口の印。列車と人より上に描く。 */
   stationOver: Geometry;
+  /** 高架と坂。段の分け方は地上の線路と同じで、`deck` は影、高欄、床版である。 */
+  high: Record<"far" | "mid" | "deck" | "rails" | "sleepers", Geometry>;
 };
 
 /**
@@ -283,6 +315,118 @@ export function stationDoorMarks(g: Geometry, min: Tile, max: Tile, doors: reado
   doorMark(g, min, max, across, false);
 }
 
+type RailPiece = Pick<CoursePiece, "points" | "length" | "heights">;
+
+/** 行き止まりの端から、マスの縁まで半マス伸ばす片。`station` は、駅の線路の端か。 */
+type Cap = { piece: RailPiece; station: boolean };
+
+function deadEnds(tracks: readonly RailTrack[]): Cap[] {
+  const ends = new Map<string, number>();
+  for (const t of tracks.flatMap(({ a, b }) => [a, b])) {
+    ends.set(tileKey(t), (ends.get(tileKey(t)) ?? 0) + 1);
+  }
+  const out: Cap[] = [];
+  for (const { a, b, station } of tracks) {
+    for (const [end, from] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      if (ends.get(tileKey(end)) !== 1) {
+        continue;
+      }
+      const c = { x: end.x + 0.5, y: end.y + 0.5 };
+      const len = Math.hypot(end.x - from.x, end.y - from.y);
+      const [ux, uy] = [(end.x - from.x) / len, (end.y - from.y) / len];
+      const points = [
+        { ...c, nx: -uy, ny: ux, along: 0 },
+        { x: c.x + ux / 2, y: c.y + uy / 2, nx: -uy, ny: ux, along: 0.5 },
+      ];
+      const height = end.high ? 1 : 0;
+      out.push({ piece: { points, length: 0.5, heights: [height, height] }, station });
+    }
+  }
+  return out;
+}
+
+/** 上りと下りの、レールと枕木。 */
+function addTrackPair(rails: Geometry, sleepers: Geometry, piece: RailPiece): void {
+  // 隣の片とのあいだで枕木の間隔が乱れないよう、周期を少しだけ伸び縮みさせて、片にちょうど並べる
+  const period = piece.length / Math.max(1, Math.round(piece.length / SLEEPER_PERIOD));
+  for (const side of [-1, 1]) {
+    const lane = side * TRACK_OFFSET;
+    ribbon(sleepers, piece, lane, lane, SLEEPER_HALF, RAIL_SLEEPER_COLOR, 0, -period);
+    for (const rail of [-1, 1]) {
+      const o = lane + rail * RAIL_OFFSET;
+      ribbon(rails, piece, o, o, 0, RAIL_RAIL_COLOR, RAIL_MIN_PX);
+    }
+  }
+}
+
+/** 標準の線の中の、白の破線。 */
+function addDashes(g: Geometry, pieces: readonly RailPiece[]): void {
+  for (const piece of pieces) {
+    ribbon(g, piece, 0, 0, DASH_HALF, RAIL_DASH_COLOR, DASH_MIN_PX, DASH_PERIOD_PX);
+  }
+}
+
+/** 地上の線路。標準の破線は、端の丸のあとに重ねる（addDashes）。 */
+function addRails(m: RailMeshes, pieces: readonly RailPiece[], caps: readonly Cap[]): void {
+  for (const piece of pieces) {
+    ribbon(m.far, piece, 0, 0, RAIL_LINE_HALF, RAIL_FAR_COLOR, RAIL_LINE_MIN_PX);
+    ribbon(m.mid, piece, 0, 0, RAIL_LINE_HALF, RAIL_MID_COLOR, RAIL_LINE_MIN_PX);
+    ribbon(m.bed, piece, 0, 0, BED_HALF, RAIL_BED_COLOR, 0);
+    addTrackPair(m.rails, m.sleepers, piece);
+  }
+  for (const { piece, station } of caps) {
+    ribbon(m.bed, piece, 0, 0, BED_HALF, RAIL_BED_COLOR, 0);
+    if (station) {
+      addTrackPair(m.rails, m.sleepers, piece);
+    }
+  }
+}
+
+/** 高架と坂。縁は、下にあるものを途切れさせる。ほかの高架の線にかからないよう、縁をすべて引いてから線を重ねる。 */
+function addViaducts(
+  m: RailMeshes["high"],
+  pieces: readonly RailPiece[],
+  caps: readonly Cap[],
+): void {
+  const wide = (piece: RailPiece, px: number) =>
+    [piece.heights[0] * px, piece.heights[1] * px] as const;
+  for (const [px, color] of [
+    [CASING_PX + CASING_EDGE_PX, DECK_EDGE_COLOR],
+    [CASING_PX, CASING_COLOR],
+  ] as const) {
+    for (const piece of pieces) {
+      for (const g of [m.far, m.mid]) {
+        ribbon(g, piece, 0, 0, RAIL_LINE_HALF, color, RAIL_LINE_MIN_PX, 0, wide(piece, px));
+      }
+    }
+  }
+  for (const piece of pieces) {
+    ribbon(m.far, piece, 0, 0, RAIL_LINE_HALF, RAIL_FAR_COLOR, RAIL_LINE_MIN_PX);
+    ribbon(m.mid, piece, 0, 0, RAIL_LINE_HALF, RAIL_MID_COLOR, RAIL_LINE_MIN_PX);
+    addTrackPair(m.rails, m.sleepers, piece);
+  }
+  addDashes(m.mid, pieces);
+  const decks = [...pieces, ...caps.map((c) => c.piece)];
+  for (const piece of decks) {
+    const shifted = piece.points.map((p) => {
+      const t = piece.length > 0 ? p.along / piece.length : 0;
+      const height = piece.heights[0] + (piece.heights[1] - piece.heights[0]) * t;
+      const by = DECK_SHADOW_SHIFT * height;
+      return { ...p, x: p.x + by, y: p.y + by };
+    });
+    ribbon(m.deck, { ...piece, points: shifted }, 0, 0, BED_HALF, DECK_SHADOW_COLOR, 0);
+  }
+  for (const piece of decks) {
+    ribbon(m.deck, piece, 0, 0, BED_HALF, DECK_EDGE_COLOR, 0, 0, wide(piece, DECK_EDGE_PX));
+  }
+  for (const piece of decks) {
+    ribbon(m.deck, piece, 0, 0, BED_HALF, DECK_COLOR, 0);
+  }
+}
+
 /** 線路と駅の頂点。線路も駅もなければ、どれも空である。 */
 export function railMeshes(
   tracks: readonly RailTrack[],
@@ -299,83 +443,39 @@ export function railMeshes(
     station: new Geometry(origin),
     stationFine: new Geometry(origin),
     stationOver: new Geometry(origin),
+    high: {
+      far: new Geometry(origin),
+      mid: new Geometry(origin),
+      deck: new Geometry(origin),
+      rails: new Geometry(origin),
+      sleepers: new Geometry(origin),
+    },
   };
   const cuts = nodeCuts(tracks);
   const pieces = coursePieces(tracks, cuts);
-  // 線は、まず灰色の帯と端の丸を全部描き、そのあとで白の破線を重ねる
-  for (const piece of pieces) {
-    ribbon(meshes.far, piece, 0, 0, RAIL_LINE_HALF, RAIL_FAR_COLOR, RAIL_LINE_MIN_PX);
-    ribbon(meshes.mid, piece, 0, 0, RAIL_LINE_HALF, RAIL_MID_COLOR, RAIL_LINE_MIN_PX);
-  }
+  const caps = deadEnds(tracks);
+  addRails(
+    meshes,
+    pieces.filter((p) => !isHigh(p)),
+    caps.filter((c) => !isHigh(c.piece)),
+  );
+  // 線は、端に丸を置いて、つなぎ目と行き止まりを滑らかにする
   for (const end of tracks.flatMap((t) => [t.a, t.b])) {
-    if (!cuts.has(tileKey(end))) {
+    if (!end.high && !cuts.has(tileKey(end))) {
       const [x, y] = [end.x + 0.5, end.y + 0.5];
       meshes.far.disc(x, y, RAIL_LINE_HALF, RAIL_FAR_COLOR, RAIL_LINE_MIN_PX);
       meshes.mid.disc(x, y, RAIL_LINE_HALF, RAIL_MID_COLOR, RAIL_LINE_MIN_PX);
     }
   }
-  for (const piece of pieces) {
-    ribbon(meshes.mid, piece, 0, 0, DASH_HALF, RAIL_DASH_COLOR, DASH_MIN_PX, DASH_PERIOD_PX);
-  }
-  const ends = new Map<string, number>();
-  for (const { a, b } of tracks) {
-    for (const t of [a, b]) {
-      ends.set(tileKey(t), (ends.get(tileKey(t)) ?? 0) + 1);
-    }
-  }
-  for (const piece of pieces) {
-    ribbon(meshes.bed, piece, 0, 0, BED_HALF, RAIL_BED_COLOR, 0);
-    for (const side of [-1, 1]) {
-      const lane = side * TRACK_OFFSET;
-      // 隣の片とのあいだで枕木の間隔が乱れないよう、周期を少しだけ伸び縮みさせて、片にちょうど並べる
-      const period = piece.length / Math.max(1, Math.round(piece.length / SLEEPER_PERIOD));
-      ribbon(meshes.sleepers, piece, lane, lane, SLEEPER_HALF, RAIL_SLEEPER_COLOR, 0, -period);
-      for (const rail of [-1, 1]) {
-        const o = lane + rail * RAIL_OFFSET;
-        ribbon(meshes.rails, piece, o, o, 0, RAIL_RAIL_COLOR, RAIL_MIN_PX);
-      }
-    }
-  }
-  for (const { a, b, station } of tracks) {
-    for (const [end, from] of [
-      [a, b],
-      [b, a],
-    ] as const) {
-      // 行き止まりの道床と、駅の線路のレールは、マスの縁まで半マス伸ばす
-      if (ends.get(tileKey(end)) !== 1) {
-        continue;
-      }
-      const c = { x: end.x + 0.5, y: end.y + 0.5 };
-      const len = Math.hypot(end.x - from.x, end.y - from.y);
-      const [ux, uy] = [(end.x - from.x) / len, (end.y - from.y) / len];
-      const cap = [
-        { ...c, nx: -uy, ny: ux, along: 0 },
-        { x: c.x + ux / 2, y: c.y + uy / 2, nx: -uy, ny: ux, along: 0.5 },
-      ];
-      const piece = { points: cap, length: 0.5 };
-      ribbon(meshes.bed, piece, 0, 0, BED_HALF, RAIL_BED_COLOR, 0);
-      if (!station) {
-        continue;
-      }
-      for (const side of [-1, 1]) {
-        const lane = side * TRACK_OFFSET;
-        ribbon(
-          meshes.sleepers,
-          piece,
-          lane,
-          lane,
-          SLEEPER_HALF,
-          RAIL_SLEEPER_COLOR,
-          0,
-          -SLEEPER_PERIOD,
-        );
-        for (const rail of [-1, 1]) {
-          const o = lane + rail * RAIL_OFFSET;
-          ribbon(meshes.rails, piece, o, o, 0, RAIL_RAIL_COLOR, RAIL_MIN_PX);
-        }
-      }
-    }
-  }
+  addDashes(
+    meshes.mid,
+    pieces.filter((p) => !isHigh(p)),
+  );
+  addViaducts(
+    meshes.high,
+    pieces.filter(isHigh),
+    caps.filter((c) => isHigh(c.piece)),
+  );
   for (const line of crossovers) {
     const points = line.map((p, k) => {
       const q = line[Math.max(k - 1, 0)] ?? p;
