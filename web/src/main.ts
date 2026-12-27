@@ -77,6 +77,7 @@ import {
 import {
   type BusGrip,
   dropCommand,
+  insertHandles,
   pickBusGrip,
   TAKEN_REASON,
   trashCommand,
@@ -1472,8 +1473,13 @@ let pointer: {
 let hover: { x: number; y: number } | null = null;
 let hoverCamera = "";
 let hoverRadius = 0;
+/** 地図に出している、バスの路線の途中をつまむ所の数。拡大率で変わる。 */
+let shownHandles = 0;
 /** ポインターを止めたまま地図のほうが動いたとき（キーでの移動や拡大）も、指しているマスと仮の表示を合わせる。 */
 function followCursor(): void {
+  if (tool.kind === "bus" && busHandles().length !== shownHandles) {
+    updatePreview();
+  }
   const key = `${camera.x},${camera.y},${camera.zoom}`;
   if (ghost !== null) {
     // 仮の表示は、指で地図を動かしても、仮に置いたマスに留める
@@ -1622,18 +1628,24 @@ function busStopAt(): Tile | null {
   if (cursor === null || cursorPoint === null || nearestTarget(railStations, cursorPoint, 0)) {
     return cursor;
   }
-  const reach = Math.max(BUS_REACH_MIN, targetReach(camera.zoom, touchScreen.matches));
-  return segmentAt(roadSegments, cursorPoint, reach)?.near ?? cursor;
+  return segmentAt(roadSegments, cursorPoint, busReach())?.near ?? cursor;
 }
+
+const busReach = () => Math.max(BUS_REACH_MIN, targetReach(camera.zoom, touchScreen.matches));
+/** これより引いていると、停留所をつままない（1 マスのピクセル）。どのマスに置くかも狙えない。 */
+const GRIP_MIN_ZOOM = 2;
+/** 区間の長さが、つまめる広さのこの倍より短ければ、途中をつまむ所を出さない。路線の上から地図を動かせる所を残す。 */
+const HANDLE_GAP_REACHES = 6;
+
+/** 路線の途中をつまむ所。 */
+const busHandles = () =>
+  insertHandles(openLines(busNetwork, busDraft), HANDLE_GAP_REACHES * busReach());
 
 /** 地図の位置 `point` でつまめる、バスの停留所か路線の途中。 */
 const busGripAt = (point: { x: number; y: number }): BusGrip | null =>
-  pickBusGrip(
-    busNetwork.lines,
-    openLines(busNetwork, busDraft),
-    point,
-    Math.max(BUS_REACH_MIN, targetReach(camera.zoom, touchScreen.matches)),
-  );
+  camera.zoom < GRIP_MIN_ZOOM
+    ? null
+    : pickBusGrip(busNetwork.lines, busHandles(), point, busReach());
 
 type BusProbe = Extract<WorkerToMain, { kind: "bus-probe" }>;
 /** 停留所を置けない理由の文。置けるなら null。 */
@@ -1687,6 +1699,9 @@ function dropBusGrip(grip: BusGrip, at: Tile, trashed: boolean): void {
   }
   const command = dropCommand(grip, to);
   if (command !== null) {
+    if (busDraft.first !== null && samePlace(busDraft.first, grip.at)) {
+      busDraft = { ...busDraft, first: to };
+    }
     sendCommand(command);
   }
 }
@@ -1896,10 +1911,12 @@ function updatePreview(): void {
     // 次のマスの答えが届くまでは、前の答えを出したままにして、印をちらつかせない
     const p = cursor === null ? null : busShown;
     const reason = p === null ? null : busRefusal(p);
+    const handles = busHandles();
+    shownHandles = handles.length;
     const next = p === null ? null : { at: { x: p.atX, y: p.atY }, ok: reason === null };
     geometry =
       busGrip === null
-        ? busPreview(busNetwork, busDraft, next, stationDoors())
+        ? busPreview(busNetwork, busDraft, next, stationDoors(), handles)
         : gripPreview(busNetwork, busGrip, overBusTrash ? null : next, stationDoors());
     if (p !== null && !overBusTrash) {
       tag = { refused: reason, chips: p.cost > 0 ? [costChip(p.cost, money)] : [] };

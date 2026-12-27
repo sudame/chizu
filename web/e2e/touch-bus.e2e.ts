@@ -10,7 +10,7 @@ type Point = { x: number; y: number };
 
 /** 停留所が x = 20 と 44 にある街でバスの道具を持ち、指の動きを送る関数を返す。 */
 async function holdBus(game: Game) {
-  await game.open([ROAD, { type: "CreateBusLine", from: [20, 32], to: [44, 32] }], 1);
+  await game.open([ROAD, { type: "CreateBusLine", from: [20, 32], to: [44, 32] }], 8);
   await game.panTo(32, 34);
   await pickTool(game.page, "bus");
   const cdp = await game.page.context().newCDPSession(game.page);

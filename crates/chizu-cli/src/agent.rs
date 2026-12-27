@@ -708,7 +708,7 @@ observe の removedCrosswalks:
       （結果の shortenedBusLines と removedBusLines に路線の id が出る）。
   {"type":"MoveBusStop","stop":{"index":n,"generation":g},"at":[x,y]}
       停留所を at のそばへ動かす。停留所は observe の bus.stops の id で指す。停まる路線はみな新しい所に停まり、
-      待っている人も一緒に移る。バス停を 1 つ置くのと同じ費用がかかる。at の近くにほかのバス停か駅があれば、そこに
+      待っている人も一緒に移る。結果の busLine には、停まる路線のうち 1 本が出る。バス停を 1 つ置くのと同じ費用がかかる。at の近くにほかのバス停か駅があれば、そこに
       まとめて費用はかからない。鉄道の駅を指すと、バスだけが移る。いまと同じ所か、路線がもう停まる所なら
       Denied（StationInLine）、バスの停まらない停留所なら Denied（NoSuchStation）。ほかの断る理由は CreateBusLine と同じ。
   {"type":"InsertBusStop","line":{"index":n,"generation":g},"after_index":i,"at":[x,y]}
@@ -716,6 +716,7 @@ observe の removedCrosswalks:
       Denied（NoSuchStation）。ほかの断る理由は ExtendBusLine と同じ。
   {"type":"RemoveBusStop","stop":{"index":n,"generation":g}}
       停留所を、停まるすべてのバスの路線から抜く。停留所が 1 つになる路線があれば Denied（TooFewStops）。
+      抜いた路線の id は結果の shortenedBusLines に出る。
   {"type":"RemoveLine","line":{"index":n,"generation":g}}
       路線をなくす。走っている列車も消える。バスの路線も指せて、どの路線も使わなくなったバス停は消える。
   {"type":"SetLineTrains","line":{"index":n,"generation":g},"trains":0..16}

@@ -2,7 +2,7 @@
 // バスの路線は、鉄道の路線と同じ一覧と主題図に並べるので、同じ形（`RailLineInfo`）にして渡す。
 
 import type { CommandMessage } from "../protocol/messages.ts";
-import { type BusGrip, insertHandles } from "./bus-grip.ts";
+import type { BusGrip, InsertHandle } from "./bus-grip.ts";
 import type { LineRef } from "./line-tool.ts";
 import { lineColorCode, MAX_LINE_TRAINS, type RailLineInfo } from "./lines.ts";
 import { WALKER_COLOR } from "./mover-colors.ts";
@@ -294,7 +294,7 @@ function insertSign(g: Geometry, at: Tile, color: Color): void {
   g.shape(x, y, 0.36, color, PLUS, 4.6);
 }
 
-/** 停留所をつまめる路線。延ばす路線を選んでいれば、その途中だけをつまめる。 */
+/** 途中をつまめる路線。延ばす路線を選んでいれば、それだけにする。 */
 export function openLines(net: BusNetwork, draft: BusDraft): BusLineInfo[] {
   const target = busTarget(draft, net.lines);
   return target === null ? net.lines : [target];
@@ -348,6 +348,7 @@ export function busPreview(
   draft: BusDraft,
   next: Next,
   stationDoors: readonly Tile[] = [],
+  handles: readonly InsertHandle[] = [],
 ): Geometry {
   const target = busTarget(draft, net.lines);
   const last = target?.stations.at(-1) ?? draft.first;
@@ -360,7 +361,7 @@ export function busPreview(
   const mine = target?.stations ?? (draft.first === null ? [] : [draft.first]);
   const own = onlyOn(net, target === null ? [] : [target], mine);
   nextStop(g, net, next, color, own, stationDoors);
-  for (const { line, at } of insertHandles(openLines(net, draft))) {
+  for (const { line, at } of handles) {
     insertSign(g, at, hex(lineColorCode(line.index)));
   }
   for (const s of net.stops) {

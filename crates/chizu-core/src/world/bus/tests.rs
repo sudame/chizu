@@ -698,11 +698,14 @@ fn a_stop_moved_onto_another_merges() {
     let other = w.rail().bus_lines().find(|(id, _)| *id != line).unwrap().0;
     run(&mut w, 1_500);
     let (stop, money) = (stops(&w, line)[0], w.money());
+    let running = w.rail().buses_on(line);
+    assert_eq!(running, 3);
     let c = Command::MoveBusStop {
         stop,
         at: at(-59, 0),
     };
     ok(w.apply(&c));
+    assert_eq!(w.rail().buses_on(line), running);
     assert_eq!(w.money(), money);
     assert_eq!(stops(&w, line)[0], stops(&w, other)[0]);
     assert_eq!(w.rail().bus_stops().count(), 3);
@@ -736,4 +739,68 @@ fn stops_can_be_put_between_and_taken_out() {
     run(&mut w, 1_500);
     w.check_refs().unwrap();
     assert_eq!(w.rail().buses_on(line), 3);
+}
+
+/// 鉄道の駅を動かすと、バスだけが移り、駅は残る。
+#[test]
+fn moving_a_call_off_a_rail_station_leaves_the_station() {
+    let (mut w, _, west, _) = rail_town(5, 3);
+    let from = w.bus_spot(west).unwrap().tile;
+    let to = at(0, 0);
+    ok(w.apply(&Command::CreateBusLine { from, to }));
+    let line = w.rail().bus_lines().next().unwrap().0;
+    run(&mut w, 500);
+    ok(w.apply(&Command::MoveBusStop {
+        stop: west,
+        at: at(-60, 0),
+    }));
+    assert_eq!(stop_tiles(&w, line)[0], at(-60, 0));
+    assert_eq!(w.rail().buses_on(line), 2);
+    assert!(w.rail().station(west).is_some());
+    w.check_refs().unwrap();
+    run(&mut w, 1_000);
+    w.check_refs().unwrap();
+}
+
+/// 環状の路線は、停留所が 2 つになると往復に戻る。
+#[test]
+fn a_loop_of_two_stops_goes_back_and_forth() {
+    let (mut w, line) = bus_town(2);
+    ok(w.apply(&Command::ExtendBusLine { line, at: at(0, 0) }));
+    ok(w.apply(&Command::ExtendBusLine {
+        line,
+        at: at(-130, 0),
+    }));
+    // 最後の停留所から最初の停留所へ戻る途中にも挿せる。
+    ok(w.apply(&Command::InsertBusStop {
+        line,
+        after_index: 2,
+        at: at(-60, 0),
+    }));
+    assert_eq!(stop_tiles(&w, line)[3], at(-60, 0));
+    run(&mut w, 600);
+    for (left, looped) in [(3, true), (2, false)] {
+        let stop = *stops(&w, line).last().unwrap();
+        ok(w.apply(&Command::RemoveBusStop { stop }));
+        let l = w.rail().bus_line(line).unwrap();
+        assert_eq!((l.stops.len(), l.looped), (left, looped));
+        w.check_refs().unwrap();
+        run(&mut w, 600);
+    }
+}
+
+/// 停留所が 2 つの路線も停まる停留所は、ほかの路線からも抜かない。
+#[test]
+fn a_shared_stop_stays_if_one_line_needs_it() {
+    let (mut w, line) = bus_town(2);
+    ok(w.apply(&Command::InsertBusStop {
+        line,
+        after_index: 0,
+        at: at(0, 0),
+    }));
+    let (from, to) = (at(0, 0), at(60, 0));
+    ok(w.apply(&Command::CreateBusLine { from, to }));
+    let stop = stops(&w, line)[1];
+    let remove = Command::RemoveBusStop { stop };
+    denied(&mut w, &remove, DenyReason::TooFewStops);
 }

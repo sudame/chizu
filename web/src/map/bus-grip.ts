@@ -64,24 +64,26 @@ export function gripStop(lines: readonly BusLineInfo[], stop: LineRef): BusGrip 
   return { kind: "move", stop: { index, generation }, at, links, taken, removable };
 }
 
-/** 路線の途中をつまめる所。 */
-export function insertHandles(
-  lines: readonly BusLineInfo[],
-): { line: BusLineInfo; after: number; at: Tile }[] {
+export type InsertHandle = { line: BusLineInfo; after: number; at: Tile };
+
+/** 路線の途中をつまめる所。となりの停留所が `gap` マスより近い区間には出さない。 */
+export function insertHandles(lines: readonly BusLineInfo[], gap: number): InsertHandle[] {
   return lines.flatMap((line) =>
-    line.calls.flatMap(({ middle }, after) =>
-      middle === null ? [] : [{ line, after, at: middle }],
-    ),
+    line.calls.flatMap(({ at, middle }, after) => {
+      const next = line.calls[(after + 1) % line.calls.length]?.at ?? at;
+      const near = Math.hypot(next.x - at.x, next.y - at.y) < gap;
+      return middle === null || near ? [] : [{ line, after, at: middle }];
+    }),
   );
 }
 
 /**
- * マスより細かい位置 `point` でつまめるもの。停留所は `lines` のどれでも、途中は `open` の路線だけをつまめる。
+ * マスより細かい位置 `point` でつまめるもの。停留所は `lines` のどれでも、途中は `handles` だけをつまめる。
  * 停留所が近くにあれば、途中より先に選ぶ。
  */
 export function pickBusGrip(
   lines: readonly BusLineInfo[],
-  open: readonly BusLineInfo[],
+  handles: readonly InsertHandle[],
   point: { x: number; y: number },
   reach: number,
 ): BusGrip | null {
@@ -99,7 +101,7 @@ export function pickBusGrip(
   if (stop !== null) {
     return gripStop(lines, stop);
   }
-  const handle = nearest(insertHandles(open));
+  const handle = nearest(handles);
   if (handle === null) {
     return null;
   }

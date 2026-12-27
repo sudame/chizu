@@ -211,7 +211,9 @@ impl World {
         if !closes {
             stops.push(self.settle_call(call));
         }
-        let gone = self.rail.reshape_bus_line(line, stops, closes, segments);
+        let gone = self
+            .rail
+            .reshape_bus_line(line, stops, closes, segments, None);
         self.forget_bus_trips(gone);
         Ok(())
     }
@@ -264,7 +266,9 @@ impl World {
             for s in stops.iter_mut().filter(|s| **s == stop) {
                 *s = new;
             }
-            let gone = self.rail.reshape_bus_line(id, stops, looped, segments);
+            let gone = self
+                .rail
+                .reshape_bus_line(id, stops, looped, segments, Some((stop, new)));
             self.forget_bus_trips(gone);
         }
         self.rail.sweep_bus_stops();
@@ -295,7 +299,9 @@ impl World {
         let segments = self.bus_segments(&spots, looped)?;
         self.can_pay_stops(&[call])?;
         stops.insert(after + 1, self.settle_call(call));
-        let gone = self.rail.reshape_bus_line(line, stops, looped, segments);
+        let gone = self
+            .rail
+            .reshape_bus_line(line, stops, looped, segments, None);
         self.forget_bus_trips(gone);
         Ok(())
     }
@@ -313,7 +319,9 @@ impl World {
             plans.push((id, stops, looped, segments));
         }
         for (id, stops, looped, segments) in plans {
-            let gone = self.rail.reshape_bus_line(id, stops, looped, segments);
+            let gone = self
+                .rail
+                .reshape_bus_line(id, stops, looped, segments, None);
             self.forget_bus_trips(gone);
         }
         self.rail.sweep_bus_stops();
@@ -360,7 +368,7 @@ impl World {
             let gone = match segments {
                 None => self.rail.remove_bus_line(id).expect("路線がない"),
                 Some(_) if left == stops => Vec::new(),
-                Some(s) => self.rail.reshape_bus_line(id, left, looped, s),
+                Some(s) => self.rail.reshape_bus_line(id, left, looped, s, None),
             };
             self.forget_bus_trips(gone);
         }

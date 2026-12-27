@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type BusLineInfo, gripPreview } from "./bus.ts";
-import { dropCommand, gripStop, pickBusGrip, trashCommand } from "./bus-grip.ts";
+import { dropCommand, gripStop, insertHandles, pickBusGrip, trashCommand } from "./bus-grip.ts";
 import { BUS_ID } from "./lines.ts";
 
 /** x の並びの所に停留所を置いた路線。停留所の添え字は x と同じにする。 */
@@ -24,7 +24,7 @@ const stop = (index: number) => ({ index, generation: 0 });
 describe("停留所をつまむ", () => {
   it("停まるすべての路線の、となりの停留所とつなぐ", () => {
     const lines = [line(0, [0, 20, 40]), line(1, [20, 80])];
-    const grip = pickBusGrip(lines, lines, point(21), 2);
+    const grip = pickBusGrip(lines, [], point(21), 2);
     expect(grip).toMatchObject({ kind: "move", at: at(20), removable: false });
     expect(grip?.links.map((l) => l.from.x)).toEqual([0, 40, 80]);
     expect(new Set(grip?.links.map((l) => l.color)).size).toBe(2);
@@ -65,8 +65,8 @@ describe("停留所をつまむ", () => {
 describe("路線の途中をつまむ", () => {
   it("開いている路線の途中だけをつまみ、停留所のあいだに足す", () => {
     const [a, b] = [line(0, [0, 20, 40]), line(1, [100, 140])];
-    expect(pickBusGrip([a, b], [a], point(120), 2)).toBeNull();
-    const grip = pickBusGrip([a, b], [a], point(30), 2);
+    expect(pickBusGrip([a, b], insertHandles([a], 8), point(120), 2)).toBeNull();
+    const grip = pickBusGrip([a, b], insertHandles([a], 8), point(30), 2);
     expect(grip?.links.map((l) => l.from.x)).toEqual([20, 40]);
     expect(grip && dropCommand(grip, at(33))).toMatchObject({
       kind: "InsertBusStop",
@@ -78,9 +78,13 @@ describe("路線の途中をつまむ", () => {
     expect(grip && trashCommand(grip)).toBeNull();
   });
 
+  it("短い区間には、つまむ所を出さない", () => {
+    expect(insertHandles([line(0, [0, 6, 40])], 8).map((h) => h.after)).toEqual([1]);
+  });
+
   it("停留所が近ければ、途中より先に選ぶ", () => {
     const a = line(0, [0, 4]);
-    expect(pickBusGrip([a], [a], point(1.4), 3)?.kind).toBe("move");
+    expect(pickBusGrip([a], insertHandles([a], 0), point(1.4), 3)?.kind).toBe("move");
   });
 });
 
