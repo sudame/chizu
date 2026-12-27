@@ -903,6 +903,15 @@ impl Network {
             })
     }
 
+    /// 街の外とのつながりをなくす。道はそのまま残す。
+    #[cfg(test)]
+    pub(crate) fn cut_outside(&mut self) {
+        let ids: Vec<NodeId> = self.nodes.iter().map(|(id, _)| id).collect();
+        for id in ids {
+            self.nodes.get_mut(id).expect("ノードがない").outside = false;
+        }
+    }
+
     fn add_node(&mut self, t: TilePos, outside: bool) -> NodeId {
         self.nodes.insert(Node {
             pos: tile_center(t),

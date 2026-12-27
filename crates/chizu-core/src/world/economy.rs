@@ -1,6 +1,6 @@
 //! 財政と人口のマイルストーン。
 //!
-//! - 収支：住民の賃金（教育の届く家ほど高い）と職場の利益に区画の種類ごとの税率をかけた税収と、共同の駐車場の料金から、
+//! - 収支：住民の賃金（教育の届く家ほど高い）と職場の利益に区画の種類ごとの税率をかけた税収と、共同の駐車場の料金と、街の外へ売った電気から、
 //!   道路、施設、鉄道の維持費と、街の政策（[`crate::policy`]）の費用と、借りたお金の利子（[`super::loan`]）を引く。
 //!   1 日あたりの見込みを [`World::finances`] で出し、ゲーム内の 1 時間ごとにその 1/24 を所持金に足す。
 //!   24 で割り切れない端数は持ち越すので、何時間たっても 1 日あたりの見込みとずれない。
@@ -45,6 +45,12 @@ pub const ROAD_UPKEEP_PERMILLE_PER_DAY: i64 = 10;
 /// 発電所の維持費（0.3 ほど）よりずっと高く、買い続ければ 4 日ほどで、同じ量の発電所を建てる費用を超える。
 /// 急いで育てたいときや、発電所のお金が貯まるまでのつなぎに向く。
 pub const BOUGHT_POWER_PRICE: i64 = 4;
+
+/// 街の外へ売る電気の、1 日に 1 を受け取る量。1 あたり 0.5 になる。
+///
+/// 発電所の維持費（1 あたり 0.3 ほど）より少し高いだけなので、余りの維持費は戻るが、売るために建てるか
+/// 改良しても、費用が戻るまでに 60〜100 日かかる。
+pub const SOLD_POWER_PER_MONEY: i64 = 2;
 
 /// 始めたときに買えるチャンクの数。最初から買ってあるチャンクは数えない。
 pub const INITIAL_CHUNK_SLOTS: u32 = 6;
@@ -170,6 +176,8 @@ pub struct Finances {
     /// 1 時間ごとの足し引きには入れない。
     /// 路線ごとの分は [`crate::Rail::line_finances`] で求める。
     pub fares: Money,
+    /// 余った電気を街の外へ売った収入。
+    pub sold_power: Money,
     /// 道路の維持費。外部接続の高速道路は含めない。
     pub road_upkeep: Money,
     /// 発電所と浄水場の維持費。添え字は [`ServiceKind::utility_slot`]。
@@ -192,7 +200,9 @@ impl Finances {
     pub fn income(&self) -> Money {
         self.taxes
             .iter()
-            .fold(self.parking_fees + self.fares, |a, b| a + *b)
+            .fold(self.parking_fees + self.fares + self.sold_power, |a, b| {
+                a + *b
+            })
     }
 
     pub fn expenses(&self) -> Money {
@@ -386,6 +396,7 @@ impl World {
                 None => f.parking_upkeep = f.parking_upkeep + upkeep,
             }
         }
+        f.sold_power = Money(round::div_floor(self.sold_power(), SOLD_POWER_PER_MONEY));
         f.loan_interest = self.loan_interest();
         if self.policies.any() {
             let costs = self.policy_costs();
@@ -400,6 +411,12 @@ impl World {
     pub fn bought_power(&self) -> i64 {
         let bought = crate::service::bought_power(&self.network, &self.facilities, &self.buildings);
         i64::try_from(bought).expect("買う電気の量があふれた")
+    }
+
+    /// 街の外へ売っている電気の量。
+    pub fn sold_power(&self) -> i64 {
+        let sold = crate::service::sold_power(&self.network, &self.facilities, &self.buildings);
+        i64::try_from(sold).expect("売る電気の量があふれた")
     }
 
     /// 街の外から電気を買っているか。
@@ -814,6 +831,48 @@ mod tests {
         set(&mut w, false);
         assert!(dark(&w) > 0);
         assert_eq!(w.finances(), base);
+    }
+
+    /// 余った電気は、街の需要と同じ量まで外へ売れ、街の外につながっていなければ売れない。
+    #[test]
+    fn spare_power_is_sold_up_to_the_demand() {
+        let mut w = grown_city();
+        let demand: u64 = w.buildings().iter().map(|(_, b)| building_demand(b)).sum();
+        let own = |w: &World| -> u64 {
+            let plants = w.facilities.iter();
+            plants
+                .filter(|f| f.kind == ServiceKind::PowerPlant)
+                .map(|f| f.stats().capacity)
+                .sum()
+        };
+        let spare = own(&w) - demand;
+        assert!(spare > 0);
+        let sold = i64::try_from(spare.min(demand)).unwrap();
+        assert_eq!(w.sold_power(), sold);
+        let f = w.finances();
+        assert_eq!(f.sold_power.0, sold / SOLD_POWER_PER_MONEY);
+        let taxes = f.taxes.iter().fold(Money(0), |a, b| a + *b);
+        assert_eq!(f.income(), taxes + f.parking_fees + f.fares + f.sold_power);
+
+        // 発電所をいくら足しても、需要より多くは売れない。
+        let plant = w
+            .facilities
+            .iter()
+            .find(|f| f.kind == ServiceKind::PowerPlant)
+            .copied()
+            .unwrap();
+        while own(&w) <= 3 * demand {
+            w.facilities.push(plant);
+        }
+        assert_eq!(w.sold_power(), i64::try_from(demand).unwrap());
+
+        let mut inland = w.clone();
+        inland.network.cut_outside();
+        assert_eq!(inland.sold_power(), 0);
+
+        // 需要を満たせない街は売らない。
+        w.facilities.retain(|f| f.kind != ServiceKind::PowerPlant);
+        assert_eq!(w.sold_power(), 0);
     }
 
     #[test]

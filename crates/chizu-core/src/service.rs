@@ -748,6 +748,20 @@ pub fn bought_power(network: &Network, facilities: &[Facility], buildings: &Buil
         .sum()
 }
 
+/// 街の外へ売っている電気の量。街の外につながった網ごとの、需要を満たしたあとの余りである。
+///
+/// 売れるのは、その網の需要と同じ量までである。家も店もない所に発電所だけを並べても稼げない。
+pub fn sold_power(network: &Network, facilities: &[Facility], buildings: &Buildings) -> u64 {
+    let mut t = tally(network, facilities, buildings, false);
+    outside_components(network, &mut t.comps)
+        .into_iter()
+        .map(|c| {
+            let Balance { capacity, demand } = t.balance[c][0];
+            capacity.saturating_sub(demand).min(demand)
+        })
+        .sum()
+}
+
 /// 区間の上の点。区間の `a` の端からの道のり（mm）で表す。
 #[derive(Clone, Copy)]
 pub(crate) struct OnSegment {

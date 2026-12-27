@@ -65,7 +65,7 @@ export const serviceCode = (service: ServiceName): number => SERVICE_NAMES.index
 export type PolicyName = "ParkCare" | "QuietRoads" | "CleanIndustry" | "BuyPower" | "HousingAid";
 
 /** chizu-wasm の finance の数の個数。 */
-export const FINANCE_LENGTH = 46;
+export const FINANCE_LENGTH = 47;
 
 /** chizu-wasm の carless の、固定の並びの個数。そのあとに世帯の多い区切りの `[x, y, 世帯の数]` が続く。 */
 export const CARLESS_FIXED = 6;

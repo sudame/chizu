@@ -112,6 +112,9 @@ observe の fires（火事。人口が 8,000 を超えると起き始める）:
   saved24h と burnt24h 直近の 1 日に、消し止めた建物と焼け落ちた建物のあったマス。焼け落ちると空き地に戻り、需要があればまた建つ。
   減らすには、burnt24h の近くに消防分署か消防署を置く。届き方は map --layer fire で見える（住宅だけ）。
 observe の utilities（power と water）:
+  sold 街の外へ売っている量（水道はいつも 0）。街の外につながった道路網の余りを、その網の需要と同じ量まで、
+  何もしなくても 1 あたり 1 日 0.5 で売る。収入は financesPerDay.soldPower に出る。
+  余りは街の発電所の分だけで、BuyPower で買える量は含めない。
   bought 街の外から買っている量（BuyPower。買っていなければ 0 で、水道はいつも 0）。capacity には、買える量も入る。
   capacity と demand 道路網をまたいだ供給量と需要の合計。この合計から余りは出さない。つながっていない施設の分まで足されて、
   主の網が足りないのに余っているように見えるからである。余りは次の 2 つに分けて読む。
@@ -2826,6 +2829,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
             .map(|f| json!({"at": [f.front.x, f.front.y]}))
             .collect();
         json!({
+            "sold": if slot == 0 { world.sold_power() } else { 0 },
             "bought": if slot == 0 && world.buys_power() { world.bought_power() } else { 0 },
             "capacity": capacity,
             "demand": need,
@@ -2874,6 +2878,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
         fares,
         policies: policy_costs,
         loan_interest,
+        sold_power,
     } = finances;
     let upkeep_of = |k: ServiceKind| match k.utility_slot() {
         Some(slot) => facility_upkeep[slot].0,
@@ -2924,6 +2929,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
             "lateLoss": late_loss.0,
             "parkingFees": parking_fees.0,
             "fares": fares.0,
+            "soldPower": sold_power.0,
             "roadUpkeep": road_upkeep.0,
             "facilityUpkeep": by_service(upkeep_of),
             "railUpkeep": rail_upkeep.0,
@@ -3879,6 +3885,7 @@ const WATCHED: &[&str] = &[
     "/financesPerDay/net",
     "/financesPerDay/parkingFees",
     "/financesPerDay/fares",
+    "/financesPerDay/soldPower",
     "/financesPerDay/loan/amount",
     "/parking/fee",
     "/parking/lotsNotOnRoad/count",
