@@ -45,6 +45,7 @@ pub const LEGEND: &str = "\
   T        線路（複線。駅の外のマス）
   =        私道の通るマス（私道の敷地の住宅の、端の列。私道の脇の枠もこの列にある。駐車場と建物より先に出す）
   p        建物の駐車場に切り欠いたマス（建物より先に出す。前面の帯のように 1 マスの一部だけの切り欠きも p にする）
+  &        燃えている建物（建物のほかの文字より先に出す）
   * ^ %    電気か水が届いていない建物（* 電気だけ、^ 水だけ、% 両方。R D C I O の代わりに出す）
   R D C I O  建物（住宅（高密度）、住宅（低密度）、商業、工業、オフィスの区画に建っている。電気も水も届いている）
   r d c i o  建物のない区画（同じ並び）
@@ -243,6 +244,8 @@ struct Cell {
     unpowered: u32,
     /// 水が届いていない建物のマスの数。
     dry: u32,
+    /// 燃えている建物のマスの数。
+    burning: u32,
     zone: [u32; Zone::ALL.len()],
     /// 水辺と買った土地は、全部のマスではなく見本のマスで数える。
     samples: u32,
@@ -364,6 +367,9 @@ impl Cell {
         }
         if self.lot > 0 && self.lot >= self.building.iter().sum::<u32>() {
             return 'p';
+        }
+        if self.burning > 0 {
+            return '&';
         }
         if let Some(i) = argmax(&self.building) {
             // 電気か水が届いていない建物は、区画の種類より先にそれを出す。
@@ -562,10 +568,11 @@ pub fn render(
             }
         });
     }
-    for (_, b) in world.buildings().iter() {
+    for (id, b) in world.buildings().iter() {
         grid.each_tile_in(b.area, |cell, _| {
             cell.building[zone_slot(b.zone)] += 1;
             cell.unpowered += u32::from(!b.supply.power);
+            cell.burning += u32::from(world.fires().is_burning(id));
             cell.dry += u32::from(!b.supply.water);
         });
     }

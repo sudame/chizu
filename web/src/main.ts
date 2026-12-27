@@ -22,6 +22,7 @@ import {
   parseFinance,
   setupFinance,
 } from "./finance.ts";
+import { fireNotices, parseFires } from "./fires.ts";
 import { highwayEnd, setupFirstSteps, startView } from "./first-steps.ts";
 import {
   carlessByFee,
@@ -2983,6 +2984,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     markLocked(toolButtons, milestone);
     renderOverview(overview);
     noticeCenter.set("debt", debtNotices(overview.publicFunding));
+    const fires = parseFires(message.fires);
+    labels.setFires(fires.burning);
+    noticeCenter.set("fire", fireNotices(fires));
     refreshLandOffer();
     firstSteps.population(overview.population);
     lotShortageSince = trackLotShortage(lotShortageSince, message.lotShortage, message.tick);

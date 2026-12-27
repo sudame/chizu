@@ -1377,6 +1377,29 @@ impl Sim {
         out
     }
 
+    /// 街の火事を、次の数で返す。燃えている建物の数 n、直近の 1 日に消し止めた数、
+    /// 燃えている建物 n 棟の真ん中の `[x, y]`、直近の 1 日に焼け落ちた建物のあったマスの `[x, y]`（新しい順）が続く。
+    /// 状態は変えない。
+    pub fn fires(&self) -> Vec<f64> {
+        let fires = self.world.fires();
+        let saved = fires.ended().iter().filter(|e| e.saved).count();
+        let mut out = vec![fires.burning().len() as f64, saved as f64];
+        for (id, _) in fires.burning() {
+            let area = self
+                .world
+                .buildings()
+                .get(id)
+                .expect("燃えている建物は建物の表にある")
+                .area;
+            out.push((area.min.x + area.max.x + 1) as f64 / 2.0);
+            out.push((area.min.y + area.max.y + 1) as f64 / 2.0);
+        }
+        for e in fires.ended().iter().rev().filter(|e| !e.saved) {
+            out.extend([e.front.x as f64, e.front.y as f64]);
+        }
+        out
+    }
+
     /// 家の正面のマスが `at` から [`chizu_core::car_place::SHARED_LOT_RADIUS`] マスの中にある、車を持てない世帯の数。
     /// 共同の駐車場を `at` に置く前に、届く範囲の中の世帯を見せるのに使う。状態は変えない。
     pub fn carless_in_range(&self, at: TilePos) -> f64 {

@@ -280,6 +280,7 @@ function sendOverview(sim: Simulation, now: number, paused: boolean, force = fal
     lotShortage: [...sim.lot_shortage()],
     parkingShortage: [...sim.parking_shortage()],
     carless: [...sim.carless()],
+    fires: [...sim.fires()],
     tick: sim.current_tick(),
   });
 }
