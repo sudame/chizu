@@ -8,7 +8,7 @@
     <path fill="#f2b84b" d="M32 0h32v25H32z"/>
     <path fill="#7fa6ec" d="M0 34h23v30H0z"/>
     <g transform="translate(32 60) scale(1.15)">
-      <path fill="#1a73e8" stroke="#fff" stroke-width="3.5" d="M0 0C-4-9-17-17-17-30a17 17 0 0 1 34 0C17-17 4-9 0 0z"/>
+      <path fill="#22315e" stroke="#fff" stroke-width="3.5" d="M0 0C-4-9-17-17-17-30a17 17 0 0 1 34 0C17-17 4-9 0 0z"/>
       <path fill="#fff" d="M-9-30 0-39 9-30v9H-9z"/>
     </g>
   </g>
