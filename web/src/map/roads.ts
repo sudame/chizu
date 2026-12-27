@@ -387,6 +387,34 @@ export class Geometry {
     v(bx, by, -1, along);
   }
 
+  /**
+   * ワールド座標の点を順に結ぶ帯。`nx`、`ny` は点での帯の幅の向き（長さ 1）で、隣の区切りと共有するので、曲線でも
+   * 継ぎ目が開かない。`along` は破線を数える位置で、`dash` は `strip` の `dashPx` と同じである。
+   */
+  ribbon(
+    points: readonly { x: number; y: number; nx: number; ny: number; along: number }[],
+    half: number,
+    color: Color,
+    min: number,
+    dash = 0,
+  ): void {
+    for (let k = 0; k + 1 < points.length; k++) {
+      const p = points[k];
+      const q = points[k + 1];
+      if (p === undefined || q === undefined) {
+        continue;
+      }
+      const v = (c: typeof p, s: number) =>
+        this.#vertex(c.x, c.y, c.nx * s, c.ny * s, half, min, color, 0, c.along, dash);
+      v(p, 1);
+      v(p, -1);
+      v(q, 1);
+      v(q, 1);
+      v(p, -1);
+      v(q, -1);
+    }
+  }
+
   /** ワールド座標の頂点を、最初の頂点から扇に三角形に分けて塗る凸の多角形。縮尺によらず世界の大きさで描く。 */
   polygon(points: readonly (readonly [number, number])[], color: Color): void {
     const first = points[0];
@@ -1380,8 +1408,6 @@ const MESH_NAMES = [
   "bodies",
   "lotEdges",
   "lotLines",
-  "parked",
-  "parkedFine",
   "ridges",
   "roofs",
   "marks",
@@ -1453,9 +1479,6 @@ export function roadDrawOrder(zoom: number, blink: 0 | 1 = 0): [MeshName, number
     // 駐車場の縁は寄りの描き方に合わせ、枠の白線は車と人と同じ倍率で溶け込む（枠が細かすぎる倍率では描かない）
     ["lotEdges", w.detail],
     ["lotLines", w.movers],
-    // 停まっている車は、車と人と同じ倍率で溶け込む。窓と屋根は細部の段で足す
-    ["parked", w.movers],
-    ["parkedFine", w.fine],
     // 低い段階の住宅の棟の線は寄りの途中から描き、細部の段では屋根の形を同じ位置に描き足す（detail.ts）
     ["ridges", w.ridges],
     ["roofs", w.fine],
@@ -1576,12 +1599,6 @@ export class RoadLayer {
     this.#upload("facilities", meshes.facilities);
     this.#upload("bodies", meshes.bodies);
     this.#upload("marks", meshes.marks);
-  }
-
-  /** 停まっている車（parked.ts）。 */
-  setParked(meshes: { cars: MeshSource; fine: MeshSource }): void {
-    this.#upload("parked", meshes.cars);
-    this.#upload("parkedFine", meshes.fine);
   }
 
   setRoads(meshes: RoadMeshes): void {

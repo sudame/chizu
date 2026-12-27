@@ -1,10 +1,17 @@
 // 主題図「公共交通」（docs/map-style.md の「主題図」）。駅まで歩く範囲の円、路線、駅を、薄めた地図の上に重ねる。
-// 値は chizu-wasm の rail_stats が、1 秒ほどごとに送る。列車ごとの混み具合は、列車の描き方（trains.ts）が窓の濃さで見せる。
+// 値は chizu-wasm の rail_stats が、1 秒ほどごとに送る。列車ごとの混み具合は、列車の描き方（trains.ts）が屋根の濃さで見せる。
 
 import { BUS_WALK_RADIUS, type BusStats, type BusStop } from "./bus.ts";
 import { laneLayout, lineColorCode, MAX_LANES, type RailLineInfo } from "./lines.ts";
 import { type Color, hex } from "./palette.ts";
 import type { RailStation } from "./rail.ts";
+import {
+  type CoursePiece,
+  coursePieces,
+  type NodeCuts,
+  pieceOffsets,
+  ribbon,
+} from "./rail-course.ts";
 import { Geometry, type Tile } from "./roads.ts";
 import { STATION_WALK_RADIUS } from "./tools.ts";
 
@@ -207,6 +214,7 @@ export function transitMeshes(
   stations: readonly RailStation[],
   stats: RailStats | null,
   buses: { stops: readonly BusStop[]; stats: BusStats | null } = { stops: [], stats: null },
+  cuts: NodeCuts = new Map(),
 ): TransitMeshes {
   const origin = stations[0]?.min ?? buses.stops[0]?.at ?? lines[0]?.tracks[0]?.a ?? { x: 0, y: 0 };
   const meshes: TransitMeshes = {
@@ -239,7 +247,7 @@ export function transitMeshes(
     );
   }
   const loads = [...(stats?.lines ?? []), ...(buses.stats?.lines ?? [])];
-  addLines(meshes.lines, lines, new Map(loads.map((l) => [stationKey(l), l])));
+  addLines(meshes.lines, lines, new Map(loads.map((l) => [stationKey(l), l])), cuts);
   for (const stop of buses.stops) {
     const s = busStat.get(stationKey(stop));
     const [x, y] = [stop.at.x + 0.5, stop.at.y + 0.5];
@@ -266,6 +274,7 @@ function addLines(
   g: Geometry,
   lines: readonly RailLineInfo[],
   stats: ReadonlyMap<string, LineStat>,
+  cuts: NodeCuts,
 ): void {
   const key = (a: Tile, b: Tile) => {
     const first = a.x < b.x || (a.x === b.x && a.y <= b.y);
@@ -285,9 +294,8 @@ function addLines(
     list.sort((x, y) => x - y);
   }
   type Piece = {
-    a: Tile;
-    b: Tile;
-    offset: number;
+    course: CoursePiece;
+    offsets: [number, number];
     scale: number;
     line: RailLineInfo;
     load: number;
@@ -295,7 +303,7 @@ function addLines(
   const pieces: Piece[] = [];
   for (const line of live) {
     const stat = stats.get(`${line.index}.${line.generation}`);
-    line.tracks.forEach(({ a, b }, t) => {
+    const laid = line.tracks.map(({ a, b }, t) => {
       const list = users.get(key(a, b)) ?? [line.index];
       const lanes = Math.min(list.length, MAX_LANES);
       // 並べる路線の数が多いときは、縁取りまで入れて線路の幅に収まるよう細くする
@@ -306,8 +314,19 @@ function addLines(
       const offset = (slot - (lanes - 1) / 2) * pitch;
       const forward = a.x < b.x || (a.x === b.x && a.y <= b.y);
       const load = stat?.trackPermille[t] ?? 0;
-      pieces.push({ a, b, offset: forward ? offset : -offset, scale, line, load });
+      return { offset: forward ? offset : -offset, scale, load };
     });
+    for (const course of coursePieces(line.tracks, cuts)) {
+      const on = course.tracks.map((t) => laid[t.track]);
+      pieces.push({
+        course,
+        offsets: pieceOffsets(course, (t) => laid[t]?.offset ?? 0),
+        scale: Math.min(...on.map((t) => t?.scale ?? 1)),
+        line,
+        // つなぎは、前後の線路の混んだほうの色にする
+        load: Math.max(...on.map((t) => t?.load ?? 0)),
+      });
+    }
   }
   // 縁取りをすべて引いてから線を重ねる。折れ目で、隣の線路の縁取りが線にかからない
   const running = pieces.filter((p) => !p.line.stopped && p.line.allowed > 0);
@@ -316,10 +335,11 @@ function addLines(
     const t = level / (CROWD_LEVELS.length - 1);
     const half = LINE_HALF + GAP + CROWD_BAND_MIN + (CROWD_BAND_MAX - CROWD_BAND_MIN) * t;
     const px = LINE_PX + GAP_PX + CROWD_PX_MIN + (CROWD_PX_MAX - CROWD_PX_MIN) * t;
-    g.strip(p.a, p.b, p.offset, half * p.scale, CROWD_LEVELS[level]?.color ?? hex("#63d668"), px);
+    const color = CROWD_LEVELS[level]?.color ?? hex("#63d668");
+    ribbon(g, p.course, ...p.offsets, half * p.scale, color, px);
   }
   for (const p of running) {
-    g.strip(p.a, p.b, p.offset, (LINE_HALF + GAP) * p.scale, GAP_COLOR, LINE_PX + GAP_PX);
+    ribbon(g, p.course, ...p.offsets, (LINE_HALF + GAP) * p.scale, GAP_COLOR, LINE_PX + GAP_PX);
   }
   for (const p of pieces) {
     const dim = p.line.stopped;
@@ -327,7 +347,7 @@ function addLines(
     // 走らせる列車が 0 本の路線は薄く描く
     const color: Color = p.line.allowed === 0 && !dim ? [base[0], base[1], base[2], 0.5] : base;
     const half = LINE_HALF * p.scale * (dim ? 0.6 : 1);
-    g.strip(p.a, p.b, p.offset, half, color, LINE_PX);
+    ribbon(g, p.course, ...p.offsets, half, color, LINE_PX);
   }
 }
 

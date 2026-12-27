@@ -2,6 +2,7 @@
 // 路線は中核の `RailLine` で、駅の並びと、通る線路を持つ。色は路線の添え字の順に 8 色を回して当てる。
 
 import { hex } from "./palette.ts";
+import { coursePieces, type NodeCuts, pieceOffsets, ribbon } from "./rail-course.ts";
 import { Geometry, type Tile } from "./roads.ts";
 
 /** 路線の色。路線の添え字の順に当てる。車の色の表と、道路と信号の色から離してある（docs/design.md の 3.10 の 8）。 */
@@ -242,8 +243,9 @@ export type LineMeshes = {
 /**
  * 路線を線路の上に路線の色で重ねる。止まっている路線は描かない。
  * 同じ線路を通る路線が複数あるときは、路線の添え字の順に横へ並べる（線路の幅に収まるよう太さを抑え、並べきれない分は最後の位置に束ねる）。
+ * 線路の曲線（`cuts`）に沿わせる。
  */
-export function lineMeshes(lines: readonly RailLineInfo[]): LineMeshes {
+export function lineMeshes(lines: readonly RailLineInfo[], cuts: NodeCuts = new Map()): LineMeshes {
   const live = lines.filter((l) => !l.stopped && l.tracks.length > 0);
   const origin = live[0]?.tracks[0]?.a ?? { x: 0, y: 0 };
   const meshes: LineMeshes = { far: new Geometry(origin), near: new Geometry(origin) };
@@ -270,7 +272,7 @@ export function lineMeshes(lines: readonly RailLineInfo[]): LineMeshes {
   }
   for (const line of live) {
     const color = hex(lineColorCode(line.index));
-    for (const { a, b } of line.tracks) {
+    const lanes = line.tracks.map(({ a, b }) => {
       const list = users.get(key(a, b)) ?? [line.index];
       const { lanes, half, pitch } = laneLayout(list.length);
       // 並べきれない路線は最後の位置に束ねる
@@ -278,10 +280,15 @@ export function lineMeshes(lines: readonly RailLineInfo[]): LineMeshes {
       // a から b への右が正。線路の中心線を中心に、lanes 本を等しい幅で並べる
       const offset = (slot - (lanes - 1) / 2) * pitch;
       const forward = a.x < b.x || (a.x === b.x && a.y <= b.y);
-      const shift = forward ? offset : -offset;
-      meshes.far.strip(a, b, shift, half, color, LINE_MIN_PX);
+      return { shift: forward ? offset : -offset, half };
+    });
+    for (const piece of coursePieces(line.tracks, cuts)) {
+      const [from, to] = pieceOffsets(piece, (t) => lanes[t]?.shift ?? 0);
+      const half = Math.min(...piece.tracks.map((t) => lanes[t.track]?.half ?? LINE_HALF));
       const nearHalf = Math.min(LINE_NEAR_HALF, half);
-      meshes.near.strip(a, b, shift * (nearHalf / half), nearHalf, color, LINE_NEAR_MIN_PX);
+      const k = nearHalf / half;
+      ribbon(meshes.far, piece, from, to, half, color, LINE_MIN_PX);
+      ribbon(meshes.near, piece, from * k, to * k, nearHalf, color, LINE_NEAR_MIN_PX);
     }
   }
   return meshes;

@@ -45,6 +45,15 @@ test("駅を押すと、検査の欄に駅の様子が出る", async ({ page, ga
   for (const name of ["待っている人", "徒歩圏の世帯", "止まる路線"]) {
     await expect(names.filter({ hasText: name })).not.toHaveCount(0);
   }
+  // 乗った人と降りた人を切り替えると、問い合わせ直しても選んだ側のまま残る
+  const alight = page.locator('[data-station-side="alight"]');
+  await expect(alight).toHaveAttribute("aria-pressed", "false");
+  await alight.click();
+  await expect(alight).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('[data-station-side="board"]')).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
 });
 
 test("3 日乗る人のいない駅を、通知センターが知らせる", async ({ page, game }) => {

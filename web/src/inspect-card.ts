@@ -1,6 +1,7 @@
 // 検査の欄の絵。押したものの暮らしぶりを、顔、人の形、棒、絵と数で見せる。文の説明は title と aria-label に置く。
 // 中身は数と、このファイルの決まった文だけから作るので、HTML の文字列で組み立てる。
 
+import { BURN_MINUTES, BURNING_MINUTE_TICKS, type Burning, savedLikely } from "./fires.ts";
 import type { Happiness, InspectDetail, InspectLink, LifeStage } from "./inspect-detail.ts";
 import {
   type BuildingView,
@@ -10,7 +11,6 @@ import {
   type StationView,
 } from "./inspector.ts";
 import { GLYPH_PATHS } from "./map/facility-symbols.ts";
-import { lineColorCode, lineName } from "./map/lines.ts";
 import { facilityStyle } from "./map/palette.ts";
 import { patchMarkup } from "./patch-dom.ts";
 import { SERVICE_NAMES } from "./protocol/messages.ts";
@@ -227,7 +227,7 @@ function workCard(view: BuildingView, d: InspectDetail): string {
   ].join("");
 }
 
-function facilityMark(view: FacilityView | StationView): string {
+export function facilityMark(view: FacilityView | StationView): string {
   const service = view.kind === "station" ? "Station" : view.service;
   const style = facilityStyle(SERVICE_NAMES.indexOf(service) + 1);
   return `<svg class="facility-mark" viewBox="-1.8 -1.8 3.6 3.6" aria-hidden="true"><circle r="1.8" fill="${style.circle}" /><path d="${GLYPH_PATHS[style.glyph]}" fill="#fff" /></svg>`;
@@ -268,42 +268,10 @@ function facilityCard(view: FacilityView, d: InspectDetail | null): string {
   return head(facilityMark(view) + pips, upkeep) + body.join("");
 }
 
-function stationCard(view: StationView): string {
-  const lines = view.lines.map(
-    (l) =>
-      `<span class="line-chip" style="background: ${lineColorCode(l)}" title="${lineName(l)}" role="img" aria-label="${lineName(l)}">${icon("rail")}</span>`,
-  );
-  const homes =
-    view.households === null ? [] : [stat("home", n(view.households), "歩いて来られる世帯")];
-  const works =
-    view.households === null ? [] : [stat("briefcase", n(view.workers), "職場が近くにある住民")];
-  const walk =
-    view.walkSeconds === null
-      ? []
-      : [stat("walk", formatDuration(view.walkSeconds), "駅まで歩いた時間")];
-  return [
-    head(
-      facilityMark(view),
-      stat(
-        "people",
-        n(view.waiting),
-        view.leftBehind ? "待っている人。乗りきれずに残った" : "待っている人",
-        view.leftBehind ? "bad" : "",
-      ),
-    ),
-    lines.length === 0 ? "" : `<div class="stops">${lines.join("")}</div>`,
-    `<div class="places"><span class="stat span" title="直近 24 時間" role="img" aria-label="直近 24 時間">${icon("clock")}24h</span>${stat("board", n(view.boarded), "直近 24 時間に乗った人")}${stat("alight", n(view.alighted), "直近 24 時間に降りた人")}</div>`,
-    `<div class="places">${[...homes, ...works, ...walk].join("")}</div>`,
-  ].join("");
-}
-
 /** 欄の絵の HTML。 */
 export function inspectCard(view: InspectView, detail: InspectDetail | null): string {
-  if (view.kind === "station") {
-    return stationCard(view);
-  }
-  if (view.kind === "road") {
-    // 道路の絵は inspect-road.ts の roadCard が作る
+  if (view.kind === "road" || view.kind === "station") {
+    // 道路の絵は inspect-road.ts の roadCard が、駅の絵は inspect-station.ts の stationCard が作る
     return "";
   }
   if (view.kind === "facility") {
@@ -317,12 +285,34 @@ export function inspectCard(view: InspectView, detail: InspectDetail | null): st
     : workCard(view, detail);
 }
 
-/** 絵を欄に入れる。中身が変わったときだけ、変わった所を書き換える。 */
-export function setupInspectCard(box: HTMLElement, onFit: () => void) {
+/** 燃えている建物の、残り時間と消し止める割合。ほかの絵の上に置く。 */
+export function burningCard({ ticksLeft, cover }: Burning): string {
+  const tone = savedLikely(cover) ? "good" : "bad";
+  const left = Math.max(0, ticksLeft);
+  return (
+    `<div class="burning ${tone}">` +
+    gauge("fire", Math.ceil(left / BURNING_MINUTE_TICKS), BURN_MINUTES, "燃え終わるまでの分") +
+    `<span class="stat ${tone}" title="消し止める割合" role="img" aria-label="消し止める割合 ${cover}%">${icon("fire-truck")}<b>${cover}<small>%</small></b></span></div>`
+  );
+}
+
+/** 絵を欄に入れる。中身が変わったときだけ、変わった所を書き換える。`onSide` は、駅の乗った人と降りた人を切り替えたとき。 */
+export function setupInspectCard(
+  box: HTMLElement,
+  onFit: () => void,
+  onSide: (side: "board" | "alight") => void,
+) {
   let shown = "";
   box.addEventListener("click", (event) => {
-    if (event.target instanceof Element && event.target.closest("[data-inspect-fit]") !== null) {
+    if (!(event.target instanceof Element)) {
+      return;
+    }
+    if (event.target.closest("[data-inspect-fit]") !== null) {
       onFit();
+    }
+    const side = event.target.closest<HTMLElement>("[data-station-side]")?.dataset.stationSide;
+    if (side === "board" || side === "alight") {
+      onSide(side);
     }
   });
   return (html: string) => {

@@ -7,6 +7,9 @@
 // 比例して動かす。交差点を曲がる車が、弦の上を通って角を削らないようにする。道筋の形は、網が変わった
 // ときだけ Worker から届く（MoverPaths）。
 //
+// 列車は、路線の進路 1 周を 1 つの道筋にする（TrainPaths）。終わりは始まりにつながり、道筋の長さには中核の
+// 道のりを使う。車両は、前後の台車が道筋の上に乗るように置くので、曲線では少しずつ向きを変える。
+//
 // 道筋に沿えないときは、位置をまっすぐ移し、向きも前の tick の向きから今の tick の向きへ近いほうに
 // 回して補間する。
 //
@@ -37,6 +40,8 @@ const POINT_STRIDE = 4;
 const RELATCH_FRACTION = 0.9;
 /** 前の道筋の終わりと次の道筋の始まりがこれより近ければ（マス）、つながっているとみなす。40mm。 */
 const JOIN_TILES = 0.005;
+/** 1 tick に動いた距離がこれより短ければ（マス）、止まっているとみなす。80mm。 */
+const STILL_TILES = 0.01;
 
 /**
  * 向き `from` から `to` へ、近いほうに `t` の割合だけ回した向き。変わりが MAX_TURN より大きければ
@@ -185,6 +190,63 @@ export class MoverPaths {
   }
 }
 
+/** Worker から届いた、列車の道筋。chizu-wasm の train_paths の並びを読む。 */
+export class TrainPaths {
+  readonly #paths = new Map<number, { path: MoverPath; family: number }>();
+
+  /** 前の道筋をすべて忘れ、届いた道筋に入れ替える。 */
+  receive(data: Float64Array): void {
+    this.#paths.clear();
+    let at = 0;
+    while (at + 3 <= data.length) {
+      const end = at + 3 + (data[at + 2] ?? 0) * POINT_STRIDE;
+      if (end > data.length) {
+        break;
+      }
+      this.#paths.set(data[at] ?? 0, {
+        path: data.slice(at + 3, end),
+        family: data[at + 1] ?? 0,
+      });
+      at = end;
+    }
+  }
+
+  get(id: number): MoverPath | undefined {
+    return this.#paths.get(id)?.path;
+  }
+
+  /**
+   * 2 つの番号が、同じ進路の道筋か。終点のホームの選び方や曲線の形だけが違う道筋は、同じ道のりが同じ所を指すので、
+   * 一方の道のりをもう一方の上で使える。
+   */
+  sameRoute(a: number, b: number): boolean {
+    const family = this.#paths.get(a)?.family;
+    return family !== undefined && family === this.#paths.get(b)?.family;
+  }
+
+  get size(): number {
+    return this.#paths.size;
+  }
+}
+
+/** 台車の、車両の真ん中からの距離（マス）。chizu-wasm の trains::BOGIE と同じ。 */
+export const BOGIE = 0.75;
+
+const rearPoint: PathPoint = { x: 0, y: 0, angle: 0 };
+const frontPoint: PathPoint = { x: 0, y: 0, angle: 0 };
+
+/** 1 周の道筋の `s` に真ん中がある車両の位置と向き。前後の台車を道筋の上に置く。 */
+export function carAt(path: MoverPath, s: number, out: PathPoint): PathPoint {
+  const total = pathLength(path);
+  const wrap = (v: number) => ((v % total) + total) % total;
+  pathAt(path, wrap(s - BOGIE), rearPoint);
+  pathAt(path, wrap(s + BOGIE), frontPoint);
+  out.x = (rearPoint.x + frontPoint.x) / 2;
+  out.y = (rearPoint.y + frontPoint.y) / 2;
+  out.angle = Math.atan2(frontPoint.y - rearPoint.y, frontPoint.x - rearPoint.x);
+  return out;
+}
+
 /** 補間の入力になる、1 枠ぶんの移動体の語の読み方。 */
 export type MoverFrame = {
   tick: number;
@@ -236,6 +298,8 @@ export class MoverInterpolator {
   #fromH = new Float64Array(0);
   #fromPath = new Float64Array(0);
   #fromS = new Float64Array(0);
+  // 前の tick から動いていないか（1 なら動いていない）。前の位置が分からないものは 0
+  #still = new Uint8Array(0);
   #aligned = false;
   // 今の tick に着いた時刻と、補間にかける時間（ミリ秒）
   #since = 0;
@@ -243,12 +307,17 @@ export class MoverInterpolator {
   // 前に tick が進んだ枠が届いた時刻と、1 tick あたりの間隔の均した値（ミリ秒）
   #lastArrival = Number.NaN;
   #msPerTick = 0;
-  #paths: MoverPaths = NO_PATHS;
+  #paths: MoverPaths | TrainPaths = NO_PATHS;
   readonly #seen: Seen = { x: 0, y: 0, h: 0, path: 0, s: 0 };
   /** これまでに apply した枠のすべてで、届いている道筋を指していた移動体の延べ数。test:wasm が読む。 */
   routed = 0;
   /** そのうち、道筋に沿って補間した移動体の延べ数。 */
   along = 0;
+
+  /** 最後に apply した枠の `i` 番めの移動体が、前の tick から動いていないか。前の位置が分からないあいだは false。 */
+  isStill(i: number): boolean {
+    return this.#still[i] === 1;
+  }
 
   /** 補間の割合（0 で前の tick の位置、1 で今の tick の位置）。 */
   fraction(now: number, paused: boolean): number {
@@ -263,7 +332,12 @@ export class MoverInterpolator {
    * 向きは `out` と同じバッファの語に書く。種類と ID は枠のままにするので、呼び出し側が先に `out` へ
    * 枠の語を写しておく。`paths` は Worker から届いた道筋で、車を道筋に沿って動かすのに使う。
    */
-  apply(frame: MoverFrame, now: number, out: Float32Array, paths: MoverPaths = NO_PATHS): void {
+  apply(
+    frame: MoverFrame,
+    now: number,
+    out: Float32Array,
+    paths: MoverPaths | TrainPaths = NO_PATHS,
+  ): void {
     const n = frame.count;
     const stride = layout.moverWords;
     const ox = frame.baseCx * CHUNK_SIDE;
@@ -310,6 +384,7 @@ export class MoverInterpolator {
         const j = this.#prevIndex.get(this.#keys[i] ?? 0);
         if (j === undefined) {
           // 前の位置がない（新しく出た）移動体は、その場に描く
+          this.#still[i] = 0;
           this.#fromX[i] = this.#x[i] ?? 0;
           this.#fromY[i] = this.#y[i] ?? 0;
           this.#fromH[i] = this.#h[i] ?? 0;
@@ -323,6 +398,9 @@ export class MoverInterpolator {
           this.#fromH[i] = this.#prevH[j] ?? 0;
           this.#fromPath[i] = this.#prevPath[j] ?? 0;
           this.#fromS[i] = this.#prevS[j] ?? 0;
+          const dx = (this.#x[i] ?? 0) - (this.#fromX[i] ?? 0);
+          const dy = (this.#y[i] ?? 0) - (this.#fromY[i] ?? 0);
+          this.#still[i] = Math.abs(dx) + Math.abs(dy) < STILL_TILES ? 1 : 0;
         }
       }
       this.#aligned = true;
@@ -375,6 +453,9 @@ export class MoverInterpolator {
   #along(i: number, t: number, seen: Seen): boolean {
     const paths = this.#paths;
     const id = this.#path[i] ?? 0;
+    if (paths instanceof TrainPaths) {
+      return this.#alongRoute(i, t, seen, paths, id);
+    }
     const to = paths.get(id);
     const fromId = this.#fromPath[i] ?? 0;
     const from = paths.get(fromId);
@@ -409,6 +490,41 @@ export class MoverInterpolator {
       return true;
     }
     this.#put(seen, to, id, Math.min(left - middle, s1));
+    return true;
+  }
+
+  /** 車両 `i` を、路線の道筋に沿って動かす。 */
+  #alongRoute(i: number, t: number, seen: Seen, paths: TrainPaths, id: number): boolean {
+    const path = paths.get(id);
+    const fromId = this.#fromPath[i] ?? 0;
+    if (path === undefined || !(fromId === id || paths.sameRoute(fromId, id))) {
+      return false;
+    }
+    const total = pathLength(path);
+    const s1 = (this.#frac[i] ?? 0) * total;
+    const s0 = this.#fromS[i] ?? 0;
+    const end = carAt(path, s1, this.#point);
+    const heading = angleCode(end.angle);
+    const from = this.#fromH[i] ?? heading;
+    // 終点で折り返すと、車両の並びが前後で入れ替わる。あいだを動かすと編成がすり抜けるので、すぐに置き換える
+    const turned = turnHeading(from, heading, 0) !== from;
+    // 1 周の終わりから始まりへ進んだときは、続きとみなす
+    const moved = (((s1 - s0) % total) + total) % total;
+    const s = turned ? s1 : s0 + (moved > total / 2 ? moved - total : moved) * t;
+    const p = carAt(path, s, this.#point);
+    seen.x = p.x;
+    seen.y = p.y;
+    seen.h = angleCode(p.angle);
+    // 終点の手前で待つあいだに着くホームが決まると、わたり線の上の車両は横へ動く。跳ばないよう、前の道筋から移す
+    const before = fromId === id || turned ? undefined : paths.get(fromId);
+    if (before !== undefined) {
+      const q = carAt(before, s, this.#point);
+      seen.h = turnHeading(angleCode(q.angle), seen.h, t);
+      seen.x = q.x + (seen.x - q.x) * t;
+      seen.y = q.y + (seen.y - q.y) * t;
+    }
+    seen.path = id;
+    seen.s = ((s % total) + total) % total;
     return true;
   }
 
@@ -451,7 +567,11 @@ export class MoverInterpolator {
           // 乗せないと、道筋のない枠から始まった車は、次も道筋から始まれない
           const id = this.#path[i] ?? 0;
           const p = this.#paths.get(id);
-          if (p !== undefined) {
+          if (p !== undefined && this.#paths instanceof TrainPaths) {
+            // 路線の道筋は同じ所を行きと帰りで通るので、いちばん近い点では選べない。tick の終わりの位置に乗せる
+            this.#prevPath[i] = id;
+            this.#prevS[i] = (this.#frac[i] ?? 0) * pathLength(p);
+          } else if (p !== undefined) {
             // 見えている位置に最も近い道筋の点から始める。tick の終わりの位置から始めると、次の枠で前へ跳ぶ
             const at = nearestOnPath(p, seen.x, seen.y, this.#point);
             this.#prevPath[i] = id;
@@ -511,6 +631,8 @@ export class MoverInterpolator {
     this.#fromH = widen(this.#fromH);
     this.#fromPath = widen(this.#fromPath);
     this.#fromS = widen(this.#fromS);
+    // 並びを合わせ直すときにすべて書き直すので、前の値は写さない
+    this.#still = new Uint8Array(size);
     this.#aligned = false;
   }
 }

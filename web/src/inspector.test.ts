@@ -557,8 +557,6 @@ describe("駅", () => {
     expect(text.title).toBe("駅");
     expect(text.rows).toEqual([
       { label: "待っている人", value: "12 人" },
-      { label: "乗った人（24 時間）", value: "340 人" },
-      { label: "降りた人（24 時間）", value: "310 人" },
       { label: "徒歩圏の世帯", value: "480 世帯（車を持てない 60）" },
       { label: "徒歩圏の職場の住民", value: "25 人" },
       { label: "駅まで歩いた時間", value: "約 24 分（見積もりより約 3 分長い）" },

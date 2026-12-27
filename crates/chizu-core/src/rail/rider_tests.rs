@@ -5,6 +5,12 @@ use crate::command::{Command, RoadKind, Zone};
 use crate::units::Money;
 use crate::world::{ApplyOutcome, World};
 
+/// 建物を見ないテストで、出てきた建物と行き先に使う。
+const NOWHERE: crate::id::BuildingId = crate::id::BuildingId {
+    index: 0,
+    generation: 0,
+};
+
 fn at(x: i64, y: i64) -> TilePos {
     TilePos::new(x, y)
 }
@@ -122,6 +128,39 @@ fn run(w: &mut World, ticks: u64) {
         w.step();
         check(w);
     }
+}
+
+/// 朝は西の駅から乗って東で降りる。乗る人は家から来て、降りた人は工場へ向かう。両方の駅から見た数は合う。
+#[test]
+fn flows_tell_where_riders_come_from_and_go() {
+    let (mut w, _, west, east) = rail_town(5, 3);
+    run(&mut w, 4 * crate::clock::TICKS_PER_DAY);
+    let flows = |s| w.rail().station_flows(s, w.tick());
+    let (a, b) = (flows(west), flows(east));
+    assert!(a.boarded.people > 0 && b.boarded.people > 0);
+    assert_eq!(a.boarded.stations, [(east, a.boarded.people)].into());
+    assert_eq!(b.alighted.stations, [(west, a.boarded.people)].into());
+    assert_eq!(b.boarded.people, a.alighted.people);
+    assert_eq!(a.boarded.changed + a.alighted.changed, 0);
+    let zones = |f: &crate::rail::StationFlow| {
+        let kinds = f.places.keys().filter_map(|b| w.buildings().get(*b));
+        kinds.map(|b| b.zone.kind()).collect::<BTreeSet<_>>()
+    };
+    let (home, factory) = (
+        crate::command::ZoneKind::Residential,
+        crate::command::ZoneKind::Industrial,
+    );
+    assert!(zones(&a.boarded).contains(&home));
+    assert!(zones(&b.alighted).contains(&factory));
+    for f in [&a.boarded, &a.alighted, &b.boarded, &b.alighted] {
+        assert_eq!(f.places.values().sum::<u64>(), f.people);
+    }
+    // 降りた人の数は、駅の乗り降りの数と合う。
+    let (_, alighted) = w.rail().ride_tally().station_last_day(east, w.tick());
+    assert!(b.alighted.people.abs_diff(alighted) <= alighted / 10 + 2);
+    // 24 時間より前のぶんは数えない。
+    let later = crate::units::Tick(w.tick().0 + crate::clock::TICKS_PER_DAY);
+    assert_eq!(w.rail().station_flows(west, later), Default::default());
 }
 
 /// 駅の徒歩圏の世帯の数は、家の正面のマスと駅の出入口のマスの直線で数える。
@@ -609,6 +648,8 @@ fn put_aboard(
             transfer: None,
             to: door,
             walk_estimate: 0,
+            origin: NOWHERE,
+            goal: NOWHERE,
         },
         leg: 0,
         door,
@@ -767,6 +808,8 @@ fn riders_left_behind_add_a_headway_to_the_wait() {
             transfer: None,
             to: door,
             walk_estimate: 0,
+            origin: NOWHERE,
+            goal: NOWHERE,
         };
         rail.add_rider(trip, crate::units::Tick(now), plan, door, now);
     }

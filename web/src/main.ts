@@ -24,7 +24,8 @@ import {
   parseFinance,
   setupFinance,
 } from "./finance.ts";
-import { fireNotices, parseFires } from "./fires.ts";
+import { setupFireMarks } from "./fire-marks.ts";
+import { type Fires, fireNotices, parseFires } from "./fires.ts";
 import { highwayEnd, setupFirstSteps, startView } from "./first-steps.ts";
 import {
   carlessByFee,
@@ -39,9 +40,10 @@ import {
   trackLotShortage,
 } from "./growth-notice.ts";
 import { setupHudPanel, trackHeight } from "./hud-panel.ts";
-import { inspectCard, setupInspectCard } from "./inspect-card.ts";
+import { burningCard, inspectCard, setupInspectCard } from "./inspect-card.ts";
 import { type InspectDetail, parseInspectDetail } from "./inspect-detail.ts";
 import { parseRoadDetail, type RoadDetail, roadCard } from "./inspect-road.ts";
+import { parseStationDetail, type StationSide, stationCard } from "./inspect-station.ts";
 import { applyInspectReply, type InspectView, setupInspector } from "./inspector.ts";
 import { keyAction, PanKeys } from "./keys.ts";
 import { renderLegend } from "./legend.ts";
@@ -103,7 +105,7 @@ import {
   type RailLineInfo,
 } from "./map/lines.ts";
 import { homeCount, lotKey, parseLots, siteOf } from "./map/lots.ts";
-import { MoverPaths } from "./map/mover-interpolation.ts";
+import { MoverPaths, TrainPaths } from "./map/mover-interpolation.ts";
 import { KIND_CAR, KIND_WALK, moverArea } from "./map/movers.ts";
 import {
   BULLDOZE_EDGE_COLOR,
@@ -123,12 +125,13 @@ import {
 } from "./map/palette.ts";
 import { ParkedCache, parseIndoorParked, parseParked } from "./map/parked.ts";
 import { Fingers } from "./map/pinch.ts";
-import { pressableAt, type TileBox } from "./map/pressable.ts";
+import { buildingAt, pressableAt, type TileBox } from "./map/pressable.ts";
 import {
   type CrossingMeshes,
   closedCrossingMeshes,
   crossingMeshes,
   parseCrossings,
+  parseCrossovers,
   parseStations,
   parseTracks,
   RAIL_MID_COLOR,
@@ -137,6 +140,7 @@ import {
   type RailStation,
   railMeshes,
 } from "./map/rail.ts";
+import { type NodeCuts, nodeCuts } from "./map/rail-course.ts";
 import { MapRenderer } from "./map/renderer.ts";
 import {
   type BuildingMeshes,
@@ -441,6 +445,12 @@ const START_BOX = {
 const camera = new Camera(START_CENTER.x, START_CENTER.y, 4);
 // 最初の手順の案内と、高速道路の端に付ける青い印
 const firstSteps = setupFirstSteps(element<HTMLElement>("#first-steps"), themeStorage());
+/** 街の火事。燃えている建物を押したときに、検査の欄でも読む。 */
+let fires: Fires = { burning: [], ended: [] };
+const fireMarks = setupFireMarks(
+  element<HTMLElement>("#fire-marks"),
+  (at) => buildingAt(cityBuildings, at) === null,
+);
 const firstMarker = element<HTMLElement>("#first-marker");
 const coach = setupCoach(document.querySelector<SVGSVGElement>("#coach") as SVGSVGElement);
 // 新しく始めた街では、道路網が届いたら、高速道路の端が見える所へ地図を動かす
@@ -461,6 +471,9 @@ const CITY_INSET = { left: 32, right: 64, top: 110, bottom: 112 };
 const store = new ChunkStore();
 // Worker から届いた、車を描く道筋
 const moverPaths = new MoverPaths();
+const trainPaths = new TrainPaths();
+/** 線路の折れるノードごとの、円弧の長さ。路線の線を線路の曲線に沿わせる。 */
+let railCuts: NodeCuts = new Map();
 // WebGL2 を使えないと、読み込み画面が失敗の印を出す
 let mapError: string | null = null;
 function createRenderer(): MapRenderer | null {
@@ -555,7 +568,7 @@ let knownLines = new Set<string>();
 let knownBusLines = new Set<string>();
 // 細部の段で描き足すもの。細部の段に入っているときだけ、見えている範囲のぶんを作る
 const detail = new DetailCache();
-// 駐車場に停まっている車の頂点（寄りの段から、見えている範囲のぶんだけ作る）
+// 駐車場に停まっている車の並び（寄りの段から、見えている範囲のぶんだけ作る）
 const parkedCars = new ParkedCache();
 // 主題図。選んだものはブラウザに覚えさせ、次に開いたときも同じものにする
 let chosenTheme: ThemeId = loadTheme(themeStorage());
@@ -736,10 +749,13 @@ function rebuildTransit(): void {
     renderer.transit = on;
     renderer.roads.setTransit(
       on
-        ? transitMeshes([...railLines, ...busNetwork.lines], railStations, railStats, {
-            stops: busNetwork.stops,
-            stats: busStats,
-          })
+        ? transitMeshes(
+            [...railLines, ...busNetwork.lines],
+            railStations,
+            railStats,
+            { stops: busNetwork.stops, stats: busStats },
+            railCuts,
+          )
         : null,
     );
   }
@@ -900,7 +916,7 @@ function drawShot(shot: Shot, reader: SnapshotReader, header: SnapshotHeader | n
   if (header !== null) {
     const now = performance.now();
     renderer.movers.draw(cam, vp, header, reader.movers(header.moverCount), now, moverPaths);
-    renderer.trains.draw(cam, vp, header, reader.cars(header.trainCarCount), now);
+    renderer.trains.draw(cam, vp, header, reader.cars(header.trainCarCount), now, trainPaths);
   }
   return composeImage(mapCanvas, labels.image(cam, vp, dpr), SHARE_ADDRESS);
 }
@@ -978,6 +994,7 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
           header,
           reader.cars(header.trainCarCount),
           performance.now(),
+          trainPaths,
         ) ?? 0);
   // test:wasm が読む。列車を描くのにかかった時間（ミリ秒）と、地図を描くのにかかった時間を、指数移動平均で均す
   trainDrawMs += (performance.now() - trainStart - trainDrawMs) * 0.1;
@@ -1008,6 +1025,9 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
   mapCanvas.dataset.cameraY = String(camera.y);
   mapCanvas.dataset.zoom = String(camera.zoom);
   drawFirstSteps(vp);
+  fireMarks.frame(`${camera.x},${camera.y},${camera.zoom},${vp.width},${vp.height}`, (at) =>
+    camera.worldToScreen(at.x, at.y, vp),
+  );
   updateScale(camera.zoom);
   zoomInButton.disabled = camera.zoom >= MAX_ZOOM;
   zoomOutButton.disabled = camera.zoom <= MIN_ZOOM;
@@ -1034,25 +1054,25 @@ function drawFirstSteps(vp: Viewport): void {
   });
 }
 
-/** 寄りの段に入っていて、台数か駐車場の形が変わったか、画面が前に作った範囲を出たら、停まっている車の頂点を作り直す。 */
+/** 寄りの段に入っていて、台数か駐車場の形が変わったか、画面が前に作った範囲を出たら、停まっている車を並べ直す。 */
 function rebuildParked(vp: Viewport, camera: Camera): void {
   const min = camera.screenToWorld(0, 0, vp);
   const max = camera.screenToWorld(vp.width, vp.height, vp);
   const started = performance.now();
-  const meshes = parkedCars.update(camera.zoom, {
+  const cars = parkedCars.update(camera.zoom, {
     minX: min.x,
     minY: min.y,
     maxX: max.x,
     maxY: max.y,
   });
-  if (meshes === null) {
+  if (cars === null) {
     return;
   }
-  renderer?.roads.setParked(meshes);
-  // 手元の計測用。parkedMs は頂点を作って送るまでにかかった時間（ミリ秒）
+  renderer?.movers.setParked(cars);
+  // 手元の計測用。parkedMs は車を並べて送るまでにかかった時間（ミリ秒）
   mapCanvas.dataset.parkedMs = (performance.now() - started).toFixed(2);
   mapCanvas.dataset.parkedBuilds = String(parkedCars.builds);
-  mapCanvas.dataset.parkedVertices = String(meshes.cars.vertexCount);
+  mapCanvas.dataset.parkedCars = String(cars.count);
 }
 
 /** 寄りか細部の段に入っていて、画面が前に作った範囲を出たか、形が変わっていれば、描き足すものの頂点を作り直す。 */
@@ -2122,14 +2142,25 @@ function serviceChoice(service: ServiceName, { at, rotation }: FacilitySpot) {
 const INSPECT_INTERVAL_MS = 400;
 // 最初はマスで引き、答えが届いたら押したものの識別子で引く。消えたら閉じる
 let inspected: InspectQuery | null = null;
-let inspectedDetail: InspectDetail | RoadDetail | null = null;
+let inspectedDetail: Pick<InspectDetail | RoadDetail, "bounds"> | null = null;
+/** 駅の欄で見ている側。 */
+let stationSide: StationSide = "board";
+/** 最後に出した答え。駅の側を切り替えたときに出し直す。 */
+let inspectShown: { view: InspectView | null; data: number[] } = { view: null, data: [] };
 const inspectorPanel = element<HTMLElement>("#inspector");
 const inspectLinks = new InspectLinks(element<SVGSVGElement>("#inspect-links"));
-const showCard = setupInspectCard(element<HTMLElement>("#inspector [data-inspector-card]"), () => {
-  if (inspectedDetail !== null) {
-    camera.fit(inspectedDetail.bounds, viewport(), fitInset());
-  }
-});
+const showCard = setupInspectCard(
+  element<HTMLElement>("#inspector [data-inspector-card]"),
+  () => {
+    if (inspectedDetail !== null) {
+      camera.fit(inspectedDetail.bounds, viewport(), fitInset());
+    }
+  },
+  (side) => {
+    stationSide = side;
+    showInspected(inspectShown.view, inspectShown.data);
+  },
+);
 /** 行き先を見渡すときに空ける、画面の端の幅。広い画面では、左の欄に隠れない所に収める。 */
 function fitInset() {
   const box = inspectorPanel.getBoundingClientRect();
@@ -2143,6 +2174,14 @@ function fitInset() {
 }
 /** 押したものの絵と、地図の線を出す。null なら消す。`data` は inspect_detail の数の並び。 */
 function showInspected(view: InspectView | null, data: number[] = []): void {
+  inspectShown = { view, data };
+  if (view?.kind === "station") {
+    const station = parseStationDetail(data);
+    inspectedDetail = station?.[stationSide] ?? null;
+    showCard(station === null ? "" : stationCard(view, station, stationSide, stationLabel));
+    inspectLinks.showStation(station, stationSide);
+    return;
+  }
   if (view?.kind === "road") {
     const road = parseRoadDetail(data);
     inspectedDetail = road;
@@ -2152,7 +2191,17 @@ function showInspected(view: InspectView | null, data: number[] = []): void {
   }
   const detail = view === null ? null : parseInspectDetail(data);
   inspectedDetail = detail;
-  showCard(view === null ? "" : inspectCard(view, detail));
+  const area = view?.kind === "building" ? detail?.area : undefined;
+  const fire = fires.burning.find(
+    (b) =>
+      area !== undefined &&
+      b.x > area.minX &&
+      b.x < area.maxX &&
+      b.y > area.minY &&
+      b.y < area.maxY,
+  );
+  const burning = fire === undefined ? "" : burningCard(fire);
+  showCard(view === null ? "" : burning + inspectCard(view, detail));
   const home =
     view?.kind === "building" && (view.zone === "Residential" || view.zone === "ResidentialLow");
   inspectLinks.show(detail, home);
@@ -2847,6 +2896,7 @@ const undoHistory = setupUndo({
 
 /** 取り消しかやり直しで街が移った。引きかけの操作は、なくなった道路や駅を指しうるので捨てる。 */
 function showMoved(move: HistoryMove): void {
+  fireMarks.reset();
   cancelTool();
   // tick が戻ると、前に問い合わせた tick からの間が空かなくなるので、すぐ問い合わせ直せるようにする
   probeAskedTick = Number.NEGATIVE_INFINITY;
@@ -2951,7 +3001,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     cityTracks = message.tracks;
     const tracks = parseTracks(message.tracks);
     const stations = parseStations(message.stations);
-    rail = railMeshes(tracks, stations);
+    trainPaths.receive(message.trainPaths);
+    railCuts = nodeCuts(tracks);
+    rail = railMeshes(tracks, stations, parseCrossovers(message.crossovers));
     renderer?.roads.setRail(rail);
     railStations = stations;
     if (tool.kind === "none" && cursor !== null) {
@@ -2964,7 +3016,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     crossingInfo = new Map(crossings.map((c) => [`${c.at.x},${c.at.y}`, c]));
     closedKey = null;
     railLines = parseLines(message.lines);
-    lineMeshesLast = lineMeshes(railLines);
+    lineMeshesLast = lineMeshes(railLines, railCuts);
     busNetwork = parseBusNetwork(message.buses);
     renderer?.roads.setBusStops(busStopMesh(busNetwork));
     busDraft = adoptBusLines(busDraft, busNetwork.lines, knownBusLines);
@@ -3145,7 +3197,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     markLocked(toolButtons, milestone);
     renderOverview(overview);
     noticeCenter.set("debt", debtNotices(overview.publicFunding));
-    const fires = parseFires(message.fires);
+    fires = parseFires(message.fires);
+    fireMarks.update(fires);
     labels.setFires(fires.burning);
     noticeCenter.set("fire", fireNotices(fires));
     refreshLandOffer();

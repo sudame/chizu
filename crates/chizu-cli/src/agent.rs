@@ -470,7 +470,11 @@ observe の rail（線路と駅）:
     その駅が 3 日前になかったときは null。observe のたびに 3 日前まで記録を再生して求める）、door 出入口のマス（道路に面していない駅は null）、
     walkedIn 始まりからこの駅まで歩いて着き、列に並んだ人（乗り換えは数えない）、avgWalkTicks その人たちが出発から
     駅に着くまでに歩いた平均の tick、walkGapTicks 歩いた平均から、手段を選んだときの駅まで歩く見積もりの平均を引いた
-    tick（正なら見積もりより長く歩いた。横断歩道や信号で待った分が入る。どちらも歩いて着いた人がいなければ null）。
+    tick（正なら見積もりより長く歩いた。横断歩道や信号で待った分が入る。どちらも歩いて着いた人がいなければ null）、
+    flows24h 直近 24 時間に駅を使って着いた人の流れ。boarded この駅で乗った人の people 人数、changed そのうちここで乗り換えた人、places 出てきた建物の区画ごとの人数、
+    stations 最後に降りた駅ごとの人数（多い順に 10 まで。index と generation は stations の id と同じで、駅に停まるバスで直接行った人ではバス停）、
+    alighted この駅で降りた人の同じ欄（places は行き先の区画、stations は最初に乗った駅）。
+    最後の駅に着いた人だけを数えるので、いま乗っている人は入らない。
   lines の measuredRoundTripTicks 測った時間を混ぜた 1 周の時間（tick）、boarded 始まりからの乗った数、waiting 待っている人、
     transfersIn 始まりから乗り換えてこの路線の列に並んだ数、
     leftBehindStops 直前に出た列車に乗りきれず人が残った（駅、向き）の数、loadPermille いちばん混んだ列車の乗車率（‰）、
@@ -2823,6 +2827,31 @@ fn observe(world: &World, before: &CarSample) -> Value {
     })
 }
 
+/// 駅を使った人が、どこから来てどこへ行ったか。
+fn station_flows(world: &World, id: chizu_core::StationId) -> Value {
+    let flows = world.rail().station_flows(id, world.tick());
+    let one = |f: &chizu_core::StationFlow| {
+        let mut places = std::collections::BTreeMap::<String, u64>::new();
+        for (b, n) in &f.places {
+            let zone = world.buildings().get(*b);
+            let name = zone.map_or("Gone".into(), |b| format!("{:?}", b.zone));
+            *places.entry(name).or_default() += n;
+        }
+        let mut stations: Vec<_> = f.stations.iter().collect();
+        stations.sort_by_key(|(id, n)| (std::cmp::Reverse(**n), **id));
+        let stations: Vec<Value> = stations
+            .into_iter()
+            .take(10)
+            .map(|(s, n)| json!({"index": s.index, "generation": s.generation, "people": n}))
+            .collect();
+        json!({"people": f.people, "changed": f.changed, "places": places, "stations": stations})
+    };
+    json!({
+        "boarded": one(&flows.boarded),
+        "alighted": one(&flows.alighted),
+    })
+}
+
 /// 線路と駅。
 fn rail(world: &World) -> Value {
     let rail = world.rail();
@@ -2891,6 +2920,7 @@ fn rail(world: &World) -> Value {
                 "walkedIn": walks.walks,
                 "avgWalkTicks": walks.average_walked(),
                 "walkGapTicks": walks.average_gap(),
+                "flows24h": station_flows(world, id),
             })
         })
         .collect();

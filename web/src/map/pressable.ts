@@ -28,6 +28,10 @@ function boxAt(rows: ArrayLike<number>, stride: number, { x, y }: Tile): TileBox
   return null;
 }
 
+/** マスにある建物の範囲。なければ null。 */
+export const buildingAt = (buildings: ArrayLike<number>, at: Tile): TileBox | null =>
+  boxAt(buildings, BUILDING_STRIDE, at);
+
 /** 押せるもの。建物、施設、駅、道路の順に探す（chizu-wasm の `inspect` と同じ順）。道路は指しているマスだけを返す。何もなければ null。 */
 export function pressableAt(
   at: Tile,
@@ -39,7 +43,7 @@ export function pressableAt(
   },
 ): TileBox | null {
   return (
-    boxAt(city.buildings, BUILDING_STRIDE, at) ??
+    buildingAt(city.buildings, at) ??
     boxAt(city.facilities, FACILITY_STRIDE, at) ??
     city.stations.find(
       ({ min, max }) => at.x >= min.x && at.x <= max.x && at.y >= min.y && at.y <= max.y,
