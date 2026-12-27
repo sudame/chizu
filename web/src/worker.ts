@@ -487,9 +487,9 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
         reply({ kind: "rail-probe", x0, y0, x1, y1, reason, cost });
         break;
       }
-      case "day-crowding": {
-        const values = sim.day_crowding();
-        reply({ kind: "day-crowding", revision: sim.network_version(), values }, [values.buffer]);
+      case "day-waiting": {
+        const values = sim.day_waiting();
+        reply({ kind: "day-waiting", revision: sim.network_version(), values }, [values.buffer]);
         break;
       }
       case "probe-bus": {

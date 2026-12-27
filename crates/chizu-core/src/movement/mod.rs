@@ -1566,6 +1566,11 @@ impl Trips {
         self.stats.road_hours(segment)
     }
 
+    /// 区間 `segment` の時間帯ごとの、ふだん車が余計に待たされる時間（ms）。長いほうの向きを返す。状態は変えない。
+    pub fn road_waits(&self, segment: SegmentId) -> [u64; 24] {
+        self.stats.road_waits(segment)
+    }
+
     /// 移動の主体を ID の順に返す。
     pub fn iter(&self) -> impl Iterator<Item = (TripId, &Trip)> {
         self.rows.iter().enumerate().filter_map(|(i, t)| {

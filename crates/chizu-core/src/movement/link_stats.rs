@@ -374,6 +374,23 @@ impl LinkStats {
         out
     }
 
+    /// 区間 `segment` の時間帯ごとの、ふだんの交通量で車が余計に待たされる時間（ms）。長いほうの向きを返す。
+    pub(super) fn road_waits(&self, segment: SegmentId) -> [u64; HOURS] {
+        let mut out = [0; HOURS];
+        for dir in [Dir::Forward, Dir::Backward] {
+            let link = LinkId {
+                segment,
+                dir,
+                mode: LaneMode::Car,
+            };
+            let Some(r) = self.row(link) else { continue };
+            for (hour, wait) in out.iter_mut().enumerate() {
+                *wait = r.usual_delay(hour).max(*wait);
+            }
+        }
+        out
+    }
+
     /// 車のリンクが、時刻 `now` に詰まっているとみなせるか。自由に進む時間の 3 倍以上かかるときである。
     pub(super) fn is_slow(&self, segment: SegmentId, dir: Dir, now: Tick) -> bool {
         let link = LinkId {
@@ -460,6 +477,20 @@ mod tests {
         assert_eq!(s.road_hours(link.segment).cars[0], 46);
         s.close_hour(Tick(25 * HOUR_TICKS), true);
         assert_eq!(s.road_hours(link.segment).cars[0], 0);
+    }
+
+    #[test]
+    fn road_waits_keep_the_slower_direction() {
+        let (mut s, link) = one_road();
+        let back = LinkId {
+            dir: Dir::Backward,
+            ..link
+        };
+        s.passed(link, 10, Tick(0));
+        s.passed(back, 100, Tick(0));
+        s.close_hour(Tick(HOUR_TICKS), true);
+        let free = s.row(back).expect("リンクの行がない").free;
+        assert_eq!(s.road_waits(link.segment)[0], 100 * MS_PER_TICK - free);
     }
 
     #[test]

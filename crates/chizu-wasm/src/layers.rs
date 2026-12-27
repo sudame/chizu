@@ -443,16 +443,15 @@ pub fn traffic_segment_values(world: &World) -> Vec<u8> {
         .collect()
 }
 
-/// 時間帯の交通量が流せる台数に対してこの割合（千分率）以上なら、混む、詰まるとみなす。
-/// 検査の欄の棒の色（web/src/inspect-road.ts の BUSY と JAMMED）と同じ境目である。
-const DAY_BUSY_PERMILLE: u64 = 500;
-const DAY_JAMMED_PERMILLE: u64 = 800;
+/// 軸が 2 つの信号の 1 周（ms）。交差点を抜けるのにこれより長くかかる車は、1 回の青では抜けられない列に並んでいる。
+const SIGNAL_CYCLE_MS: u64 = 2 * chizu_core::movement::signal::PHASE * 1_000;
 
-/// 区間ごとの、1 日のうちいちばん混むときの段階。1 は空いている、2 は混む、3 は詰まる、0 は高速道路である。
-/// 並びは `Sim::road_segments` と同じである。いまの混み具合だけで見ると、夜には混む道が分からないので、
-/// 直近 24 時間の交通量で決める。いま列ができて流れない道は、台数が少なくても混んでいるほうに数える。
-pub fn day_crowding(world: &World) -> Vec<u8> {
-    let now = world.road_congestion();
+/// 区間ごとの、1 日のうち混むときに車が待たされる長さの段階。1 は短い、2 は信号 1 周の半分より長い、
+/// 3 は 1 周より長い、0 は高速道路である。並びは `Sim::road_segments` と同じである。
+/// いまの待ちだけで見ると、夜には混む道が分からないので、ふだんの 1 日で決める。
+/// 1 時間だけの長い待ちは続かないので、2 番めに長い時間帯で見る。交通量で決めると、信号で待つだけで流れている道まで
+/// 入り、そこをバス通りにしても移動は速くならない。
+pub fn day_waiting(world: &World) -> Vec<u8> {
     world
         .network()
         .segments()
@@ -460,20 +459,13 @@ pub fn day_crowding(world: &World) -> Vec<u8> {
             if s.kind == SegmentKind::Highway {
                 return 0;
             }
-            let peak = world
-                .road_hours(id)
-                .and_then(|h| h.busy.into_iter().max())
-                .unwrap_or(0);
-            let day = match peak {
-                DAY_JAMMED_PERMILLE.. => 3,
-                DAY_BUSY_PERMILLE.. => 2,
+            let mut waits = world.trips().road_waits(id);
+            waits.sort_unstable();
+            match waits[waits.len() - 2] {
+                SIGNAL_CYCLE_MS.. => 3,
+                w if w * 2 >= SIGNAL_CYCLE_MS => 2,
                 _ => 1,
-            };
-            day.max(match now.get(&id).copied().unwrap_or_default() {
-                Congestion::Free | Congestion::Busy => 1,
-                Congestion::Heavy => 2,
-                Congestion::Jammed => 3,
-            })
+            }
         })
         .collect()
 }
@@ -666,9 +658,9 @@ impl Simulation {
         traffic_segment_values(self.0.world())
     }
 
-    /// 区間ごとの、1 日のうちいちばん混むときの段階。並びは `road_segments` と同じである。
-    pub fn day_crowding(&self) -> Vec<u8> {
-        day_crowding(self.0.world())
+    /// 区間ごとの、1 日のうち混むときに車が待たされる長さの段階。並びは `road_segments` と同じである。
+    pub fn day_waiting(&self) -> Vec<u8> {
+        day_waiting(self.0.world())
     }
 
     /// データレイヤーの、チャンクの 64×64 の値。
@@ -784,8 +776,8 @@ mod tests {
             values.iter().filter(|v| **v == TRAFFIC_FREE).count(),
             values.len() - highways
         );
-        // 1 日の混み具合も同じ並びで、車の通ったことのない道は空いている
-        assert_eq!(day_crowding(sim.world()), values);
+        // 1 日の待ちの段階も同じ並びで、車の通ったことのない道では待たされない
+        assert_eq!(day_waiting(sim.world()), values);
     }
 
     #[test]
