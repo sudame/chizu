@@ -26,13 +26,6 @@ const inspector = (page: Page) =>
     rows.innerHTML = "<dt>人口</dt><dd>4</dd><dt>電気</dt><dd>届いている</dd>";
   });
 
-/** 項目の多い主題図を選ぶ。広い画面ではパネルが残るので、閉じて凡例を浮かべる。 */
-const manyItems = async (page: Page) => {
-  await chooseLayer(page, "water");
-  if (await page.locator("#layer-panel").isVisible()) {
-    await page.locator("#layers-open").click();
-  }
-};
 /** 道具の見積もりと結果に、長い文を出す。 */
 const longStatus = (page: Page) =>
   page.evaluate(() => {
@@ -89,12 +82,6 @@ const STATES: {
   },
   { name: "信号の 2 段目", open: [press('button[data-menu="signal"]')], shown: ["#menu-signal"] },
   { name: "長い見積もりと凡例", open: [longStatus], shown: ["#tool-status", "#theme-legend"] },
-  {
-    name: "長い見積もりと、項目の多い凡例",
-    open: [longStatus, manyItems],
-    shown: ["#tool-status", "#theme-legend"],
-  },
-  { name: "項目の多い凡例", open: [manyItems], shown: ["#theme-legend"] },
   { name: "路線のパネル", city: MANY_LINES, open: [openLines], shown: ["#lines-panel"] },
   {
     name: "長い見積もりと路線のパネル",
@@ -241,13 +228,7 @@ for (const { name, city, open, shown } of STATES) {
 }
 
 /** 横向きのスマホで見る並び。2 つを同時に開くものは、この高さには収まらない。 */
-const LANDSCAPE = [
-  "項目の多い凡例",
-  "道路の 2 段目",
-  "サービスの 2 段目",
-  "通知センター",
-  "レイヤー",
-];
+const LANDSCAPE = ["道路の 2 段目", "サービスの 2 段目", "通知センター", "レイヤー"];
 /** 地図の左に開き、中を読む欄。 */
 const READ = ["詳細", "収支", "検査の欄"];
 
@@ -293,6 +274,41 @@ for (const { name, open, shown } of STATES.filter((s) =>
     }
   });
 }
+
+// 知らせや警告が出ると凡例は譲るので、出ていないときの重なりを見る
+test("スマホで項目の多い凡例を浮かべても、部品が重ならない", async ({ page, game }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await game.start();
+  await chooseLayer(page, "water");
+  const legend = page.locator("#theme-legend");
+  for (const [width, height] of [
+    [390, 844],
+    [360, 640],
+    [844, 390],
+    [667, 375],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(legend).toBeVisible();
+    await afterFrames(page);
+    const { covered, overlaps } = await measure(page);
+    expect.soft(covered, `幅 ${width} で覆われたボタン`).toEqual([]);
+    expect
+      .soft(
+        // 凡例は、レイヤーのボタンのまとまりの中に浮く
+        overlaps.filter((pair) => pair !== "#theme-legend と #map-controls"),
+        `幅 ${width} で重なる部品`,
+      )
+      .toEqual([]);
+  }
+  // 閉じるまで残る警告が出たら、文を隠さないよう譲る
+  await page.locator("#notices").evaluate((el) => {
+    const alert = document.createElement("div");
+    alert.className = "save-alert";
+    alert.textContent = "確かめ用の警告";
+    el.append(alert);
+  });
+  await expect(legend).toBeHidden();
+});
 
 test("どの幅でも、道具の帯の名前が見えて、ボタンからはみ出さない", async ({ page, game }) => {
   await game.start();

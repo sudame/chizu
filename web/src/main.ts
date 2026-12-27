@@ -917,8 +917,12 @@ const showThemeButton = setupThemePanel(element<HTMLElement>("#layers"), theme, 
   saveTheme(themeStorage(), id);
   applyTheme();
   if (smallScreen.matches) {
+    // キーボードで来たときだけ、開いたボタンへ戻す
+    const byKeyboard = document.activeElement?.matches(":focus-visible") === true;
     layersPopover.close();
-    element<HTMLElement>("#layers-open").focus({ preventScroll: true });
+    if (byKeyboard) {
+      element<HTMLElement>("#layers-open").focus({ preventScroll: true });
+    }
   }
 });
 applyTheme();

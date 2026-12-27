@@ -4005,7 +4005,8 @@
         }
       }
       /* スマートフォンでは、レイヤーを選ぶとパネルが閉じるので、凡例を浮かべる。
-         はじめから出ている交通は、赤いほど混むと見て分かるので地図を空ける。左上の欄とは重なるので譲る */
+         はじめから出ている交通は、赤いほど混むと見て分かるので地図を空ける。
+         左上の欄、閉じるまで残る警告、道具の説明の行とは重なるので譲る */
       @media (max-width: 480px),
         (min-width: 561px) and (max-width: 1040px) and (max-height: 500px) {
         #theme-legend[data-theme="traffic"],
@@ -4013,7 +4014,10 @@
             #inspector:not([hidden]),
             #hud-details:not([hidden]),
             #finance:not([hidden]),
-            #milestone-notice:not([hidden])
+            #milestone-notice:not([hidden]),
+            .save-alert,
+            #tool-info:not(:empty),
+            #tool-message:not(:empty)
           )
           #theme-legend {
           display: none;

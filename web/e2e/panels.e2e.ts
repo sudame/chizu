@@ -168,20 +168,13 @@ for (const [name, width, height, closes] of [
     await expect(page.locator("#layer-panel")).toBeVisible({ visible: !closes });
     await expect(page.locator("#theme-legend")).toBeVisible({ visible: closes });
     if (closes) {
-      const legend = await page.locator("#theme-legend").boundingBox();
-      for (const other of ["#map-meta", "#layers-open", "#toolbar", "#hudbar", "#notice-bell"]) {
-        const box = await page.locator(other).boundingBox();
-        const apart =
-          legend !== null &&
-          box !== null &&
-          (legend.x + legend.width <= box.x ||
-            box.x + box.width <= legend.x ||
-            legend.y + legend.height <= box.y ||
-            box.y + box.height <= legend.y);
-        expect.soft(apart, `凡例と ${other} が重ならない`).toBe(true);
-      }
       // 欄を開いているあいだは、重なるので譲る
       await openHudDetails(page);
+      await expect(page.locator("#theme-legend")).toBeHidden();
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#theme-legend")).toBeVisible();
+      // 道具を持つと、説明の行が出て左下の部品が上がるので譲る
+      await pickTool(page, "bulldoze");
       await expect(page.locator("#theme-legend")).toBeHidden();
     }
   });
