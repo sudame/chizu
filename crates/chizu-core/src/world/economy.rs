@@ -15,7 +15,7 @@ use crate::command::{ServiceKind, ZoneKind};
 use crate::jobs::workers_by_building;
 use crate::network::{SegmentKind, TILE_MM, road_cost_per_tile};
 use crate::policy::Policy;
-use crate::public_service::PublicService;
+use crate::public_service::{PublicService, QUALITY_MAX};
 use crate::rail::bus::{BUS_STOP_UPKEEP_PER_DAY, BUS_UPKEEP_PER_DAY};
 use crate::rail::train::TRAIN_UPKEEP_PER_DAY;
 use crate::round;
@@ -152,11 +152,16 @@ pub fn wage_per_day(level: u8) -> i64 {
     BASE_WAGE_PER_DAY + WAGE_PER_LEVEL * i64::from(level)
 }
 
+/// 教育が満足に届く家の住民が、まったく届かない家の住民より多く稼ぐ割合（%）。
+pub const SCHOOLED_WAGE_PERCENT: i64 = 50;
+
 /// 1 日あたりの収支の見込み。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Finances {
     /// 区画の種類ごとの税収。住宅は住民の賃金から、ほかは職場の利益から取る。添え字は [`ZoneKind::index`]。
     pub taxes: [Money; 4],
+    /// 住宅の税収のうち、教育の届く家の住民がよく稼ぐことで増えた分。`taxes` に含まれている。
+    pub schooled_taxes: Money,
     /// 共同の駐車場の料金の収入。借りられた枠の数 × 料金である。
     pub parking_fees: Money,
     /// 鉄道の運賃の収入。直近 24 時間に乗った人が払った額である。運賃は乗ったときに所持金に入るので、
@@ -211,6 +216,27 @@ fn add(a: i64, b: i64) -> i64 {
 }
 
 impl World {
+    /// 教育で増える賃金の合計。`wages` は、教育がないときの賃金の合計である。
+    /// 職場ごとの賃金の差は見ず、職のある住民への教育の届き方の平均で決める。
+    fn schooled_wages(&self, wages: i64) -> i64 {
+        if !self.uses_public() {
+            return 0;
+        }
+        let p = &self.population;
+        let [quality, workers] = p.sum_citizens(|_, row| {
+            let home = p.home(row.household).flatten();
+            match home.and_then(|b| self.buildings.get(b)) {
+                Some(b) if row.workplace.is_some() => {
+                    [u64::from(b.public[PublicService::Education.index()]), 1]
+                }
+                _ => [0; 2],
+            }
+        });
+        let signed = |n: u64| i64::try_from(n).expect("教育の届き方の和があふれた");
+        let raised = mul(mul(wages, SCHOOLED_WAGE_PERCENT) / 100, signed(quality));
+        raised / mul(signed(workers), i64::from(QUALITY_MAX)).max(1)
+    }
+
     /// いまの街のままで 1 日たったときの収支の見込み。
     ///
     /// 税率を上げた直後は、雇える数を超えて働いている人がまだ職場に残っている。次の職場の見直しで職を失うので、
@@ -229,6 +255,11 @@ impl World {
             base[r] = add(base[r], mul(hired, wage_per_day(b.level)));
             base[z] = add(base[z], mul(hired, PROFIT_PER_WORKER_PER_DAY[z]));
         }
+        // 教育の届く家の住民は、賃金が高い。
+        let homes = ZoneKind::Residential.index();
+        let raised = self.schooled_wages(base[homes]);
+        base[homes] = add(base[homes], raised);
+        let wages = base[homes];
         // 名所は、街じゅうの同じ区画の稼ぎを増やす。
         let landmarks = self.facilities.iter().filter_map(|f| f.kind.landmark());
         for (zone, percent) in landmarks.filter_map(|l| l.earnings) {
@@ -241,6 +272,7 @@ impl World {
             let taxed = mul(base[i], i64::from(self.tax_permille[i]));
             f.taxes[i] = Money(round::div_floor(taxed, 1_000));
         }
+        f.schooled_taxes = Money(mul(f.taxes[homes].0, raised) / wages.max(1));
         // 料金が払える上限を超えた世帯は、次の見直しで枠を返すまで料金を払わない。
         f.parking_fees = Money(
             self.car_places
