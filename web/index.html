@@ -174,11 +174,12 @@
         margin-top: 2px;
       }
       .lines li[data-open] {
-        background: color-mix(in srgb, var(--line-color) 10%, var(--panel));
+        --row: color-mix(in srgb, var(--line-color) 10%, var(--panel));
+        background: var(--row);
       }
       .line-head {
         display: flex;
-        gap: 8px;
+        gap: 6px;
         align-items: center;
         width: 100%;
         min-height: 40px;
@@ -189,7 +190,8 @@
         border-radius: var(--r-button);
       }
       .line-head:hover {
-        background: var(--hover);
+        --row: var(--hover);
+        background: var(--row);
       }
       .line-chevron {
         flex: none;
@@ -223,37 +225,58 @@
         height: 16px;
       }
       .line-name {
-        flex: none;
-        width: 8.6em;
+        flex: 1 1 0;
+        min-width: 0;
         overflow: hidden;
         font-weight: 600;
         text-overflow: ellipsis;
         white-space: nowrap;
       }
-      .line-stops {
+      /* 路線の形に、止まる所の数を載せる。環状は輪、ほかは両端に丸のある線にする */
+      .line-shape {
+        position: relative;
+        box-sizing: border-box;
         display: flex;
-        flex: 1;
-        gap: 4px;
+        flex: none;
         align-items: center;
-        min-width: 0;
-        color: var(--ink-sub);
-      }
-      /* 路線の色の線に、止まる所の丸を等間隔に並べる */
-      .line-track {
-        display: flex;
-        flex: 0 1 88px;
-        justify-content: space-between;
-        min-width: 0;
+        justify-content: center;
+        width: 52px;
+        height: 18px;
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
         background: linear-gradient(var(--line-color), var(--line-color)) center / 100% 3px no-repeat;
       }
-      .line-track > i {
+      .line-shape > span {
+        padding: 0 3px;
+        background: var(--row, var(--panel));
+        border-radius: 4px;
+      }
+      .line-shape:not([data-looped])::before,
+      .line-shape:not([data-looped])::after {
+        position: absolute;
+        left: 0;
         box-sizing: border-box;
-        flex: none;
         width: 9px;
         height: 9px;
         background: #fff;
         border: 2px solid var(--line-color);
         border-radius: 50%;
+        content: "";
+      }
+      .line-shape:not([data-looped])::after {
+        right: 0;
+        left: auto;
+      }
+      .line-shape[data-looped] {
+        background: var(--row, var(--panel));
+        border: 3px solid var(--line-color);
+        border-radius: 9px;
+      }
+      .line-shape[data-looped] > span {
+        padding: 0;
+        line-height: 1;
+        background: none;
       }
       .line-figure {
         display: flex;
@@ -262,7 +285,6 @@
         font-variant-numeric: tabular-nums;
         white-space: nowrap;
       }
-      .line-stops > svg,
       .line-figure > svg {
         flex: none;
         width: 14px;
@@ -281,7 +303,7 @@
         font-weight: 700;
       }
       .line-net {
-        min-width: 4em;
+        min-width: 3.4em;
         font-size: 13px;
         font-weight: 700;
         font-variant-numeric: tabular-nums;
@@ -3080,6 +3102,7 @@
       #lines-panel > .lines {
         min-height: 0;
         overflow-y: auto;
+        scrollbar-width: thin;
       }
       #lines-panel > header {
         display: flex;

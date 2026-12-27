@@ -209,33 +209,16 @@ export function figure(id: string, text: string, label: string): HTMLElement {
   return el;
 }
 
-/** 止まる所を丸で並べるのはこの数まで。超えるぶんは、あいだを省いて数を添える。 */
-const MAX_STOP_DOTS = 8;
-
-/** 並べる丸の数と、省いたときに添える止まる所の数（省かなければ null）。 */
-export function stopDots(stations: number): { dots: number; total: number | null } {
-  return stations <= MAX_STOP_DOTS
-    ? { dots: stations, total: null }
-    : { dots: MAX_STOP_DOTS, total: stations };
-}
-
-/** 路線の形。路線の色の線に、止まる所を丸で並べる。環状なら回る印を添える。 */
-function lineTrack(line: RailLineInfo, label: string): HTMLElement {
-  const strip = element("span", "line-stops");
-  describe(strip, label);
-  const track = element("span", "line-track");
-  const { dots, total } = stopDots(line.stations.length);
-  for (let i = 0; i < dots; i++) {
-    track.append(element("i"));
-  }
-  strip.append(track);
-  if (total !== null) {
-    strip.append(String(total));
-  }
-  if (line.looped) {
-    strip.append(icon("i-rotate"));
-  }
-  return strip;
+/**
+ * 路線の形。両端に丸のある線か、環状なら輪に、止まる所の数を載せる。
+ * 数が増えても幅が変わらず、隣の絵に重ならない。
+ */
+function lineShape(line: RailLineInfo, label: string): HTMLElement {
+  const shape = element("span", "line-shape");
+  describe(shape, label);
+  shape.toggleAttribute("data-looped", line.looped);
+  shape.append(element("span", "", `${line.stations.length}${isBusLine(line) ? "停" : "駅"}`));
+  return shape;
 }
 
 /** 両端の駅の名前。環状なら最初の駅だけにする。バスの停留所には名前がないので null。 */
@@ -297,14 +280,9 @@ export function renderLines(
     }
     const chevron = icon("i-next");
     chevron.classList.add("line-chevron");
-    head.append(
-      badge,
-      element("span", "line-name", row.name),
-      lineTrack(line, row.stops),
-      running,
-      net,
-      chevron,
-    );
+    const name = element("span", "line-name", row.name);
+    name.title = row.name;
+    head.append(badge, name, lineShape(line, row.stops), running, net, chevron);
 
     const body = element("div", "line-body");
     const ends = lineEnds(line, nameOf);
