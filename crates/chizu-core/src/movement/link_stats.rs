@@ -120,6 +120,13 @@ impl Row {
         self.delay_scaled(hour, self.scale_at(hour, u64::from(self.usual[hour])))
     }
 
+    /// 時間帯 `hour` に測った、ふだんの交通量での余計にかかる時間（ms）。測っていなければ 0 である。
+    /// 経路の計算と違って上限を掛けないので、短い道でも、実際に待たされた長さになる。
+    fn measured_wait(&self, hour: usize) -> u64 {
+        let scale = self.scale_at(hour, u64::from(self.usual[hour]));
+        (u64::from(self.took[hour]) * scale / 1_000).saturating_sub(self.free)
+    }
+
     /// 時間帯 `hour` に `n` 台が流れるときの、測った時間に掛ける補正（千分率）。
     fn scale_at(&self, hour: usize, n: u64) -> u64 {
         if self.capacity == 0 {
@@ -374,6 +381,24 @@ impl LinkStats {
         out
     }
 
+    /// 区間 `segment` の時間帯ごとの、ふだんの交通量で車が余計に待たされる時間（ms）。長いほうの向きを返す。
+    /// 車を測っていない時間帯は 0 である。
+    pub(super) fn road_waits(&self, segment: SegmentId) -> [u64; HOURS] {
+        let mut out = [0; HOURS];
+        for dir in [Dir::Forward, Dir::Backward] {
+            let link = LinkId {
+                segment,
+                dir,
+                mode: LaneMode::Car,
+            };
+            let Some(r) = self.row(link) else { continue };
+            for (hour, wait) in out.iter_mut().enumerate() {
+                *wait = r.measured_wait(hour).max(*wait);
+            }
+        }
+        out
+    }
+
     /// 車のリンクが、時刻 `now` に詰まっているとみなせるか。自由に進む時間の 3 倍以上かかるときである。
     pub(super) fn is_slow(&self, segment: SegmentId, dir: Dir, now: Tick) -> bool {
         let link = LinkId {
@@ -460,6 +485,23 @@ mod tests {
         assert_eq!(s.road_hours(link.segment).cars[0], 46);
         s.close_hour(Tick(25 * HOUR_TICKS), true);
         assert_eq!(s.road_hours(link.segment).cars[0], 0);
+    }
+
+    #[test]
+    fn road_waits_keep_the_slower_direction() {
+        let (mut s, link) = one_road();
+        let back = LinkId {
+            dir: Dir::Backward,
+            ..link
+        };
+        s.passed(link, 10, Tick(0));
+        s.passed(back, 100, Tick(0));
+        s.close_hour(Tick(HOUR_TICKS), true);
+        let free = s.row(back).expect("リンクの行がない").free;
+        let waits = s.road_waits(link.segment);
+        assert_eq!(waits[0], 100 * MS_PER_TICK - free);
+        // 測っていない時間帯を、測った時間帯の値で埋めない
+        assert!(waits[1..].iter().all(|w| *w == 0));
     }
 
     #[test]
