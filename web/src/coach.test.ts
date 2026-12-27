@@ -119,3 +119,11 @@ test("手は、押してから動き、終わりで消える", () => {
   expect(coachPhase(2000).move).toBe(1);
   expect(coachPhase(2599).alpha).toBeLessThan(0.1);
 });
+
+test("マウスでの道路の手本は、始点と終点で押し、動かすあいだは離す", () => {
+  const press = (t: number) => coachPhase(2600 * t, true).press;
+  expect(press(0.075)).toBeCloseTo(1);
+  expect(press(0.4)).toBe(0);
+  expect(press(0.725)).toBeCloseTo(1);
+  expect(coachPhase(2600 * 0.4).press).toBe(1);
+});

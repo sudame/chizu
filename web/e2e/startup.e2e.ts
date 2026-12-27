@@ -23,8 +23,8 @@ test("起動すると、見えているチャンクと外部接続の高速道�
   await game.waitAllDrawn();
   await expect(game.map).toHaveAttribute("data-road-segments", /^[1-9]/);
   await game.hideTheme();
-  // 画面の中心は開始地点の買ってある土地で、水辺はない
-  await game.expectColor(32, 32, GROUND, 6);
+  // 高速道路の端のすぐ内側は、買ってある土地で、水辺はない
+  await game.expectColor(32, 110, GROUND, 6);
 });
 
 test("主題図は初めに「交通」を選び、「なし」にすると凡例が消える", async ({ page, game }) => {
