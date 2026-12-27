@@ -96,6 +96,13 @@ describe("parseInspect", () => {
     ]);
     expect(describeInspect(view as NonNullable<typeof view>).title).toBe("発電所（段 2）");
     expect(upgradeOffer(view)).toEqual({
+      service: "PowerPlant",
+      level: 3,
+      capacity: [10_800, 25_200],
+      upkeepPerDay: [3600, 7200],
+      cleaner: 60,
+      cost: 220_000,
+      population: 0,
       note: "段 3：供給量 25,200、維持費 7,200 / 日。騒音と汚染が 60% 減る",
       button: "220,000 で段 3 に改良する",
       command: { kind: "UpgradeFacility", x: 16, y: -8, level: 3 },
@@ -106,7 +113,9 @@ describe("parseInspect", () => {
     const locked = parseInspect(
       pad([2, 2, 3000, 600, -1, -1, -1, -1, 1, 50_000, 9000, 1800, 100, 600]),
     );
-    expect(upgradeOffer(locked)).toEqual({
+    expect(upgradeOffer(locked)).toMatchObject({
+      cleaner: 0,
+      population: 600,
       note: "段 2：供給量 9,000、維持費 1,800 / 日",
       button: "人口 600 人で改良できる",
       command: null,
@@ -418,6 +427,7 @@ describe("setupInspector", () => {
     let press = () => {};
     const button = Object.assign(make(), {
       disabled: false,
+      setAttribute: () => {},
       addEventListener: (_: string, f: () => void) => {
         press = f;
       },
@@ -452,6 +462,7 @@ describe("setupInspector", () => {
       panel() as unknown as HTMLElement,
       () => {},
       (c) => sent.push(c),
+      ({ note, button }) => ({ note, button }),
     );
     const at = (n: number) =>
       parseInspect([

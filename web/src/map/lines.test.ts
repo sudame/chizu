@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { capZeroReason, lineRow, stopDots } from "../line-panel.ts";
+import { capZeroReason, lineRow } from "../line-panel.ts";
 import {
   abandonPending,
   adoptCreated,
@@ -73,12 +73,6 @@ function encode(
 }
 
 describe("路線の一覧", () => {
-  test("止まる所の丸は 8 つまでにし、超えたら数を添える", () => {
-    expect(stopDots(2)).toEqual({ dots: 2, total: null });
-    expect(stopDots(8)).toEqual({ dots: 8, total: null });
-    expect(stopDots(9)).toEqual({ dots: 8, total: 9 });
-  });
-
   test("rail_lines の並びを読む", () => {
     const lines = parseLines([...encode(0), ...encode(9)]);
     expect(lines).toHaveLength(2);

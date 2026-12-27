@@ -1,4 +1,4 @@
-import { pickTool } from "../scripts/ui.ts";
+import { chooseLayer, openHudDetails, pickTool } from "../scripts/ui.ts";
 import { ROAD } from "./cities.ts";
 import { expect, test } from "./fixtures.ts";
 
@@ -57,6 +57,7 @@ test("道路の種類は 2 段目で選び、選ぶと帯の「道路」が押�
   await expect(road).toHaveAttribute("aria-expanded", "true");
   await expect(menu.locator('button[data-tool^="road-"]')).toHaveCount(4);
   await expect(menu.locator('button[data-tool^="upgrade-"]')).toHaveCount(4);
+  await expect(menu.locator(".row-name")).toHaveText(["引く", "変える"]);
   await page.locator('button[data-tool="upgrade-Large"]').click();
   await expect(game.map).toHaveAttribute("data-tool", "upgrade-Large");
   await expect(road).toHaveAttribute("aria-pressed", "true");
@@ -151,6 +152,34 @@ test("レイヤーのパネルに 17 の主題図と凡例があり、外を押�
   await page.mouse.click(640, 360);
   await expect(panel).toBeHidden();
 });
+
+for (const [name, width, height, closes] of [
+  ["縦向きのスマホ", 390, 844, true],
+  ["横向きのスマホ", 844, 390, true],
+  ["広い画面", 1280, 720, false],
+] as const) {
+  test(`${name}でレイヤーを選ぶと、パネルは${closes ? "閉じて、地図と凡例が見える" : "開いたまま"}`, async ({
+    page,
+    game,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await game.start();
+    await chooseLayer(page, "water");
+    await expect(page.locator("#theme-legend")).toHaveAttribute("data-theme", "water");
+    await expect(page.locator("#layer-panel")).toBeVisible({ visible: !closes });
+    await expect(page.locator("#theme-legend")).toBeVisible({ visible: closes });
+    if (closes) {
+      // 欄を開いているあいだは、重なるので譲る
+      await openHudDetails(page);
+      await expect(page.locator("#theme-legend")).toBeHidden();
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#theme-legend")).toBeVisible();
+      // 道具を持つと、説明の行が出て左下の部品が上がるので譲る
+      await pickTool(page, "bulldoze");
+      await expect(page.locator("#theme-legend")).toBeHidden();
+    }
+  });
+}
 
 test("道具を選ぶと使い方が出て、別の道具に替えると前の結果の文が消える", async ({ page, game }) => {
   await game.open([], 1);

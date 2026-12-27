@@ -254,7 +254,7 @@ export function railNotices(
     notices.push({
       id: "rail-stopped",
       key: key(stopped),
-      headline: `止まっている路線がある（${stopped.map((l) => lineName(l.index)).join("、")}）`,
+      headline: `止まっている路線（${stopped.map((l) => lineName(l.index)).join("、")}）`,
       details: ["線路がつながっていないので、列車が走れない。線路を引いてつなぐか、路線を引き直す"],
       jump: { label: "駅へ移る", targets: stopped.flatMap(firstStation) },
     });
@@ -265,7 +265,7 @@ export function railNotices(
     notices.push({
       id: "rail-halted",
       key: key(halted),
-      headline: `列車を走らせられない路線がある（${halted.map((l) => lineName(l.index)).join("、")}）`,
+      headline: `列車を走らせられない路線（${halted.map((l) => lineName(l.index)).join("、")}）`,
       details: halted.map((l) => `${lineName(l.index)}：${capZeroReason(l)}`),
       jump: { label: "駅へ移る", targets: halted.flatMap(firstStation) },
     });
@@ -286,7 +286,7 @@ export function railNotices(
     notices.push({
       id: "rail-crowded",
       key: key(crowded),
-      headline: `列車が混みすぎている路線がある（${crowded.map((l) => lineName(l.index)).join("、")}）`,
+      headline: `混みすぎている路線（${crowded.map((l) => lineName(l.index)).join("、")}）`,
       details,
       jump: { label: "駅へ移る", targets: crowded.flatMap(firstStation) },
     });
@@ -332,7 +332,7 @@ export function railNotices(
       notices.push({
         id: "rail-unused",
         key: unused.map(stationKey).join(","),
-        headline: `乗る人のいない駅がある（${unused.map((st) => nameOf(st.min)).join("、")}）`,
+        headline: `乗る人のいない駅（${unused.map((st) => nameOf(st.min)).join("、")}）`,
         details: unused.map(
           (st) => `${nameOf(st.min)}：直近 ${UNUSED_DAYS} 日、乗る人が 0 人。${hint(st)}`,
         ),
@@ -347,7 +347,7 @@ export function railNotices(
       notices.push({
         id: "rail-overlap",
         key: overlapped.map((o) => stationKey(o.station)).join(","),
-        headline: `徒歩圏が隣の駅と大きく重なる駅がある（${overlapped
+        headline: `徒歩圏が隣とほぼ重なる駅（${overlapped
           .map((o) => nameOf(o.station.min))
           .join("、")}）`,
         details: overlapped.map(

@@ -53,7 +53,7 @@ import {
   trackLotShortage,
 } from "./growth-notice.ts";
 import { setupHudPanel, trackHeight } from "./hud-panel.ts";
-import { burningCard, inspectCard, setupInspectCard } from "./inspect-card.ts";
+import { burningCard, inspectCard, setupInspectCard, upgradeMarkup } from "./inspect-card.ts";
 import { type InspectDetail, parseInspectDetail } from "./inspect-detail.ts";
 import {
   type FlowWay,
@@ -388,6 +388,10 @@ const financeToggle = element<HTMLButtonElement>("#finance-toggle");
 const hudMoney = element<HTMLElement>("#hud-money");
 /** 上の帯を 2 行に決める幅。index.html の @media とそろえる。 */
 const narrowScreen = window.matchMedia("(max-width: 480px)");
+// レイヤーのパネルが地図のほとんどを覆う画面。選んだら閉じて、塗り分けた地図と凡例を見せる
+const smallScreen = window.matchMedia(
+  "(max-width: 480px), (min-width: 561px) and (max-width: 1040px) and (max-height: 500px)",
+);
 const hudDeficit = element<HTMLElement>("#hud-deficit");
 const speedButtons = [...document.querySelectorAll<HTMLButtonElement>("button[data-speed]")];
 const hudSpeed = element<HTMLElement>("#hud-speed");
@@ -414,10 +418,10 @@ function send(message: MainToWorker): void {
 
 // 送ったコマンドの種類を、画面が振った番号で引く。結果の通知はこの番号で突き合わせる
 let nextCommandId = 0;
-const sentCommands = new Map<number, CommandMessage["kind"]>();
+const sentCommands = new Map<number, CommandMessage>();
 function sendCommand(command: CommandMessage): number {
   const id = nextCommandId++;
-  sentCommands.set(id, command.kind);
+  sentCommands.set(id, command);
   send({ kind: "command", id, command });
   return id;
 }
@@ -789,7 +793,10 @@ const popovers = createPopovers();
 for (const toggle of document.querySelectorAll<HTMLButtonElement>("button[data-menu]")) {
   popovers.add(toggle, element<HTMLElement>(`#menu-${toggle.dataset.menu}`));
 }
-popovers.add(element<HTMLElement>("#layers-open"), element<HTMLElement>("#layer-panel"));
+const layersPopover = popovers.add(
+  element<HTMLElement>("#layers-open"),
+  element<HTMLElement>("#layer-panel"),
+);
 popovers.add(element<HTMLElement>("#finance-toggle"), element<HTMLElement>("#finance"));
 // 警告の知らせは通知センターにまとめる。
 const noticePopover = popovers.add(
@@ -909,6 +916,14 @@ const showThemeButton = setupThemePanel(element<HTMLElement>("#layers"), theme, 
   theme = id;
   saveTheme(themeStorage(), id);
   applyTheme();
+  if (smallScreen.matches) {
+    // キーボードで来たときだけ、開いたボタンへ戻す
+    const byKeyboard = document.activeElement?.matches(":focus-visible") === true;
+    layersPopover.close();
+    if (byKeyboard) {
+      element<HTMLElement>("#layers-open").focus({ preventScroll: true });
+    }
+  }
 });
 applyTheme();
 
@@ -2383,11 +2398,11 @@ function updatePreview(): void {
     }
     info = on
       ? candidates.length === 0
-        ? "横断歩道を外した腕がない"
-        : "印の腕を押して横断歩道を戻す。歩く人は近道でき、曲がる車はまた歩く人を待つ"
+        ? "外した横断歩道がない"
+        : "印を押して戻す。歩く人は近道し、曲がる車は待つ"
       : candidates.length === 0
         ? "横断歩道のある交差点がない"
-        : "印の腕を押して横断歩道を外す。曲がる車は止まらなくなり、歩く人は交差点を回り込む";
+        : "印を押して外す。曲がる車は止まらず、歩く人は回り道する";
   } else if (tool.kind === "turn-lane") {
     // 変えられる腕に、停止線の手前の帯を引く。足す道具では、車が長く待たされる腕に色を付け、足すと効く所を見せる
     const { on } = tool;
@@ -2422,11 +2437,11 @@ function updatePreview(): void {
     mapCanvas.dataset.turnLaneTargets = String(targets.length);
     info = on
       ? targets.length === 0
-        ? "右折レーンを作れる腕がない"
-        : `色の付いた腕で車が長く待たされている。押すと右折レーンが付く・費用 ${turnLaneCost.toLocaleString("ja-JP")}`
+        ? "右折レーンを足せる所がない"
+        : `車が長く待つ所に色が付く。押して足す・費用 ${turnLaneCost.toLocaleString("ja-JP")}`
       : targets.length === 0
         ? "右折レーンがない"
-        : "印の腕を押して右折レーンを外す。費用は戻らない";
+        : "印を押して外す。費用は戻らない";
   } else if (tool.kind === "signal") {
     // 押せる交差点に印を付け、カーソルに近い交差点を大きく示す
     const { on } = tool;
@@ -2909,6 +2924,7 @@ const inspector = setupInspector(
     sendCommand(command);
     requestInspect();
   },
+  upgradeMarkup,
 );
 function closeInspector(): void {
   inspected = null;
@@ -3205,7 +3221,7 @@ function clickTile(at: Tile): void {
       if (end.x !== roadStart.x || end.y !== roadStart.y) {
         const id = sendCommand(buildRoadCommand(tool.road, roadStart, end));
         chained.set(id, { start: roadStart, end });
-        // CS2 と同じく、引いた終点から続けて引ける
+        // 手本のゲームと同じく、引いた終点から続けて引ける
         roadStart = end;
       }
     }
@@ -3851,21 +3867,35 @@ const MAP_COMMANDS: ReadonlySet<CommandMessage["kind"]> = new Set([
   "SetCrosswalk",
   "SetTurnLane",
 ]);
-function showOutcome(command: CommandMessage["kind"], outcome: Outcome, reason?: string): void {
+/** 効いたコマンドの知らせ。足すか外すかを選ぶものは、したほうの言葉にする。 */
+function doneText(command: CommandMessage): string {
+  switch (command.kind) {
+    case "SetSignal":
+      return command.on ? "信号を置いた" : "信号を外した";
+    case "SetCrosswalk":
+      return command.on ? "横断歩道を戻した" : "横断歩道を外した";
+    case "SetTurnLane":
+      return command.on ? "右折レーンを足した" : "右折レーンを外した";
+    default:
+      return DONE[command.kind];
+  }
+}
+function showOutcome(command: CommandMessage, outcome: Outcome, reason?: string): void {
+  const done = doneText(command);
   const text: Record<Outcome, string> = {
-    Applied: reason === undefined ? DONE[command] : `${DONE[command]}（${reason}）`,
+    Applied: reason === undefined ? done : `${done}（${reason}）`,
     // 塗れなかった所は、引きずっているあいだの灰色で見えている
-    AppliedPartly: DONE[command],
+    AppliedPartly: done,
     Denied: `できなかった：${reason ?? ""}`,
     Rejected: `受け付けなかった：${reason ?? ""}`,
     NotImplemented: "まだ使えない",
   };
   showToolMessage(text[outcome]);
-  if (MAP_COMMANDS.has(command)) {
+  if (MAP_COMMANDS.has(command.kind)) {
     cursorTag.settle(outcome === "Denied" || outcome === "Rejected" ? (reason ?? "") : null);
   }
   // test:wasm が読む
-  toolMessage.dataset.command = command;
+  toolMessage.dataset.command = command.kind;
   toolMessage.dataset.outcome = outcome;
   toolMessage.dataset.count = String(Number(toolMessage.dataset.count ?? 0) + 1);
 }
@@ -4247,7 +4277,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "outcome") {
-    const command = sentCommands.get(message.id);
+    const sent = sentCommands.get(message.id);
+    const command = sent?.kind;
     sentCommands.delete(message.id);
     if (ghost !== null && ghost.sent === message.id) {
       ghost.sent = null;
@@ -4297,8 +4328,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     if (command === "SetLineFare" && message.outcome !== "Applied") {
       lineMoney.forgetPresses();
     }
-    if (command !== undefined && command !== "SetSimSpeed") {
-      showOutcome(command, message.outcome, message.reason);
+    if (sent !== undefined && command !== "SetSimSpeed") {
+      showOutcome(sent, message.outcome, message.reason);
       const breaks = parseRailBreaks(message.railGaps, message.railTurns);
       if (breaks !== null && tool.kind === "line") {
         showRailBreaks(breaks);

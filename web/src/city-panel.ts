@@ -1,4 +1,4 @@
-// 街の数字の表示。建物の数、世帯と職場の上限、区画の種類ごとの需要（CS2 の RCI のような棒）を出す。
+// 街の数字の表示。建物の数、世帯と職場の上限、区画の種類ごとの需要（手本のゲームの RCI のような棒）を出す。
 
 import { effectRow } from "./effect-row.ts";
 import type { Notice } from "./notice-center.ts";
@@ -341,7 +341,7 @@ export function utilityShortage(
     return null;
   }
   return {
-    headline: `電気か水道が届いていない建物が ${n(unsupplied)} 棟ある`,
+    headline: `電気か水道が届かない建物 ${n(unsupplied)} 棟`,
     reasons,
   };
 }
@@ -391,7 +391,7 @@ export function utilityLowHeadroom(stats: CityStats, canUpgrade = false): Utilit
   if (reasons.length === 0) {
     return null;
   }
-  return { headline: "電気か水道の余りが少なくなっている", reasons };
+  return { headline: "電気か水道の余りが少ない", reasons };
 }
 
 /** 主な道路網で、施設の種類（発電所が 1、浄水場が 2）の資源が、足りないか余りが少ないか。 */

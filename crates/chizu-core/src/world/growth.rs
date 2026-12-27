@@ -829,7 +829,7 @@ impl World {
             self.facilities.push(site);
             TileUse::Facility
         };
-        // CS2 と同じく、施設の下の区画は消し、区画の建物は取り壊す。
+        // 手本のゲームと同じく、施設の下の区画は消し、区画の建物は取り壊す。
         let mut zones = BTreeMap::<ChunkCoord, Vec<(usize, Option<Zone>)>>::new();
         for t in &tiles {
             let (lx, ly) = t.local();

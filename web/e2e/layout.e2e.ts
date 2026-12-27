@@ -1,7 +1,7 @@
 // どの幅でも、帯と地図の部品のボタンが覆われず、開いた欄どうしが重ならないことを確かめる。
 
 import type { Page } from "@playwright/test";
-import { openLines } from "../scripts/ui.ts";
+import { chooseLayer, openLines } from "../scripts/ui.ts";
 import { ROAD } from "./cities.ts";
 import type { Command } from "./city.ts";
 import { afterFrames, expect, test } from "./fixtures.ts";
@@ -119,7 +119,7 @@ function fillNotices(page: Page): Promise<void> {
       const li = document.createElement("li");
       li.className = "notice-item";
       li.innerHTML =
-        "<span class='notice-tiles' data-level='bad'><span class='tile'></span><span class='tile'></span></span><details><summary class='notice-more'><strong class='notice-head'>電気の余裕がなく、新築が止まっている区画がある（住宅 4・商業 2 間口）</strong></summary></details><button type='button' class='notice-close' aria-label='閉じる'></button><div class='notice-actions'><button type='button' class='notice-fix'></button><button type='button' class='notice-jump'></button></div>";
+        "<span class='notice-tiles' data-level='bad'><span class='tile'></span><span class='tile'></span></span><details><summary class='notice-more'><strong class='notice-head'>電気と水道の余りがなく、新築が止まった（住宅・商業・工業・オフィス）</strong></summary></details><button type='button' class='notice-close' aria-label='閉じる'></button><div class='notice-actions'><button type='button' class='notice-fix'></button><button type='button' class='notice-jump'></button></div>";
       list.append(li);
     }
   });
@@ -274,3 +274,60 @@ for (const { name, open, shown } of STATES.filter((s) =>
     }
   });
 }
+
+// 知らせや警告が出ると凡例は譲るので、出ていないときの重なりを見る
+test("スマホで項目の多い凡例を浮かべても、部品が重ならない", async ({ page, game }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await game.start();
+  await chooseLayer(page, "water");
+  const legend = page.locator("#theme-legend");
+  for (const [width, height] of [
+    [390, 844],
+    [360, 640],
+    [844, 390],
+    [667, 375],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(legend).toBeVisible();
+    await afterFrames(page);
+    const { covered, overlaps } = await measure(page);
+    expect.soft(covered, `幅 ${width} で覆われたボタン`).toEqual([]);
+    expect
+      .soft(
+        // 凡例は、レイヤーのボタンのまとまりの中に浮く
+        overlaps.filter((pair) => pair !== "#theme-legend と #map-controls"),
+        `幅 ${width} で重なる部品`,
+      )
+      .toEqual([]);
+  }
+  // 閉じるまで残る警告が出たら、文を隠さないよう譲る
+  await page.locator("#notices").evaluate((el) => {
+    const alert = document.createElement("div");
+    alert.className = "save-alert";
+    alert.textContent = "確かめ用の警告";
+    el.append(alert);
+  });
+  await expect(legend).toBeHidden();
+});
+
+test("どの幅でも、道具の帯の名前が見えて、ボタンからはみ出さない", async ({ page, game }) => {
+  await game.start();
+  const names = page.locator("#toolbar .tool > span:not(.tool-picture)");
+  for (const width of [360, 560, 561, 667, 740, 741, 1280]) {
+    await page.setViewportSize({ width, height: 700 });
+    const outside = await names.evaluateAll((all) =>
+      all.flatMap((name) => {
+        const range = document.createRange();
+        range.selectNodeContents(name);
+        const text = range.getBoundingClientRect();
+        const button = name.closest("button")?.getBoundingClientRect();
+        // 見えないように切り抜いた名前は、幅が 1px になる
+        const hidden = name.getBoundingClientRect().width < 8;
+        const fits = button !== undefined && text.left >= button.left && text.right <= button.right;
+        return hidden || !fits ? [name.textContent] : [];
+      }),
+    );
+    expect.soft(outside, `幅 ${width}`).toEqual([]);
+    expect.soft(await names.count()).toBe(10);
+  }
+});

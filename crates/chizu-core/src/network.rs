@@ -462,7 +462,7 @@ pub fn road_cost(kind: RoadKind, line: &Line) -> Money {
     Money(round::div_ceil(total, TILE_MM))
 }
 
-/// 既存の区間 1 本の種類を `from` から `to` に変える費用。CS2 と同じく、上げるときは建設費の差額を払い、
+/// 既存の区間 1 本の種類を `from` から `to` に変える費用。手本のゲームと同じく、上げるときは建設費の差額を払い、
 /// 下げるときは払い戻さない。
 pub fn road_change_cost(from: RoadKind, to: RoadKind, line: &Line) -> Money {
     let diff = road_cost(to, line).0 - road_cost(from, line).0;
