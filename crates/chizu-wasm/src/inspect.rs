@@ -56,6 +56,9 @@ pub struct BuildingInfo {
     pub next_level_happiness: Option<u8>,
     /// 家賃で下がる暮らし向きの点の、住む世帯の平均。だれも住んでいなければ、蓄えのない世帯で求める。住宅でなければ `None`。
     pub rent: Option<u8>,
+    /// 荷が着くまでの時間を均した値（時計の秒）と、荷の遅れで減る売り上げの割合（%）。
+    /// 荷の着く工場と店だけで、まだ 1 便も着いていなければ `None`。
+    pub haul: Option<(u64, u8)>,
     pub lot: LotInfo,
 }
 
@@ -396,6 +399,10 @@ fn building_info(world: &World, id: BuildingId) -> Option<BuildingInfo> {
         public: (b.zone.kind() == ZoneKind::Residential).then_some(b.public),
         next_level_happiness: b.next_level_happiness(),
         rent: None,
+        haul: world.haul_time(id).map(|ticks| {
+            let seconds = u64::from(ticks) * u64::from(GAME_SECONDS_PER_TICK);
+            (seconds, world.late_loss(id))
+        }),
         lot: LotInfo::of(world, id, b),
     };
     if b.zone.kind() != ZoneKind::Residential {
@@ -471,7 +478,7 @@ fn building_info(world: &World, id: BuildingId) -> Option<BuildingInfo> {
 }
 
 /// 画面に渡す数の個数。
-pub const INSPECT_LENGTH: usize = 32 + PublicService::ALL.len();
+pub const INSPECT_LENGTH: usize = 34 + PublicService::ALL.len();
 
 /// 駅の欄に並べる、止まる路線の数の上限。
 pub const STATION_LINES: usize = 10;
@@ -485,13 +492,15 @@ const STATION_WALK_AT: usize = 8 + STATION_LINES;
 /// 生活サービスの点数, 暮らし向きの点数, 通勤の所要時間（時計の秒）, 自宅の枠の数, 自宅の枠を持つ世帯,
 /// 共同の駐車場の枠を借りている世帯, 車を持つ世帯のうち枠を持たない世帯, 駐車場の点数, 駐車場の平面の台数,
 /// 建物の中の台数, 平面に停めてある台数, 建物の中に停めてある台数, 環境の点数, 騒音, 汚染, 公園の緑, 医療の届き方の質, ゴミ処理の届き方の質, 教育の届き方の質, 消防の届き方の質, 警察の届き方の質,
-/// 次の段階に上がるのに要る幸福度, 地価, 地価と一軒家の上乗せで決まる稼ぎの割合（%）, 家賃で下がる暮らし向きの点]`。自宅の枠の数から枠を持たない世帯までの 4 つは
+/// 次の段階に上がるのに要る幸福度, 地価, 地価と一軒家の上乗せで決まる稼ぎの割合（%）, 家賃で下がる暮らし向きの点,
+/// 荷が着くまでの時間（時計の秒）, 荷の遅れで減る売り上げの割合（%）]`。自宅の枠の数から枠を持たない世帯までの 4 つは
 /// 住宅だけで、ほかは -1 である。駐車場の点数は、住民のいる住宅だけで、ほかは -1 である。
 /// 環境の点数からあとの 4 つ（22〜25 番目）は、その建物の場所のいまの値（どれも 0〜100）で、住民がいなくても、住宅でなくても入る。
 /// サービスの届き方の質（26〜30 番目）は住宅だけで、ほかは -1 である。
 /// 次の段階に上がるのに要る幸福度（31 番目）は、上がりきっていない住宅だけで、ほかは -1 である。
 /// 地価（32 番目）はどの建物にも入り、稼ぎの割合（33 番目）は、地価が稼ぎに効かない工業では -1 である。
 /// 家賃の分（34 番目）は住宅だけで、ほかは -1 である。
+/// 荷の 2 つ（35 と 36 番目）は、荷の着いた工場と店だけで、ほかは -1 である。
 /// 施設：`[2, 施設の種類, 供給量, 1 日の維持費, 台数, 貸した枠, 停まっている台数, 外来の車,
 /// 段, 次の段に上げる費用, その供給量, その維持費, その騒音と汚染の割合（%）, 上げられるようになる人口（もう上げられるなら 0）,
 /// 料金（借りた枠 1 つの 1 日の額）, 自分の料金を決めているか（0 か 1）, 料金の上限,
@@ -599,6 +608,10 @@ pub fn encode(found: Option<Found>) -> Vec<f64> {
             }
             if let Some(rent) = b.rent {
                 out[29 + PublicService::ALL.len()] = f64::from(rent);
+            }
+            if let Some((seconds, loss)) = b.haul {
+                out[30 + PublicService::ALL.len()] = seconds as f64;
+                out[31 + PublicService::ALL.len()] = f64::from(loss);
             }
             out[..7].copy_from_slice(&[
                 1.0,
@@ -934,6 +947,12 @@ pub(crate) mod tests {
         assert_eq!(info.residents, None);
         let encoded = encode(inspect(world, area_min(world, id)));
         assert_eq!(encoded[7..13], [-1.0; 6]);
+        // 荷が着いていれば、かかった時間と減る売り上げを出す
+        let haul = world.haul_time(id).map_or([-1.0; 2], |ticks| {
+            let seconds = u64::from(ticks) * u64::from(GAME_SECONDS_PER_TICK);
+            [seconds as f64, f64::from(world.late_loss(id))]
+        });
+        assert_eq!(encoded[35..37], haul);
     }
 
     #[test]

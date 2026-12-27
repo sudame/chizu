@@ -100,6 +100,11 @@ observe の population.ages: 年齢の区分ごとの住民の数。children は
   住民は 1 日に 1 歳ずつ年を取る。同じ時期に育てた住宅地は、35 日ほどあとに一斉に高齢になって働き手が減る。住宅を建て続けると若い世帯が越してきて和らぐ。
   医療が求められているのに届かない家では、高齢の人が最大で 2 倍亡くなりやすい。
 observe の financesPerDay.schooledTaxes: taxes.Residential のうち、学校で増えた分。教育（publicServices.education）が満足に届く家の人は、まったく届かない家の人の 1.5 倍を稼ぐ。
+observe の financesPerDay.lateLoss: 荷の遅れで、店と工場の税収が減った額。taxes は減ったあとの額である。
+observe の traffic.deliveries: 店と工場に荷が着くまでの時間（トラックが出てから着くまで。時計の分）。measured 測った建物の数、
+  medianMinutes 中央値、p90Minutes 長いほうから 1 割の境目、late 売り上げの減っている建物の数、
+  slowest 長いほうから 10 棟の at（道路に面したマス）、zone、minutes、lossPercent（減っている売り上げの割合）。
+  60 分までは減らず、240 分で 60% 減る。渋滞をほどくか、店と工場を高速道路の近くに置くと戻る。オフィスは減らない。
 observe の fires（火事。人口が 8,000 を超えると起き始める）:
   burning 燃えている建物の、at（道路に面したマス）、zone、ticksLeft（燃え終わるまでの tick）、cover（消防の届き方。消し止める割合（%）でもある）。
   saved24h と burnt24h 直近の 1 日に、消し止めた建物と焼け落ちた建物のあったマス。焼け落ちると空き地に戻り、需要があればまた建つ。
@@ -1813,6 +1818,9 @@ fn cars(world: &World, before: &CarSample) -> Value {
     })
 }
 
+/// observe の `traffic.deliveries.slowest` に出す建物の数の上限。
+const DELIVERY_SITES: usize = 10;
+
 /// observe の `traffic.cars.curbWaits` に出す点の数の上限。
 const CURB_WAIT_LIMIT: usize = 10;
 
@@ -1974,6 +1982,7 @@ fn traffic(world: &World, before: &CarSample) -> Value {
             "walkedInstead": walked_instead,
             "passedStuck": passed_stuck,
         },
+        "deliveries": deliveries(world),
         "trucks": {"driving": trucks.driving, "unloading": trucks.unloading},
         "vans": {"driving": vans.driving, "stopped": vans.stopped},
         "schoolCars": {"driving": school.driving, "stopped": school.stopped},
@@ -2678,6 +2687,38 @@ fn unlocks_json(world: &World) -> Vec<Value> {
         .collect()
 }
 
+/// 工場と店に荷が着くまでの時間のまとめと、売り上げの減り方の大きい建物。
+fn deliveries(world: &World) -> Value {
+    let mut sites: Vec<(u32, BuildingId, &Building)> = world
+        .buildings()
+        .iter()
+        .filter_map(|(id, b)| Some((world.haul_time(id)?, id, b)))
+        .collect();
+    // 同じ時間なら、建物の ID の順のままにする。
+    sites.sort_by_key(|(ticks, ..)| std::cmp::Reverse(*ticks));
+    let minutes = |ticks: u32| u64::from(ticks) * 24 * 60 / TICKS_PER_DAY;
+    let late = sites.iter().filter(|(_, id, _)| world.late_loss(*id) > 0);
+    let slowest: Vec<Value> = sites
+        .iter()
+        .take(DELIVERY_SITES)
+        .map(|(ticks, id, b)| {
+            json!({
+                "at": [b.front.x, b.front.y],
+                "zone": format!("{:?}", b.zone),
+                "minutes": minutes(*ticks),
+                "lossPercent": world.late_loss(*id),
+            })
+        })
+        .collect();
+    json!({
+        "measured": sites.len(),
+        "medianMinutes": sites.get(sites.len() / 2).map(|s| minutes(s.0)),
+        "p90Minutes": sites.get(sites.len() / 10).map(|s| minutes(s.0)),
+        "late": late.count(),
+        "slowest": slowest,
+    })
+}
+
 /// 街の様子。`World` の公開の読み出し口から取れるものをそのまま並べる。
 /// `before` は、止まっている車を見分けるための、少し前の車の位置である。
 fn observe(world: &World, before: &CarSample) -> Value {
@@ -2813,6 +2854,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
     let Finances {
         taxes,
         schooled_taxes,
+        late_loss,
         parking_fees,
         road_upkeep,
         facility_upkeep,
@@ -2872,6 +2914,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
             "net": finances.net().0,
             "taxes": by_zone(|z| taxes[z.index()].0),
             "schooledTaxes": schooled_taxes.0,
+            "lateLoss": late_loss.0,
             "parkingFees": parking_fees.0,
             "fares": fares.0,
             "roadUpkeep": road_upkeep.0,

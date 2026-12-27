@@ -243,6 +243,7 @@ fn a_redirected_drive_keeps_its_departure_tick() {
         s.trips.finished(second),
         Some(Finished {
             reached: true,
+            rescued: false,
             departed: Tick(77),
             via: crate::movement::Via::Car,
         })

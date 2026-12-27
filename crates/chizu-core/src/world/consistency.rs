@@ -6,6 +6,7 @@
 
 use super::World;
 use crate::chunk::Layer;
+use crate::command::ZoneKind;
 use crate::id::TripId;
 use crate::movement::curb::CurbUser;
 use crate::movement::{Place, Trip, park_facility};
@@ -110,6 +111,15 @@ impl World {
         let is_truck = |id| self.trips.get(id).is_some_and(Trip::is_truck);
         self.truck_trips().all(|(id, _)| is_truck(id))
             && self.truck_trips().count() == self.trips.iter().filter(|(_, t)| t.is_truck()).count()
+            && self.haul_times_are_consistent()
+    }
+
+    /// 荷の時間は、工場と店だけが持つ。消えた建物の分は、次に便を決めるまで残っていてよい。
+    fn haul_times_are_consistent(&self) -> bool {
+        self.freight.timed().all(|id| {
+            let zone = self.buildings.get(id).map(|b| b.zone.kind());
+            !matches!(zone, Some(ZoneKind::Residential | ZoneKind::Office))
+        })
     }
 
     /// 宅配の車の移動は、走っているものも路肩に停まっているものも、回る予定と 1 つずつ組になる。
@@ -206,7 +216,7 @@ mod tests {
         let rider = w.rail.riders().next().unwrap().1.trip;
         let truck = w.truck_trips().next().expect("トラックが走っていない").0;
         let segment = w.network.segments().next().unwrap().0;
-        let cases: [Case; 11] = [
+        let cases: [Case; 12] = [
             ("土地", &|w| {
                 drop(
                     w.chunks
@@ -250,6 +260,7 @@ mod tests {
                 let haul = w.freight.forget_driving(truck).unwrap();
                 w.freight.set_driving(walker, haul);
             }),
+            ("物流のトラック", &|w| w.freight.record_time(home, 1)),
             ("鉄道に乗る人の移動", &|w| w.rail.drop_rider(rider)),
         ];
         for (what, edit) in cases {
