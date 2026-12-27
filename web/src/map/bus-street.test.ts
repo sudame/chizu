@@ -20,15 +20,15 @@ const SEGMENTS = [
   [0, 4, 40, 4, 0],
 ].flat();
 
-test("バスの路線が通る区間のうち、混んでいて、まだバス通りでないものを効くとする", () => {
-  const uses = busStreetUses(SEGMENTS, [2, 3, 1, 3, 3], lines);
+test("バスの路線が通る区間のうち、長く待たされ、まだバス通りでないものを効くとする", () => {
+  const uses = busStreetUses(SEGMENTS, [3, 3, 2, 3, 3], lines);
   expect(uses.map((u) => [u.from, u.lines, u.level, u.helps])).toEqual([
-    [{ x: 0, y: 0 }, 1, 2, true],
+    [{ x: 0, y: 0 }, 1, 3, true],
     [{ x: 20, y: 0 }, 1, 3, false],
-    [{ x: 40, y: 0 }, 1, 1, false],
+    [{ x: 40, y: 0 }, 1, 2, false],
   ]);
 });
 
-test("混み具合が届いていなければ、効くとしない", () => {
+test("待ちの長さが届いていなければ、効くとしない", () => {
   expect(busStreetUses(SEGMENTS, [], lines).map((u) => u.helps)).toEqual([false, false, false]);
 });
