@@ -8,6 +8,7 @@ const station = (x: number): RailStation => ({
   min: { x, y: 0 },
   max: { x: x + 9, y: 2 },
   toward: { x: 0, y: 1 },
+  doors: [],
 });
 const record = (x: number, front: boolean, waiting: number, missed = 0): PlatformRecord => ({
   x,

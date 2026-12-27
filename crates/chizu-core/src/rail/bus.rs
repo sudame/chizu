@@ -17,11 +17,12 @@ use serde::{Deserialize, Serialize};
 
 use super::choice::{StopInfo, line_stops_of};
 use super::crowd::{LineCrowd, SlotTicks};
+use super::door::{StationDoors, station_doors};
 use super::line::{MAX_LINE_STATIONS, MAX_LINES};
 use super::rider::{ExitFrom, TRAIN_CAPACITY, mix};
 use super::{LineId, Rail, RiderId, StationId, TrainId};
 use crate::id::TripId;
-use crate::movement::{SidewalkPos, facility_spot};
+use crate::movement::SidewalkPos;
 use crate::network::{Arena, ArenaId, Network};
 use crate::state_hash::{StateHash, StateHasher};
 use crate::units::Money;
@@ -321,14 +322,23 @@ impl Rail {
         self.lines.iter().next().is_some() || self.bus.lines.iter().next().is_some()
     }
 
-    /// 駅かバス停の出入口。乗る人はここまで歩く。面した道路がなければ `None`。
-    pub fn stop_door(&self, net: &Network, id: StationId) -> Option<SidewalkPos> {
+    /// 駅かバス停の出入口。乗る人はこのどれかまで歩く。面した道路がなければ空である。バス停は 1 つだけ持つ。
+    pub fn stop_doors(&self, net: &Network, id: StationId) -> StationDoors {
         if id.is_bus() {
-            let at = *self.bus.stops.get(id)?;
-            at.resolve(net).map(|_| at)
+            let at = self.bus.stops.get(id);
+            at.filter(|at| at.resolve(net).is_some())
+                .copied()
+                .into_iter()
+                .collect()
         } else {
-            facility_spot(net, &self.stations.get(id)?.site())
+            let station = self.stations.get(id);
+            station.map_or_else(StationDoors::new, |s| station_doors(net, &s.site()))
         }
+    }
+
+    /// 駅かバス停の出入口の 1 つ目。駅なら駅舎の側で、そちらが道路に面していなければ反対側である。
+    pub fn stop_door(&self, net: &Network, id: StationId) -> Option<SidewalkPos> {
+        self.stop_doors(net, id).first().copied()
     }
 
     pub(super) fn has_stop(&self, id: StationId) -> bool {
