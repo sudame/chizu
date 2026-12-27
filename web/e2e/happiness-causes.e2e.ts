@@ -22,3 +22,10 @@ test("時間を止めていても、詳細の欄を開くと、幸福度を下�
   await page.locator('#overview-causes [data-fix="littleGreen"]').click();
   await expect(game.map).toHaveAttribute("data-tool", "service-SmallPark");
 });
+
+test("人口の下に、子ども、働く年齢、高齢の人の割合が出る", async ({ page, game }) => {
+  await game.open(CONNECTED, 1, 7200);
+  const ages = page.locator("#overview-ages");
+  await expect(ages).toHaveAttribute("aria-label", /子ども.*働く年齢.*高齢/);
+  await expect(ages.locator(".figure").first()).toHaveText(/^\d+%$/);
+});

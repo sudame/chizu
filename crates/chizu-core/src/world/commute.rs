@@ -231,7 +231,7 @@ impl World {
     /// （[`owns_car`]）の車を、その枠に停めた状態にする。車がもうどこかにある世帯はそのままにする。
     /// 停めた住民は、世帯の住民で ID のいちばん小さい人とする。車をなくしたまま走っている世帯には置かない。車を持たない世帯は、今までどおり車で出るときに
     /// 出発の建物から車が現れる。世帯の枠を変えて [`Self::sync_rented`] を呼んだあとに呼ぶ。
-    fn place_new_cars(&mut self, gained: &[HouseholdId]) {
+    pub(super) fn place_new_cars(&mut self, gained: &[HouseholdId]) {
         if gained.is_empty() {
             return;
         }

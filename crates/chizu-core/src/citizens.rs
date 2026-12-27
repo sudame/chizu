@@ -516,6 +516,31 @@ impl Population {
         Some(id)
     }
 
+    /// 住民の年齢を変える。
+    pub(crate) fn set_age(&mut self, id: CitizenId, age: u8) {
+        assert!(self.contains_citizen(id), "住民がいない");
+        self.citizens.age[id.slot()] = age;
+    }
+
+    /// 蓄えを別の世帯へ移す。
+    pub(crate) fn move_money(&mut self, from: HouseholdId, to: HouseholdId, amount: Money) {
+        for h in [from, to] {
+            assert!(self.contains_household(h), "世帯がない");
+        }
+        let money = &mut self.households.money;
+        money[from.slot()] = money[from.slot()] - amount;
+        money[to.slot()] = money[to.slot()] + amount;
+    }
+
+    /// 住民を別の世帯へ移す。
+    pub(crate) fn move_citizen(&mut self, id: CitizenId, to: HouseholdId) {
+        let from = self.citizen(id).expect("住民がいない").household;
+        assert!(self.contains_household(to), "移る先の世帯がない");
+        self.households.members[from.slot()].retain(|m| *m != id);
+        self.households.members[to.slot()].push(id);
+        self.citizens.household[id.slot()] = to;
+    }
+
     /// 住民を消す。世帯の住民の一覧と、出発の待ち行列からも外す。世帯は残す。
     pub fn remove_citizen(&mut self, id: CitizenId) -> bool {
         let Some(row) = self.citizen(id) else {
