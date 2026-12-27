@@ -162,8 +162,9 @@ export type StationView = {
   carless: number;
   /** 職場が出入口の徒歩圏にある住民の数。降りる側の駅として使われる見込みの大きさ。出入口がなければ 0。 */
   workers: number;
-  /** 直前の列車に乗りきれず人が残ったか。 */
-  leftBehind: boolean;
+  /** 待っている人のうち直前の列車に乗り損ねた人と、直近 24 時間に乗り損ねた人の数。 */
+  missed: number;
+  missedDay: number;
   /** 駅に止まる路線の添え字。 */
   lines: number[];
   /** 始まりからこの駅まで歩いて着いた人。 */
@@ -226,7 +227,8 @@ export function parseInspect(numbers: ArrayLike<number>): InspectView | null {
       households: at(4) >= 0 ? at(4) : null,
       carless: Math.max(at(5), 0),
       workers: Math.max(at(WALK_AT + 3), 0),
-      leftBehind: at(6) === 1,
+      missed: Math.max(at(6), 0),
+      missedDay: Math.max(at(WALK_AT + 4), 0),
       lines: Array.from({ length: count }, (_, i) => at(8 + i)),
       walkedIn: Math.max(at(WALK_AT), 0),
       walkSeconds: at(WALK_AT) > 0 ? at(WALK_AT + 1) : null,
@@ -431,8 +433,8 @@ export function describeInspect(view: InspectView): InspectText {
         value: view.lines.length === 0 ? "なし" : view.lines.map((l) => lineName(l)).join("、"),
       },
     ];
-    if (view.leftBehind) {
-      rows.push({ label: "混雑", value: "直前の列車に乗りきれず、人が残った" });
+    if (view.missed > 0) {
+      rows.push({ label: "乗り損ねた人", value: `${n(view.missed)} 人` });
     }
     return { title: SERVICE_LABEL.Station, rows };
   }

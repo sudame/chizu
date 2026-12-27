@@ -828,6 +828,13 @@ fn riders_left_behind_add_a_headway_to_the_wait() {
     assert_eq!(rail.aboard(train).len(), TRAIN_CAPACITY);
     assert_eq!(rail.queues.get(&key).map_or(0, |q| q.len()), waiting + 100);
     assert!(rail.left_behind().contains(&key));
+    // 残った人だけを、乗り損ねた人と数える。あとから並んだ人は数えない
+    let missed = waiting + 100;
+    let day = |r: &Rail, t| r.ride_tally().missed_last_day(west, crate::units::Tick(t));
+    let before_day = day(w.rail(), now) as usize;
+    assert_eq!(rail.missed_in(&key), missed);
+    assert_eq!(rail.missed_at(west), missed);
+    assert_eq!(day(&rail, now) as usize, before_day + missed);
     let after = choice::RideChoice::new(&planner, &rail, w.tick())
         .offer(&from, &to)
         .unwrap();
@@ -835,10 +842,23 @@ fn riders_left_behind_add_a_headway_to_the_wait() {
     let running = rail.trains().filter(|(_, t)| t.line == line).count() as u64;
     let headway = l.segment_ticks().iter().map(|s| u64::from(*s)).sum::<u64>() / running;
     assert_eq!(after.cost, before.cost + headway);
+    // 満員の列車がもう 1 本出ると、あとから並んだ人だけが新しく乗り損ねる。
+    let trip = crate::id::TripId {
+        index: 2_000_000,
+        generation: 0,
+    };
+    // 列車が出たあとの同じ tick に並んだ人も、その列車には乗り損ねていない
+    let plan = rail.rider(rail.queues[&key][0]).unwrap().plan;
+    rail.add_rider(trip, crate::units::Tick(now), (plan, 0), door, now);
+    assert_eq!(rail.missed_in(&key), missed);
+    rail.serve_departure(train, now + 1);
+    assert_eq!(rail.missed_in(&key), missed + 1);
+    assert_eq!(day(&rail, now + 1) as usize, before_day + missed + 1);
     // 残った人がいなくなってから列車が出れば、外す。
     rail.queues.remove(&key);
-    rail.serve_departure(train, now);
+    rail.serve_departure(train, now + 1);
     assert!(!rail.left_behind().contains(&key));
+    assert_eq!(rail.missed_at(west), 0);
 }
 
 /// いつも混む区間は費用が高くなり、本数を増やすと、測り直すのを待たずに下がる。

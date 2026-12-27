@@ -1587,8 +1587,9 @@ impl Sim {
             train_base_cy: self.cars_base.cy,
         };
         let closed = crate::trains::closed_crossings(&self.world);
+        let platforms = crate::platforms::collect(&self.world);
         self.snapshot
-            .publish(&header, &self.movers, &self.cars, &closed);
+            .publish(&header, &self.movers, &self.cars, &closed, &platforms);
     }
 }
 

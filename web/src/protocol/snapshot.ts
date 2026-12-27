@@ -25,6 +25,8 @@ export type SnapshotHeader = {
   trainBaseCy: number;
   /** いま閉じている踏切の数。 */
   closedCrossingCount: number;
+  /** 人が待っている駅のホームの数。 */
+  platformCount: number;
 };
 
 /** 枠 `slot` の先頭の語の、バッファの中での語の位置。 */
@@ -86,6 +88,7 @@ export class SnapshotReader {
       trainBaseCx: this.#signed[base + h.trainBaseCx] ?? 0,
       trainBaseCy: this.#signed[base + h.trainBaseCy] ?? 0,
       closedCrossingCount: w(h.closedCrossingCount),
+      platformCount: w(h.platformCount),
     };
   }
 
@@ -117,5 +120,15 @@ export class SnapshotReader {
     const start = slotBase(this.#reading) + layout.crossingsStart;
     const n = Math.min(count, layout.maxClosedCrossings);
     return this.#signed.subarray(start, start + n * layout.crossingWords);
+  }
+
+  /**
+   * 読んでいる枠の、人が待っている駅のホームを、1 つ platformWords 語で並べたまま返す。
+   * 中身は次に acquire するまで変わらない。count は acquire が返した platformCount にする。
+   */
+  platforms(count: number): Int32Array {
+    const start = slotBase(this.#reading) + layout.platformsStart;
+    const n = Math.min(count, layout.maxPlatforms);
+    return this.#signed.subarray(start, start + n * layout.platformWords);
   }
 }

@@ -510,11 +510,12 @@ describe("setupInspector", () => {
 });
 
 describe("駅", () => {
-  // [3, 待っている人, 乗った, 降りた, 徒歩圏の世帯, 車を持てない世帯, 残ったか, 路線の数, 路線の添え字 × 10,
-  //  歩いて着いた人, 駅まで歩いた時間の平均（時計の秒）, 見積もりとのずれ（時計の秒）, 職場の住民, a, b]
+  // [3, 待っている人, 乗った, 降りた, 徒歩圏の世帯, 車を持てない世帯, 乗り損ねた人, 路線の数, 路線の添え字 × 10,
+  //  歩いて着いた人, 駅まで歩いた時間の平均（時計の秒）, 見積もりとのずれ（時計の秒）, 職場の住民,
+  //  直近 24 時間に乗り損ねた人, a, b]
   const info = (over: Record<number, number> = {}) => {
     const base = [
-      3, 12, 340, 310, 480, 60, 0, 2, 0, 1, -1, -1, -1, -1, -1, -1, -1, -1, 120, 1440, 180, 25, -1,
+      3, 12, 340, 310, 480, 60, 0, 2, 0, 1, -1, -1, -1, -1, -1, -1, -1, -1, 120, 1440, 180, 25, 70,
       -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 4, 0,
     ];
     return base.map((v, i) => over[i] ?? v);
@@ -530,7 +531,8 @@ describe("駅", () => {
       households: 480,
       carless: 60,
       workers: 25,
-      leftBehind: false,
+      missed: 0,
+      missedDay: 70,
       lines: [0, 1],
       walkedIn: 120,
       walkSeconds: 1440,
@@ -580,13 +582,13 @@ describe("駅", () => {
     expect(walk({ 18: 0, 19: -1, 20: 0 })).toBe("まだ歩いて来た人がいない");
   });
 
-  it("乗りきれず残ったときは混雑の行を足し、道路に面していない駅はそう書く", () => {
+  it("乗り損ねた人がいるときは行を足し、道路に面していない駅はそう書く", () => {
     const view = parseInspect(info({ 6: 1, 4: -1, 5: -1, 7: 0 }));
     if (view === null) {
       throw new Error("駅を読めない");
     }
     const rows = describeInspect(view).rows;
-    expect(rows.map((r) => r.label)).toContain("混雑");
+    expect(rows.map((r) => r.label)).toContain("乗り損ねた人");
     expect(rows.find((r) => r.label === "徒歩圏の世帯")?.value).toContain("道路に面していない");
     expect(rows.find((r) => r.label === "止まる路線")?.value).toBe("なし");
   });
