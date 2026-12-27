@@ -13,6 +13,12 @@ describe("revealShift", () => {
     const tall = { ...phone, bottom: 725 };
     expect(revealShift({ x: 195, y: 420 }, tall, { right: 390, bottom: 730 })?.dy).toBe(294);
   });
+  it("左下の部品にも隠れるなら、その右へよける", () => {
+    const corner = { left: 12, top: 638, right: 176, bottom: 726 };
+    const free = { right: 390, bottom: 730 };
+    expect(revealShift({ x: 100, y: 420 }, phone, free, corner)).toEqual({ dx: 108, dy: 225 });
+    expect(revealShift({ x: 230, y: 420 }, phone, free, corner)?.dx).toBe(0);
+  });
   it("広い画面では、欄の右へ出す", () => {
     expect(revealShift({ x: 100, y: 300 }, phone, { right: 1290, bottom: 640 })).toEqual({
       dx: 256,

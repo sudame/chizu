@@ -13,12 +13,13 @@ const BESIDE_GAP = 80;
 
 /**
  * 地図をずらす量（px）。隠れていなければ null にする。
- * `free` は、地図のうち、右と下の部品に隠れない範囲の端である。
+ * `free` は、地図のうち、右と下の部品に隠れない範囲の端、`corner` は左下の部品（縮尺など）である。
  */
 export function revealShift(
   at: Point,
   panel: Box,
   free: { right: number; bottom: number },
+  corner: Box | null = null,
 ): { dx: number; dy: number } | null {
   if (
     at.x < panel.left - MARGIN ||
@@ -33,7 +34,11 @@ export function revealShift(
   }
   // 欄が下の部品の近くまで伸びていても、部品の下には入れない
   const y = Math.min((panel.bottom + free.bottom) / 2, free.bottom - MARGIN);
-  return y <= at.y ? null : { dx: 0, dy: y - at.y };
+  if (y <= at.y) {
+    return null;
+  }
+  const covered = corner !== null && y > corner.top - MARGIN && at.x < corner.right + MARGIN;
+  return { dx: covered ? corner.right + MARGIN * 2 - at.x : 0, dy: y - at.y };
 }
 
 /** 地図を滑らせる時間（ミリ秒）。 */

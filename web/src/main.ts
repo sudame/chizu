@@ -702,6 +702,7 @@ let milestone = 0;
 let latestTick = 0;
 const noticeCenter = setupNoticeCenter(
   (x, y) => {
+    stopGlide();
     camera.x = x + 0.5;
     camera.y = y + 0.5;
   },
@@ -2343,6 +2344,7 @@ const showCard = setupInspectCard(
   element<HTMLElement>("#inspector [data-inspector-card]"),
   () => {
     if (inspectedDetail !== null) {
+      stopGlide();
       camera.fit(inspectedDetail.bounds, viewport(), fitInset());
     }
   },
@@ -2409,6 +2411,11 @@ function showInspected(view: InspectView | null, data: number[] = []): void {
 let tapped: { x: number; y: number } | null = null;
 const glide = new Glide();
 const stillMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+/** 別の操作でカメラを動かすときは、滑りを止め、これから滑らせるのもやめる。 */
+function stopGlide(): void {
+  glide.stop();
+  tapped = null;
+}
 /** 押したものが、開いた欄の下に隠れていたら、見える所まで地図を滑らせる。 */
 function revealTapped(opened: boolean): void {
   const at = tapped;
@@ -2421,6 +2428,7 @@ function revealTapped(opened: boolean): void {
     camera.worldToScreen(at.x, at.y, vp),
     inspectorPanel.getBoundingClientRect(),
     { right: vp.width, bottom: element("#toolbar").getBoundingClientRect().top },
+    element("#map-meta").getBoundingClientRect(),
   );
   if (shift !== null) {
     glide.start(shift, performance.now());
@@ -2866,7 +2874,7 @@ function liftFinger(id: number): void {
   }
 }
 mapCanvas.addEventListener("pointerdown", (event) => {
-  glide.stop();
+  stopGlide();
   fingers.down(event.pointerId, fingerAt(event));
   if (fingers.count > 1) {
     dropDrag();
