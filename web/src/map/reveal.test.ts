@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import { Glide, revealShift } from "./reveal.ts";
+
+describe("revealShift", () => {
+  const phone = { left: 12, top: 92, right: 276, bottom: 560 };
+  it("狭い画面では、欄と下の部品のあいだへ下げる", () => {
+    expect(revealShift({ x: 195, y: 420 }, phone, { right: 390, bottom: 730 })).toEqual({
+      dx: 0,
+      dy: 225,
+    });
+  });
+  it("欄が下まで伸びていても、下の部品には重ねない", () => {
+    const tall = { ...phone, bottom: 725 };
+    expect(revealShift({ x: 195, y: 420 }, tall, { right: 390, bottom: 730 })?.dy).toBe(294);
+  });
+  it("広い画面では、欄の右へ出す", () => {
+    expect(revealShift({ x: 100, y: 300 }, phone, { right: 1290, bottom: 640 })).toEqual({
+      dx: 256,
+      dy: 0,
+    });
+  });
+  it("見えているものは動かさない", () => {
+    expect(revealShift({ x: 330, y: 300 }, phone, { right: 390, bottom: 730 })).toBeNull();
+    expect(revealShift({ x: 195, y: 600 }, phone, { right: 390, bottom: 730 })).toBeNull();
+  });
+});
+
+describe("Glide", () => {
+  it("分けて動かした量の合計が、決めた量になる", () => {
+    const glide = new Glide();
+    glide.start({ dx: 0, dy: 100 }, 0);
+    let sum = 0;
+    for (const now of [16, 90, 200, 400]) {
+      sum += glide.step(now)?.dy ?? 0;
+    }
+    expect(sum).toBeCloseTo(100);
+    expect(glide.step(500)).toBeNull();
+  });
+  it("動きを控える設定では、1 回で動かす", () => {
+    const glide = new Glide();
+    glide.start({ dx: 50, dy: 0 }, 0);
+    expect(glide.step(1, true)).toEqual({ dx: 50, dy: 0 });
+  });
+});
