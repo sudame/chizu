@@ -156,6 +156,8 @@ run = "node scripts/bench-draw.ts"
 run = [
   "cargo build --profile wasm-release --target wasm32-unknown-unknown --package chizu-wasm -Z build-std=panic_abort,std",
   "wasm-bindgen --target web --out-dir web/wasm target/wasm32-unknown-unknown/wasm-release/chizu_wasm.wasm",
+  # 配る WASM に入るライブラリのライセンスの文を、サイトに置く
+  "node scripts/licenses.mjs web/public",
 ]
 
 [tasks."build:web"]
@@ -194,6 +196,8 @@ env = { WRANGLER_SEND_METRICS = "false" }
 run = [
   # 開発用の UI を残した e2e のモードのビルドを、本番に出さない
   "grep -q 'id=\"dev-notice\"' web/dist/index.html || { echo 'web/dist が本番のビルドではない。mise run build:web で作り直す' >&2; exit 1; }",
+  # ライブラリのライセンスは、配るときに文を添えることを求めている
+  "test -s web/dist/licenses.txt && test -s web/dist/licenses-rust-std.html || { echo 'web/dist にライセンスの文がない。mise run build:web で作り直す' >&2; exit 1; }",
   # 公開中のコミットを残す。deploy のワークフローが、古い版で上書きしないために読む
   "git rev-parse HEAD > web/dist/version.txt",
   "wrangler deploy",
