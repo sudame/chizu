@@ -684,16 +684,19 @@ mod tests {
         assert!(w.newcomer_parking() > before);
         // 見込みの幸福度は 12 点で 1 点しか動かないので、少し借りただけでは同じこともある
         let tax = w.tax_permille[ZoneKind::Residential.index()];
-        let expect = crate::happiness::newcomer_happiness(
-            tax,
-            w.newcomer_savings(),
-            w.newcomer_commute(),
-            w.newcomer_parking(),
-            w.newcomer_environment(),
-            w.newcomer_public(),
-        );
-        assert_eq!(w.newcomer_happiness(), expect);
-        assert!(w.newcomer_happiness() >= carless);
+        let with = |parking| {
+            crate::happiness::newcomer_happiness(
+                tax,
+                w.newcomer_savings(),
+                w.newcomer_commute(),
+                parking,
+                w.newcomer_environment(),
+                w.newcomer_public(),
+            )
+        };
+        assert_eq!(w.newcomer_happiness(), with(w.newcomer_parking()));
+        // 駐車場を置いて消えた家の分だけ蓄えなどの平均も動くので、駐車場の点だけを変えて比べる
+        assert!(w.newcomer_happiness() >= with(before));
         set_home_spaces_limit(None);
     }
 }

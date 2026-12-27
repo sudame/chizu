@@ -105,7 +105,7 @@ import {
   type RailLineInfo,
 } from "./map/lines.ts";
 import { homeCount, lotKey, parseLots, siteOf } from "./map/lots.ts";
-import { MoverPaths } from "./map/mover-interpolation.ts";
+import { MoverPaths, TrainPaths } from "./map/mover-interpolation.ts";
 import { KIND_CAR, KIND_WALK, moverArea } from "./map/movers.ts";
 import {
   BULLDOZE_EDGE_COLOR,
@@ -131,6 +131,7 @@ import {
   closedCrossingMeshes,
   crossingMeshes,
   parseCrossings,
+  parseCrossovers,
   parseStations,
   parseTracks,
   RAIL_MID_COLOR,
@@ -139,6 +140,7 @@ import {
   type RailStation,
   railMeshes,
 } from "./map/rail.ts";
+import { type NodeCuts, nodeCuts } from "./map/rail-course.ts";
 import { MapRenderer } from "./map/renderer.ts";
 import {
   type BuildingMeshes,
@@ -469,6 +471,9 @@ const CITY_INSET = { left: 32, right: 64, top: 110, bottom: 112 };
 const store = new ChunkStore();
 // Worker から届いた、車を描く道筋
 const moverPaths = new MoverPaths();
+const trainPaths = new TrainPaths();
+/** 線路の折れるノードごとの、円弧の長さ。路線の線を線路の曲線に沿わせる。 */
+let railCuts: NodeCuts = new Map();
 // WebGL2 を使えないと、読み込み画面が失敗の印を出す
 let mapError: string | null = null;
 function createRenderer(): MapRenderer | null {
@@ -578,9 +583,9 @@ let activeLayers: number[] = layersOf(theme);
 const trafficLines = new TrafficLines();
 let trafficBuilds = 0;
 let trafficValues = 0;
-/** 最後に届いた、区間ごとの 1 日の混み具合と、その道路網の版。バス通りの使いどころを示すのに使う。 */
-let dayCrowding: { revision: number; values: Uint8Array } | null = null;
-let crowdingAskedTick = 0;
+/** 最後に届いた、区間ごとの 1 日の待ちの段階と、その道路網の版。バス通りの使いどころを示すのに使う。 */
+let dayWaiting: { revision: number; values: Uint8Array } | null = null;
+let waitingAskedTick = 0;
 let roadsRevision = Number.NaN;
 let busStreetsFrom: readonly unknown[] | null = null;
 let busStreetsLast: BusStreetUse[] = [];
@@ -744,10 +749,13 @@ function rebuildTransit(): void {
     renderer.transit = on;
     renderer.roads.setTransit(
       on
-        ? transitMeshes([...railLines, ...busNetwork.lines], railStations, railStats, {
-            stops: busNetwork.stops,
-            stats: busStats,
-          })
+        ? transitMeshes(
+            [...railLines, ...busNetwork.lines],
+            railStations,
+            railStats,
+            { stops: busNetwork.stops, stats: busStats },
+            railCuts,
+          )
         : null,
     );
   }
@@ -908,7 +916,7 @@ function drawShot(shot: Shot, reader: SnapshotReader, header: SnapshotHeader | n
   if (header !== null) {
     const now = performance.now();
     renderer.movers.draw(cam, vp, header, reader.movers(header.moverCount), now, moverPaths);
-    renderer.trains.draw(cam, vp, header, reader.cars(header.trainCarCount), now);
+    renderer.trains.draw(cam, vp, header, reader.cars(header.trainCarCount), now, trainPaths);
   }
   return composeImage(mapCanvas, labels.image(cam, vp, dpr), SHARE_ADDRESS);
 }
@@ -986,6 +994,7 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
           header,
           reader.cars(header.trainCarCount),
           performance.now(),
+          trainPaths,
         ) ?? 0);
   // test:wasm が読む。列車を描くのにかかった時間（ミリ秒）と、地図を描くのにかかった時間を、指数移動平均で均す
   trainDrawMs += (performance.now() - trainStart - trainDrawMs) * 0.1;
@@ -1402,45 +1411,45 @@ function upgradeLine(): { from: Tile; to: Tile } | null {
   return picked;
 }
 
-/** 混んだ道の印の縁の太さと、バスの通る道の線の、半分の太さ（マス）と下限（ピクセル）。 */
+/** 長く待たされる道の印の縁の太さと、バスの通る道の線の、半分の太さ（マス）と下限（ピクセル）。 */
 const BUS_STREET_EDGE_PX = 4;
 const BUS_ROUTE_HALF = 0.3;
 const BUS_ROUTE_PX = 2;
-/** バスの通る道の線の色。1 日の混み具合の段階で、交通の主題図と同じ色を使う。届くまでは灰色にする。 */
-const CROWDING_COLORS = [hex("#9aa0a6"), ...[0, 1, 2].map((i) => TRAFFIC_LEVELS[i]?.color)];
+/** バスの通る道の線の色。車が待たされる長さの段階で、交通の主題図と同じ色を使う。届くまでは灰色にする。 */
+const WAITING_COLORS = [hex("#9aa0a6"), ...[0, 1, 2].map((i) => TRAFFIC_LEVELS[i]?.color)];
 
 /** 道具がバス通りを引くか、バス通りに変えるものか。 */
 const holdsBusStreet = () =>
   (tool.kind === "road" || tool.kind === "upgrade") && tool.road === "Bus";
 
-/** 1 日の混み具合を問い合わせる。道具を選んだとき、道路網が変わったとき、街の時間が進んだときに呼ぶ。 */
-function askDayCrowding(): void {
-  crowdingAskedTick = latestProbeTick;
-  send({ kind: "day-crowding" });
+/** 1 日の待ちの段階を問い合わせる。道具を選んだとき、道路網が変わったとき、街の時間が進んだときに呼ぶ。 */
+function askDayWaiting(): void {
+  waitingAskedTick = latestProbeTick;
+  send({ kind: "day-waiting" });
 }
 
-/** バスの路線が通る区間。道路網、混み具合、路線のどれかが届き直したときだけ求め直す。 */
+/** バスの路線が通る区間。道路網、待ちの段階、路線のどれかが届き直したときだけ求め直す。 */
 function busStreets(): BusStreetUse[] {
-  const from = [roadSegments, dayCrowding, busNetwork] as const;
+  const from = [roadSegments, dayWaiting, busNetwork] as const;
   if (busStreetsFrom === null || from.some((v, i) => v !== busStreetsFrom?.[i])) {
     busStreetsFrom = from;
     // 道路網が変わる前の答えは、区間の並びが合わないので使わない
-    const values = dayCrowding?.revision === roadsRevision ? dayCrowding.values : [];
+    const values = dayWaiting?.revision === roadsRevision ? dayWaiting.values : [];
     busStreetsLast = busStreetUses(roadSegments, values, busNetwork.lines);
   }
   return busStreetsLast;
 }
 
-/** バス通りの使いどころを描く。バスの通る道に混み具合の色の線を引き、混む道を、押せる場所の青で囲む。 */
+/** バス通りの使いどころを描く。バスの通る道に待ちの長さの色の線を引き、長く待たされる道を、押せる場所の青で囲む。 */
 function drawBusStreets(geometry: Geometry): void {
   const uses = busStreets();
   for (const u of uses.filter((u) => u.helps)) {
     roadFootprint(geometry, u.from, u.to, HINT_FILL_COLOR, 0);
     footprintOutline(geometry, u.from, u.to, HINT_EDGE_COLOR, BUS_STREET_EDGE_PX);
   }
-  // 引いて見ても混み具合の色が枠に隠れないよう、線を枠より上に描く
+  // 引いて見ても線の色が枠に隠れないよう、線を枠より上に描く
   for (const u of uses) {
-    const color = CROWDING_COLORS[u.level] ?? HINT_EDGE_COLOR;
+    const color = WAITING_COLORS[u.level] ?? HINT_EDGE_COLOR;
     geometry.segment(u.from, u.to, BUS_ROUTE_HALF, color, BUS_ROUTE_PX);
   }
   // test:wasm が読む
@@ -1458,7 +1467,7 @@ function busStreetChips(segments: readonly { from: Tile; to: Tile }[]): Chip[] {
   }
   const chips: Chip[] = [{ icon: "i-bus", text: String(lines) }];
   if (uses.some((u) => u.level === 0)) {
-    // 混み具合が届くまでは、効くとも効かないとも言わない
+    // 待ちの段階が届くまでは、効くとも効かないとも言わない
     return chips;
   }
   const helps = uses.some((u) => u.helps);
@@ -1495,7 +1504,7 @@ function updatePreview(): void {
     const line = upgradeLine();
     info =
       tool.road === "Bus"
-        ? "青い枠の、バスが通る混んだ道をバス通りにすると、バスが速くなる"
+        ? "青い枠の、バスが列に並んでいる道をバス通りにすると、バスが速くなる"
         : "道路を押すと、その区間の種類が変わる。なぞると続けて変わる";
     if (line !== null && roadCosts !== null) {
       const { from, to } = line;
@@ -2003,8 +2012,8 @@ function refreshProbe(tick: number): void {
     updatePreview();
   }
   // 取り消しで tick が戻ることがあるので、差の大きさで見る
-  if (holdsBusStreet() && Math.abs(tick - crowdingAskedTick) >= PROBE_REFRESH_TICKS) {
-    askDayCrowding();
+  if (holdsBusStreet() && Math.abs(tick - waitingAskedTick) >= PROBE_REFRESH_TICKS) {
+    askDayWaiting();
   }
   if (tool.kind === "service" && cursor !== null) {
     if (tick - probeAskedTick >= PROBE_REFRESH_TICKS) {
@@ -2312,7 +2321,7 @@ function selectTool(next: Tool, button: HTMLButtonElement): void {
   // 道具は地図の外で選ぶので、前に通ったマスの見積もりを出さない。地図に入れば決まる
   cursor = null;
   if (holdsBusStreet()) {
-    askDayCrowding();
+    askDayWaiting();
   }
   bulldozeSent = "";
   bulldozeShown = null;
@@ -2959,7 +2968,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     roadSegments = message.segments;
     roadsRevision = message.revision;
     if (holdsBusStreet()) {
-      askDayCrowding();
+      askDayWaiting();
     }
     // 道路網が変わったら、交通の主題図の線も作り直す。新しい網の値が届くまでは描かない
     trafficLines.setRoads(message.revision, message.segments, message.nodes);
@@ -2992,7 +3001,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     cityTracks = message.tracks;
     const tracks = parseTracks(message.tracks);
     const stations = parseStations(message.stations);
-    rail = railMeshes(tracks, stations);
+    trainPaths.receive(message.trainPaths);
+    railCuts = nodeCuts(tracks);
+    rail = railMeshes(tracks, stations, parseCrossovers(message.crossovers));
     renderer?.roads.setRail(rail);
     railStations = stations;
     if (tool.kind === "none" && cursor !== null) {
@@ -3005,7 +3016,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     crossingInfo = new Map(crossings.map((c) => [`${c.at.x},${c.at.y}`, c]));
     closedKey = null;
     railLines = parseLines(message.lines);
-    lineMeshesLast = lineMeshes(railLines);
+    lineMeshesLast = lineMeshes(railLines, railCuts);
     busNetwork = parseBusNetwork(message.buses);
     renderer?.roads.setBusStops(busStopMesh(busNetwork));
     busDraft = adoptBusLines(busDraft, busNetwork.lines, knownBusLines);
@@ -3065,8 +3076,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     updatePreview();
     return;
   }
-  if (message.kind === "day-crowding") {
-    dayCrowding = message;
+  if (message.kind === "day-waiting") {
+    dayWaiting = message;
     if (holdsBusStreet()) {
       updatePreview();
     }

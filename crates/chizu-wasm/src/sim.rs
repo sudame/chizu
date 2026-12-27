@@ -19,15 +19,16 @@ use chizu_core::{
     StateHasher, TerrainTiles, Tick, TilePos, TileRect, TileUse, World, terrain,
 };
 
+use crate::rail_course::RailCourse;
 use crate::snapshot::{Header, Mover, TripleBuffer};
 use crate::undo::{History, Moved, Step};
 
 /// [`Sim::overview`] が返す数のうち、固定の並びの個数。そのあとに止まっている道路網の並びが続く。画面の側の `OVERVIEW_LENGTH` と合わせる。
-pub const OVERVIEW_LENGTH: usize = 29;
+pub const OVERVIEW_LENGTH: usize = 32;
 
 /// [`Sim::overview`] のうち、駐車場の点数の平均の位置。次が環境の点数で、そのあとに土地の値段、買ったチャンクの数、公共サービスの点数が続く。
 #[cfg(test)]
-const PARKING_AT: usize = OVERVIEW_LENGTH - 8;
+const PARKING_AT: usize = OVERVIEW_LENGTH - 11;
 
 /// [`Sim::carless`] が返す数のうち、固定の並びの個数。そのあとに世帯の多い区切りの並びが続く。画面の側の `CARLESS_FIXED` と合わせる。
 pub const CARLESS_FIXED: usize = 6;
@@ -121,6 +122,11 @@ pub struct Sim {
     fire_covers: std::cell::RefCell<(CoverKey, BTreeMap<BuildingId, u8>)>,
     /// 線路と駅の版。線路や駅を変えうるコマンドを受けるたびに上げる。画面向けで、状態には入れない。
     rail_revision: u64,
+    /// 線路の曲線と列車の道筋。描画のためだけに求める。`rail_course_key` のどれかが変わったときに求め直し、
+    /// 中身が変わったときだけ `rail_course_version` を上げる。
+    rail_course: RailCourse,
+    rail_course_key: Option<((u64, u64), u64)>,
+    rail_course_version: u64,
     /// バスの路線が通る道の控え。`(線路と駅の版, 道)` で、版が変わったときだけ求め直す。
     bus_routes: std::cell::RefCell<Option<(u64, crate::buses::Routes)>>,
     /// 取り消しとやり直しのための控え。状態にも保存データにも入れない。
@@ -165,6 +171,9 @@ impl Sim {
             utility_cache: Cell::new(None),
             fire_covers: std::cell::RefCell::default(),
             rail_revision: 0,
+            rail_course: RailCourse::default(),
+            rail_course_key: None,
+            rail_course_version: 0,
             bus_routes: std::cell::RefCell::new(None),
             history: History::default(),
             epoch: 0,
@@ -811,9 +820,39 @@ impl Sim {
         self.rail_revision
     }
 
-    /// 線路を、1 本につき `[a の x, a の y, b の x, b の y, 駅の線路か（0 か 1）]` の 5 つの数で返す。
-    /// 座標は端のノードのマスで、線路は複線の 1 組である。
-    pub fn rail_tracks(&self) -> Vec<f64> {
+    /// 線路の曲線と列車の道筋。線路、道路、建物のどれかが変わっていれば求め直す。
+    pub fn rail_course(&mut self) -> &RailCourse {
+        // 線路と路線はコマンドでだけ変わる。建物は建つ・育つでも変わるが、そのときは円弧の長さだけを確かめる
+        let commands = (self.screen_version(0), self.log.len() as u64);
+        let key = (commands, self.growth_runs());
+        if self.rail_course_key != Some(key) {
+            let same_rail = self.rail_course_key.is_some_and(|(c, _)| c == commands);
+            self.rail_course_key = Some(key);
+            let next = if same_rail {
+                self.rail_course.refreshed(&self.world)
+            } else {
+                Some(RailCourse::of(&self.world))
+            };
+            if let Some(next) = next
+                && next != self.rail_course
+            {
+                self.rail_course = next;
+                self.rail_course_version += 1;
+            }
+        }
+        &self.rail_course
+    }
+
+    /// 線路の曲線と列車の道筋の版。
+    pub fn rail_course_version(&mut self) -> u64 {
+        self.rail_course();
+        self.rail_course_version
+    }
+
+    /// 線路を、1 本につき `[a の x, a の y, b の x, b の y, 駅の線路か（0 か 1）, a の端で円弧に譲る長さ, b の端で円弧に
+    /// 譲る長さ]` の 7 つの数で返す。座標は端のノードのマスで、線路は複線の 1 組である。
+    pub fn rail_tracks(&mut self) -> Vec<f64> {
+        self.rail_course();
         let rail = self.world.rail();
         let mut out = Vec::new();
         for (id, track) in rail.tracks() {
@@ -821,6 +860,7 @@ impl Sim {
             let end = line.end();
             out.extend([line.start.x, line.start.y, end.x, end.y].map(|v| v as f64));
             out.push(f64::from(u8::from(track.station.is_some())));
+            out.extend(self.rail_course.cut(rail, id));
         }
         out
     }
@@ -1454,7 +1494,8 @@ impl Sim {
     /// 電気か水道の余裕がなくて新築が止まっている間口の数、そのうち電気、水道の余裕がない間口の数を並べる。
     /// 最後に、駐車場の点数の平均、環境の点数の平均、次に買うチャンクの値段、買ったチャンクの数、公共サービスの点数の平均、
     /// いまの段階までに受け取った祝い金の合計、次の段階までの祝い金の合計、
-    /// 公共サービスの施設が動く割合（%。借金がかさむと下がる）を置く
+    /// 公共サービスの施設が動く割合（%。借金がかさむと下がる）、
+    /// 子ども、働く年齢、それより上の住民の数を置く
     /// （あとから足した要素なので、ほかの要素の位置を変えないよう末尾にした）。
     /// 建物の表が変わらなくても動く値なので、街の数字（[`Sim::city_stats`]）とは別に返す。
     pub fn overview(&self) -> Vec<f64> {
@@ -1481,6 +1522,7 @@ impl Sim {
         out.push(f64::from(parts.public));
         out.extend([step, step + 1].map(|k| milestone_rewards(k) as f64));
         out.push(f64::from(self.world.public_funding()));
+        out.extend(self.world.age_groups().map(|n| n as f64));
         // 最初の [`OVERVIEW_LENGTH`] 個のあとに、新築が止まっている道路網ごとの `[x, y, 足りない資源]` を並べる。
         // `x, y` は網の中で止まっている間口のうち座標が最小のマス、足りない資源は電気が 1、水道が 2 の和である。
         // 網は中核が決めた順に並ぶ。
@@ -1516,7 +1558,9 @@ impl Sim {
     /// 移動体が動くので、どの速度でも送る。
     pub fn publish(&mut self) {
         self.collect_movers();
-        self.cars_base = crate::trains::collect_cars(&self.world, &mut self.cars);
+        self.rail_course();
+        self.cars_base =
+            crate::trains::collect_cars(&self.world, &self.rail_course, &mut self.cars);
         let base = self.movers_base;
         let tick = self.world.tick();
         let time = GameTime::at(tick);
@@ -1945,6 +1989,8 @@ mod tests {
         let o = sim.overview();
         assert!(o.len() >= OVERVIEW_LENGTH && (o.len() - OVERVIEW_LENGTH) % 3 == 0);
         assert!(o[0] >= 0.0, "{o:?}");
+        let ages: f64 = o[OVERVIEW_LENGTH - 3..OVERVIEW_LENGTH].iter().sum();
+        assert_eq!(ages, sim.world().population().citizen_count() as f64);
     }
 
     #[test]
@@ -2125,7 +2171,9 @@ mod tests {
         // 駐車場と環境の点数は、ほかの要素と同じく中立の値から始まる。公共サービスは求められていないので満点である
         assert_eq!(
             o[PARKING_AT..OVERVIEW_LENGTH],
-            [50.0, 50.0, 50_000.0, 0.0, 100.0, 0.0, 10_000.0, 100.0]
+            [
+                50.0, 50.0, 50_000.0, 0.0, 100.0, 0.0, 10_000.0, 100.0, 0.0, 0.0, 0.0
+            ]
         );
         assert!(o[OVERVIEW_LENGTH..].is_empty());
     }
@@ -2397,8 +2445,8 @@ mod tests {
         assert!(sim.rail_revision() > before);
         // 駅の線路と外の線路の 2 本で、駅の線路だけ印が立つ
         let tracks = sim.rail_tracks();
-        assert_eq!(tracks.len(), 10);
-        assert_eq!(tracks.iter().skip(4).step_by(5).sum::<f64>(), 1.0);
+        assert_eq!(tracks.len(), 14);
+        assert_eq!(tracks.iter().skip(4).step_by(7).sum::<f64>(), 1.0);
         // 駅の敷地と道路へ向かう向き
         assert_eq!(sim.rail_stations(), vec![3.0, 7.0, 12.0, 9.0, 0.0, 1.0]);
         // 駅は施設の記号と名前を出すため、施設の並びの最後に添える

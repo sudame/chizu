@@ -923,8 +923,11 @@ mod evening_tests {
             w.drop_stale_errands();
             assert_eq!(w.errands, kept, "予定と合わない用が残っている");
             for id in returning {
-                let row = w.population.citizen(id).unwrap();
-                if row.trip.is_some() || w.errands.next(id).is_some() {
+                let Some(row) = w.population.citizen(id) else {
+                    continue;
+                };
+                let retired = row.workplace.is_none();
+                if row.trip.is_some() || w.errands.next(id).is_some() || retired {
                     continue;
                 }
                 assert_eq!(row.schedule.next, Activity::Home, "職場に戻った住民の予定");

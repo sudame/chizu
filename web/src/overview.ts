@@ -40,6 +40,8 @@ export type Overview = {
   /** 次に買うチャンクの値段と、いままでに買ったチャンクの数。 */
   chunkPrice: number;
   bought: number;
+  /** 子ども、働く年齢、それより上の住民の数。 */
+  ages: [number, number, number];
 };
 
 export function parseOverview(values: number[]): Overview {
@@ -63,6 +65,7 @@ export function parseOverview(values: number[]): Overview {
     publicFunding: at(28),
     chunkPrice: at(23),
     bought: at(24),
+    ages: [at(29), at(30), at(31)],
   };
 }
 
@@ -73,6 +76,19 @@ const n = (v: number) => v.toLocaleString("ja-JP");
 
 export function formatPopulation(o: Overview): string {
   return `人口 ${n(o.population)}`;
+}
+
+/** 年齢の区分ごとの割合と、その説明。割合は整数の % で、住民がいなければ空にする。 */
+export function agesText(ages: Overview["ages"]): { percent: string; text: string }[] {
+  const total = ages[0] + ages[1] + ages[2];
+  if (total === 0) {
+    return [];
+  }
+  return ["子ども", "働く年齢の人", "高齢の人"].map((name, i) => {
+    const count = ages[i] ?? 0;
+    const percent = `${Math.round((count * 100) / total)}%`;
+    return { percent, text: `${name} ${n(count)} 人（${percent}）` };
+  });
 }
 
 export function formatHappiness(o: Overview): string {
@@ -466,6 +482,20 @@ export function renderOverview(o: Overview): void {
     summary.title = text;
     summary.setAttribute("aria-label", text);
     summary.style.setProperty("--v", progress);
+  }
+  const ages = document.querySelector<HTMLElement>("#overview-ages");
+  if (ages !== null) {
+    const groups = agesText(o.ages);
+    ages.hidden = groups.length === 0;
+    ages.setAttribute("aria-label", groups.map((g) => g.text).join("、"));
+    for (const [i, g] of groups.entries()) {
+      const figure = ages.children[i];
+      const number = figure?.querySelector("span");
+      if (figure instanceof HTMLElement && number) {
+        figure.title = g.text;
+        number.textContent = g.percent;
+      }
+    }
   }
   shownOverview = o;
   renderScores();

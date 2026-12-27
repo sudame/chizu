@@ -109,35 +109,39 @@ function sendRoads(sim: Simulation): void {
 // 線路と駅は版が変わったときだけ、全体を送り直す。線路は数百本ほどで、道路網と同じ考え方で足りる。
 // 踏切は道路を引いても生まれるので、道路網の版が変わったときは踏切の一覧を求め、前と違うときも送り直す。
 // 閉じているかは毎 tick 変わるので、ここには入れず、三重バッファの枠で送る
+// 線路の曲線は内側に建物が建っても変わるので、曲線の版が変わったときも送り直す
 let sentRailRevision = -1;
+let sentCourseVersion = -1;
 let checkedNetworkRevision = -1;
 let sentCrossings = "";
 function sendRail(sim: Simulation): void {
   const revision = sim.rail_revision();
   const networkRevision = sim.network_version();
-  if (revision === sentRailRevision && networkRevision === checkedNetworkRevision) {
+  const courseVersion = sim.rail_course_version();
+  const railChanged = revision !== sentRailRevision || courseVersion !== sentCourseVersion;
+  if (!railChanged && networkRevision === checkedNetworkRevision) {
     return;
   }
   const crossings = sim.rail_crossings();
   const crossingsKey = crossings.join(",");
-  const railChanged = revision !== sentRailRevision;
   checkedNetworkRevision = networkRevision;
   if (!railChanged && crossingsKey === sentCrossings) {
     return;
   }
   sentRailRevision = revision;
+  sentCourseVersion = courseVersion;
   sentCrossings = crossingsKey;
   const tracks = sim.rail_tracks();
   const stations = sim.rail_stations();
   const lines = sim.rail_lines();
+  const trainPaths = sim.train_paths();
+  const crossovers = sim.rail_crossovers();
   const buses = sim.bus_network();
-  reply({ kind: "rail", revision, tracks, stations, lines, crossings, buses }, [
-    tracks.buffer,
-    stations.buffer,
-    lines.buffer,
-    crossings.buffer,
-    buses.buffer,
-  ]);
+  const data = { tracks, stations, lines, crossings, trainPaths, crossovers, buses };
+  reply(
+    { kind: "rail", revision, ...data },
+    Object.values(data).map((v) => v.buffer),
+  );
 }
 
 // 車を描く道筋は、新しく求めたものだけを送る。枠が指す道筋を画面が先に受け取れるよう、枠を書く前に送る
@@ -487,9 +491,9 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
         reply({ kind: "rail-probe", x0, y0, x1, y1, reason, cost });
         break;
       }
-      case "day-crowding": {
-        const values = sim.day_crowding();
-        reply({ kind: "day-crowding", revision: sim.network_version(), values }, [values.buffer]);
+      case "day-waiting": {
+        const values = sim.day_waiting();
+        reply({ kind: "day-waiting", revision: sim.network_version(), values }, [values.buffer]);
         break;
       }
       case "probe-bus": {
