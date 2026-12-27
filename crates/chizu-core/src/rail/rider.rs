@@ -211,6 +211,7 @@ impl StationWalks {
 }
 
 /// 乗る人の読み取り用の数。直近 24 時間と書いたもののほかは始まりからの積み上げである。状態ハッシュには入れない。
+/// ただし、路線ごとの直近 24 時間に乗った回数は、街の目標（[`crate::world::goals`]）の判定に使う。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RideTally {
     /// 乗った回数。乗り換えも 1 回に数える。
@@ -261,6 +262,11 @@ impl RideTally {
         self.station_day
             .get(&id)
             .map_or((0, 0), |(on, off)| (on.sum(now.0), off.sum(now.0)))
+    }
+
+    /// tick `now` までの 24 時間に、残っている路線の列車とバスに乗った回数。乗り換えも 1 回に数える。
+    pub fn boarded_last_day(&self, now: Tick) -> u64 {
+        self.line_day.values().map(|(on, _)| on.sum(now.0)).sum()
     }
 
     /// tick `now` までの 24 時間の運賃の収入。

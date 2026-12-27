@@ -27,6 +27,9 @@ use crate::undo::{History, Moved, Step};
 /// [`Sim::overview`] が返す数のうち、固定の並びの個数。そのあとに止まっている道路網の並びが続く。画面の側の `OVERVIEW_LENGTH` と合わせる。
 pub const OVERVIEW_LENGTH: usize = 32;
 
+/// [`Sim::goals`] が分野 1 つに並べる数の個数。画面の側の `GOAL_LENGTH` と合わせる。
+const GOAL_LENGTH: usize = 8;
+
 /// [`Sim::overview`] のうち、駐車場の点数の平均の位置。次が環境の点数で、そのあとに土地の値段、買ったチャンクの数、公共サービスの点数が続く。
 #[cfg(test)]
 const PARKING_AT: usize = OVERVIEW_LENGTH - 11;
@@ -1662,6 +1665,30 @@ impl Sim {
         out
     }
 
+    /// 街の目標の様子。中核の `GoalField::ALL` の並びの分野ごとに [`GOAL_LENGTH`] 個ずつ、
+    /// `[達成した段, いまの値, 受け取った祝い金の合計, 次に目指す段, 要る人口, 要る値, 祝い金, 満たし続けている時間]` を並べる。
+    /// すべて達成した分野は、次に目指す段から先を 0 にする。
+    pub fn goals(&self) -> Vec<f64> {
+        self.world
+            .goals()
+            .iter()
+            .flat_map(|g| {
+                let next = g.next.map_or([0.0; GOAL_LENGTH - 3], |n| {
+                    [
+                        f64::from(n.grade),
+                        n.goal.population as f64,
+                        n.goal.value as f64,
+                        n.reward.0 as f64,
+                        f64::from(n.held),
+                    ]
+                });
+                [f64::from(g.grade), g.value as f64, g.received.0 as f64]
+                    .into_iter()
+                    .chain(next)
+            })
+            .collect()
+    }
+
     /// 幸福度が満点から下がっている理由。先頭は家のある住民の数と、通勤の長い住民の通勤の時間の平均（時計の分。
     /// いなければ -1）で、そのあとに [`HappinessCause`] の番号の順に
     /// `[街の幸福度を下げている点, 当てはまる住民の数]` を並べる。点が負なら、幸福度を上げている。
@@ -3001,6 +3028,28 @@ mod tests {
             actual == expected,
             "{STATS_LAYOUT_FILE} が Rust 側の並びと食い違う。\
              CHIZU_UPDATE_LAYOUT=1 cargo test -p chizu-wasm で書き直す"
+        );
+    }
+
+    #[test]
+    fn goals_list_every_field() {
+        let sim = Sim::new(7);
+        let goals = sim.goals();
+        assert_eq!(goals.len(), GOAL_LENGTH * sim.world.goals().len());
+        let first = sim.world.goals()[0];
+        let next = first.next.unwrap();
+        assert_eq!(
+            goals[..GOAL_LENGTH],
+            [
+                0.0,
+                first.value as f64,
+                0.0,
+                1.0,
+                next.goal.population as f64,
+                next.goal.value as f64,
+                next.reward.0 as f64,
+                0.0
+            ]
         );
     }
 

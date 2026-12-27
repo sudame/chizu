@@ -30,6 +30,7 @@ use chizu_core::service::{
 use chizu_core::world::economy::{
     Finances, Unlock, milestone_population, milestone_rewards, unlocks,
 };
+use chizu_core::world::goals::GoalField;
 use chizu_core::world::growth::{GrowthBlock, StalledNetwork};
 use chizu_core::world::happiness_causes::{CauseEffect, HappinessCause, HappinessCauses};
 use chizu_core::world::highway_line;
@@ -92,6 +93,9 @@ observe の facilityLevels: 発電所と浄水場の 1 つずつの、kind、at�
   next（次の段の level、cost、capacity、upkeep、emissionPercent（騒音と汚染の、段 1 に対する割合）、
   milestone（要る人口の段階）、unlocked（もう上げられるか。所持金は見ない）。上げきっていれば null）。
 observe の land.nextMilestone: 次の人口のマイルストーンの population（届く人口）と reward（届いたときに 1 度だけ所持金に入る祝い金）。
+observe の land.goals: 街の目標の、分野（commute 通勤の点、environment 環境の点、public 公共サービスの点、transit 直近 24 時間に鉄道とバスに乗った回数）ごとの、
+  grade（達成した段。5 まで）、value（いまの値）、next（次に目指す段の grade、population（要る人口）、value（要る値）、reward（1 度だけ受け取る祝い金）、
+  heldHours（満たし続けている時間。24 で達成）。すべて達成していれば null）。
 observe の unlocks: 人口のマイルストーンで使えるようになるものの一覧。milestone（段階）、population（その段階の人口）、what、unlocked。
   what の FacilityLevel は、発電所と浄水場をその level に上げられることを、Policy は、政策 policy を入れられることを、Landmark は、名所 kind を建てられることを表す。いまの段階は land.milestone にある。
 observe の policies: 街の政策（SetPolicy）ごとの、policy、on（入れているか）、unlocked（入れられるか）、milestone（要る人口の段階）、
@@ -2212,6 +2216,72 @@ fn environment(world: &World) -> Value {
     })
 }
 
+/// 買った土地と、人口の節目と、街の目標。
+fn land_json(world: &World) -> Value {
+    let owned: Vec<Value> = world
+        .chunks()
+        .filter(|c| c.owned())
+        .map(|c| json!([c.coord().cx, c.coord().cy]))
+        .collect();
+    // 買ったチャンクをすべて含む、マスの長方形。map の範囲を決める目安にする。
+    let side = CHUNK_SIDE as i64;
+    let owned_bounds = world
+        .chunks()
+        .filter(|c| c.owned())
+        .map(|c| c.coord().origin())
+        .fold(None, |b: Option<[i64; 4]>, o| {
+            let [x0, y0, x1, y1] = b.unwrap_or([o.x, o.y, o.x + side - 1, o.y + side - 1]);
+            Some([
+                x0.min(o.x),
+                y0.min(o.y),
+                x1.max(o.x + side - 1),
+                y1.max(o.y + side - 1),
+            ])
+        })
+        .map(|[x0, y0, x1, y1]| json!([[x0, y0], [x1, y1]]));
+    json!({
+        "chunkSide": CHUNK_SIDE,
+        "ownedChunks": owned,
+        "ownedBounds": owned_bounds,
+        "nextChunkPrice": world.next_chunk_price().0,
+        "chunkSlots": world.chunk_slots(),
+        "goals": goals_json(world),
+        "milestone": world.milestone(),
+        "nextMilestone": {
+            "population": milestone_population(world.milestone() + 1),
+            "reward": milestone_rewards(world.milestone() + 1) - milestone_rewards(world.milestone()),
+        },
+    })
+}
+
+/// 街の目標の様子。
+fn goals_json(world: &World) -> Value {
+    world
+        .goals()
+        .iter()
+        .map(|g| {
+            let next = g.next.map(|n| {
+                json!({
+                    "grade": n.grade,
+                    "population": n.goal.population,
+                    "value": n.goal.value,
+                    "reward": n.reward.0,
+                    "heldHours": n.held,
+                })
+            });
+            let name = match g.field {
+                GoalField::Commute => "commute",
+                GoalField::Environment => "environment",
+                GoalField::Public => "public",
+                GoalField::Transit => "transit",
+            };
+            let v = json!({"grade": g.grade, "value": g.value, "next": next});
+            (name.to_owned(), v)
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
 fn migration(m: MigrationOutlook, totals: MigrationTotals) -> Value {
     let MigrationOutlook {
         wanting_households,
@@ -2888,27 +2958,6 @@ fn observe(world: &World, before: &CarSample) -> Value {
         }
     };
     let highway = highway_line(world.seed());
-    let owned: Vec<Value> = world
-        .chunks()
-        .filter(|c| c.owned())
-        .map(|c| json!([c.coord().cx, c.coord().cy]))
-        .collect();
-    // 買ったチャンクをすべて含む、マスの長方形。map の範囲を決める目安にする。
-    let side = CHUNK_SIDE as i64;
-    let owned_bounds = world
-        .chunks()
-        .filter(|c| c.owned())
-        .map(|c| c.coord().origin())
-        .fold(None, |b: Option<[i64; 4]>, o| {
-            let [x0, y0, x1, y1] = b.unwrap_or([o.x, o.y, o.x + side - 1, o.y + side - 1]);
-            Some([
-                x0.min(o.x),
-                y0.min(o.y),
-                x1.max(o.x + side - 1),
-                y1.max(o.y + side - 1),
-            ])
-        })
-        .map(|[x0, y0, x1, y1]| json!([[x0, y0], [x1, y1]]));
     json!({
         "seed": world.seed().to_string(),
         "tick": tick.0,
@@ -3013,18 +3062,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
         // stalledAt は、新築が止まっている道路網ごとの、止まっている間口のうち座標が最小のマス at と、足りないもの。
         // 画面の「建たない理由」の知らせを押したときに映る場所と同じ。at を map で見れば、どの網かが分かる。
         "growth": growth_json(&growth, &stalled, &world.lot_shortage()),
-        "land": {
-            "chunkSide": CHUNK_SIDE,
-            "ownedChunks": owned,
-            "ownedBounds": owned_bounds,
-            "nextChunkPrice": world.next_chunk_price().0,
-            "chunkSlots": world.chunk_slots(),
-            "milestone": world.milestone(),
-            "nextMilestone": {
-                "population": milestone_population(world.milestone() + 1),
-                "reward": milestone_rewards(world.milestone() + 1) - milestone_rewards(world.milestone()),
-            },
-        },
+        "land": land_json(world),
         "highway": {
             "end": [highway.start.x, highway.start.y],
             "outward": [highway.step.0, highway.step.1],
@@ -3998,6 +4036,10 @@ const WATCHED: &[&str] = &[
     "/utilities/water/others/headroom",
     "/utilities/water/shortNetworks",
     "/land/milestone",
+    "/land/goals/commute/grade",
+    "/land/goals/environment/grade",
+    "/land/goals/public/grade",
+    "/land/goals/transit/grade",
     "/financesPerDay/railUpkeep",
     "/financesPerDay/policies",
     "/rail/tiles",

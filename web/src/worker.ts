@@ -298,6 +298,7 @@ function sendOverview(sim: Simulation, now: number, paused: boolean, force = fal
   reply({
     kind: "overview",
     overview: all.slice(0, OVERVIEW_LENGTH),
+    goals: [...sim.goals()],
     stalls: all.slice(OVERVIEW_LENGTH),
     isolated: [...sim.isolated_facilities()],
     lotShortage: [...sim.lot_shortage()],

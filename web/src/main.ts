@@ -40,6 +40,7 @@ import { setupFireMarks } from "./fire-marks.ts";
 import { type Fires, fireNotices, parseFires } from "./fires.ts";
 import { highwayEnd, setupFirstSteps, startView } from "./first-steps.ts";
 import { setupGhostBar } from "./ghost-bar.ts";
+import { forgetGoals, renderGoals, setupGoals } from "./goals.ts";
 import {
   carlessByFee,
   growthNotices,
@@ -311,6 +312,8 @@ import { paintableRuns, snapZoneToRoad, type ZoneGround } from "./map/zone-snap.
 import { setupNoticeCenter } from "./notice-center.ts";
 import { BUY_POWER_FIX, CONNECT_TOOL } from "./notice-look.ts";
 import {
+  announce,
+  forgetMilestones,
   type Overview,
   parseOverview,
   renderHappinessCauses,
@@ -784,6 +787,7 @@ function centerOn(x: number, y: number): void {
   camera.x = x + 0.5;
   camera.y = y + 0.5;
 }
+setupGoals();
 setupHappinessParts((fix) => {
   const byKeyboard = document.activeElement?.matches(":focus-visible") === true;
   if (narrowScreen.matches) {
@@ -4318,6 +4322,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     milestone = overview.milestone;
     markLocked(toolButtons, milestone);
     renderOverview(overview);
+    announce(renderGoals(message.goals, overview.population));
     noticeCenter.set("debt", debtNotices(overview.publicFunding));
     fires = parseFires(message.fires);
     fireMarks.update(fires);
@@ -4418,6 +4423,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     undoHistory.update(message);
     if (message.moved !== null) {
       lineMoney.forgetPresses();
+      forgetMilestones();
+      forgetGoals();
       showMoved(message.moved);
     }
     return;

@@ -185,6 +185,11 @@ export function milestoneNoticeText(
 export class MilestoneTracker {
   private seen: (Reached & { goal: number }) | null = null;
 
+  /** 次に見た値を基準にし直す。 */
+  reset(): void {
+    this.seen = null;
+  }
+
   observe(o: Overview): MilestoneNotice | null {
     const prev = this.seen;
     this.seen = {
@@ -207,9 +212,22 @@ export const NOTICE_MS = 6000;
 const tracker = new MilestoneTracker();
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
-function showNotice(notice: MilestoneNotice): void {
+/** 出すのを待っている知らせ。続けて届いても、1 つずつ順に出す。 */
+const waiting: MilestoneNotice[] = [];
+
+/** 節目に届いた知らせを出す。ほかの知らせが出ていれば、消えてから出す。 */
+export function announce(notices: readonly MilestoneNotice[]): void {
+  waiting.push(...notices);
   const el = document.querySelector<HTMLElement>("#milestone-notice");
-  if (el === null) {
+  if (el?.hidden) {
+    showNext(el);
+  }
+}
+
+function showNext(el: HTMLElement): void {
+  const notice = waiting.shift();
+  if (notice === undefined) {
+    el.hidden = true;
     return;
   }
   el.replaceChildren();
@@ -242,7 +260,7 @@ function showNotice(notice: MilestoneNotice): void {
       buy?.click();
       // 押したボタンは消えるので、フォーカスを道具のボタンへ移す
       buy?.focus();
-      el.hidden = true;
+      showNext(el);
     });
     el.append(land);
   }
@@ -261,11 +279,22 @@ function showNotice(notice: MilestoneNotice): void {
     if (el.contains(document.activeElement)) {
       noticeTimer = setTimeout(fade, NOTICE_MS);
     } else {
-      el.hidden = true;
+      showNext(el);
     }
   };
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(fade, NOTICE_MS);
+}
+
+/** 取り消しとやり直しで街が差し替わったら、出ている知らせと待っている知らせを捨て、次に見た段階を基準にする。 */
+export function forgetMilestones(): void {
+  waiting.length = 0;
+  clearTimeout(noticeTimer);
+  const el = document.querySelector<HTMLElement>("#milestone-notice");
+  if (el !== null) {
+    el.hidden = true;
+  }
+  tracker.reset();
 }
 
 const causeTracker = new HappinessCauseTracker();
@@ -547,6 +576,6 @@ export function renderOverview(o: Overview): void {
   }
   const notice = tracker.observe(o);
   if (notice !== null) {
-    showNotice(notice);
+    announce([notice]);
   }
 }

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { GOALS_LENGTH } from "../goals.ts";
 import { CITY_STATS_LENGTH } from "./city-stats.ts";
 import { CHUNK_AREA, isWorkerToMain, OVERVIEW_LENGTH } from "./messages.ts";
 
@@ -99,6 +100,7 @@ describe("isWorkerToMain", () => {
     const overview = {
       kind: "overview",
       overview: Array.from({ length: OVERVIEW_LENGTH }, (_, i) => i),
+      goals: Array.from({ length: GOALS_LENGTH }, (_, i) => i),
       stalls: [40, 12, 3],
       isolated: [10, -59, 1],
       lotShortage: [0, 1, 0, 0],
@@ -109,6 +111,8 @@ describe("isWorkerToMain", () => {
       tick: 3600,
     };
     expect(isWorkerToMain(overview)).toBe(true);
+    expect(isWorkerToMain({ ...overview, goals: [1] })).toBe(false);
+    expect(isWorkerToMain({ ...overview, goals: undefined })).toBe(false);
     expect(isWorkerToMain({ ...overview, stalls: [] })).toBe(true);
     expect(isWorkerToMain({ ...overview, stalls: [1, 2] })).toBe(false);
     expect(isWorkerToMain({ ...overview, stalls: undefined })).toBe(false);

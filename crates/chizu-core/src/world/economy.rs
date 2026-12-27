@@ -501,6 +501,7 @@ impl World {
         if self.tick.0.is_multiple_of(TICKS_PER_HOUR) {
             self.settle_hour();
             self.update_milestone();
+            self.update_goals();
         }
     }
 }
