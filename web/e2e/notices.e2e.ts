@@ -9,7 +9,7 @@ const notice = (page: Page, id: string) => page.locator(`#notice-list li[data-no
 test("供給の届かない建物と、建たない区画の理由が、通知センターに並ぶ", async ({ page, game }) => {
   await game.open(WITHOUT_UTILITIES, 1, UNTIL_HOMES);
   await expect(notice(page, "utility")).toContainText(/足りない|つながっていない/);
-  await expect(notice(page, "stall")).toContainText(/余裕がなく.*新築が止まっている/);
+  await expect(notice(page, "stall")).toContainText(/余りがなく.*新築が止まった/);
   const bell = page.locator("#notice-bell");
   await expect(bell).toHaveAttribute("data-count", /^([2-9]|\d\d+)$/);
   await expect(bell).toHaveAttribute("aria-label", /知らせ/);
@@ -103,9 +103,7 @@ test("道路を失って孤立した浄水場を知らせ、押すとそこへ�
   await pickTool(page, "bulldoze");
   const result = await game.outcomeOf(() => game.dragTiles([52, 12], [60, 12]));
   expect(result.outcome).toBe("Applied");
-  await expect(notice(page, "cut")).toContainText(
-    "施設はあるが、街の道路網につながっていない（浄水場 1）",
-  );
+  await expect(notice(page, "cut")).toContainText("街の道路につながっていない施設（浄水場 1）");
   await game.panTo(200, 100);
   await page.locator("#notice-bell").click();
   await notice(page, "cut")

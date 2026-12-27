@@ -44,7 +44,7 @@ export function isolatedNotice(isolated: Isolated[]): GrowthNotice | null {
     ...(count(2) > 0 ? [`浄水場 ${count(2)}`] : []),
   ];
   return {
-    headline: `施設はあるが、街の道路網につながっていない（${parts.join("・")}）`,
+    headline: `街の道路につながっていない施設（${parts.join("・")}）`,
     action: "道路でつなぐか、街の道路網のそばに置き直す。つながっていない分の余りは数えない",
   };
 }
@@ -53,20 +53,17 @@ export type GrowthNotice = { headline: string; action: string };
 
 /** 止まっている間口がなければ null。 */
 export function growthNotice(blocks: GrowthBlocks): GrowthNotice | null {
-  const n = (v: number) => v.toLocaleString("ja-JP");
   const sum = (f: (b: GrowthBlocks[number]) => number) => blocks.reduce((a, b) => a + f(b), 0);
   const power = sum((b) => b.noPower) > 0;
   const water = sum((b) => b.noWater) > 0;
-  const zones = blocks.flatMap((b, z) =>
-    b.blocked > 0 ? [`${ZONE_NAMES[z]} ${n(b.blocked)}`] : [],
-  );
+  const zones = blocks.flatMap((b, z) => (b.blocked > 0 ? [ZONE_NAMES[z]] : []));
   if (zones.length === 0 || (!power && !water)) {
     return null;
   }
   const what = power && water ? "電気と水道" : power ? "電気" : "水道";
   const facility = power && water ? "発電所と浄水場" : power ? "発電所" : "浄水場";
   return {
-    headline: `${what}の余裕がなく、新築が止まっている区画がある（${zones.join("・")} 間口）`,
+    headline: `${what}の余りがなく、新築が止まった（${zones.join("・")}）`,
     action: `${facility}を置くか、${facility}のある道路網につなぐ`,
   };
 }
@@ -160,10 +157,8 @@ export function lotNotice(zones: number[]): GrowthNotice | null {
   const names = zones.map((z) => ZONE_NAMES[z]);
   const one = names.length === 1;
   return {
-    headline: one
-      ? `${names[0]}の需要があるのに、空いている${names[0]}の区画がない`
-      : `${names.join("・")}の需要があるのに、空いている区画がない`,
-    action: one ? `${names[0]}の区画を塗り足す` : "その種類の区画を塗り足す",
+    headline: `${names.join("・")}の空いた区画がない`,
+    action: `需要があるので、${one ? names[0] : "その種類"}の区画を塗り足す`,
   };
 }
 
@@ -194,7 +189,7 @@ export function parkingNotice(shortages: ParkingShortage[]): GrowthNotice | null
     return n > 0 ? [`${name} ${n} 棟`] : [];
   });
   return {
-    headline: `駐車場が足りない建物がある（${parts.join("・")}）`,
+    headline: `駐車場が足りない（${parts.join("・")}）`,
     action: "行き先の近くに、駐車場を誰でも使える商業・工業・オフィスの建物を足す",
   };
 }
@@ -245,7 +240,7 @@ export function carlessNotice(carless: Carless): GrowthNotice | null {
       ? "料金が高い世帯は、収支の欄か駐車場を押して出る欄で、駐車場の料金を下げると借りる。"
       : "";
   return {
-    headline: `車を持てない世帯がある（${n(carless.total)} 世帯）`,
+    headline: `車を持てない ${n(carless.total)} 世帯`,
     action:
       (parts.length > 0 ? `${parts.join("・")}。` : "") +
       `${hint}${feeHint}直線で 32 マス（256m）の中の駐車場だけを借りる`,
