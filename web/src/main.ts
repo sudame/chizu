@@ -130,7 +130,13 @@ import {
 import { ParkedCache, parseIndoorParked, parseParked } from "./map/parked.ts";
 import { Fingers } from "./map/pinch.ts";
 import { PlatformCrowd, parsePlatforms } from "./map/platform-crowd.ts";
-import { buildingAt, pressableAt, type TileBox } from "./map/pressable.ts";
+import {
+  buildingAt,
+  fingerTile,
+  type PressableCity,
+  pressableAt,
+  type TileBox,
+} from "./map/pressable.ts";
 import {
   type CrossingMeshes,
   closedCrossingMeshes,
@@ -1447,6 +1453,8 @@ let pointer: {
   mode: "click" | "pan" | "area" | "draw";
   /** 押した所から、指やマウスの揺れより大きく動いたか。 */
   dragged: boolean;
+  /** 指で触れているか。 */
+  touch: boolean;
   /** 押した所の、マスより細かい位置。 */
   startPoint: { x: number; y: number };
   start: Tile;
@@ -1490,6 +1498,22 @@ const pointAt = (event: PointerEvent): { x: number; y: number } => {
   const rect = mapCanvas.getBoundingClientRect();
   return camera.screenToWorld(event.clientX - rect.left, event.clientY - rect.top, viewport());
 };
+const pressableCity = (): PressableCity => ({
+  buildings: cityBuildings,
+  facilities: cityFacilities,
+  stations: railStations,
+  roads: roadIndex,
+});
+/** 押したことにするマス。指で見るか取り壊すときは、細い道路や小さな建物を外しても、そばのものを選ぶ。 */
+const pressTile = (event: PointerEvent): Tile =>
+  event.pointerType === "touch" && (tool.kind === "none" || tool.kind === "bulldoze")
+    ? fingerTile(
+        pointAt(event),
+        camera.zoom,
+        pressableCity(),
+        tool.kind === "bulldoze" ? cityTracks : [],
+      )
+    : tileAt(event);
 
 // 道具の仮の表示と、道路の長さと費用の見積もりを書き直す
 let shownSignal: Tile | null = null;
@@ -1850,7 +1874,9 @@ function updatePreview(): void {
     }
     geometry.square(from, ROAD_VISUAL_HALF, PREVIEW_OK_COLOR, MIN_PX);
   } else if ((tool.kind === "bulldoze" || tool.kind === "zone") && cursor !== null) {
-    const start = pointer?.mode === "area" ? pointer.start : cursor;
+    // 指で押しているだけなら、囲まずに、選んだ 1 つだけを見せる
+    const pressing = pointer?.touch === true && !pointer.dragged && tool.kind === "bulldoze";
+    const start = pointer?.mode === "area" && !pressing ? pointer.start : cursor;
     geometry = new Geometry(start);
     const area = tool.kind === "zone" ? zoneArea(tool.zone) : null;
     const { min, max } =
@@ -2131,12 +2157,7 @@ function updatePreview(): void {
   }
   let pressable: TileBox | null = null;
   if (tool.kind === "none" && cursor !== null && pointer?.mode !== "pan") {
-    pressable = pressableAt(cursor, {
-      buildings: cityBuildings,
-      facilities: cityFacilities,
-      stations: railStations,
-      roads: roadIndex,
-    });
+    pressable = pressableAt(cursor, pressableCity());
     if (pressable !== null) {
       // 押せるものを薄く縁取り、押しているあいだは濃くする
       const { min, max } = pressable;
@@ -2871,6 +2892,7 @@ function liftFinger(id: number): void {
       start: screenToTile(camera, rest.at.x, rest.at.y, viewport()),
       dragged: true,
       startPoint: camera.screenToWorld(rest.at.x, rest.at.y, viewport()),
+      touch: true,
       pickedStart: null,
     };
   }
@@ -2902,6 +2924,7 @@ mapCanvas.addEventListener("pointerdown", (event) => {
     startPoint: pointAt(event),
     pickedStart: null,
     dragged: false,
+    touch: event.pointerType === "touch",
   };
   if (!placesByTouch(event)) {
     cursorTag.move(fingerAt(event), event.pointerType === "touch");
@@ -2909,9 +2932,9 @@ mapCanvas.addEventListener("pointerdown", (event) => {
     // 前の道具で触った所に、仮の表示を出さない
     hover = null;
   }
-  if (tool.kind === "none" || tool.kind === "upgrade") {
+  if (area || tool.kind === "none") {
     // 指で触ると、動かさないかぎり pointermove が来ない
-    cursor = tileAt(event);
+    cursor = pressTile(event);
   }
   cursorPoint = pointAt(event);
   mapCanvas.setPointerCapture(event.pointerId);
@@ -2931,7 +2954,11 @@ mapCanvas.addEventListener("pointermove", (event) => {
     hover = fingerAt(event);
     cursorTag.move(hover, event.pointerType === "touch");
   }
-  const at = byTouch ? (ghost?.at ?? null) : tileAt(event);
+  const at = byTouch
+    ? (ghost?.at ?? null)
+    : pointer?.dragged === true
+      ? tileAt(event)
+      : pressTile(event);
   cursorPoint = pointAt(event);
   const picked =
     // 交差点のマスの中では、どの区間に近いかがマスの中の位置で変わる
@@ -2956,6 +2983,9 @@ mapCanvas.addEventListener("pointermove", (event) => {
     Math.hypot(dx, dy) > (event.pointerType === "touch" ? TOUCH_SLOP_PX : CLICK_SLOP_PX)
   ) {
     pointer.dragged = true;
+    if (pointer.mode === "area") {
+      cursor = tileAt(event);
+    }
     if (pointer.mode === "click") {
       if (event.pointerType === "touch" && (tool.kind === "road" || tool.kind === "rail")) {
         startDrawingLine(pointer);
@@ -2999,7 +3029,7 @@ mapCanvas.addEventListener("pointerup", (event) => {
   pointer = null;
   if (done.mode === "click") {
     cursorPoint = pointAt(event);
-    clickTile(tileAt(event));
+    clickTile(pressTile(event));
   } else if (done.mode === "draw") {
     const end = tileAt(event);
     if (end.x === done.start.x && end.y === done.start.y) {
@@ -3023,7 +3053,12 @@ mapCanvas.addEventListener("pointerup", (event) => {
         sendCommand(upgradeRoadCommand(tool.road, upgrade.from, upgrade.to));
       }
     } else {
-      sendCommand(bulldozeCommand(done.start, end));
+      const pressed = done.touch && !done.dragged ? pressTile(event) : null;
+      sendCommand(bulldozeCommand(pressed ?? done.start, pressed ?? end));
+    }
+    if (done.touch) {
+      // 指を離したあとに、次に消える所のような枠を残さない
+      cursor = null;
     }
   }
   updatePreview();

@@ -1,9 +1,11 @@
 // 「見る」のときに、押すと欄が開くものを、指しているマスから探す。カーソルの形と、乗せたときの強調に使う。
 // 判定は手元に届いているデータだけで済ませ、中核には問い合わせない。
 
-import { BUILDING_STRIDE, FACILITY_STRIDE } from "../protocol/messages.ts";
+import { BUILDING_STRIDE, FACILITY_STRIDE, RAIL_TRACK_STRIDE } from "../protocol/messages.ts";
+import type { Point } from "./camera.ts";
 import type { Tile } from "./roads.ts";
 import { isRoadTile, type RoadIndex } from "./snap.ts";
+import { nearestTarget } from "./targets.ts";
 
 /** 占めるマスの範囲。max のマスも含む。 */
 export type TileBox = { min: Tile; max: Tile };
@@ -32,16 +34,16 @@ function boxAt(rows: ArrayLike<number>, stride: number, { x, y }: Tile): TileBox
 export const buildingAt = (buildings: ArrayLike<number>, at: Tile): TileBox | null =>
   boxAt(buildings, BUILDING_STRIDE, at);
 
+/** 押せるものを探す、手元の街のデータ。 */
+export type PressableCity = {
+  buildings: ArrayLike<number>;
+  facilities: ArrayLike<number>;
+  stations: readonly TileBox[];
+  roads: RoadIndex;
+};
+
 /** 押せるもの。建物、施設、駅、道路の順に探す（chizu-wasm の `inspect` と同じ順）。道路は指しているマスだけを返す。何もなければ null。 */
-export function pressableAt(
-  at: Tile,
-  city: {
-    buildings: ArrayLike<number>;
-    facilities: ArrayLike<number>;
-    stations: readonly TileBox[];
-    roads: RoadIndex;
-  },
-): TileBox | null {
+export function pressableAt(at: Tile, city: PressableCity): TileBox | null {
   return (
     buildingAt(city.buildings, at) ??
     boxAt(city.facilities, FACILITY_STRIDE, at) ??
@@ -50,4 +52,55 @@ export function pressableAt(
     ) ??
     (isRoadTile(city.roads, at) ? { min: at, max: at } : null)
   );
+}
+
+/** 指が外れたときに、そばのものを選ぶ、画面での距離（ピクセル）と、引いて見たときの上限（マス）。 */
+const FINGER_REACH_PX = 16;
+const MAX_FINGER_REACH = 6;
+
+/** 線路のマスか。tracks は chizu-wasm の rail_tracks の並びである。 */
+function isRailTile(tracks: ArrayLike<number>, { x, y }: Tile): boolean {
+  for (let i = 0; i + RAIL_TRACK_STRIDE <= tracks.length; i += RAIL_TRACK_STRIDE) {
+    const [ax = 0, ay = 0, bx = 0, by = 0] = [
+      tracks[i],
+      tracks[i + 1],
+      tracks[i + 2],
+      tracks[i + 3],
+    ];
+    const len = Math.max(Math.abs(bx - ax), Math.abs(by - ay));
+    const k = Math.max(Math.abs(x - ax), Math.abs(y - ay));
+    if (k <= len && x === ax + Math.sign(bx - ax) * k && y === ay + Math.sign(by - ay) * k) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 指で押した点（マスの座標）から、押したことにするマスを決める。指の下にものがあれば押したマスのままにし、
+ * なければ、指の太さの中でいちばん近いもののマスにする。近くに何もなければ押したマスを返す。
+ * tracks を渡すと、線路も選ぶ（取り壊しの道具）。
+ */
+export function fingerTile(
+  at: Point,
+  zoom: number,
+  city: PressableCity,
+  tracks: ArrayLike<number> = [],
+): Tile {
+  const tile = { x: Math.floor(at.x), y: Math.floor(at.y) };
+  if (pressableAt(tile, city) !== null || isRailTile(tracks, tile)) {
+    return tile;
+  }
+  const reach = Math.min(MAX_FINGER_REACH, FINGER_REACH_PX / zoom);
+  const near: TileBox[] = [];
+  const span = Math.ceil(reach);
+  for (let y = tile.y - span; y <= tile.y + span; y++) {
+    for (let x = tile.x - span; x <= tile.x + span; x++) {
+      if (pressableAt({ x, y }, city) !== null || isRailTile(tracks, { x, y })) {
+        // 大きなものも、指にいちばん近いマスで比べる
+        near.push({ min: { x, y }, max: { x, y } });
+      }
+    }
+  }
+  return nearestTarget(near, at, reach)?.min ?? tile;
 }
