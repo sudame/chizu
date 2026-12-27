@@ -2055,12 +2055,30 @@
       #toolbar .tool-picture ~ .icon {
         display: none;
       }
+      .tool-card:has(.tool-effect) {
+        position: relative;
+      }
+      /* 名所の札の右上に重ねる、街じゅうで何倍になるかの印 */
+      .tool-effect {
+        position: absolute;
+        top: -3px;
+        right: 0;
+        display: flex;
+        align-items: center;
+        padding: 1px 5px 1px 3px;
+        font-size: 11px;
+        font-weight: 700;
+        color: #fff;
+        background: var(--good);
+        border-radius: 9px;
+      }
       .tool-price {
         font-size: 11px;
         font-weight: 400;
         font-variant-numeric: tabular-nums;
         color: var(--ink-sub);
       }
+      .tool-effect .icon,
       .tool-price .icon {
         width: 12px;
         height: 12px;
