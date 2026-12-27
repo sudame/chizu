@@ -19,6 +19,7 @@ const HOME: BuildingView = {
   nextLevelHappiness: null,
   land: { value: 25, earnings: 95 },
   rent: 0,
+  haul: null,
   lot: { surface: 3, indoor: 0, surfaceParked: 1, indoorParked: 0 },
 };
 

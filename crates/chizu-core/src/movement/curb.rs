@@ -262,6 +262,7 @@ impl Trips {
                 id,
                 Finished {
                     reached: false,
+                    rescued: false,
                     departed: s.since,
                     via: Via::Car,
                 },

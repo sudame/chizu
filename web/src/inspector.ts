@@ -16,7 +16,7 @@ import {
 import { PUBLIC_SERVICES } from "./public-services.ts";
 
 /** chizu-wasm の inspect が返す数の個数。 */
-export const INSPECT_LENGTH = 32 + PUBLIC_SERVICES.length;
+export const INSPECT_LENGTH = 34 + PUBLIC_SERVICES.length;
 
 /** 駅の欄に並べる、止まる路線の数の上限。chizu-wasm の inspect::STATION_LINES と同じ。 */
 export const STATION_LINES = 10;
@@ -91,6 +91,8 @@ export type BuildingView = {
   land: { value: number; earnings: number | null };
   /** 家賃で下がる暮らし向きの点。住宅でなければ null。 */
   rent: number | null;
+  /** 荷が着くまでの時間（時計の秒）と、荷の遅れで減る売り上げの割合（%）。荷の着いた工場と店だけで、ほかは null。 */
+  haul: { seconds: number; loss: number } | null;
   lot: LotInfo;
 };
 
@@ -320,6 +322,10 @@ export function parseInspect(numbers: ArrayLike<number>): InspectView | null {
       earnings: at(28 + PUBLIC_SERVICES.length) >= 0 ? at(28 + PUBLIC_SERVICES.length) : null,
     },
     rent: at(29 + PUBLIC_SERVICES.length) >= 0 ? at(29 + PUBLIC_SERVICES.length) : null,
+    haul:
+      at(30 + PUBLIC_SERVICES.length) >= 0
+        ? { seconds: at(30 + PUBLIC_SERVICES.length), loss: at(31 + PUBLIC_SERVICES.length) }
+        : null,
     lot: {
       surface: Math.max(at(18), 0),
       indoor: Math.max(at(19), 0),
@@ -371,6 +377,15 @@ export function formatDuration(seconds: number): string {
 export type InspectRow = { label: string; value: string };
 
 export type InspectText = { title: string; rows: InspectRow[] };
+
+/** 工場と店の、荷が着くまでの時間。遅れて売り上げが減っていれば、その割合も添える。 */
+function haulRows(haul: { seconds: number; loss: number } | null): InspectRow[] {
+  if (haul === null) {
+    return [];
+  }
+  const lost = haul.loss > 0 ? `（売り上げ −${haul.loss}%）` : "";
+  return [{ label: "荷が着くまで", value: `${formatDuration(haul.seconds)}${lost}` }];
+}
 
 const reach = (ok: boolean) => (ok ? "届いている" : "届いていない");
 
@@ -500,6 +515,7 @@ export function describeInspect(view: InspectView): InspectText {
       rows: [
         { label: "働く人", value: `${n(view.occupied)} / ${n(view.capacity)} 人` },
         ...supply,
+        ...haulRows(view.haul),
         ...lotRows("駐車場", view.lot),
       ],
     };
