@@ -133,6 +133,21 @@ impl ChunkCoord {
     }
 }
 
+/// 1 歩の向き `d` が斜めか。
+pub(crate) fn is_diagonal(d: (i64, i64)) -> bool {
+    d.0 != 0 && d.1 != 0
+}
+
+/// マス `t` から `d` の向きへ `k` 歩のマス。
+pub(crate) fn step(t: TilePos, d: (i64, i64), k: i64) -> TilePos {
+    let at = |v: i64, s: i64| {
+        s.checked_mul(k)
+            .and_then(|o| v.checked_add(o))
+            .expect("マスの座標があふれた")
+    };
+    TilePos::new(at(t.x, d.0), at(t.y, d.1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

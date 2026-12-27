@@ -5,6 +5,7 @@
 //! 鉄道の候補にする。費用は移動の秒で、駅まで歩く時間、待ち、乗る時間、駅から歩く時間に、運賃を
 //! [`FARE_SECONDS`] 倍して足す。
 //!
+//! - 出入口が 2 つある駅は、建物ごとに、歩く時間の短いほうの出入口を使う。
 //! - 駅の空間索引（[`RailPlanner`]）は、駅の出入口のマスを [`STATION_WALK_RADIUS`] マス四方の区切りごとに並べた表である。
 //! - 駅まで歩く時間と駅から歩く時間は、駅ごとに出入口から歩道のグラフを [`STATION_WALK_LIMIT_MM`] の道のりまで
 //!   広げた表（[`DoorWalks`]）から引く。歩く移動が経路を探すのと同じグラフなので、建物から駅への道が遠回りなら、
@@ -19,6 +20,7 @@
 //! - 乗り換えの費用は、乗り換える路線の待ちに、乗り換えの手間 [`TRANSFER_SECONDS`] を足したものである。
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use smallvec::SmallVec;
 
@@ -367,7 +369,7 @@ impl DoorWalks {
 pub struct WalkTables {
     /// 表を作ったときの道路の網の版。
     net_version: u64,
-    /// 駅の ID の順の、出入口。
+    /// 駅の ID の順の、出入口。[`RailPlanner`] の `doors` と同じ並びである。
     doors: Vec<(StationId, SidewalkPos)>,
     /// `doors` の順の、出入口から歩く表。
     walks: Vec<DoorWalks>,
@@ -393,7 +395,7 @@ impl WalkTables {
 /// 駅の空間索引と、駅の組の表。路線の形と駅の出入口と道路の網から作り直せるので、状態には入れない。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RailPlanner {
-    /// 出入口のある駅。ID の順に並べ、出入口のマスと位置を添える。
+    /// 駅の出入口。駅の ID の順に並べ、出入口のマスと位置を添える。出入口が 2 つある駅は、続けて 2 つ入る。
     doors: Vec<(StationId, TilePos, SidewalkPos)>,
     /// `doors` の順の、駅に止まる路線と、その [`near_stops`]。路線の ID の順に並べる。
     serves: Vec<SmallVec<[(LineId, usize); 2]>>,
@@ -426,6 +428,13 @@ fn near_stops(l: &LineShape) -> usize {
     }
 }
 
+/// `doors` のうち、駅 `id` の出入口の添え字。
+fn doors_of(doors: &[(StationId, TilePos, SidewalkPos)], id: StationId) -> Range<usize> {
+    let start = doors.partition_point(|(s, _, _)| *s < id);
+    let len = doors[start..].iter().take_while(|(s, _, _)| *s == id);
+    start..start + len.count()
+}
+
 fn cell_of(t: TilePos) -> (i64, i64) {
     (
         t.x.div_euclid(STATION_WALK_RADIUS),
@@ -447,9 +456,9 @@ impl RailPlanner {
             .stations()
             .map(|(id, _)| id)
             .chain(rail.bus_stops().map(|(id, _)| id))
-            .filter_map(|id| {
-                let door = rail.stop_door(net, id)?;
-                Some((id, door.tile, door))
+            .flat_map(|id| {
+                let doors = rail.stop_doors(net, id);
+                doors.into_iter().map(move |door| (id, door.tile, door))
             })
             .collect();
         let lines: Vec<LineShape> = rail
@@ -504,15 +513,16 @@ impl RailPlanner {
         self
     }
 
-    /// 歩いて乗り換えられる駅の組を、（降りる駅、乗る駅）の ID の順に返す。`walks` は駅ごとの歩く表である。
+    /// 歩いて乗り換えられる駅の組を、（降りる駅、乗る駅）の ID の順に返す。`walks` は出入口ごとの歩く表である。
+    /// 出入口が 2 つある駅は、いちばん近い出入口どうしで測る。
     fn change_walks(&self, net: &Network, walks: &[DoorWalks]) -> Vec<ChangeWalk> {
         let limit = walk_ms(CHANGE_WALK_LIMIT_MM);
         let mut out = Vec::new();
-        for (i, (from, tile, door)) in self.doors.iter().enumerate() {
+        for (from, tile, door) in &self.doors {
             let end = WalkEnd::new(net, *tile, *door);
             for j in self.doors_around(*tile) {
                 let (to, t, _) = self.doors[j as usize];
-                if j as usize == i || !within(*tile, t, CHANGE_WALK_RADIUS) {
+                if to == *from || !within(*tile, t, CHANGE_WALK_RADIUS) {
                     continue;
                 }
                 if let Some(ms) = walks[j as usize].to_door(&end).filter(|ms| *ms <= limit) {
@@ -526,6 +536,7 @@ impl RailPlanner {
             }
         }
         out.sort_unstable();
+        out.dedup_by_key(|c| (c.from, c.to));
         out
     }
 
@@ -574,13 +585,20 @@ impl RailPlanner {
         self.walks.as_ref().map(|w| w.net_version)
     }
 
-    /// 駅 `id` の出入口から歩く表。
+    /// 駅 `id` の 1 つ目の出入口から歩く表。
     pub fn door_walks(&self, id: StationId) -> Option<&DoorWalks> {
-        let i = self.doors.binary_search_by_key(&id, |(s, _, _)| *s).ok()?;
+        let i = doors_of(&self.doors, id).next()?;
         self.walks.as_ref()?.walks.get(i)
     }
 
-    /// 駅の出入口と、路線ごとの止まる所から作る。`doors` は駅の ID の順に並べる。乗り換えの進路は、
+    /// 駅 `id` の出入口 `door` から、建物の出入口 `to` まで歩く時間（ms）。歩く表を持たないか、表の道のりの中になければ
+    /// `None`。
+    pub fn walk_from(&self, id: StationId, door: SidewalkPos, to: &WalkEnd) -> Option<u64> {
+        let i = doors_of(&self.doors, id).find(|i| self.doors[*i].2 == door)?;
+        self.walks.as_ref()?.walks.get(i)?.from_door(to)
+    }
+
+    /// 駅の出入口と、路線ごとの止まる所から作る。`doors` は駅の ID の順に並べ、出入口が 2 つある駅は続けて並べる。乗り換えの進路は、
     /// どの路線も区間の時間を 100 tick、本数を 1 とみて絞る。
     pub fn from_parts(
         doors: Vec<(StationId, TilePos, SidewalkPos)>,
@@ -616,10 +634,10 @@ impl RailPlanner {
         let mut serves: Vec<SmallVec<[(LineId, usize); 2]>> = vec![SmallVec::new(); doors.len()];
         for l in lines {
             for s in &l.stops {
-                if let Ok(i) = doors.binary_search_by_key(&s.station, |(id, _, _)| *id)
-                    && serves[i].last().is_none_or(|(line, _)| *line != l.line)
-                {
-                    serves[i].push((l.line, near_stops(l)));
+                for i in doors_of(&doors, s.station) {
+                    if serves[i].last().is_none_or(|(line, _)| *line != l.line) {
+                        serves[i].push((l.line, near_stops(l)));
+                    }
                 }
             }
         }
@@ -637,7 +655,7 @@ impl RailPlanner {
     /// 先にして 1 度ずつ返す。
     pub fn change_pairs(&self) -> Vec<(StationId, StationId)> {
         let lines = |id: StationId| {
-            let i = self.doors.binary_search_by_key(&id, |(s, _, _)| *s);
+            let i = doors_of(&self.doors, id).next();
             let on = &self.serves[i.expect("出入口のない駅")];
             on.iter()
                 .map(|(l, _)| *l)
@@ -719,6 +737,15 @@ impl RailPlanner {
             }
         }
         found.sort_unstable();
+        // 出入口が 2 つある駅は、近いほうの出入口だけを残す。
+        let mut seen: SmallVec<[StationId; 8]> = SmallVec::new();
+        found.retain(|(_, id, _)| {
+            let new = !seen.contains(id);
+            if new {
+                seen.push(*id);
+            }
+            new
+        });
         // 駅とバス停を別に数える。近くのバス停が多くても、駅が候補から外れないようにする。
         let mut taken = [0; 2];
         // 路線ごとの、ここまでに見た駅の数。
@@ -1658,6 +1685,41 @@ mod tests {
             o.cost,
             (100 + 100) * 2 + TRANSFER_SECONDS + 5 * FARE_SECONDS
         );
+    }
+
+    /// 出入口が 2 つある駅は、出発と行き先のそれぞれに近いほうの出入口を使い、候補の数には 1 つと数える。
+    #[test]
+    fn a_station_with_two_doors_is_one_candidate_through_the_nearer_door() {
+        let doors = vec![
+            door(0, 0),
+            door(0, 30),
+            door(1, 32),
+            door(2, 33),
+            door(3, 1_000),
+            door(3, 1_030),
+        ];
+        let lines = [
+            shape(0, &[0, 3], 100),
+            shape(1, &[1, 3], 100),
+            shape(2, &[2, 3], 100),
+        ];
+        let planner = RailPlanner::from_shapes(doors, &lines);
+        let c = choice(&planner, &lines);
+        let end = |x| WalkEnd::at(TilePos::new(x, 0));
+        for (x, near) in [(1, 0), (29, 30)] {
+            let o = c.offer(&end(x), &end(1_029)).expect("候補がない");
+            assert_eq!((o.board, o.alight), (station(0), station(3)));
+            assert_eq!(o.door.tile.x, near);
+            assert_eq!(o.walk_to_board, walk_seconds(TILE_MM.unsigned_abs()));
+            let ride = 100 + 100 + 5 * FARE_SECONDS;
+            assert_eq!(o.cost, 2 * o.walk_to_board + ride);
+        }
+        let near = planner.near(&end(31), Side::Board);
+        let ids: Vec<_> = near
+            .iter()
+            .map(|(i, _)| planner.doors[*i as usize].0)
+            .collect();
+        assert_eq!(ids, [station(0), station(1), station(2)]);
     }
 
     /// 建物のすぐ前に別の路線の駅が [`NEAR_STATIONS`] つ並んでいても、その先にある、行き先まで行ける路線の駅を

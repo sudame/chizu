@@ -104,6 +104,7 @@ pub mod bus;
 pub mod choice;
 pub mod crossing;
 pub mod crowd;
+mod door;
 pub mod fare;
 pub mod journey;
 pub mod line;
@@ -112,6 +113,7 @@ pub mod train;
 
 pub use bus::{BUS_CAPACITY, Bus, BusLine, BusState, Buses};
 pub use crossing::{CROSSING_WARN_TICKS, CrossingTally};
+pub use door::{StationDoors, station_doors};
 pub use fare::{Fares, LineFinance, journey_fare};
 pub use journey::{StationFlow, StationFlows};
 pub use line::{CapLimit, LineCapacity, RailLine, ShortSpan, Step, StepKind, TurnLimit, ZoneShare};
@@ -141,7 +143,8 @@ pub struct Track {
     pub station: Option<StationId>,
 }
 
-/// 駅。敷地の形と出入口は施設と同じ決まりで持つ（[`Station::site`]）。
+/// 駅。敷地の形と駅舎の側の出入口は施設と同じ決まりで持つ（[`Station::site`]）。反対側の出入口は網から求める
+/// （[`station_doors`]）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Station {
     pub area: TileRect,

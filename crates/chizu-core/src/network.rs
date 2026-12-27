@@ -22,7 +22,7 @@ use crate::chunk::Layer;
 use crate::command::{Heading, InvalidCommand, NodeId, RoadKind};
 use crate::round;
 use crate::state_hash::{StateHash, StateHasher};
-use crate::tile::{CHUNK_SIDE, ChunkCoord, TilePos, TileRect};
+use crate::tile::{CHUNK_SIDE, ChunkCoord, TilePos, TileRect, is_diagonal, step};
 use crate::units::{LaneOffset, Mm, Money, WorldPos};
 use crate::world::DenyReason;
 
@@ -699,6 +699,57 @@ impl Network {
     /// マス `t` を道路が通っているか。
     pub fn is_road_tile(&self, t: TilePos) -> bool {
         !self.segments_through(t).is_empty()
+    }
+
+    /// 正面のマス `front` から `toward_road` へ 1 歩の所を通る道路の、敷地の側の歩道のリンクと、その始まりから
+    /// 出入口までの距離。`toward_road` が斜めなら、縦と横の 1 歩先の 2 マスを続けて通る斜めの区間に面する。
+    /// 区間 `gone` は、なかったものとする。
+    pub fn frontage(
+        &self,
+        front: TilePos,
+        toward_road: (i64, i64),
+        gone: &BTreeSet<SegmentId>,
+    ) -> Option<(LinkId, LaneOffset)> {
+        let (tx, ty) = toward_road;
+        let diagonal = is_diagonal(toward_road);
+        let (p, q) = if diagonal {
+            (step(front, (tx, 0), 1), step(front, (0, ty), 1))
+        } else {
+            let road = step(front, toward_road, 1);
+            (road, road)
+        };
+        self.segments_through(p).into_iter().find_map(|s| {
+            if gone.contains(&s) || !self.segment(s)?.kind.has_sidewalks() {
+                return None;
+            }
+            let line = self.segment_line(s)?;
+            let (kp, kq) = (line.position_of(p)?, line.position_of(q)?);
+            let (sx, sy) = line.step;
+            if !diagonal && sx * tx + sy * ty != 0 {
+                return None;
+            }
+            // y が下向きの座標なので、進む向きの右は (-sy, sx) である。建物は道路から
+            // (-tx, -ty) の側にあり、右との内積の符号で側が決まる。斜めでは内積は ±2 になる。
+            let dir = if sy * tx - sx * ty > 0 {
+                Dir::Forward
+            } else {
+                Dir::Backward
+            };
+            let per = u64::try_from(if diagonal { DIAGONAL_TILE_MM } else { TILE_MM })
+                .expect("1 歩の長さが負");
+            let steps = match dir {
+                Dir::Forward => kp.min(kq),
+                Dir::Backward => line.len.checked_sub(kp.max(kq))?,
+            };
+            let half = if diagonal { per / 2 } else { 0 };
+            let at = steps.checked_mul(per)?.checked_add(half)?;
+            let link = LinkId {
+                segment: s,
+                dir,
+                mode: LaneMode::Sidewalk,
+            };
+            Some((link, LaneOffset(u32::try_from(at).ok()?)))
+        })
     }
 
     /// マス `t` を通る区間。

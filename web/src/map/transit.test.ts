@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { TRAFFIC_LEVELS } from "./layers.ts";
 import type { RailLineInfo } from "./lines.ts";
 import type { RailStation } from "./rail.ts";
+import { VERTEX_FLOATS } from "./roads.ts";
 import { STATION_WALK_RADIUS } from "./tools.ts";
 import {
   CROWD_LEVELS,
@@ -18,9 +19,9 @@ import {
   WAITING_ALERT,
 } from "./transit.ts";
 
-// 駅 1 つ：添え字、世代、min の x、y、出入口の x、y、出入口があるか、世帯、車を持てない世帯、待つ人、乗った人、直近 24 時間に乗った人と降りた人、残ったか、ほかの駅と重なる世帯
+// 駅 1 つ：添え字、世代、min の x、y、出入口 2 つの x、y、あるか、世帯、車を持てない世帯、待つ人、乗った人、直近 24 時間に乗った人と降りた人、残ったか、ほかの駅と重なる世帯
 const station = (over: Partial<Record<number, number>> = {}): number[] => {
-  const base = [3, 0, 10, 20, 12, 22, 1, 40, 6, 5, 100, 50, 40, 0, 30];
+  const base = [3, 0, 10, 20, 12, 22, 1, 0, 0, 0, 40, 6, 5, 100, 50, 40, 0, 30];
   return base.map((v, i) => over[i] ?? v);
 };
 const line = (over: Partial<Record<number, number>> = {}): number[] => {
@@ -47,15 +48,14 @@ const data = (
 describe("rail_stats を読む", () => {
   test("駅と路線の数を、見出しと並びの個数どおりに読む", () => {
     expect(RAIL_STATS_HEADER).toBe(4);
-    const stats = parseRailStats(500, data([station(), station({ 0: 4, 9: 150 })], [line()]));
+    const stats = parseRailStats(500, data([station(), station({ 0: 4, 12: 150 })], [line()]));
     expect(stats.tick).toBe(500);
     expect([stats.gaveUp, stats.evicted]).toEqual([7, 2]);
     expect(stats.stations).toHaveLength(2);
     expect(stats.stations[0]).toMatchObject({
       index: 3,
       min: { x: 10, y: 20 },
-      door: { x: 12, y: 22 },
-      hasDoor: true,
+      doors: [{ x: 12, y: 22 }],
       households: 40,
       carless: 6,
       waiting: 5,
@@ -92,10 +92,14 @@ describe("rail_stats を読む", () => {
     expect(stats.lines.map((l) => l.trackPermille)).toEqual([[100, 200], [], [300]]);
   });
 
-  test("出入口のない駅は、出入口を敷地の min にして hasDoor を偽にする", () => {
-    const stats = parseRailStats(0, data([station({ 6: 0, 4: 0, 5: 0 })], []));
-    expect(stats.stations[0]?.hasDoor).toBe(false);
-    expect(stats.stations[0]?.door).toEqual({ x: 10, y: 20 });
+  test("出入口は、ある側だけを読む", () => {
+    const doors = (over: Partial<Record<number, number>>) =>
+      parseRailStats(0, data([station(over)], [])).stations[0]?.doors;
+    expect(doors({ 6: 0 })).toEqual([]);
+    expect(doors({ 7: 12, 8: 18, 9: 1 })).toEqual([
+      { x: 12, y: 22 },
+      { x: 12, y: 18 },
+    ]);
   });
 
   test("途中で切れた数は、読めたところまでにする", () => {
@@ -125,7 +129,7 @@ describe("混み具合と駅の丸", () => {
   test("乗りきれない人が残ったか、待つ人が多い駅に印を付ける", () => {
     const [ok, left, many] = parseRailStats(
       0,
-      data([station(), station({ 13: 1 }), station({ 9: WAITING_ALERT })], []),
+      data([station(), station({ 16: 1 }), station({ 12: WAITING_ALERT })], []),
     ).stations;
     expect([ok, left, many].map((s) => s !== undefined && stationCrowded(s))).toEqual([
       false,
@@ -157,7 +161,7 @@ describe("メッシュ", () => {
     ...over,
   });
   const sites: RailStation[] = [
-    { min: { x: 10, y: 20 }, max: { x: 19, y: 22 }, toward: { x: 0, y: 1 } },
+    { min: { x: 10, y: 20 }, max: { x: 19, y: 22 }, toward: { x: 0, y: 1 }, doors: [] },
   ];
 
   test("円は出入口から描き、出入口のない駅には描かない", () => {
@@ -168,6 +172,20 @@ describe("メッシュ", () => {
     const none = parseRailStats(0, data([station({ 6: 0 })], [line()]));
     expect(transitMeshes([info()], sites, none).circles.vertexCount).toBe(0);
     expect(STATION_WALK_RADIUS).toBe(64);
+  });
+
+  test("出入口が 2 つある駅は、合わせた範囲を 1 つだけ描き、どちらの出入口からも半径まで届く", () => {
+    const one = parseRailStats(0, data([station()], []));
+    const two = parseRailStats(0, data([station({ 7: 12, 8: 18, 9: 1 })], []));
+    const mesh = transitMeshes([], sites, two).circles;
+    expect(mesh.vertexCount).toBe(transitMeshes([], sites, one).circles.vertexCount);
+    const words = mesh.build();
+    const ys = Array.from(
+      { length: mesh.vertexCount },
+      (_, k) => words[k * VERTEX_FLOATS + 1] ?? 0,
+    );
+    expect(Math.max(...ys) + mesh.origin.y).toBeCloseTo(22.5 + 64, 3);
+    expect(Math.min(...ys) + mesh.origin.y).toBeCloseTo(18.5 - 64, 3);
   });
 
   test("駅のあいだごとに、混み具合の色で縁取り、混むほど太くする", () => {
@@ -204,7 +222,7 @@ describe("メッシュ", () => {
 
   test("乗りきれない人がいる駅は、赤の輪を重ねるぶん頂点が増える", () => {
     const plain = parseRailStats(0, data([station()], []));
-    const crowded = parseRailStats(0, data([station({ 13: 1 })], []));
+    const crowded = parseRailStats(0, data([station({ 16: 1 })], []));
     const a = transitMeshes([], sites, plain).stations.vertexCount;
     const b = transitMeshes([], sites, crowded).stations.vertexCount;
     expect(b).toBeGreaterThan(a);
@@ -219,8 +237,8 @@ describe("世帯の数の文", () => {
 
   test("出入口のある駅の敷地の真ん中に文字を置く", () => {
     const sites: RailStation[] = [
-      { min: { x: 10, y: 20 }, max: { x: 19, y: 22 }, toward: { x: 0, y: 1 } },
-      { min: { x: 50, y: 20 }, max: { x: 59, y: 22 }, toward: { x: 0, y: 1 } },
+      { min: { x: 10, y: 20 }, max: { x: 19, y: 22 }, toward: { x: 0, y: 1 }, doors: [] },
+      { min: { x: 50, y: 20 }, max: { x: 59, y: 22 }, toward: { x: 0, y: 1 }, doors: [] },
     ];
     const stats = parseRailStats(0, data([station(), station({ 2: 50, 6: 0 })], []));
     expect(transitTexts(sites, stats)).toEqual([

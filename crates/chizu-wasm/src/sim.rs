@@ -38,7 +38,7 @@ pub const CARLESS_AREAS: usize = 10;
 
 /// [`Sim::rail_stats`] の先頭の見出しの数と、駅 1 つ、路線 1 本の数の個数。画面の側の `RAIL_STATS_*` と合わせる。
 pub const RAIL_STATS_HEADER: usize = 4;
-pub const RAIL_STATS_STATION: usize = 15;
+pub const RAIL_STATS_STATION: usize = 18;
 pub const RAIL_STATS_LINE: usize = 14;
 
 /// [`Sim::city_stats`] が返す数のうち、固定の並びの個数。そのあとに需要の内訳が続く。
@@ -233,8 +233,9 @@ impl Sim {
         } else {
             None
         };
-        // 道路が変わると、バスの路線は通る道が変わるか、なくなる。
-        let had_buses = self.world.rail().bus_lines().next().is_some();
+        // 道路が変わると、バスの路線は通る道が変わるか、なくなる。駅は出入口が付くか、なくなる。
+        let rail = self.world.rail();
+        let follows_roads = rail.bus_lines().next().is_some() || rail.stations().next().is_some();
         let outcome = self.world.apply_recorded(seq, &command);
         if matches!(
             command,
@@ -248,7 +249,7 @@ impl Sim {
                 | Command::SetLineTrains { .. }
                 | Command::CreateBusLine { .. }
                 | Command::ExtendBusLine { .. }
-        ) || had_buses
+        ) || follows_roads
             && matches!(
                 command,
                 Command::BuildRoad { .. }
@@ -888,13 +889,15 @@ impl Sim {
         out
     }
 
-    /// 駅を、1 つにつき `[min の x, min の y, max の x, max の y, 道路へ向かう 1 歩の x, y]` の 6 つの数で返す。
+    /// 駅を、1 つにつき `[min の x, min の y, max の x, max の y, 道路へ向かう 1 歩の x, y]` と、[`door_cells`] の 6 つを
+    /// 続けた 12 の数で返す。
     pub fn rail_stations(&self) -> Vec<f64> {
         let mut out = Vec::new();
-        for (_, st) in self.world.rail().stations() {
+        for (id, st) in self.world.rail().stations() {
             let a = st.area;
             out.extend([a.min.x, a.min.y, a.max.x, a.max.y].map(|v| v as f64));
             out.extend([st.toward_road.0, st.toward_road.1].map(|v| v as f64));
+            out.extend(door_cells(&self.world.station_doors(id)));
         }
         out
     }
@@ -1031,7 +1034,7 @@ impl Sim {
     /// 駅と路線の読み取り用の数を返す。画面の主題図「公共交通」、駅の検査の欄、知らせが読む。毎 tick は変わらないので、
     /// 画面へは間引いて送る。先頭は [`RAIL_STATS_HEADER`] 個の `[駅の数, 路線の数, 待ちきれず歩いた人（積み上げ）,
     /// 途中で歩きに戻った人（積み上げ）]`、続いて駅ごとに [`RAIL_STATS_STATION`] 個の
-    /// `[添え字, 世代, 敷地の min の x, y, 出入口のマスの x, y, 出入口があるか（0 か 1）, 徒歩圏の世帯, そのうち車を持てない世帯,
+    /// `[添え字, 世代, 敷地の min の x, y, [`door_cells`] の 6 つ, 徒歩圏の世帯, そのうち車を持てない世帯,
     /// 待っている人, 乗った人（積み上げ）, 直近 24 時間に乗った人, 降りた人, 直前に乗りきれず人が残ったか（0 か 1）,
     /// 徒歩圏の世帯のうち、ほかの駅の徒歩圏にも入る世帯]`、
     /// 路線ごとに [`RAIL_STATS_LINE`] 個の
@@ -1044,34 +1047,29 @@ impl Sim {
         let rail = self.world.rail();
         let rides = rail.ride_tally();
         let ids: Vec<chizu_core::StationId> = rail.stations().map(|(id, _)| id).collect();
-        let doors: Vec<Option<TilePos>> =
-            ids.iter().map(|id| self.world.station_door(*id)).collect();
-        // 出入口のある駅だけ、徒歩圏の世帯を数える
-        let with_door: Vec<TilePos> = doors.iter().flatten().copied().collect();
-        let mut counted = self.world.catchments(&with_door).into_iter();
+        let doors: Vec<Vec<TilePos>> = ids.iter().map(|id| self.world.station_doors(*id)).collect();
+        let counted = self.world.catchments(&doors);
         let mut out = vec![
             ids.len() as f64,
             rail.lines().count() as f64,
             rides.gave_up as f64,
             rides.evicted as f64,
         ];
-        for (id, door) in ids.iter().zip(&doors) {
+        for ((id, doors), near) in ids.iter().zip(&doors).zip(counted) {
             let Some(st) = rail.station(*id) else {
                 continue;
             };
-            let near = door.and_then(|_| counted.next()).unwrap_or_default();
             let boarded = rides.station_counts.get(id).map_or(0, |c| c.0);
             let day = rides.station_last_day(*id, self.world.tick());
             let left = rail.left_behind().iter().any(|(s, _, _)| s == id);
-            let at = door.unwrap_or(st.area.min);
             out.extend([
                 f64::from(id.index),
                 f64::from(id.generation),
                 st.area.min.x as f64,
                 st.area.min.y as f64,
-                at.x as f64,
-                at.y as f64,
-                f64::from(u8::from(door.is_some())),
+            ]);
+            out.extend(door_cells(doors));
+            out.extend([
                 f64::from(near.households),
                 f64::from(near.carless),
                 rail.waiting_at(*id) as f64,
@@ -1120,18 +1118,19 @@ impl Sim {
         out
     }
 
-    /// 駅を間口のマス `at` に向き 0〜3 で置いたときの、`[出入口の x, y, 徒歩圏の世帯, そのうち車を持てない世帯]` を、
-    /// 向きの順に返す。置けない向きは空にする。駅を置く前の円と世帯の数に使う。状態は変えない。
-    pub fn station_probe(&self, at: TilePos) -> [Option<[f64; 4]>; 4] {
+    /// 駅を間口のマス `at` に向き 0〜3 で置いたときの、`[徒歩圏の世帯, そのうち車を持てない世帯, 出入口の x, y]` を、
+    /// 向きの順に返す。裏の道路にも出入口が付くなら、その x と y を続ける。置けない向きは空にする。駅を置く前の円と
+    /// 出入口の印と世帯の数に使う。状態は変えない。
+    pub fn station_probe(&self, at: TilePos) -> [Option<Vec<f64>>; 4] {
         [0, 1, 2, 3].map(|r| {
-            let door = self.world.station_door_if_placed(at, r)?;
-            let near = self.world.catchments(&[door]).pop().unwrap_or_default();
-            Some([
-                door.x as f64,
-                door.y as f64,
-                f64::from(near.households),
-                f64::from(near.carless),
-            ])
+            let doors = self.world.station_doors_if_placed(at, r);
+            if doors.is_empty() {
+                return None;
+            }
+            let near = self.world.catchments(&[&doors])[0];
+            let mut out = vec![f64::from(near.households), f64::from(near.carless)];
+            out.extend(doors.iter().flat_map(|d| [d.x as f64, d.y as f64]));
+            Some(out)
         })
     }
 
@@ -1760,6 +1759,15 @@ fn encode_terrain(terrain: &TerrainTiles) -> Vec<u8> {
         }
     }
     tiles
+}
+
+/// 駅の出入口のマス 2 つぶんの `[x, y, あるか（0 か 1）]`。駅舎の側から詰めて並べ、ない分は 0 にする。
+fn door_cells(doors: &[TilePos]) -> [f64; 6] {
+    let mut out = [0.0; 6];
+    for (cell, d) in out.as_chunks_mut::<3>().0.iter_mut().zip(doors) {
+        *cell = [d.x as f64, d.y as f64, 1.0];
+    }
+    out
 }
 
 #[cfg(test)]
@@ -2480,7 +2488,18 @@ mod tests {
         assert_eq!(tracks.len(), 14);
         assert_eq!(tracks.iter().skip(4).step_by(7).sum::<f64>(), 1.0);
         // 駅の敷地と道路へ向かう向き
-        assert_eq!(sim.rail_stations(), vec![3.0, 7.0, 12.0, 9.0, 0.0, 1.0]);
+        let stations = sim.rail_stations();
+        assert_eq!(&stations[..6], &[3.0, 7.0, 12.0, 9.0, 0.0, 1.0]);
+        // 表の道路の側にだけ出入口がある。裏に道路を引くと、2 つ目が付く
+        assert_eq!((stations[7], stations[8]), (10.0, 1.0));
+        assert_eq!(&stations[9..], &[0.0; 3]);
+        let before = sim.rail_revision();
+        sim.submit(road((0, 6), (30, 6))).unwrap();
+        assert!(sim.rail_revision() > before);
+        assert_eq!(
+            sim.rail_stations()[9..],
+            [stations[6].clamp(3.0, 12.0), 6.0, 1.0]
+        );
         // 駅は施設の記号と名前を出すため、施設の並びの最後に添える
         let facilities = sim.facilities();
         assert_eq!(

@@ -3,6 +3,7 @@ import { hex } from "./palette.ts";
 import {
   closedCrossingMeshes,
   crossingMeshes,
+  doorMarkAt,
   parseCrossings,
   parseCrossovers,
   parseStations,
@@ -11,9 +12,10 @@ import {
   RAIL_FAR_COLOR,
   RAIL_MID_COLOR,
   railMeshes,
+  stationDoorMarks,
   stationFrame,
 } from "./rail.ts";
-import { roadDrawOrder } from "./roads.ts";
+import { Geometry, roadDrawOrder, VERTEX_FLOATS } from "./roads.ts";
 
 describe("線路と駅の数の並び", () => {
   test("線路は両端のマスと駅の線路かと、円弧に譲る長さを読む", () => {
@@ -25,8 +27,13 @@ describe("線路と駅の数の並び", () => {
   });
 
   test("駅は敷地と道路へ向かう向きを読む", () => {
-    expect(parseStations([3, 7, 12, 9, 0, 1])).toEqual([
-      { min: { x: 3, y: 7 }, max: { x: 12, y: 9 }, toward: { x: 0, y: 1 } },
+    const [one] = parseStations([3, 7, 12, 9, 0, 1, 10, 10, 1, 10, 6, 1]);
+    expect(one?.doors).toEqual([
+      { x: 10, y: 10 },
+      { x: 10, y: 6 },
+    ]);
+    expect(parseStations([3, 7, 12, 9, 0, 1, 0, 0, 0, 0, 0, 0])).toEqual([
+      { min: { x: 3, y: 7 }, max: { x: 12, y: 9 }, toward: { x: 0, y: 1 }, doors: [] },
     ]);
   });
 });
@@ -39,10 +46,63 @@ describe("色の表", () => {
   });
 });
 
+describe("駅の出入口", () => {
+  const [min, max] = [
+    { x: 3, y: 7 },
+    { x: 12, y: 9 },
+  ];
+
+  test("印は、出入口の前の敷地の縁に置き、駅の中を指す", () => {
+    expect(doorMarkAt(min, max, { x: 5, y: 10 })).toEqual({
+      at: { x: 5.5, y: 10 },
+      into: { x: -0, y: -1 },
+    });
+    expect(doorMarkAt(min, max, { x: 5, y: 6 }).at).toEqual({ x: 5.5, y: 7 });
+    // 出入口のマスが敷地の角の外にずれていても、縁のマスの真ん中に置く
+    expect(doorMarkAt(min, max, { x: 2, y: 10 }).at).toEqual({ x: 3.5, y: 10 });
+    expect(doorMarkAt(min, max, { x: 13, y: 8 })).toEqual({
+      at: { x: 13, y: 8.5 },
+      into: { x: -1, y: -0 },
+    });
+  });
+
+  test("両側に出入口がある駅だけ、線路をまたぐ通路を描く", () => {
+    const over = (doors: { x: number; y: number }[]) =>
+      railMeshes([], [{ min, max, toward: { x: 0, y: 1 }, doors }]).stationOver.vertexCount;
+    const [front, back] = [
+      { x: 5, y: 10 },
+      { x: 5, y: 6 },
+    ];
+    const mark = over([front]);
+    expect(mark).toBeGreaterThan(0);
+    expect(over([])).toBe(0);
+    expect(over([front, back])).toBeGreaterThan(2 * mark);
+    expect(over([back])).toBeGreaterThan(mark);
+  });
+
+  test("置く前は、裏に道路がなくても、真向かいに薄い印を出す", () => {
+    const words = (doors: { x: number; y: number }[]) => {
+      const g = new Geometry({ x: 0, y: 0 });
+      stationDoorMarks(g, min, max, doors);
+      return [...g.build()];
+    };
+    const closed = words([{ x: 5, y: 10 }]);
+    const open = words([
+      { x: 5, y: 10 },
+      { x: 5, y: 6 },
+    ]);
+    expect(closed).toHaveLength(open.length);
+    // 位置は同じで、色だけが違う
+    const spots = (w: number[]) => w.filter((_, i) => i % VERTEX_FLOATS < 2);
+    expect(spots(closed)).toEqual(spots(open));
+    expect(closed).not.toEqual(open);
+  });
+});
+
 describe("駅の敷地の座標", () => {
-  const south = { min: { x: 3, y: 7 }, max: { x: 12, y: 9 }, toward: { x: 0, y: 1 } };
-  const north = { min: { x: 3, y: 7 }, max: { x: 12, y: 9 }, toward: { x: 0, y: -1 } };
-  const east = { min: { x: 3, y: 7 }, max: { x: 5, y: 16 }, toward: { x: 1, y: 0 } };
+  const south = { min: { x: 3, y: 7 }, max: { x: 12, y: 9 }, toward: { x: 0, y: 1 }, doors: [] };
+  const north = { min: { x: 3, y: 7 }, max: { x: 12, y: 9 }, toward: { x: 0, y: -1 }, doors: [] };
+  const east = { min: { x: 3, y: 7 }, max: { x: 5, y: 16 }, toward: { x: 1, y: 0 }, doors: [] };
 
   test("間口の長さは道路に沿う辺の長さである", () => {
     expect(stationFrame(south).frontage).toBe(10);
@@ -60,7 +120,7 @@ describe("駅の敷地の座標", () => {
 
 describe("線路と駅の頂点", () => {
   const tracks = parseTracks([3, 8, 12, 8, 1, 0, 0, 12, 8, 20, 8, 0, 0, 0]);
-  const stations = parseStations([3, 7, 12, 9, 0, 1]);
+  const stations = parseStations([3, 7, 12, 9, 0, 1, 10, 10, 1, 0, 0, 0]);
 
   test("線路も駅もなければ、どれも空である", () => {
     const empty = railMeshes([], []);

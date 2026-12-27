@@ -17,6 +17,7 @@ const STATION: RailStation = {
   min: { x: 10, y: 20 },
   max: { x: 19, y: 22 },
   toward: { x: 0, y: 1 },
+  doors: [],
 };
 const VIEW = { minX: 0, minY: 0, maxX: 40, maxY: 40 };
 /** 道路の側のホームに面した線路に、列車が止まっている。 */

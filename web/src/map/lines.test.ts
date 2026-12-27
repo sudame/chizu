@@ -353,7 +353,7 @@ describe("路線の道具", () => {
   });
 
   test("敷地のどのマスでも駅を指せる", () => {
-    const st = { min: { x: 3, y: 7 }, max: { x: 12, y: 9 }, toward: { x: 0, y: 1 } };
+    const st = { min: { x: 3, y: 7 }, max: { x: 12, y: 9 }, toward: { x: 0, y: 1 }, doors: [] };
     expect(stationAt([st], { x: 12, y: 9 })).toBe(st);
     expect(stationAt([st], { x: 13, y: 9 })).toBeNull();
   });

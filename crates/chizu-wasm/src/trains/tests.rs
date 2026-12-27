@@ -235,7 +235,7 @@ fn rail_stats_lists_stations_and_lines_in_the_documented_strides() {
         let st = &stats[RAIL_STATS_HEADER + k * RAIL_STATS_STATION..][..RAIL_STATS_STATION];
         // 道路に面しているので出入口がある。世帯も待つ人もいない
         assert_eq!(st[6], 1.0);
-        assert_eq!(&st[7..10], &[0.0, 0.0, 0.0]);
+        assert_eq!(&st[7..13], &[0.0; 6]);
         // 出入口は y = 10 の道路の上
         assert_eq!(st[5], 10.0);
     }
@@ -260,10 +260,22 @@ fn station_probe_gives_the_door_for_the_rotations_that_can_be_placed() {
     let probe = sim.station_probe(at(30, 9));
     // 道路は y = 10 なので、南へ向く向き 2 だけ置ける
     assert!(probe[0].is_none() && probe[1].is_none() && probe[3].is_none());
-    let [x, y, households, carless] = probe[2].expect("置けるはず");
+    let one = probe[2].clone().expect("置けるはず");
+    let [households, carless, x, y] = one[..] else {
+        panic!("出入口は 1 つのはず: {one:?}");
+    };
     assert_eq!(y, 10.0);
     assert!((20.0..=40.0).contains(&x));
     assert_eq!((households, carless), (0.0, 0.0));
+    // 敷地の裏にも道路があれば、真向かいに 2 つ目の出入口が付く
+    sim.submit(Command::BuildRoad {
+        from: at(0, 6),
+        to: at(70, 6),
+        kind: RoadKind::Small,
+    })
+    .unwrap();
+    let two = sim.station_probe(at(30, 9))[2].clone().unwrap();
+    assert_eq!(two, [0.0, 0.0, x, y, x.clamp(21.0, 30.0), 6.0]);
 }
 
 /// 道路を引く前の見積もりは、引いたあとの踏切の数と路線の上限の下がり方に一致し、街の状態を変えない。

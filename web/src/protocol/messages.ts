@@ -169,7 +169,7 @@ export const RAIL_TRACK_STRIDE = 7;
 /** 踏切 1 つの数の個数。chizu-wasm の rail_crossings と同じ。 */
 export const RAIL_CROSSING_STRIDE = 7;
 /** 駅 1 つの数の個数。chizu-wasm の rail_stations と同じ。 */
-export const RAIL_STATION_STRIDE = 6;
+export const RAIL_STATION_STRIDE = 12;
 /** 建物 1 つの数の個数。chizu-wasm の buildings と同じ。 */
 export const BUILDING_STRIDE = 7;
 
@@ -355,7 +355,8 @@ export type WorkerToMain =
       /** 共同の駐車場の届く範囲の中の、車を持てない世帯の数。ほかの施設は 0。 */
       carless: number;
       /**
-       * 駅だけ。向き 0〜3 の順に、置けるなら `[出入口の x, y, 徒歩圏の世帯, 車を持てない世帯]`、置けないなら null。
+       * 駅だけ。向き 0〜3 の順に、置けるなら `[徒歩圏の世帯, 車を持てない世帯, 出入口の x, y]`、置けないなら null。
+       * 裏の道路にも出入口が付くなら、その x と y を続ける。
        * ほかの施設は空。
        */
       doors: (number[] | null)[];
