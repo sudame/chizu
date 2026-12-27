@@ -2232,7 +2232,16 @@ const showCard = setupInspectCard(
     stationSide = side;
     showInspected(inspectShown.view, inspectShown.data);
   },
+  (name) => {
+    const byKeyboard = document.activeElement?.matches(":focus-visible") === true;
+    pickToolByName(name);
+    if (byKeyboard) {
+      // 道具を持つと欄が閉じるので、中にあったフォーカスを道具の帯へ移す
+      element<HTMLElement>('button[data-menu="service"]').focus();
+    }
+  },
 );
+const fireHousePicture = toolPictureOf("service-FireHouse").outerHTML;
 /** 行き先を見渡すときに空ける、画面の端の幅。広い画面では、左の欄に隠れない所に収める。 */
 function fitInset() {
   const box = inspectorPanel.getBoundingClientRect();
@@ -2272,7 +2281,7 @@ function showInspected(view: InspectView | null, data: number[] = []): void {
       b.y > area.minY &&
       b.y < area.maxY,
   );
-  const burning = fire === undefined ? "" : burningCard(fire);
+  const burning = fire === undefined ? "" : burningCard(fire, fireHousePicture);
   showCard(view === null ? "" : burning + inspectCard(view, detail));
   const home =
     view?.kind === "building" && (view.zone === "Residential" || view.zone === "ResidentialLow");

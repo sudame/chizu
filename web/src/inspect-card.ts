@@ -285,22 +285,32 @@ export function inspectCard(view: InspectView, detail: InspectDetail | null): st
     : workCard(view, detail);
 }
 
-/** 燃えている建物の、残り時間と消し止める割合。ほかの絵の上に置く。 */
-export function burningCard({ ticksLeft, cover }: Burning): string {
+/**
+ * 燃えている建物の、残り時間と消し止める割合。ほかの絵の上に置く。
+ * 間に合いそうになければ、消防分署の道具を持つボタンも出す。`picture` は、その道具の絵である。
+ */
+export function burningCard({ ticksLeft, cover }: Burning, picture: string): string {
   const tone = savedLikely(cover) ? "good" : "bad";
   const left = Math.max(0, ticksLeft);
+  const fix = savedLikely(cover)
+    ? ""
+    : `<button type="button" class="burning-fix" data-inspect-tool="service-FireHouse" title="消防分署の道具を持つ" aria-label="消防分署の道具を持つ">＋${picture}消防分署</button>`;
   return (
     `<div class="burning ${tone}">` +
     gauge("fire", Math.ceil(left / BURNING_MINUTE_TICKS), BURN_MINUTES, "燃え終わるまでの分") +
-    `<span class="stat ${tone}" title="消し止める割合" role="img" aria-label="消し止める割合 ${cover}%">${icon("fire-truck")}<b>${cover}<small>%</small></b></span></div>`
+    `<span class="stat ${tone}" title="消し止める割合" role="img" aria-label="消し止める割合 ${cover}%">${icon("fire-truck")}<b>${cover}<small>%</small></b></span>${fix}</div>`
   );
 }
 
-/** 絵を欄に入れる。中身が変わったときだけ、変わった所を書き換える。`onSide` は、駅の乗った人と降りた人を切り替えたとき。 */
+/**
+ * 絵を欄に入れる。中身が変わったときだけ、変わった所を書き換える。`onSide` は、駅の乗った人と降りた人を切り替えたとき、
+ * `onTool` は、直す道具のボタンを押したとき。
+ */
 export function setupInspectCard(
   box: HTMLElement,
   onFit: () => void,
   onSide: (side: "board" | "alight") => void,
+  onTool: (name: string) => void,
 ) {
   let shown = "";
   box.addEventListener("click", (event) => {
@@ -313,6 +323,10 @@ export function setupInspectCard(
     const side = event.target.closest<HTMLElement>("[data-station-side]")?.dataset.stationSide;
     if (side === "board" || side === "alight") {
       onSide(side);
+    }
+    const tool = event.target.closest<HTMLElement>("[data-inspect-tool]")?.dataset.inspectTool;
+    if (tool !== undefined) {
+      onTool(tool);
     }
   });
   return (html: string) => {
