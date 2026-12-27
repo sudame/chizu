@@ -1372,7 +1372,8 @@ let pointer: {
   id: number;
   x: number;
   y: number;
-  mode: "click" | "pan" | "area";
+  /** draw は、指で道路か線路を引いているあいだ。 */
+  mode: "click" | "pan" | "area" | "draw";
   /** 押した所から、指やマウスの揺れより大きく動いたか。 */
   dragged: boolean;
   /** 押した所の、マスより細かい位置。 */
@@ -2465,6 +2466,21 @@ function placeGhost(): void {
   ghost.sent = placeService(tool.service, ghost.at);
 }
 
+/** 指で押した所から、道路か線路を引きはじめる。押して選んだ始点があっても、押した所から引く。 */
+function startDrawingLine(from: { mode: string; start: Tile }): void {
+  from.mode = "draw";
+  roadStart = null;
+  roadStart = tool.kind === "road" ? roadAt(from.start).from : from.start;
+}
+
+/** 引いている途中の道路や線路、塗っている途中の範囲を、確定させずに捨てる。 */
+function dropDrag(): void {
+  if (pointer?.mode === "draw") {
+    roadStart = null;
+  }
+  pointer = null;
+}
+
 /** 指で施設を置いているか。仮に置いたものは、指を動かして地図を動かしても付いてこない。 */
 const placesByTouch = (event: PointerEvent): boolean =>
   event.pointerType === "touch" && tool.kind === "service";
@@ -2477,7 +2493,7 @@ function cancelTool(): void {
   lineDraft = EMPTY_DRAFT;
   busDraft = EMPTY_BUS_DRAFT;
   showLines();
-  if (pointer?.mode === "area") {
+  if (pointer?.mode === "area" || pointer?.mode === "draw") {
     pointer = null;
   }
   devWalks?.cancel();
@@ -2756,7 +2772,7 @@ function liftFinger(id: number): void {
 mapCanvas.addEventListener("pointerdown", (event) => {
   fingers.down(event.pointerId, fingerAt(event));
   if (fingers.count > 1) {
-    pointer = null;
+    dropDrag();
     mapCanvas.setPointerCapture(event.pointerId);
     updatePreview();
     return;
@@ -2780,7 +2796,7 @@ mapCanvas.addEventListener("pointerdown", (event) => {
     dragged: false,
   };
   if (!placesByTouch(event)) {
-    cursorTag.move(fingerAt(event));
+    cursorTag.move(fingerAt(event), event.pointerType === "touch");
   } else if (ghost === null) {
     // 前の道具で触った所に、仮の表示を出さない
     hover = null;
@@ -2805,7 +2821,7 @@ mapCanvas.addEventListener("pointermove", (event) => {
     // マウスに持ち替えたら、指すだけの仮の表示に戻す
     dropGhost();
     hover = fingerAt(event);
-    cursorTag.move(hover);
+    cursorTag.move(hover, event.pointerType === "touch");
   }
   const at = byTouch ? (ghost?.at ?? null) : tileAt(event);
   cursorPoint = pointAt(event);
@@ -2830,7 +2846,11 @@ mapCanvas.addEventListener("pointermove", (event) => {
   if (!pointer.dragged && Math.hypot(dx, dy) > CLICK_SLOP_PX) {
     pointer.dragged = true;
     if (pointer.mode === "click") {
-      pointer.mode = "pan";
+      if (event.pointerType === "touch" && (tool.kind === "road" || tool.kind === "rail")) {
+        startDrawingLine(pointer);
+      } else {
+        pointer.mode = "pan";
+      }
     }
     updatePreview();
   }
@@ -2869,6 +2889,10 @@ mapCanvas.addEventListener("pointerup", (event) => {
   if (done.mode === "click") {
     cursorPoint = pointAt(event);
     clickTile(tileAt(event));
+  } else if (done.mode === "draw") {
+    clickTile(tileAt(event));
+    // 引き終えたあとに押した所まで、続けて引かない
+    roadStart = null;
   } else if (done.mode === "area") {
     const end = tileAt(event);
     if (tool.kind === "zone") {
@@ -2901,7 +2925,7 @@ mapCanvas.addEventListener("pointerleave", (event) => {
 mapCanvas.addEventListener("pointercancel", (event) => {
   liftFinger(event.pointerId);
   if (pointer?.id === event.pointerId) {
-    pointer = null;
+    dropDrag();
     updatePreview();
   }
 });
