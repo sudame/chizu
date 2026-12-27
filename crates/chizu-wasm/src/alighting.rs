@@ -54,15 +54,18 @@ impl Alighting {
     pub fn after_step(&mut self, world: &World) {
         let rail = world.rail();
         let tally = rail.ride_tally();
-        let before = self.seen.map_or(0, |s| s.1);
+        let (stepped, before) = self.seen.unwrap_or((world.tick(), 0));
         self.seen = Some((world.tick(), tally.alighted));
         if tally.alighted == before {
             return;
         }
-        // 駅ごとの、いちばん後に着いた列車の着いた tick と、そのいるホーム。両側に同時に着くことがある
-        let mut arrived: BTreeMap<StationId, (u64, Vec<bool>)> = BTreeMap::new();
+        // この tick に列車が着いたホーム。両側に同時に着くことがある
+        let mut arrived: BTreeMap<StationId, Vec<bool>> = BTreeMap::new();
         for (id, train) in rail.trains() {
-            let (Some(at), Some(line)) = (rail.last_stop_at(id), rail.line(train.line)) else {
+            if rail.last_stop_at(id) != Some(stepped.0) {
+                continue;
+            }
+            let Some(line) = rail.line(train.line) else {
                 continue;
             };
             let Some(station) = line.path.get(train.pos as usize).and_then(|s| s.station) else {
@@ -72,16 +75,14 @@ impl Alighting {
             let Some(front) = is_front(world, station, track, dir) else {
                 continue;
             };
-            let latest = arrived.entry(station).or_default();
-            if at > latest.0 || latest.1.is_empty() {
-                *latest = (at, vec![front]);
-            } else if at == latest.0 {
-                latest.1.push(front);
-            }
+            arrived.entry(station).or_default().push(front);
         }
-        for (station, (_, fronts)) in arrived {
-            let total = tally.station_counts.get(&station).map_or(0, |c| c.1);
+        for (&station, &(_, total)) in &tally.station_counts {
             let seen = self.stations.insert(station, total).unwrap_or(0);
+            // 着いてすぐ消えた列車（本数を減らした分）から降りた人は、列車が見えないので数えない
+            let Some(fronts) = arrived.remove(&station) else {
+                continue;
+            };
             let count = u32::try_from(total.saturating_sub(seen)).unwrap_or(u32::MAX);
             let trains = u32::try_from(fronts.len()).unwrap_or(u32::MAX);
             for (k, front) in (0..trains).zip(fronts) {
@@ -163,6 +164,38 @@ mod tests {
         assert!(alighted > 100, "{alighted}");
         assert_eq!(u64::from(counted), alighted);
         assert_eq!(sides, [true; 2]);
+    }
+
+    /// 本数を減らした分の列車は、終点に着いて人を降ろした tick に消える。その人を、あとから来た列車に数えない。
+    #[test]
+    fn riders_of_a_vanished_train_are_not_counted_later() {
+        let mut world = transfer_town(9_000).world().clone();
+        let lines: Vec<_> = world.rail().lines().map(|(id, _)| id).collect();
+        let mut alighting = Alighting::default();
+        let mut vanished = 0;
+        for k in 0..4_000 {
+            // 人の乗った列車が減る分に当たるよう、本数の上げ下げを繰り返す
+            if k % 200 == 0 {
+                for &line in &lines {
+                    let trains = if k % 400 == 0 { 3 } else { 1 };
+                    world.apply(&chizu_core::Command::SetLineTrains { line, trains });
+                }
+            }
+            let trains = world.rail().trains().count();
+            let off = world.rail().ride_tally().alighted;
+            let counted: u32 = alighting.totals().values().sum();
+            alighting.before_step(&world);
+            world.step();
+            alighting.after_step(&world);
+            let off = world.rail().ride_tally().alighted - off;
+            let more = alighting.totals().values().sum::<u32>() - counted;
+            if world.rail().trains().count() < trains {
+                vanished += off - u64::from(more);
+            } else {
+                assert_eq!(u64::from(more), off);
+            }
+        }
+        assert!(vanished > 0);
     }
 
     /// 前に見た街の続きでない街（読み込みと取り消し）では、それまでに降りた人を数えない。

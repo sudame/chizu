@@ -335,6 +335,9 @@ describe("降りる人", () => {
     expect(c.update([record({ alighted: 3 })], at(200), 20, VIEW, TRAIN)).toBeNull();
     expect(c.update([record({ alighted: 9 })], at(300), 20, VIEW, () => [])).toBeNull();
     expect(run({ alighted: 40 }, 100, 288).frames[0]).toHaveLength(0);
+    // 裏に回していたタブに戻ったとき
+    const gap = c.update([record({ alighted: 90 })], at(60_000), 20, VIEW, TRAIN);
+    expect(gap).toBeNull();
   });
 });
 

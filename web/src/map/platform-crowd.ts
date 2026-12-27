@@ -48,6 +48,8 @@ const ALIGHT_PER_TICK = 20;
 const MAX_ALIGHTING = 400;
 /** これより速いと、降りた人は 1 枠か 2 枠で歩き終えてちらつくだけなので描かない。 */
 const MAX_ALIGHT_SPEED = 48;
+/** 前の枠からこれより tick が進んでいたら（裏に回していたタブなど）、そのあいだに降りた人は描かない。列車が駅に止まる時間である。 */
+const MAX_ALIGHT_GAP = 20;
 /** 降りた人がホームに沿って歩く所の、線路の中心からの幅（マス）。黄色い線の外から、屋根の下に隠れない所まで。 */
 const LANE_NEAR = 0.7;
 const LANE_FAR = 0.92;
@@ -290,11 +292,12 @@ export class PlatformCrowd {
     if (frame.tick < this.#lastTick) {
       this.#forget();
     }
+    const skipped = frame.tick - this.#lastTick > MAX_ALIGHT_GAP;
     this.#lastTick = frame.tick;
     let changed = this.#stale;
     this.#stale = false;
     const seen = new Set<string>();
-    const offs = this.#alighted(records, frame.speed);
+    const offs = skipped ? new Map<string, number>() : this.#alighted(records, frame.speed);
     for (const r of records) {
       const station = this.#stations.get(`${r.x},${r.y}`);
       if (station === undefined || !overlaps(view, station)) {
