@@ -248,6 +248,8 @@ describe("街の数字", () => {
       utilityNotices(stats, 1, true, buys).flatMap((n) => n.details);
     expect(details(short, true)).toContain(BUY_POWER_REASON);
     expect(details(short, false)).not.toContain(BUY_POWER_REASON);
+    const key = (buys: boolean) => utilityNotices(short, 1, true, buys)[0]?.key;
+    expect(key(true)).toBe(key(false));
     const tight = parseCityStats([5, 0, 0, 0, 0, 0, 0, 3600, 3000, 3000]);
     expect(details(tight, true)).not.toContain(BUY_POWER_REASON);
   });

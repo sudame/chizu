@@ -568,8 +568,9 @@ export function utilityNotices(
   const reasons = [...shown.reasons, ...(buys ? [BUY_POWER_REASON] : [])];
   return [
     {
+      // 買えるかは収支の値が届いてから分かるので、key に入れると、同じ不足で知らせが 2 度出る
       id: "utility",
-      key: utilityKey(reasons, shortage !== null),
+      key: utilityKey(shown.reasons, shortage !== null),
       headline: shown.headline,
       details: reasons,
       jump: null,
