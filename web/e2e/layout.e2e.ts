@@ -274,3 +274,25 @@ for (const { name, open, shown } of STATES.filter((s) =>
     }
   });
 }
+
+test("どの幅でも、道具の帯の名前が見えて、ボタンからはみ出さない", async ({ page, game }) => {
+  await game.start();
+  const names = page.locator("#toolbar .tool > span:not(.tool-picture)");
+  for (const width of [360, 560, 561, 667, 740, 741, 1280]) {
+    await page.setViewportSize({ width, height: 700 });
+    const outside = await names.evaluateAll((all) =>
+      all.flatMap((name) => {
+        const range = document.createRange();
+        range.selectNodeContents(name);
+        const text = range.getBoundingClientRect();
+        const button = name.closest("button")?.getBoundingClientRect();
+        // 見えないように切り抜いた名前は、幅が 1px になる
+        const hidden = name.getBoundingClientRect().width < 8;
+        const fits = button !== undefined && text.left >= button.left && text.right <= button.right;
+        return hidden || !fits ? [name.textContent] : [];
+      }),
+    );
+    expect.soft(outside, `幅 ${width}`).toEqual([]);
+    expect.soft(await names.count()).toBe(10);
+  }
+});
