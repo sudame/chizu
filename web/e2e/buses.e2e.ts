@@ -120,8 +120,8 @@ test("別の路線の停留所を近くに置くと、歩いて乗り換えら�
     await expect(game.map).toHaveAttribute("data-bus-at", `32,${y}`);
     await game.clickTile(32, y);
   }
-  // 端の 2 つと、新しい 2 つの停留所が、どれも 200m 以内に入る
-  await expect(game.map).toHaveAttribute("data-change-walks", "4");
+  // どの停留所どうしも 200m 以内に入るが、同じ 2 本の路線をつなぐので、いちばん近い組だけを出す
+  await expect(game.map).toHaveAttribute("data-change-walks", "1");
 });
 
 test("離れた駅のあいだに道をつなぐと、歩いて乗り換えられる所としてつながる", async ({
