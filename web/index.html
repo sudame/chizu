@@ -1064,7 +1064,7 @@
       }
       #finance h2 {
         margin: 0 0 8px;
-        font-size: 18px;
+        font-size: 16px;
         color: var(--good);
         font-variant-numeric: tabular-nums;
       }
@@ -1078,14 +1078,23 @@
       }
       /* 行の下に、いちばん大きい行をいっぱいにした棒を敷く */
       #finance .finance-row {
+        position: relative;
         display: flex;
         gap: 4px;
         align-items: center;
         min-height: 24px;
         padding-bottom: 6px;
         margin-bottom: 3px;
-        background: linear-gradient(var(--c), var(--c)) 0 100% / calc(var(--v, 0) * 100%) 4px
-          no-repeat;
+      }
+      /* 背景で描くと、押せる行に乗せたときの薄い色と入れ替わって消える */
+      #finance .finance-row::after {
+        position: absolute;
+        bottom: 0;
+        left: 0;
+        width: calc(var(--v, 0) * 100%);
+        height: 4px;
+        background: var(--c);
+        content: "";
       }
       #finance summary {
         list-style: none;
@@ -1130,6 +1139,13 @@
         color: #fff;
         background: var(--c, var(--ink-sub));
         border-radius: 4px;
+      }
+      #finance .finance-amount > svg.finance-icon {
+        width: 16px;
+        height: 16px;
+        padding: 0;
+        color: var(--ink-sub);
+        background: none;
       }
       #finance .finance-part > svg.finance-icon {
         color: var(--c);
@@ -1191,7 +1207,14 @@
         place-items: center;
         overflow: hidden;
         background: var(--c);
-        border-right: 2px solid var(--panel);
+        box-shadow: inset -2px 0 var(--panel);
+      }
+      .finance-slice.narrow {
+        box-shadow: inset -1px 0 var(--panel);
+      }
+      /* 細すぎる切れは、線で隠さず色だけを出す */
+      .finance-slice.thin {
+        box-shadow: none;
       }
       .finance-slice[hidden],
       .finance-slice.narrow > svg {

@@ -494,6 +494,8 @@ export function breakdown(finance: Finance): { income: Slice[]; expenses: Slice[
 
 /** 帯の切れに絵を入れる、いちばん狭い割合。これより狭いと絵がはみ出す。 */
 const ICON_SHARE = 0.08;
+/** となりとの境の白い線を引く、いちばん狭い割合。これより狭いと、線で色が隠れる。 */
+const LINE_SHARE = 0.015;
 
 /** 棒の長さ（0〜1）。いちばん大きい額をいっぱいにする。 */
 export function barShare(amount: number, most: number): number {
@@ -711,7 +713,6 @@ export function setupFinance(
   const balance = make("div", "", "finance-balance");
   const side = (sign: "plus" | "minus", name: string) => {
     const row = make("div", "", "finance-side");
-    row.dataset.sign = sign;
     const value = make("span", "", "finance-total");
     const bar = make("div", "", "finance-bar");
     row.append(make("span", name, "finance-sign"), value, bar);
@@ -734,6 +735,7 @@ export function setupFinance(
         slice.title = `${label} ${formatSigned(sign === "plus" ? amount : -amount)}`;
         slice.style.setProperty("--v", share.toFixed(4));
         slice.classList.toggle("narrow", share < ICON_SHARE);
+        slice.classList.toggle("thin", share < LINE_SHARE);
       }
     };
   };
