@@ -55,8 +55,8 @@ pub use network::{
 pub use public_service::{PublicFacility, PublicLevels, PublicService};
 pub use rail::{
     Block, CapLimit, LineCapacity, LineId, RAIL_BLOCK_MAX_TILES, Rail, RailLine, RailNode,
-    RailNodeId, RailTally, ShortSpan, Station, StationId, Step, StepKind, TRAIN_BLOCK_LEN_MM,
-    Track, TrackId, Train, TrainId, TrainState, ZoneShare, rail_cost,
+    RailNodeId, RailTally, ShortSpan, Station, StationFlow, StationFlows, StationId, Step,
+    StepKind, TRAIN_BLOCK_LEN_MM, Track, TrackId, Train, TrainId, TrainState, ZoneShare, rail_cost,
 };
 pub use record::{CommandLog, DecodeError, RecordedCommand, ReplayStats, SeqGap, replay};
 pub use rng::{Pcg32, RngPurpose, mix_words, rng};

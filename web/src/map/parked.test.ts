@@ -2,16 +2,15 @@ import { describe, expect, test } from "vitest";
 import { type Lot, lotKey } from "./lots.ts";
 import {
   filledSlots,
-  PARKED_CAR_LENGTH,
-  PARKED_CAR_WIDTH,
+  PARKED_CAR_WORDS,
   ParkedCache,
-  parkedColorIndex,
-  parkedGeometry,
+  type ParkedCars,
+  parkedCarId,
+  parkedCars,
   parseIndoorParked,
   parseParked,
   slotsOf,
 } from "./parked.ts";
-import { roadDrawOrder, VERTEX_FLOATS } from "./roads.ts";
 
 type Strip = Lot["strips"][number];
 
@@ -31,22 +30,18 @@ const LOTS = new Map([[lotKey(10, 20), LOT]]);
 const VIEW = { minX: 0, minY: 0, maxX: 40, maxY: 40 };
 const only = (n: number) => new Map([[lotKey(10, 20), n]]);
 
-/** 長方形（6 頂点）の中心と大きさ。 */
-function boxes(g: ReturnType<typeof parkedGeometry>["cars"]) {
-  const data = g.build();
-  const out: { cx: number; cy: number; w: number; h: number }[] = [];
-  for (let i = 0; i + 6 * VERTEX_FLOATS <= data.length; i += 6 * VERTEX_FLOATS) {
-    const xs: number[] = [];
-    const ys: number[] = [];
-    for (let k = 0; k < 6; k++) {
-      xs.push((data[i + k * VERTEX_FLOATS] ?? 0) + g.origin.x);
-      ys.push((data[i + k * VERTEX_FLOATS + 1] ?? 0) + g.origin.y);
-    }
-    const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
-    const [y0, y1] = [Math.min(...ys), Math.max(...ys)];
-    out.push({ cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 });
-  }
-  return out;
+/** 並べた車の、ワールド座標の位置と、向き（度）と、色を決める番号。 */
+function carsOf(cars: ParkedCars) {
+  const floats = new Float32Array(cars.words.buffer);
+  return Array.from({ length: cars.count }, (_, i) => {
+    const at = i * PARKED_CAR_WORDS;
+    return {
+      x: (floats[at] ?? 0) + cars.origin.x,
+      y: (floats[at + 1] ?? 0) + cars.origin.y,
+      degrees: ((cars.words[at + 2] ?? 0) * 360) / 65536,
+      id: cars.words[at + 3],
+    };
+  });
 }
 
 describe("停めてある台数", () => {
@@ -83,91 +78,53 @@ describe("枠の埋め方", () => {
   });
 });
 
-describe("停まっている車の頂点", () => {
-  test("停めてある台数ぶんの車が、それぞれの枠の中に描かれる", () => {
-    for (const n of [1, 3, 6]) {
-      const g = parkedGeometry(LOTS, only(n), VIEW, false);
-      // 1 台は縁と面の 2 つの長方形
-      const all = boxes(g.cars);
-      expect(all).toHaveLength(n * 2);
-      const slots = filledSlots(LOT, n);
-      for (const [i, b] of all.entries()) {
-        const { slot } = slots[Math.floor(i / 2)] as (typeof slots)[number];
-        expect(b.cx).toBeCloseTo(slot.cx, 5);
-        expect(b.cy).toBeCloseTo(slot.cy, 5);
-        const s = LOT.strips.find(
-          (t) => slot.cx >= t.x0 && slot.cx <= t.x1 && slot.cy >= t.y0 && slot.cy <= t.y1,
-        ) as Strip;
-        expect(b.cx - b.w / 2).toBeGreaterThanOrEqual(s.x0 - 1e-6);
-        expect(b.cx + b.w / 2).toBeLessThanOrEqual(s.x1 + 1e-6);
-        expect(b.cy - b.h / 2).toBeGreaterThanOrEqual(s.y0 - 1e-6);
-        expect(b.cy + b.h / 2).toBeLessThanOrEqual(s.y1 + 1e-6);
+describe("停まっている車の並び", () => {
+  test("停めてある台数ぶんの車が、それぞれの枠の真ん中に並ぶ", () => {
+    // 範囲の角が原点でなくても、ワールド座標は変わらない
+    for (const rect of [VIEW, { ...VIEW, minX: 7, minY: 3 }]) {
+      for (const n of [1, 3, 6]) {
+        const all = carsOf(parkedCars(LOTS, only(n), rect));
+        const slots = filledSlots(LOT, n);
+        expect(all).toHaveLength(n);
+        for (const [i, car] of all.entries()) {
+          expect(car.x).toBeCloseTo(slots[i]?.slot.cx ?? Number.NaN, 5);
+          expect(car.y).toBeCloseTo(slots[i]?.slot.cy ?? Number.NaN, 5);
+        }
       }
     }
   });
 
-  test("車の長い辺は、車の入る側に沿う", () => {
-    const all = boxes(parkedGeometry(LOTS, only(5), VIEW, false).cars);
-    // 西の列（東から入る）は横長、北の帯（南から入る）は縦長
-    expect(all[0]?.w).toBeCloseTo(PARKED_CAR_LENGTH, 5);
-    expect(all[0]?.h).toBeCloseTo(PARKED_CAR_WIDTH, 5);
-    expect(all[8]?.w).toBeCloseTo(PARKED_CAR_WIDTH, 5);
-    expect(all[8]?.h).toBeCloseTo(PARKED_CAR_LENGTH, 5);
+  test("車は、入る側の反対（枠の奥）へ鼻を向ける", () => {
+    const facing = (openX: number, openY: number) => {
+      const strip = { x0: 10, y0: 20, x1: 11, y1: 21, openX, openY, count: 1 } as Strip;
+      const lots = new Map([[lotKey(10, 20), { ...LOT, strips: [strip] }]]);
+      return carsOf(parkedCars(lots, only(1), VIEW))[0]?.degrees;
+    };
+    // 0 度は東（x の正）、90 度は南（y の正）
+    expect(facing(-1, 0)).toBe(0);
+    expect(facing(0, -1)).toBe(90);
+    expect(facing(1, 0)).toBe(180);
+    expect(facing(0, 1)).toBe(270);
   });
 
-  test("停めていない建物と、形のない建物には描かない", () => {
+  test("停めていない建物と、形のない建物には並べない", () => {
     const parked = new Map([
       [lotKey(10, 20), 0],
       [lotKey(50, 50), 4],
     ]);
-    const g = parkedGeometry(LOTS, parked, VIEW, true);
-    expect(g.cars.vertexCount).toBe(0);
-    expect(g.fine.vertexCount).toBe(0);
+    expect(parkedCars(LOTS, parked, VIEW).count).toBe(0);
   });
 
-  test("見えている範囲の外の駐車場は作らない", () => {
+  test("見えている範囲の外の駐車場は並べない", () => {
     const far = { minX: 100, minY: 100, maxX: 120, maxY: 120 };
-    expect(parkedGeometry(LOTS, only(4), far, true).cars.vertexCount).toBe(0);
+    expect(parkedCars(LOTS, only(4), far).count).toBe(0);
   });
 
   test("台数が増えても、すでに停まっている枠の車の色と位置は変わらない", () => {
-    const colors = (n: number) => Array.from({ length: n }, (_, i) => parkedColorIndex(10, 20, i));
-    expect(colors(5).slice(0, 3)).toEqual(colors(3));
-    const a = parkedGeometry(LOTS, only(3), VIEW, false).cars.build();
-    const b = parkedGeometry(LOTS, only(5), VIEW, false).cars.build();
-    expect(Array.from(b.subarray(0, a.length))).toEqual(Array.from(a));
-  });
-
-  test("窓と屋根は細部の段のときだけ作り、車体の角もそのときだけ落とす", () => {
-    const off = parkedGeometry(LOTS, only(4), VIEW, false);
-    const on = parkedGeometry(LOTS, only(4), VIEW, true);
-    expect(off.fine.vertexCount).toBe(0);
-    // 前と後ろの窓、横の窓、屋根
-    expect(on.fine.vertexCount).toBe(4 * 4 * 6);
-    // 車体の縁と面が、長方形から八角形になる
-    expect(off.cars.vertexCount).toBe(4 * 2 * 6);
-    expect(on.cars.vertexCount).toBe(4 * 2 * 18);
-  });
-});
-
-describe("段ごとに描く・描かない", () => {
-  const alpha = (zoom: number, name: string) =>
-    roadDrawOrder(zoom).find(([n]) => n === name)?.[1] ?? 0;
-
-  test("停まっている車は、車と人が現れる倍率 12〜16 で溶け込む", () => {
-    expect(alpha(8, "parked")).toBe(0);
-    expect(alpha(11.9, "parked")).toBe(0);
-    expect(alpha(14, "parked")).toBeGreaterThan(0);
-    expect(alpha(14, "parked")).toBeLessThan(1);
-    expect(alpha(16, "parked")).toBe(1);
-    expect(alpha(14, "parked")).toBe(alpha(14, "lotLines"));
-  });
-
-  test("窓と屋根は細部の段（32〜48）でだけ出る", () => {
-    expect(alpha(16, "parkedFine")).toBe(0);
-    expect(alpha(32, "parkedFine")).toBe(0);
-    expect(alpha(40, "parkedFine")).toBeGreaterThan(0);
-    expect(alpha(48, "parkedFine")).toBe(1);
+    const a = carsOf(parkedCars(LOTS, only(3), VIEW));
+    const b = carsOf(parkedCars(LOTS, only(5), VIEW));
+    expect(b.slice(0, 3)).toEqual(a);
+    expect(a.map((c) => c.id)).toEqual([0, 1, 2].map((i) => parkedCarId(10, 20, i)));
   });
 });
 
@@ -183,7 +140,7 @@ describe("ParkedCache", () => {
     const c = fresh();
     expect(c.update(8, VIEW)).toBeNull();
     expect(c.builds).toBe(0);
-    expect(c.update(16, VIEW)?.cars.vertexCount).toBe(4 * 2 * 6);
+    expect(c.update(16, VIEW)?.count).toBe(4);
   });
 
   test("何も変わらないあいだは作り直さず、台数が変わると作り直す", () => {
@@ -192,7 +149,7 @@ describe("ParkedCache", () => {
     expect(c.update(16, VIEW)).toBeNull();
     expect(c.builds).toBe(1);
     c.setParked(only(2));
-    expect(c.update(16, VIEW)?.cars.vertexCount).toBe(2 * 2 * 6);
+    expect(c.update(16, VIEW)?.count).toBe(2);
     expect(c.builds).toBe(2);
   });
 
@@ -248,17 +205,15 @@ describe("ParkedCache", () => {
     c.setParked(new Map([[lotKey(10, 20), 4]]));
     expect(c.update(16, VIEW)).toBeNull();
     c.setParked(new Map([[lotKey(10, 20), 3]]));
-    expect(c.update(16, VIEW)?.cars.vertexCount).toBe(3 * 2 * 6);
+    expect(c.update(16, VIEW)?.count).toBe(3);
   });
 
-  test("細部の段に出入りすると窓と屋根を作り直し、駐車場の形が変わると作り直す", () => {
+  test("倍率だけが変わっても並べ直さず、駐車場の形が変わると並べ直す", () => {
     const c = fresh();
-    expect(c.update(16, VIEW)?.fine.vertexCount).toBe(0);
-    expect(c.update(40, VIEW)?.fine.vertexCount).toBe(4 * 4 * 6);
+    expect(c.update(16, VIEW)?.count).toBe(4);
     expect(c.update(40, VIEW)).toBeNull();
-    expect(c.update(16, VIEW)?.fine.vertexCount).toBe(0);
     c.setLots(new Map());
-    expect(c.update(16, VIEW)?.cars.vertexCount).toBe(0);
+    expect(c.update(40, VIEW)?.count).toBe(0);
   });
 
   test("画面が作った範囲を出たら作り直す", () => {

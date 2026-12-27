@@ -272,9 +272,8 @@ fn area_of(world: &World, target: Target) -> Option<TileRect> {
             .iter()
             .find(|f| f.area.min == min)
             .map(|f| f.area),
-        Target::Station(id) => world.rail().station(id).map(|s| s.area),
-        // 道路は `inspect_road` が受け持つ
-        Target::Road(_) => None,
+        // 駅は `inspect_station`、道路は `inspect_road` が受け持つ
+        Target::Station(_) | Target::Road(_) => None,
     }
 }
 
@@ -294,7 +293,8 @@ pub const HEADER: usize = 31;
 /// 線 1 本の数の個数。
 pub const LINK: usize = 5;
 
-/// 画面に渡す数の並び。押されたものが消えていれば空。道路は [`crate::inspect_road::encode`] の形になる。
+/// 画面に渡す数の並び。押されたものが消えていれば空。道路は [`crate::inspect_road::encode`]、駅は
+/// [`crate::inspect_station::encode`] の形になる。
 ///
 /// 見出し（[`HEADER`] 個）：`[範囲の min の x, y, max の x, y（max のマスの右下の角）, 人の数, 子ども, 働く年齢, 高齢者,
 /// 職のない働く年齢の人, 家, 職場, 店, 歩き, 車, 鉄道に居る人, 店の客, 幸福度, 通勤, 電気と水道, 駐車場, 暮らし向き, 環境, 公共サービスの点,
@@ -304,6 +304,9 @@ pub const LINK: usize = 5;
 pub fn encode(world: &World, target: Target) -> Vec<f64> {
     if let Target::Road(id) = target {
         return crate::inspect_road::encode(world, id);
+    }
+    if let Target::Station(id) = target {
+        return crate::inspect_station::encode(world, id);
     }
     let Some(area) = area_of(world, target) else {
         return Vec::new();

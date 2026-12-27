@@ -1408,8 +1408,6 @@ const MESH_NAMES = [
   "bodies",
   "lotEdges",
   "lotLines",
-  "parked",
-  "parkedFine",
   "ridges",
   "roofs",
   "marks",
@@ -1481,9 +1479,6 @@ export function roadDrawOrder(zoom: number, blink: 0 | 1 = 0): [MeshName, number
     // 駐車場の縁は寄りの描き方に合わせ、枠の白線は車と人と同じ倍率で溶け込む（枠が細かすぎる倍率では描かない）
     ["lotEdges", w.detail],
     ["lotLines", w.movers],
-    // 停まっている車は、車と人と同じ倍率で溶け込む。窓と屋根は細部の段で足す
-    ["parked", w.movers],
-    ["parkedFine", w.fine],
     // 低い段階の住宅の棟の線は寄りの途中から描き、細部の段では屋根の形を同じ位置に描き足す（detail.ts）
     ["ridges", w.ridges],
     ["roofs", w.fine],
@@ -1604,12 +1599,6 @@ export class RoadLayer {
     this.#upload("facilities", meshes.facilities);
     this.#upload("bodies", meshes.bodies);
     this.#upload("marks", meshes.marks);
-  }
-
-  /** 停まっている車（parked.ts）。 */
-  setParked(meshes: { cars: MeshSource; fine: MeshSource }): void {
-    this.#upload("parked", meshes.cars);
-    this.#upload("parkedFine", meshes.fine);
   }
 
   setRoads(meshes: RoadMeshes): void {

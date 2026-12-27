@@ -4,6 +4,7 @@
 import { zoneIcon } from "../inspect-card.ts";
 import type { InspectDetail, InspectLink, Rect } from "../inspect-detail.ts";
 import type { RoadDetail, RoadPath } from "../inspect-road.ts";
+import type { StationDetail, StationSide } from "../inspect-station.ts";
 import { patchMarkup } from "../patch-dom.ts";
 import type { Camera, Viewport } from "./camera.ts";
 
@@ -28,6 +29,10 @@ type Point = { x: number; y: number };
 function linkWidth(l: InspectLink): number {
   if (l.role === "service" || l.role === "parking") {
     return 1.5;
+  }
+  if (l.role === "travel") {
+    // 駅を使う人の線は、駅に集まって重なるので細めにする
+    return l.count >= 10 ? 4 : l.count >= 3 ? 2.5 : 1.5;
   }
   return l.count >= 10 ? 6 : l.count >= 3 ? 4 : 2.5;
 }
@@ -73,6 +78,8 @@ export function bundleLinks(
 /** 道筋の、押した道路を抜けてから通る道と、着くまでに通る道の色。 */
 const ONWARD_COLOR = "#1a73e8";
 const COMING_COLOR = "#80868b";
+/** 鉄道で動く区間の色。 */
+const RIDE_COLOR = "#1a73e8";
 
 /** 道筋の帯の太さ（画面のピクセル）。 */
 const bandWidth = (count: number) => (count >= 10 ? 9 : count >= 3 ? 6 : 3.5);
@@ -105,6 +112,16 @@ export function bundlePaths(paths: readonly RoadPath[], origin: Point): PathBund
 
 const path = (cls: string, width: number, color: string, d: string) =>
   `<path class="${cls}" d="${d}" stroke="${color}" stroke-width="${width}" />`;
+
+/** 線の先に付ける、絵つきの丸。 */
+type LinkEnd = Point & { icon: string; color: string; count: number };
+
+/** 丸の右上に付ける数。桁が多いほど横に延ばす。 */
+function countBadge(count: number): string {
+  const text = count.toLocaleString("ja-JP");
+  const w = Math.max(16, 6 * text.length + 7);
+  return `<g transform="translate(${4 + w / 2} -11)"><rect class="count" x="${-w / 2}" y="-8" width="${w}" height="16" rx="8" /><text y="3.5">${text}</text></g>`;
+}
 
 /** 地図に重ねる SVG。`show` で中身を、`frame` で毎フレームの位置を合わせる。 */
 export class InspectLinks {
@@ -168,6 +185,53 @@ export class InspectLinks {
     );
   }
 
+  /** 駅で乗った人か降りた人の、建物と駅を結ぶ線と、つながる駅とのあいだの太い線を、人の動く向きに描く。 */
+  showStation(station: StationDetail | null, side: StationSide): void {
+    if (station === null) {
+      this.#clear();
+      return;
+    }
+    const { area } = station;
+    const { places, stops: all } = station[side];
+    if (!this.#changed([area, side, places, all], area)) {
+      return;
+    }
+    const o = this.#origin;
+    const self = { x: (area.minX + area.maxX) / 2, y: (area.minY + area.maxY) / 2 };
+    const stops = all
+      .filter((s) => s.kind !== "gone")
+      .map((s) => ({
+        x: (s.min.x + s.max.x + 1) / 2,
+        y: (s.min.y + s.max.y + 1) / 2,
+        icon: s.kind === "bus" ? "bus" : "rail",
+        color: RIDE_COLOR,
+        count: s.count,
+      }));
+    const rides = stops.map((s) => {
+      const [a, b] = side === "board" ? [self, s] : [s, self];
+      return {
+        width: bandWidth(s.count),
+        d: straight({ ax: a.x, ay: a.y, bx: b.x, by: b.y }, o),
+      };
+    });
+    const bundles = bundleLinks(places, self, side === "alight", o);
+    const [w, h] = [area.maxX - area.minX, area.maxY - area.minY];
+    const outline = ["halo", "outline"].map(
+      (cls) => `<rect class="${cls}" x="0" y="0" width="${w}" height="${h}" rx="0.2" />`,
+    );
+    this.#draw(
+      [
+        ...rides.map((r) => path("halo", r.width + 3, "#fff", r.d)),
+        ...rides.map((r) => path("flow", r.width, RIDE_COLOR, r.d)),
+        ...bundles.map((b) => path("halo", b.width + 3, "#fff", b.d)),
+        ...bundles.map((b) => path("flow", b.width, b.color, b.d)),
+        ...outline,
+      ],
+      places,
+      stops,
+    );
+  }
+
   #clear(): void {
     if (this.#shown !== "") {
       this.#shown = "";
@@ -190,8 +254,12 @@ export class InspectLinks {
     return true;
   }
 
-  /** 線と、その先の建物の印を描く。印は、数が多ければ点にする。 */
-  #draw(lines: readonly string[], links: readonly InspectLink[]): void {
+  /** 線と、その先の建物の印を描く。印は、数が多ければ点にする。`stops` の印は、いつも絵と数で出す。 */
+  #draw(
+    lines: readonly string[],
+    links: readonly InspectLink[],
+    stops: readonly LinkEnd[] = [],
+  ): void {
     const withIcons = links.length <= MAX_ICON_ENDS;
     // 長さ 0 の線は、丸い端だけが残って点になる
     const dots = withIcons
@@ -200,23 +268,29 @@ export class InspectLinks {
           const d = `M${fixed(l.x - this.#origin.x)} ${fixed(l.y - this.#origin.y)}h0`;
           return [path("halo", 11, "#fff", d), path("dot", 8, LINK_COLORS[l.zone] ?? "#5f6368", d)];
         });
-    const ends = withIcons
-      ? links.map(
-          (l) =>
-            `<g class="end"><circle r="13" fill="${LINK_COLORS[l.zone] ?? "#5f6368"}" /><use href="#i-${zoneIcon(l.zone)}" x="-8" y="-8" width="16" height="16" />` +
-            (l.count > 1
-              ? `<g transform="translate(12 -11)"><circle class="count" r="8" /><text y="3.5">${l.count}</text></g>`
-              : "") +
-            "</g>",
-        )
-      : [];
+    const marks: LinkEnd[] = [
+      ...(withIcons
+        ? links.map((l) => ({
+            x: l.x,
+            y: l.y,
+            icon: zoneIcon(l.zone),
+            color: LINK_COLORS[l.zone] ?? "#5f6368",
+            count: l.count,
+          }))
+        : []),
+      ...stops,
+    ];
+    const ends = marks.map(
+      (m) =>
+        `<g class="end"><circle r="13" fill="${m.color}" /><use href="#i-${m.icon}" x="-8" y="-8" width="16" height="16" />${m.count > 1 ? countBadge(m.count) : ""}</g>`,
+    );
     patchMarkup(
       this.#svg,
       `<g class="world">${lines.join("")}${dots.join("")}</g>${ends.join("")}`,
     );
     this.#world = this.#svg.querySelector(".world");
     this.#ends = [...this.#svg.querySelectorAll<SVGGElement>(".end")].flatMap((el, i) => {
-      const at = links[i];
+      const at = marks[i];
       return at === undefined ? [] : [{ el, at }];
     });
     // test:wasm が読む
