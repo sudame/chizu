@@ -11,7 +11,8 @@
 use super::{ApplyOutcome, DenyReason, World};
 use crate::car_place::CarPlace;
 use crate::clock::TICKS_PER_DAY;
-use crate::command::{ServiceKind, ZoneKind};
+use crate::command::{ServiceKind, Zone, ZoneKind};
+use crate::environment::Reading;
 use crate::network::{SegmentKind, TILE_MM, road_cost_per_tile};
 use crate::policy::Policy;
 use crate::public_service::{PublicService, QUALITY_MAX};
@@ -214,15 +215,28 @@ fn add(a: i64, b: i64) -> i64 {
     a.checked_add(b).expect("収支の計算があふれた")
 }
 
+/// 低密度の住宅に住む世帯の稼ぎの割合に足す値（%）。
+pub const HOUSE_EARNINGS_BONUS: u8 = 30;
+
+/// 地価などの環境が `at` の所にある建物の、稼ぎの割合（%）。地価の高い所ほど稼ぎ、一軒家に住む世帯は集合住宅より稼ぐ。
+/// 工業の稼ぎは場所によらない。地価の安い所に置いても損をしない。
+pub fn earnings_percent(zone: Zone, at: Reading) -> u8 {
+    if zone.kind() == ZoneKind::Industrial {
+        return 100;
+    }
+    let bonus = u8::from(zone == Zone::ResidentialLow) * HOUSE_EARNINGS_BONUS;
+    at.earnings_percent() + bonus
+}
+
 impl World {
-    /// 家のある世帯の、家のある場所の稼ぎの割合（%）の平均。住民の賃金は、住む所の地価が高いほど上がるものとする。
+    /// 家のある世帯の、家の稼ぎの割合（[`earnings_percent`]）の平均。
     /// 家のある世帯がいなければ 100 である。
     fn home_earnings_percent(&self) -> i64 {
         let p = &self.population;
         let [sum, housed] = p.sum_households(|h| {
             let home = p.home(h).flatten().and_then(|b| self.buildings.get(b));
             home.map_or([0; 2], |b| {
-                let percent = self.environment.at(b.front).earnings_percent();
+                let percent = earnings_percent(b.zone, self.environment.at(b.front));
                 [u64::from(percent), 1]
             })
         });
@@ -268,12 +282,8 @@ impl World {
             let r = ZoneKind::Residential.index();
             base[r] = add(base[r], mul(hired, wage_per_day(b.level)));
             let profit = mul(hired, PROFIT_PER_WORKER_PER_DAY[z]);
-            // 工業の稼ぎは場所によらない。地価の安い所に置いても損をしない。
-            let percent = if b.zone.kind() == ZoneKind::Industrial {
-                100
-            } else {
-                i64::from(self.environment.at(b.front).earnings_percent())
-            };
+            let percent = earnings_percent(b.zone, self.environment.at(b.front));
+            let percent = i64::from(percent);
             base[z] = add(base[z], mul(profit, percent) / 100);
         }
         // 教育の届く家の住民は、賃金が高い。
@@ -536,6 +546,31 @@ mod tests {
         assert!(before[shops] != plain[shops]);
     }
 
+    /// 一軒家に住む世帯は、同じ場所の集合住宅の世帯より稼ぐ。
+    #[test]
+    fn houses_earn_more_than_flats_on_the_same_land() {
+        let at = Reading::default();
+        let flat = earnings_percent(Zone::Residential, at);
+        assert_eq!(flat, at.earnings_percent());
+        assert_eq!(
+            earnings_percent(Zone::ResidentialLow, at),
+            flat + HOUSE_EARNINGS_BONUS
+        );
+        assert_eq!(earnings_percent(Zone::Industrial, at), 100);
+
+        let mut w = grown_city();
+        let before = w.home_earnings_percent();
+        let ids: Vec<_> = w.buildings.iter().map(|(id, _)| id).collect();
+        for id in ids {
+            let b = w.buildings.get_mut(id).unwrap();
+            if b.zone == Zone::Residential {
+                b.zone = Zone::ResidentialLow;
+            }
+        }
+        let bonus = i64::from(HOUSE_EARNINGS_BONUS);
+        assert_eq!(w.home_earnings_percent(), before + bonus);
+    }
+
     fn check_landmark(mut w: World, kind: ServiceKind, zone: ZoneKind, percent: i64) {
         w.money = Money(10_000_000);
         w.milestone = 0;
@@ -709,8 +744,7 @@ mod tests {
     /// 街の外から電気を買うと、発電所の量まで足りない分が届き、買った量だけ費用がかかる。
     #[test]
     fn bought_power_fills_the_shortage_at_a_price() {
-        let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
-        run_days(&mut w, 3);
+        let mut w = grown_city();
         let demand: u64 = w.buildings().iter().map(|(_, b)| building_demand(b)).sum();
         let own: u64 = w
             .facilities
