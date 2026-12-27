@@ -30,6 +30,24 @@ test("税率を 1% ずつ上げ下げできる", async ({ page, game }) => {
   await expect(row).toHaveAttribute("data-permille", "110");
 });
 
+test("収支の欄でお金を借りて返せる", async ({ page, game }) => {
+  await game.open([], 1);
+  await page.locator("#finance-toggle").click();
+  const row = page.locator("#finance [data-loan]");
+  await expect(row).toHaveAttribute("data-loan", "0");
+  await row.getByLabel("お金を借りる").click();
+  await row.getByLabel("お金を借りる").click();
+  await expect(row).toHaveAttribute("data-loan", "8000");
+  await expect(row.locator(".finance-rate")).toHaveText("8,000");
+  await expect(page.locator("#finance")).toHaveAttribute("data-net", /^-\d+$/);
+  const message = page.locator("#tool-message");
+  await expect(message).toHaveAttribute("data-command", "SetLoan");
+  await expect(message).toHaveAttribute("data-outcome", "Applied");
+  await row.getByLabel("お金を返す").click();
+  await row.getByLabel("お金を返す").click();
+  await expect(row).toHaveAttribute("data-loan", "0");
+});
+
 test("道具の帯に、10 個のボタンが並ぶ", async ({ page, game }) => {
   await game.start();
   await expect(page.locator("#toolbar .tool")).toHaveText([

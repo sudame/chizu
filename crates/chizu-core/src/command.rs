@@ -526,6 +526,11 @@ pub enum Command {
         policy: Policy,
         on: bool,
     },
+    /// 街が借りている額を `amount` にする。いまより多ければ借り、少なければ所持金から返す。上限は人口の
+    /// マイルストーンで決まる（[`crate::world::loan`]）。
+    SetLoan {
+        amount: u32,
+    },
 }
 
 /// コマンドの値が受け付ける範囲の外にある。
@@ -646,7 +651,8 @@ impl Command {
             | Command::SetLineTrains { .. }
             | Command::SetFare { .. }
             | Command::SetLineFare { .. }
-            | Command::SetPolicy { .. } => true,
+            | Command::SetPolicy { .. }
+            | Command::SetLoan { .. } => true,
         }
     }
 
@@ -739,7 +745,8 @@ impl Command {
             | Command::InsertBusStop { .. }
             | Command::RemoveBusStop { .. }
             | Command::RemoveLine { .. }
-            | Command::SetPolicy { .. } => Ok(()),
+            | Command::SetPolicy { .. }
+            | Command::SetLoan { .. } => Ok(()),
         }
     }
 }

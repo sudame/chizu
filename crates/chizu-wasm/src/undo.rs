@@ -292,6 +292,7 @@ pub fn command_name(command: &Command) -> &'static str {
         Command::SetFare { .. } => "SetFare",
         Command::SetLineFare { .. } => "SetLineFare",
         Command::UpgradeFacility { .. } => "UpgradeFacility",
+        Command::SetLoan { .. } => "SetLoan",
         Command::SetPolicy { .. } => "SetPolicy",
         Command::SetLotFee { .. } => "SetLotFee",
     }

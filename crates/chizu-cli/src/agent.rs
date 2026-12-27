@@ -100,6 +100,8 @@ observe の population.ages: 年齢の区分ごとの住民の数。children は
   住民は 1 日に 1 歳ずつ年を取る。同じ時期に育てた住宅地は、35 日ほどあとに一斉に高齢になって働き手が減る。住宅を建て続けると若い世帯が越してきて和らぐ。
   医療が求められているのに届かない家では、高齢の人が最大で 2 倍亡くなりやすい。
 observe の financesPerDay.schooledTaxes: taxes.Residential のうち、学校で増えた分。教育（publicServices.education）が満足に届く家の人は、まったく届かない家の人の 1.5 倍を稼ぐ。
+observe の financesPerDay.loan: 街の借り入れ（SetLoan）。amount 借りている額、limit 借りられる上限。1 日の利子は financesPerDay.loanInterest で、
+  expenses に含まれる。
 observe の financesPerDay.lateLoss: 荷の遅れで、店と工場の税収が減った額。taxes は減ったあとの額である。
 observe の traffic.deliveries: 店と工場に荷が着くまでの時間（トラックが出てから着くまで。時計の分）。measured 測った建物の数、
   medianMinutes 中央値、p90Minutes 長いほうから 1 割の境目、late 売り上げの減っている建物の数、
@@ -357,7 +359,7 @@ observe の publicServices（公共サービス。health 医療、garbage ゴミ
   届いていない家（! と -）を見つけ、医療なら Clinic か Hospital、ゴミ処理なら Landfill か Incinerator、教育なら SmallSchool か LargeSchool、消防なら FireHouse か FireStation、警察なら PoliceBox か PoliceStation を、道のりの届く所に置く。300 tick ごとと、施設を置くか壊したときに求め直す。
 
 observe の publicFunding: 公共サービスの施設が動く割合（%）。所持金が負でなければ 100 で、借金が住民 1 人あたり 10 になると 20 まで一様に下がる。
-  届き方の質 quality にこの割合がかかる。上げるには、税を上げるか、維持費のかかる施設を減らして、所持金を 0 以上に戻す。
+  届き方の質 quality にこの割合がかかる。上げるには、税を上げるか、維持費のかかる施設を減らすか、SetLoan で借りて、所持金を 0 以上に戻す。
 
 observe の environment（環境。騒音、汚染、公園）:
   score は 60 ＋ 緑 × 0.4 − 騒音 × 0.35 − 汚染 × 0.5 を 0〜100 に収めた点で、騒音、汚染、緑はどれも 0〜100 である。
@@ -821,6 +823,10 @@ observe の oneWayRoads:
   {"type":"SetLineFare","line":{"index":n,"generation":g},"fare":0..20|null}
       鉄道かバスの路線だけの運賃を決める。null なら街の運賃（SetFare）に従わせる。路線がなければ Denied（NoSuchLine）。
       住民は路線ごとの運賃を比べて乗る路線を選ぶ。いまの運賃と収支は observe の rail.lines と bus.lines にある。
+  {"type":"SetLoan","amount":0..}
+      街が借りている額を amount にする。いまより多ければ借りて所持金が増え、少なければ所持金から返す。
+      上限（observe の financesPerDay.loan.limit。人口のマイルストーンに届くと増える）を超えると Denied（LoanLimit）、
+      返すお金が足りなければ Denied（NotEnoughMoney）。利率は 1 日 3% から、上限まで借りると 10% まで上がる。
   {"type":"UpgradeFacility","at":[x,y],"level":2|3}
       マス at を敷地に含む発電所か浄水場を、同じ敷地のまま段 level に上げる。level はいまの段の 1 つ上で書く。
       供給量が増え、維持費も上がる。発電所の段 3 は騒音と汚染も減る。1 回に要るお金は足すより大きいが、
@@ -2867,6 +2873,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
         rail_upkeep,
         fares,
         policies: policy_costs,
+        loan_interest,
     } = finances;
     let upkeep_of = |k: ServiceKind| match k.utility_slot() {
         Some(slot) => facility_upkeep[slot].0,
@@ -2921,6 +2928,8 @@ fn observe(world: &World, before: &CarSample) -> Value {
             "facilityUpkeep": by_service(upkeep_of),
             "railUpkeep": rail_upkeep.0,
             "policies": policy_costs.iter().map(|m| m.0).sum::<i64>(),
+            "loanInterest": loan_interest.0,
+            "loan": {"amount": world.loan(), "limit": world.loan_limit()},
         },
         "taxPermille": by_zone(|z| world.tax_permille(z)),
         "population": {
@@ -3870,6 +3879,7 @@ const WATCHED: &[&str] = &[
     "/financesPerDay/net",
     "/financesPerDay/parkingFees",
     "/financesPerDay/fares",
+    "/financesPerDay/loan/amount",
     "/parking/fee",
     "/parking/lotsNotOnRoad/count",
     "/population/citizens",

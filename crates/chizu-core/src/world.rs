@@ -167,10 +167,12 @@ pub enum DenyReason {
     RampTooShort = 45,
     /// 坂が、道路かほかの線路にかかる。坂の途中は、下も上も通れない。
     RampBlocked = 46,
+    /// 借りられる額の上限を超えている。
+    LoanLimit = 47,
 }
 
 impl DenyReason {
-    pub const ALL: [DenyReason; 47] = [
+    pub const ALL: [DenyReason; 48] = [
         DenyReason::NotOwned,
         DenyReason::Water,
         DenyReason::NotEnoughMoney,
@@ -218,6 +220,7 @@ impl DenyReason {
         DenyReason::TurnLaneUnchanged,
         DenyReason::RampTooShort,
         DenyReason::RampBlocked,
+        DenyReason::LoanLimit,
     ];
 
     pub fn index(self) -> usize {
@@ -261,6 +264,8 @@ pub struct World {
     unlimited_land: bool,
     /// 収支の 1 日あたりの見込みのうち、24 で割り切れずに次の時間へ持ち越した額。`0..24` である。
     ledger_carry: i64,
+    /// 街が借りている額。
+    loan: u32,
     network: Network,
     population: Population,
     /// 世帯ごとの、車を置く枠。
@@ -314,6 +319,7 @@ pub mod freight;
 pub mod growth;
 pub mod happiness_causes;
 pub mod life;
+pub mod loan;
 pub mod people;
 pub mod public;
 mod ride;
@@ -435,6 +441,7 @@ impl World {
             milestone: 0,
             unlimited_land: false,
             ledger_carry: 0,
+            loan: 0,
             network,
             population: Population::default(),
             car_places: CarPlaces::default(),
@@ -1199,6 +1206,7 @@ impl World {
             | Command::PaintZone { .. }
             | Command::UpgradeFacility { .. }
             | Command::SetPolicy { .. }
+            | Command::SetLoan { .. }
             | Command::SetSignal { .. }
             | Command::SetCrosswalk { .. }
             | Command::SetTurnLane { .. } => {}
@@ -1298,6 +1306,7 @@ impl World {
             Command::PlaceBuilding { kind, at, rotation } => self.place_service(kind, at, rotation),
             Command::UpgradeFacility { at, level } => self.upgrade_facility(at, level),
             Command::SetPolicy { policy, on } => self.set_policy(policy, on),
+            Command::SetLoan { amount } => self.set_loan(amount),
             Command::SetSignal { node, on } => match self.network.set_signal(node, on) {
                 Ok(()) => {
                     self.router.router.set_signals(&self.network);
@@ -1508,6 +1517,7 @@ impl World {
             milestone: self.milestone,
             unlimited_land: self.unlimited_land,
             ledger_carry: 0,
+            loan: 0,
             network: self.network.clone(),
             population: Population::default(),
             car_places: CarPlaces::default(),
@@ -1595,6 +1605,11 @@ impl StateHash for World {
         if !self.fires.is_blank() {
             h.write(&6_u8);
             h.write(&self.fires);
+        }
+        // 借りていない街も同じである。
+        if self.loan > 0 {
+            h.write(&7_u8);
+            h.write(&self.loan);
         }
     }
 }
@@ -1700,10 +1715,11 @@ mod tests {
             | DenyReason::NoTurnLaneArm
             | DenyReason::TurnLaneUnchanged
             | DenyReason::RampTooShort
-            | DenyReason::RampBlocked => DenyReason::ALL.contains(&r),
+            | DenyReason::RampBlocked
+            | DenyReason::LoanLimit => DenyReason::ALL.contains(&r),
         };
         assert!(DenyReason::ALL.into_iter().all(listed));
-        assert_eq!(DenyReason::ALL.len(), 47);
+        assert_eq!(DenyReason::ALL.len(), 48);
     }
     use crate::command::MAX_TAX_PERMILLE;
 

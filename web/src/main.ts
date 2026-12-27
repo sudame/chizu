@@ -433,6 +433,7 @@ let cityStats: CityStats | null = null;
 const financePanel: FinancePanel = setupFinance(
   element<HTMLDetailsElement>("#finance"),
   sendCommand,
+  () => money,
 );
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -3882,6 +3883,7 @@ const DONE: Record<CommandMessage["kind"], string> = {
   SetLineFare: "この路線の運賃を変えた",
   UpgradeFacility: "施設を改良した",
   SetPolicy: "政策を変えた",
+  SetLoan: "借りる額を変えた",
 };
 /** 地図を押して送るコマンド。断られたら、カーソルのそばで知らせる。 */
 const MAP_COMMANDS: ReadonlySet<CommandMessage["kind"]> = new Set([
@@ -4362,7 +4364,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
       (command === "SetTaxRate" ||
         command === "SetParkingFee" ||
         command === "SetFare" ||
-        command === "SetPolicy") &&
+        command === "SetPolicy" ||
+        command === "SetLoan") &&
       message.outcome !== "Applied"
     ) {
       financePanel.rejected();
