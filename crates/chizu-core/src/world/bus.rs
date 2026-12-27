@@ -339,7 +339,7 @@ impl World {
         let pairs: Vec<_> = spots.iter().zip(next).map(|(a, b)| a.zip(*b)).collect();
         let router = &self.router.router;
         if router.version() == self.network.version() {
-            drive_paths(&self.network, router.graph(LaneMode::Car), &pairs)
+            drive_paths(&self.network, router.bus_graph(), &pairs)
         } else {
             let own = Graph::build(&self.network, LaneMode::Car);
             drive_paths(&self.network, &own, &pairs)

@@ -113,6 +113,7 @@ pub fn parse(
                 Field::Text(t) if t == "Small" => RoadKind::Small,
                 Field::Text(t) if t == "Medium" => RoadKind::Medium,
                 Field::Text(t) if t == "Large" => RoadKind::Large,
+                Field::Text(t) if t == "Bus" => RoadKind::Bus,
                 _ => return Err(InputError::BadRoadKind),
             };
             let (from, to) = (tile(&field, "fromX", "fromY")?, tile(&field, "toX", "toY")?);

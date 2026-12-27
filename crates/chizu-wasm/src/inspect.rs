@@ -491,7 +491,7 @@ pub fn encode(found: Option<Found>) -> Vec<f64> {
     match found.info {
         Inspected::Road(r) => {
             out[0] = 4.0;
-            // 小、中、大の道路は片側の車線の数、高速道路は 0
+            // 道路は `RoadKind` の値、高速道路は 0
             out[1] = match r.kind {
                 SegmentKind::Road(k) => f64::from(k as u8),
                 SegmentKind::Highway => 0.0,

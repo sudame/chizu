@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { carriagewayHalfWidth, HIGHWAY_CODE, laneCenter } from "./lanes.ts";
+import { BUS_STREET_CODE, carriagewayHalfWidth, HIGHWAY_CODE, laneCenter } from "./lanes.ts";
 import { hex } from "./palette.ts";
 import {
   asphaltHalfWidth,
@@ -230,10 +230,19 @@ describe("道路の見た目", () => {
     const [rh, gh, bh] = roadStyle(HIGHWAY_CODE).asphalt;
     expect(rh).toBeGreaterThan(gh);
     expect(gh).toBeGreaterThan(bh);
-    const edges = [1, 2, 3, HIGHWAY_CODE].map((kind) => roadStyle(kind).edge.join());
-    expect(new Set(edges).size).toBe(4);
+    const edges = [1, 2, 3, HIGHWAY_CODE, BUS_STREET_CODE].map((kind) =>
+      roadStyle(kind).edge.join(),
+    );
+    expect(new Set(edges).size).toBe(5);
     // 高速道路の縁は歩道と違う色
     expect(roadStyle(HIGHWAY_CODE).edge).not.toEqual(SIDEWALK_COLOR);
+  });
+
+  test("バス通りは、寄ると両端の車線だけが別の色になる", () => {
+    const nodes = new Float64Array([0, 0, 1, 0, 0, 8, 0, 1, 0, 0]);
+    const lanesOf = (kind: number) =>
+      roadLaneGeometry(new Float64Array([0, 0, 8, 0, kind]), nodes).vertexCount;
+    expect(lanesOf(BUS_STREET_CODE) - lanesOf(2)).toBe(2 * 6);
   });
 
   test("小の道路には中央線も車線の区切りもない", () => {

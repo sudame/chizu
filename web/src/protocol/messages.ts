@@ -2,7 +2,7 @@
 
 import { HAPPINESS_CAUSES_LENGTH, validCityStats } from "./city-stats.ts";
 
-export type RoadKindName = "Small" | "Medium" | "Large";
+export type RoadKindName = "Small" | "Medium" | "Large" | "Bus";
 /** 施設の種類。ServiceKind の値の順で、service_table の並びと同じである。 */
 export type ServiceName =
   | "PowerPlant"

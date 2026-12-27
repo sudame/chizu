@@ -198,6 +198,7 @@ impl Trips {
         // 停まっている車は、向きを変えずに出る。バスは、道の両側にあるバス停のどちらからも出られる。向きを変えられないと、
         // 折り返すたびに街区を回り、乗る人を遠回りさせる。
         let keeps = stop.user != CurbUser::Bus;
+        let router = if keeps { router } else { router.for_buses() };
         let found = ends.and_then(|e| plan(router, net, LaneMode::Car, &[e], keeps).remove(0));
         let Some((route, e, jay)) = found else {
             return LeaveCurb::NoRoute;
@@ -211,6 +212,7 @@ impl Trips {
             (CurbUser::School, false) => parking::Then::SchoolHome,
             (CurbUser::Bus, _) => parking::Then::Bus,
         };
+        t.take_lane(net);
         // 停まっていた側の路肩から寄せながら描く。
         let parked = ends.map_or(t.link(), |((link, _), _)| link);
         let (from, here) = (lane_shift::curb(net, parked, stop.at.step), t.offset.0);

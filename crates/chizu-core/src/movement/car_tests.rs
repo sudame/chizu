@@ -210,6 +210,7 @@ fn lane_choice_prefers_lanes_that_reach_the_turn_after() {
         node(10, 0),
         mid,
         Some(north),
+        false,
     );
     assert_eq!(got, mid_lanes[2]);
     // 曲がり先へつながる車線がなければ、番号の小さい車線に入る。
@@ -221,6 +222,7 @@ fn lane_choice_prefers_lanes_that_reach_the_turn_after() {
         node(10, 0),
         mid,
         Some(north),
+        false,
     );
     assert_eq!(got, mid_lanes[0]);
 }

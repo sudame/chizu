@@ -15,6 +15,7 @@ mod car_tests;
 mod coarse;
 mod commute;
 mod congestion;
+pub(crate) use congestion::QUEUE_MS_PER_CAR;
 #[cfg(test)]
 mod consistency_tests;
 pub mod crossing;
@@ -812,14 +813,24 @@ impl Trip {
         )
     }
 
-    /// いまの経路の番号のリンクに入る。車線を指定しなければ、リンクの最初の車線に入る。
+    /// 区切り `then` を決めたあとで、いまのリンクの車線を、この車が走れる車線にする。
+    fn take_lane(&mut self, net: &Network) {
+        if let Some(l) = net.lanes_for(self.link(), self.is_bus()).next() {
+            self.lane = l;
+        }
+    }
+
+    /// いまの経路の番号のリンクに入る。車線を指定しなければ、この車が走れる最初の車線に入る。
     fn enter(&mut self, net: &Network, offset: LaneOffset, lane: Option<LaneId>) {
         self.note_near();
         // 呼ぶ側は `leg` を進めてから呼ぶ。直前のリンクでのずれを、新しいリンクへ移すために覚える。
         let from = (self.leg > 0).then(|| self.shift_on_leg(net, self.leg as usize - 1));
         let link = self.link();
         let (start, step, len) = pos::link_geometry(net, link).expect("経路のリンクがない");
-        let lane = lane.unwrap_or_else(|| net.link_lanes(link).next().expect("リンクに車線がない"));
+        let lane = lane.unwrap_or_else(|| {
+            let mut lanes = net.lanes_for(link, self.is_bus());
+            lanes.next().expect("リンクに車線がない")
+        });
         (self.start, self.step, self.link_len, self.offset, self.lane) =
             (start, step, len, offset, lane);
         self.blend = from.map(|from| lane_shift::Blend {
@@ -858,6 +869,8 @@ pub struct Trips {
     /// 遅れを見積もるたびに 0 に戻す（[`Trips::queue_delays`]）。時間帯の途中で書き出した街を読み戻しても
     /// 同じ遅れになるよう、状態に入れる。
     exits: BTreeMap<LinkId, u32>,
+    /// 同じく、自分だけの車線を走って抜けた路線バスの台数。車の列が進む速さには関わらないので、`exits` と分けて数える。
+    bus_exits: BTreeMap<LinkId, u32>,
     /// `exits` を数え始めた tick。前に遅れを見積もった tick で、まだ見積もっていなければ街の始まりである。
     counted_since: Tick,
     /// `exits` を数え始めたときの網の版。これより後に足した区間は、数え始めた tick より後から数えている。
@@ -1105,12 +1118,13 @@ fn driven_ms(g: &Graph, route: &Route, (from, to): Ends) -> Option<u64> {
         })
 }
 
-/// 2 点の組ごとに、いまの遅れを入れて車で走る時間（tick）を見込む。道がなければ `None`。
+/// 2 点の組ごとに、いまの遅れを入れて路線バスで走る時間（tick）を見込む。道がなければ `None`。
 pub(crate) fn drive_ticks(
     net: &Network,
     router: &mut AstarRouter,
     pairs: &[(SidewalkPos, SidewalkPos)],
 ) -> Vec<Option<u64>> {
+    let router = router.for_buses();
     pairs
         .iter()
         .map(|(a, b)| {
@@ -1859,8 +1873,10 @@ impl Trips {
             .enumerate()
             .filter_map(advance)
             .collect();
-        let mut passed: Vec<(LinkId, u64)> =
-            walked.iter().flat_map(|w| w.3.iter().copied()).collect();
+        let mut passed: Vec<(LinkId, u64, bool)> = walked
+            .iter()
+            .flat_map(|w| w.3.iter().map(|(l, t)| (*l, *t, false)))
+            .collect();
         let mut arrived: Vec<usize> = walked.iter().filter(|w| w.1).map(|w| w.0).collect();
         let mut occupied = crossing::Occupied::of(net, walked.iter().filter_map(|w| w.2));
         // 長く待った人のいる横断歩道でも、止まりきれる車を止めて、人が渡り始められるようにする。
@@ -1876,11 +1892,11 @@ impl Trips {
             &occupied,
             &gate.signals,
             rail,
-            &mut self.exits,
+            (&mut self.exits, &mut self.bus_exits),
             &mut passed,
         ));
-        for (link, ticks) in passed {
-            self.stats.passed(link, ticks, now);
+        for (link, ticks, bus) in passed {
+            self.note_passed(net, link, ticks, bus);
         }
         self.lights = signal::Lights {
             now,
@@ -1901,7 +1917,7 @@ impl Trips {
             row.as_ref()
                 .is_none_or(|t| self.slots.is_live(slot) && t.is_consistent(net, synced))
         });
-        rows && self.schedules_are_consistent()
+        rows && self.schedules_are_consistent(net)
             && self.stats.covers(net)
             && self
                 .commuters
@@ -1972,14 +1988,19 @@ impl Trips {
                 }
             }
             let ends: Vec<_> = found.iter().map(|f| f.1).collect();
+            let fixed = mode == LaneMode::Car;
+            let mut routes = plan(router, net, mode, &ends, fixed);
+            if fixed && router.has_bus_lanes() {
+                for ((id, ends, _), route) in found.iter().zip(&mut routes) {
+                    if self.get(*id).is_some_and(Trip::is_bus) {
+                        *route = plan(router.for_buses(), net, mode, &[*ends], fixed).remove(0);
+                    }
+                }
+            }
             // 車線の上の車。1 台ごとに作り直すと全車を数え直すので、一度だけ作り、置き直した車の分だけ直す。
             let mut ix = (mode == LaneMode::Car && !self.is_coarse() && !found.is_empty())
                 .then(|| car::LaneIndex::of(&self.rows, net));
-            for ((id, _, dest), route) in
-                found
-                    .into_iter()
-                    .zip(plan(router, net, mode, &ends, mode == LaneMode::Car))
-            {
+            for ((id, _, dest), route) in found.into_iter().zip(routes) {
                 let Some((route, ends, jay)) = route else {
                     lost.push(id);
                     continue;
@@ -2023,6 +2044,7 @@ impl Trips {
                     t.then,
                 ) = (speed, waiting, rejoining, waited, yielded, stalled, then);
                 t.via = via;
+                t.take_lane(net);
                 // いまの位置は、いまのリンクと同じ向きのリンクで表してあるので、そのリンクから
                 // 向きを変えたなら、側も入れ替わる。
                 t.walk.far ^= old_far;
@@ -2138,7 +2160,10 @@ fn make_trip(
     let first = route.links[0];
     let mut t = Trip {
         mode,
-        lane: net.link_lanes(first).next().expect("リンクに車線がない"),
+        lane: net
+            .lanes_for(first, false)
+            .next()
+            .expect("リンクに車線がない"),
         speed: MmPerTick::ZERO,
         waiting: false,
         rejoining: false,
@@ -2224,6 +2249,12 @@ impl StateHash for Trips {
             h.write(&l.segment);
             h.write(&(l.dir as u8));
             h.write(&(l.mode as u8));
+            h.write(n);
+        }
+        // バスだけの車線がない街のハッシュは変えない。
+        for (l, n) in &self.bus_exits {
+            h.write(&l.segment);
+            h.write(&(l.dir as u8));
             h.write(n);
         }
         h.write(&self.counted_since.0);

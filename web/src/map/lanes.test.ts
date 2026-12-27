@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  BUS_STREET_CODE,
   carriagewayHalfWidth,
   crossSection,
   HIGHWAY_CODE,
@@ -40,6 +41,15 @@ describe("道路の断面", () => {
       [-2 * laneWidth(3), -laneWidth(3), laneWidth(3), 2 * laneWidth(3)].map((v) =>
         expect.closeTo(v),
       ),
+    );
+  });
+
+  test("バス通りの断面は中くらいの道路と同じで、車線の番号と位置が中核と合う", () => {
+    expect(crossSection(BUS_STREET_CODE)).toEqual(crossSection(2));
+    expect(lanesPerSide(BUS_STREET_CODE)).toBe(2);
+    expect(roadHalfWidth(BUS_STREET_CODE)).toBe(roadHalfWidth(2));
+    expect([0, 1].map((i) => laneCenter(BUS_STREET_CODE, i))).toEqual(
+      [0, 1].map((i) => laneCenter(2, i)),
     );
   });
 

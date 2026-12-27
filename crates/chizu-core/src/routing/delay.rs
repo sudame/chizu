@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::movement::QUEUE_MS_PER_CAR;
 use crate::network::LinkId;
 use crate::state_hash::{StateHash, StateHasher};
 
@@ -27,6 +28,17 @@ pub struct Delays {
     /// リンクの終わりを抜けた車が、車線 1 本あたり、数えた時間のうち何割の時間を使ったか（千分率、1000 まで）。
     /// 1 台が抜けるのに 4 秒かかるとして求める。信号の軸が青を使う長さの見積もりに使う。
     busy: Vec<(LinkId, u64)>,
+}
+
+impl Delay {
+    /// 路線バスだけの車線を走るバスの遅れ。測った遅れはほかの車の列に並ぶ時間なので、交差点を 1 台ぶん待つ時間までにする。
+    pub(crate) fn on_own_lane(self) -> Delay {
+        Delay {
+            ms: self.ms.min(QUEUE_MS_PER_CAR),
+            // 短くした遅れは、信号で待つ時間を含まない。
+            measured: false,
+        }
+    }
 }
 
 impl Delays {

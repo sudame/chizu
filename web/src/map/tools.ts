@@ -81,9 +81,9 @@ export function parseRoadCostTable(table: ArrayLike<number>): RoadCostTable {
     return v;
   };
   return {
-    perTile: { Small: at(0), Medium: at(1), Large: at(2) },
-    tileMm: at(3),
-    diagonalTileMm: at(4),
+    perTile: { Small: at(0), Medium: at(1), Large: at(2), Bus: at(3) },
+    tileMm: at(4),
+    diagonalTileMm: at(5),
   };
 }
 
@@ -144,6 +144,7 @@ const ROAD_KIND_BY_CODE: Record<number, RoadKindName | undefined> = {
   1: "Small",
   2: "Medium",
   3: "Large",
+  5: "Bus",
 };
 
 /** 道路の種類を変える見積もり。segments は変わる区間の両端で、cost はその費用の合計。 */

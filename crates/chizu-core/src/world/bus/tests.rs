@@ -381,3 +381,140 @@ fn a_loaded_bus_carries_its_riders_before_leaving() {
     assert_eq!(w.rail().ride_tally().evicted, evicted);
     assert_eq!(w.rail().buses().count(), 1);
 }
+
+/// 通りを西の端から東の端まで走る車を 1 台出す。
+fn drive_along(w: &mut World) {
+    let spot = |x| SidewalkPos {
+        tile: at(x, 0),
+        step: (1, 0),
+        along: crate::units::LaneOffset(0),
+    };
+    let (net, now) = (&w.network, w.tick);
+    let router = &mut w.router.router;
+    w.trips
+        .spawn_drives(net, router, &[(spot(-150), spot(150))], now);
+}
+
+/// 混んだバス通りのバスは、空いた並行する道があっても、自分の車線のある通りを走り続ける。ほかの車は並行する道へ回る。
+#[test]
+fn buses_stay_on_their_street_when_the_cars_jam() {
+    for speed in [SimSpeed::NORMAL, SimSpeed::new(48).unwrap(), SimSpeed::MAX] {
+        let (mut w, _) = jammed_town(RoadKind::Bus, speed);
+        for ((ax, ay), (bx, by)) in [
+            ((-140, 0), (-140, 30)),
+            ((-140, 30), (140, 30)),
+            ((140, 30), (140, 0)),
+        ] {
+            let (from, to, kind) = (at(ax, ay), at(bx, by), RoadKind::Medium);
+            ok(w.apply(&Command::BuildRoad { from, to, kind }));
+        }
+        let (mut on, mut off, mut cars_off) = (0, 0, 0);
+        for t in 0..3_000 {
+            if t % 2 == 0 {
+                drive_along(&mut w);
+            }
+            w.step();
+            for (_, trip) in w.trips.iter().filter(|(_, t)| !t.waiting()) {
+                let here = w.network.has_bus_lane(trip.link());
+                match (trip.is_bus(), here) {
+                    (true, true) => on += 1,
+                    (true, false) => off += 1,
+                    (false, false) => cars_off += 1,
+                    _ => {}
+                }
+            }
+        }
+        assert!(on > 500, "{speed:?}：バスが走っていない（{on}）");
+        assert_eq!(off, 0, "{speed:?}：バス通りの外を走った");
+        assert!(cars_off > 0, "{speed:?}：車が混んでいない");
+    }
+}
+
+/// 種類 `kind` の通りを車で混ませ、速さ `speed` でバスを走らせた街と、路線。
+fn jammed_town(kind: RoadKind, speed: SimSpeed) -> (World, LineId) {
+    let (mut w, line) = bus_town(2);
+    if kind != RoadKind::Medium {
+        let (from, to) = (at(-160, 0), at(160, 0));
+        ok(w.apply(&Command::UpgradeRoad { from, to, kind }));
+    }
+    for x in [-90, 95] {
+        let (from, to, kind) = (at(x, -30), at(x, 30), RoadKind::Large);
+        ok(w.apply(&Command::BuildRoad { from, to, kind }));
+    }
+    ok(w.apply(&Command::SetSimSpeed { speed }));
+    let spot = |x, y, step| SidewalkPos {
+        tile: at(x, y),
+        step,
+        along: crate::units::LaneOffset(0),
+    };
+    for t in 0..4_000 {
+        w.step();
+        if t < 3_000 && t % 2 == 0 {
+            let drives = [
+                (spot(-150, 0, (1, 0)), spot(150, 0, (1, 0))),
+                (spot(150, 0, (-1, 0)), spot(-150, 0, (-1, 0))),
+                (spot(-90, -28, (0, 1)), spot(-90, 28, (0, 1))),
+                (spot(95, 28, (0, -1)), spot(95, -28, (0, -1))),
+            ];
+            let (net, now) = (&w.network, w.tick);
+            let router = &mut w.router.router;
+            w.trips.spawn_drives(net, router, &drives, now);
+        }
+        if speed == SimSpeed::NORMAL {
+            for (id, trip) in w.trips.iter().filter(|(_, t)| !t.waiting()) {
+                let link = trip.link();
+                if w.network.has_bus_lane(link) {
+                    let first = w.network.link_lanes(link).next() == Some(trip.lane());
+                    assert_eq!(first, trip.is_bus(), "{id:?} の車線が違う");
+                }
+            }
+        }
+    }
+    w.check_refs().unwrap();
+    (w, line)
+}
+
+/// 混んだ細い通りをバス通りにすると、車の車線は同じ数のまま、バスだけが列に並ばずに走る。どの速さで遊んでも同じである。
+#[test]
+fn buses_pass_the_jam_on_a_bus_street() {
+    for speed in [SimSpeed::NORMAL, SimSpeed::new(48).unwrap(), SimSpeed::MAX] {
+        let lap = |kind| {
+            let (w, line) = jammed_town(kind, speed);
+            w.rail().bus_line(line).unwrap().round_trip_ticks()
+        };
+        let (shared, own) = (lap(RoadKind::Small), lap(RoadKind::Bus));
+        assert!(own * 5 < shared * 4, "{speed:?}：{shared} → {own}");
+    }
+}
+
+/// 車とバスが走っている通りを、バス通りに変え、また戻しても、街の表は食い違わない。読み戻した街も同じ続きを進む。
+#[test]
+fn a_busy_street_can_become_a_bus_street_and_back() {
+    for speed in [SimSpeed::NORMAL, SimSpeed::new(48).unwrap(), SimSpeed::MAX] {
+        let (mut w, _) = jammed_town(RoadKind::Medium, speed);
+        for kind in [
+            RoadKind::Bus,
+            RoadKind::Large,
+            RoadKind::Bus,
+            RoadKind::Small,
+        ] {
+            for t in 0..600 {
+                if t % 2 == 0 {
+                    drive_along(&mut w);
+                }
+                w.step();
+            }
+            assert!(w.trips.iter().count() > 20, "車が走っていない");
+            let (from, to) = (at(-160, 0), at(160, 0));
+            ok(w.apply(&Command::UpgradeRoad { from, to, kind }));
+            w.step();
+            w.check_refs().unwrap();
+            let mut copy = World::from_snapshot(&w.to_snapshot()).unwrap();
+            for _ in 0..200 {
+                w.step();
+                copy.step();
+            }
+            assert_eq!(copy.state_hash(), w.state_hash(), "{speed:?} {kind:?}");
+        }
+    }
+}

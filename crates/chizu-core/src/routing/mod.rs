@@ -217,6 +217,47 @@ pub struct AstarRouter {
     landmarks: Guides,
     /// 移動の側が先に探しておいた結果。覚えた車の結果と一緒に捨てる。
     pub(crate) ahead: Ahead,
+    /// 路線バスの経路探索。バスだけの車線が網になければ `None` で、バスもほかの車と同じ費用で探す。
+    bus: Option<Box<BusRouter>>,
+}
+
+/// 路線バスの経路探索。車のグラフの、バスだけの車線があるリンクの費用だけが違う。
+#[derive(Clone, Debug)]
+struct BusRouter {
+    /// 歩くグラフは空で、車の経路だけを探す。
+    router: AstarRouter,
+    /// バスだけの車線があるリンク。リンクの順に並ぶ。
+    lanes: Vec<LinkId>,
+}
+
+impl BusRouter {
+    /// 網 `net` の車のグラフ `car` から作る。バスだけの車線がなければ `None`。
+    fn of(net: &Network, car: &Graph, connectors: &Connectors) -> Option<Box<BusRouter>> {
+        let mut lanes: Vec<LinkId> = net.links().filter(|l| net.has_bus_lane(*l)).collect();
+        if lanes.is_empty() {
+            return None;
+        }
+        lanes.sort_unstable();
+        Some(Box::new(BusRouter {
+            router: AstarRouter::with_graphs(
+                net.version(),
+                car.clone(),
+                Graph::build(&Network::new(), LaneMode::Sidewalk),
+                connectors.clone(),
+            ),
+            lanes,
+        }))
+    }
+
+    /// ほかの車の遅れ `delays` から、バスの遅れを決める。バスだけの車線は車の列に並ばない。
+    fn set_delays(&mut self, delays: &Delays) {
+        let capped = delays.iter().map(|(link, d)| {
+            let own = self.lanes.binary_search(&link).is_ok();
+            (link, if own { d.on_own_lane() } else { d })
+        });
+        let own = Delays::from_rows(capped).with_busy(delays.busy());
+        self.router.set_delays(&own);
+    }
 }
 
 /// 経路があるかを覚える鍵。手段と、出発と行き先のリンクの上の位置。
@@ -248,11 +289,20 @@ impl AstarRouter {
 
     /// 網からグラフを作る。網の中身が食い違っていたら `Err` を返す。読み戻した街に使う。
     pub fn try_new(net: &Network) -> Result<AstarRouter, GraphError> {
-        Ok(AstarRouter {
-            version: net.version(),
-            car: Graph::try_build(net, LaneMode::Car)?,
-            walk: Graph::try_build(net, LaneMode::Sidewalk)?,
-            connectors: Connectors::try_new(net)?,
+        let car = Graph::try_build(net, LaneMode::Car)?;
+        let walk = Graph::try_build(net, LaneMode::Sidewalk)?;
+        let connectors = Connectors::try_new(net)?;
+        let bus = BusRouter::of(net, &car, &connectors);
+        let router = AstarRouter::with_graphs(net.version(), car, walk, connectors);
+        Ok(AstarRouter { bus, ..router })
+    }
+
+    fn with_graphs(version: u64, car: Graph, walk: Graph, connectors: Connectors) -> AstarRouter {
+        AstarRouter {
+            version,
+            car,
+            walk,
+            connectors,
             band: 0,
             bundle_min: DEFAULT_BUNDLE_MIN,
             cache: Cache::new(DEFAULT_CACHE_LIMIT),
@@ -260,7 +310,27 @@ impl AstarRouter {
             reach: BTreeMap::new(),
             landmarks: Guides::default(),
             ahead: Ahead::default(),
-        })
+            bus: None,
+        }
+    }
+
+    /// 路線バスの経路を探すもの。費用は [`AstarRouter::set_delays`] と [`AstarRouter::set_signals`] でそろう。
+    pub(crate) fn for_buses(&mut self) -> &mut AstarRouter {
+        if self.bus.is_none() {
+            return self;
+        }
+        let bus = self.bus.as_mut().expect("バスの経路探索がない");
+        &mut bus.router
+    }
+
+    /// 路線バスの費用の、車のグラフ。
+    pub(crate) fn bus_graph(&self) -> &Graph {
+        self.bus.as_ref().map_or(&self.car, |b| &b.router.car)
+    }
+
+    /// 路線バスの費用が、ほかの車と違うか。
+    pub(crate) fn has_bus_lanes(&self) -> bool {
+        self.bus.is_some()
     }
 
     /// グラフを作ったときの網の版。
@@ -280,6 +350,9 @@ impl AstarRouter {
     /// グラフを作ったときの網の版を `version` にする。読み戻した街で、作り直しの要否を書き出す前と同じにするのに使う。
     pub(crate) fn with_version(mut self, version: u64) -> AstarRouter {
         self.version = version;
+        if let Some(b) = self.bus.as_mut() {
+            b.router.version = version;
+        }
         self
     }
 
@@ -318,6 +391,9 @@ impl AstarRouter {
             return;
         }
         self.delays.clone_from(delays);
+        if let Some(b) = self.bus.as_mut() {
+            b.set_delays(delays);
+        }
         // 端のリンクの道のりは信号の待ちを除いて按分する。待ちの内訳は、費用が同じままでも変わる。
         self.ahead = Ahead::default();
         if self.car.set_delays(delays) {
@@ -329,6 +405,9 @@ impl AstarRouter {
     /// グラフは作り直さない。待ちの見込みが変わったら、遅れが変わったときと同じく覚えた車の結果を捨てる。
     /// 走っている車の経路はここでは探し直さず、次の見直しの番（`Trips::divert`）から新しい費用が効く。グラフが網より古ければ何もしない。次に作り直すときに網の信号を読む。
     pub fn set_signals(&mut self, net: &Network) {
+        if let Some(b) = self.bus.as_mut() {
+            b.router.set_signals(net);
+        }
         if self.version != net.version() || !self.car.set_signals(net) {
             return;
         }
@@ -348,6 +427,9 @@ impl AstarRouter {
     /// 捨てた経路を少しだけ解放する。毎ステップ呼ぶ。
     pub(crate) fn sweep(&mut self) {
         self.cache.sweep();
+        if let Some(b) = self.bus.as_mut() {
+            b.router.sweep();
+        }
     }
 
     /// これから `misses` を探す。費用が変わってから十分に探していたら、目印の表を作る。
@@ -577,6 +659,9 @@ impl Router for AstarRouter {
         if band != self.band {
             self.band = band;
             self.cache.clear();
+        }
+        if let Some(b) = self.bus.as_mut() {
+            b.router.set_band(band);
         }
     }
 

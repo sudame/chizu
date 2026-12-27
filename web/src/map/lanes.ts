@@ -1,22 +1,36 @@
 // 道路の断面。車線と歩道の数と幅を、区間の種類の番号から求める。
 // 幅は中核の network.rs の SegmentKind::lane_width_mm と sidewalk_width_mm（1 マス = 8,000mm）と同じにする。
-// 道路は 1 マスに収める。半分の幅は小 0.3、中 0.4、大 0.5、高速 0.5 マスで、車線の幅は種類ごとに変わる。
+// 道路は 1 マスに収める。半分の幅は小 0.3、中とバス通り 0.4、大 0.5、高速 0.5 マスで、車線の幅は種類ごとに変わる。
 // 移動体を車線の上に描くずれは中核が求めるので、ここでは道路の線の組み立てにだけ使う。
 
 /** 歩道 1 本の幅（マス）。 */
 export const SIDEWALK_WIDTH = 0.08;
 
-const LANE_WIDTHS: Record<number, number> = { 1: 0.22, 2: 0.16, 3: 0.14, 4: 0.25 };
+/** 区間の種類の番号。chizu-wasm の segment_kind_code と同じ。 */
+export const HIGHWAY_CODE = 4;
+/** 道路の端の車線を路線バスだけが走る、バス通りの番号。 */
+export const BUS_STREET_CODE = 5;
+
+const LANE_WIDTHS: Record<number, number> = {
+  1: 0.22,
+  2: 0.16,
+  3: 0.14,
+  [HIGHWAY_CODE]: 0.25,
+  [BUS_STREET_CODE]: 0.16,
+};
 
 /** 車線 1 本の幅（マス）。 */
 export function laneWidth(kindCode: number): number {
   return LANE_WIDTHS[kindCode] ?? 0.22;
 }
 
-/** 区間の種類の番号。chizu-wasm の segment_kind_code と同じ。 */
-export const HIGHWAY_CODE = 4;
-
-const LANES_PER_SIDE: Record<number, number> = { 1: 1, 2: 2, 3: 3, [HIGHWAY_CODE]: 2 };
+const LANES_PER_SIDE: Record<number, number> = {
+  1: 1,
+  2: 2,
+  3: 3,
+  [HIGHWAY_CODE]: 2,
+  [BUS_STREET_CODE]: 2,
+};
 
 /** 片側の車の車線の数。 */
 export function lanesPerSide(kindCode: number): number {

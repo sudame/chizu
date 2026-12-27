@@ -54,7 +54,8 @@ mirror_enum!(
     RoadKind {
         Small,
         Medium,
-        Large
+        Large,
+        Bus
     }
 );
 mirror_enum!(
@@ -840,7 +841,12 @@ mod tests {
         for k in ServiceKind::ALL.into_iter().chain([ServiceKind::Station]) {
             assert_eq!(ServiceKind::from(ServiceJson::from(k)), k);
         }
-        for r in [RoadKind::Small, RoadKind::Medium, RoadKind::Large] {
+        for r in [
+            RoadKind::Small,
+            RoadKind::Medium,
+            RoadKind::Large,
+            RoadKind::Bus,
+        ] {
             assert_eq!(RoadKind::from(RoadKindJson::from(r)), r);
         }
         for p in Policy::ALL {
