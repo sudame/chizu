@@ -1156,8 +1156,8 @@ mod tests {
         assert!(invalid_command(&[18, 21, 0])); // 運賃 21
         assert!(CommandLog::decode(&single(0, 0, &[18, 20, 0])).is_ok());
         assert_eq!(
-            CommandLog::decode(&single(0, 0, &[30])),
-            Err(DecodeError::UnknownCommand(30))
+            CommandLog::decode(&single(0, 0, &[31])),
+            Err(DecodeError::UnknownCommand(31))
         );
         // 路線ごとの運賃の own は 0 か 1 で、0 なら運賃も 0 だけを読む。
         let line_fare = |own: u8, fare: u8| [24, 0, 0, 0, 0, 0, 0, own, fare, 0];
