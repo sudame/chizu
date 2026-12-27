@@ -6,8 +6,9 @@
 //! - 待ち行列は（駅、路線、向き）ごとに、着いた順の並びで持つ。
 //! - 列車が駅に着いたら、降りる駅がここの人を降ろし、待ち行列の先頭から定員まで乗せる。駅を出るときも、
 //!   着いたあとに並んだ人を定員まで乗せる。
-//! - 乗り換える人は、最初の路線を降りた駅で、乗り換え先の路線の待ち行列に入る。乗り換えたときに乗り換え先の
-//!   路線で行けなくなっていれば、その駅から歩く。
+//! - 乗り換える人は、最初の路線を降りた駅で、乗り換え先の路線の待ち行列に入る。近くの別の駅で乗り換える人は、
+//!   いったん歩く移動に戻り、その駅に着いてから入る。乗り換え先の路線で行けなくなっていれば、いる駅から
+//!   行き先まで歩く。
 //! - 降りた人と、待ちきれない人と、路線や駅や列車がなくなって乗れなくなった人は、[`Exit`] として呼ぶ側
 //!   （[`World`](crate::world::World)）に渡し、駅の出入口から行き先へ歩く移動に戻してもらう。
 //!
@@ -72,16 +73,18 @@ pub fn money_seconds(money: u64, savings: Money) -> u64 {
     money * FARE_SECONDS * fare_weight_permille(savings) / 1_000
 }
 
-/// 乗り換え。最初の路線を [`RidePlan::alight`] で降り、路線 `line` に向き `dir` で乗り換えて、駅 `alight` で降りる。
+/// 乗り換え。最初の路線を [`RidePlan::alight`] で降り、駅 `board` から路線 `line` に向き `dir` で乗り換えて、駅
+/// `alight` で降りる。`board` が降りた駅と違えば、そこまで歩く。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Transfer {
+    pub board: StationId,
     pub line: LineId,
     pub dir: u8,
     pub alight: StationId,
 }
 
 /// 鉄道で向かう移動の計画。駅 `board` から路線 `line` に向き `dir` で乗り、駅 `alight` で降りて、`to` まで歩く。
-/// 乗り換えるときは、`alight` で `transfer` の路線に乗り換え、`transfer` の `alight` で降りて歩く。
+/// 乗り換えるときは、`alight` で降りて `transfer` の路線に乗り換え、`transfer` の `alight` で降りて歩く。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RidePlan {
     pub board: StationId,
@@ -110,7 +113,7 @@ pub struct Rider {
     pub plan: RidePlan,
     /// 何回目の乗車か（0 から数える）。
     pub leg: u8,
-    /// 最初に待った駅の出入口。1 回目の乗車を待つあいだに乗れなくなったときは、ここから歩く。乗り換える駅で
+    /// 歩いて着いた駅の出入口。1 回目の乗車を待つあいだに乗れなくなったときは、ここから歩く。乗り換える駅で
     /// 待つ人は、その駅の出入口から歩く（[`Rider::waiting_exit`]）。
     pub door: SidewalkPos,
     /// 待ち行列に入った tick。
@@ -129,7 +132,7 @@ impl Rider {
                 self.plan.dir,
                 self.plan.alight,
             ),
-            (_, Some(t)) => (self.plan.alight, t.line, t.dir, t.alight),
+            (_, Some(t)) => (t.board, t.line, t.dir, t.alight),
         }
     }
 
@@ -144,7 +147,7 @@ impl Rider {
         if self.leg == 0 {
             ExitFrom::Door(self.door)
         } else {
-            ExitFrom::Station(self.plan.alight)
+            ExitFrom::Station(self.leg_route().0)
         }
     }
 }
@@ -174,12 +177,14 @@ pub struct Exit {
     pub rode: bool,
     /// 計画のどの乗車も路線バスか。
     pub bus: bool,
+    /// 別の駅まで歩いて乗り換える人の計画。`to` の代わりに、[`Transfer::board`] の出入口まで歩く。
+    pub change: Option<RidePlan>,
 }
 
 /// 駅まで歩いた人の数と、実際に歩いた時間と見積もりの和。始まりからの積み上げである。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StationWalks {
-    /// 駅に歩いて着き、待ち行列に入った人の数。乗り換える人は数えない。
+    /// 家か出先から駅に歩いて着き、待ち行列に入った人の数。乗り換える人は数えない。
     pub walks: u64,
     /// 出発から駅の出入口に着くまでの tick の和。
     pub walked_ticks: u64,
@@ -227,7 +232,7 @@ pub struct RideTally {
     pub fare_day: DayWindow,
     /// 乗り換えた回数。最初の路線を降りて、乗り換え先の路線の待ち行列に入った数である。
     pub transfers: u64,
-    /// 駅ごとの、その駅で乗り換えた回数。
+    /// 駅ごとの、その駅で乗り換え先の路線の待ち行列に入った回数。
     pub station_transfers: BTreeMap<StationId, u64>,
     /// 路線ごとの、乗り換えてその路線の待ち行列に入った回数。
     pub line_transfers: BTreeMap<LineId, u64>,
@@ -441,18 +446,18 @@ impl Rail {
             || self.bus_direct(line, from, to, dir).is_some()
     }
 
-    /// 乗り換え `t` を、駅 `at` で乗り換えて使えるか。
-    fn can_transfer(&self, at: StationId, t: &Transfer) -> bool {
-        self.can_ride(at, t.line, t.dir, t.alight)
+    /// 乗り換え `t` を使えるか。
+    fn can_transfer(&self, t: &Transfer) -> bool {
+        self.can_ride(t.board, t.line, t.dir, t.alight)
     }
 
-    /// 駅まで歩き終えた人を、駅の待ち行列に入れる。乗れない計画（駅、路線がない、止まった路線、向きの合わない駅）
+    /// 駅まで歩き終えた人を、`leg` 回目の乗車の待ち行列に入れる。乗れない計画（駅、路線がない、止まった路線、向きの合わない駅）
     /// なら、その場で歩きに戻す。乗り換える計画は、乗り換え先の路線にも乗れなければ歩きに戻す。
     pub(crate) fn add_rider(
         &mut self,
         trip: TripId,
         started: Tick,
-        plan: RidePlan,
+        (plan, leg): (RidePlan, u8),
         door: SidewalkPos,
         now: u64,
     ) {
@@ -460,21 +465,28 @@ impl Rail {
             trip,
             started,
             plan,
-            leg: 0,
+            leg,
             door,
             since: now,
             train: None,
         };
+        let id = self.riders.insert(rider);
+        self.by_trip.insert(trip, id);
+        if leg > 0 {
+            if plan.transfer.is_some_and(|t| self.can_transfer(&t)) {
+                self.queue_transfer(id);
+            } else {
+                self.ride_tally.evicted += 1;
+                self.evict(id, ExitFrom::Door(door), true);
+            }
+            return;
+        }
         let w = self.ride_tally.station_walks.entry(plan.board).or_default();
         w.walks += 1;
         w.walked_ticks += now.saturating_sub(started.0);
         w.estimated_ticks += u64::from(plan.walk_estimate);
-        let id = self.riders.insert(rider);
-        self.by_trip.insert(trip, id);
         let ok = self.can_ride(plan.board, plan.line, plan.dir, plan.alight)
-            && plan
-                .transfer
-                .is_none_or(|t| self.can_transfer(plan.alight, &t));
+            && plan.transfer.is_none_or(|t| self.can_transfer(&t));
         if ok {
             self.queues
                 .entry((plan.board, plan.line, plan.dir))
@@ -532,6 +544,7 @@ impl Rail {
             from,
             rode,
             bus: r.plan.line.is_bus() && r.plan.transfer.is_none_or(|t| t.line.is_bus()),
+            change: None,
         });
     }
 
@@ -715,26 +728,35 @@ impl Rail {
         alighted + boarded
     }
 
-    /// 乗る人 `id` を、駅 `at` で乗り換え `t` の路線の待ち行列に入れる。乗り換え先の路線で行けなくなっていれば、
-    /// その駅から歩く。
+    /// 駅 `at` で降りた人 `id` を、乗り換え `t` の路線の待ち行列に入れる。別の駅で乗り換えるなら、そこまで歩かせる。
+    /// 乗り換え先の路線で行けなくなっていれば、`at` から行き先へ歩く。
     fn transfer(&mut self, id: RiderId, at: StationId, t: &Transfer, now: u64) {
-        if !self.can_transfer(at, t) {
+        if !self.can_transfer(t) {
             self.ride_tally.evicted += 1;
             self.evict(id, ExitFrom::Station(at), true);
+            return;
+        }
+        if t.board != at {
+            let plan = self.riders.get(id).expect("乗る人がいない").plan;
+            self.evict(id, ExitFrom::Station(at), true);
+            self.exits.last_mut().expect("歩きに戻す人がいない").change = Some(plan);
             return;
         }
         let r = self.riders.get_mut(id).expect("乗る人がいない");
         r.leg = 1;
         r.train = None;
         r.since = now;
-        self.queues
-            .entry((at, t.line, t.dir))
-            .or_default()
-            .push_back(id);
+        self.queue_transfer(id);
+    }
+
+    /// 乗り換える人 `id` を、乗り換え先の路線の待ち行列に入れて数える。
+    fn queue_transfer(&mut self, id: RiderId) {
+        let key = self.riders.get(id).expect("乗る人がいない").queue_key();
+        self.queues.entry(key).or_default().push_back(id);
         let tally = &mut self.ride_tally;
         tally.transfers += 1;
-        *tally.station_transfers.entry(at).or_default() += 1;
-        *tally.line_transfers.entry(t.line).or_default() += 1;
+        *tally.station_transfers.entry(key.0).or_default() += 1;
+        *tally.line_transfers.entry(key.1).or_default() += 1;
     }
 
     /// 取り壊す駅 `id`（敷地 `site`）で乗り換えを待っている人を、駅を消す前に、その敷地の出入口から歩かせる。
@@ -818,10 +840,7 @@ impl Rail {
             for r in q {
                 let x = self.riders.get(r).expect("乗る人がいない");
                 let ok = self.can_ride(s, l, d, x.leg_route().3)
-                    && (x.leg > 0
-                        || x.plan
-                            .transfer
-                            .is_none_or(|t| self.can_transfer(x.plan.alight, &t)));
+                    && (x.leg > 0 || x.plan.transfer.is_none_or(|t| self.can_transfer(&t)));
                 if ok {
                     keep.push_back(r);
                 } else {
@@ -911,6 +930,7 @@ pub(super) fn mix(old: u32, new: u32) -> u32 {
 
 impl StateHash for Transfer {
     fn write_state(&self, h: &mut StateHasher) {
+        h.write(&self.board);
         h.write(&self.line);
         h.write(&self.dir);
         h.write(&self.alight);

@@ -3,6 +3,7 @@
 use super::*;
 use crate::TICKS_PER_DAY;
 use crate::command::{Command, RoadKind, SimSpeed};
+use crate::movement::Via;
 use crate::movement::curb::CurbUser;
 use crate::rail::rider_tests::{rail_town, street_town};
 use crate::tile::TileRect;
@@ -551,4 +552,88 @@ fn routes_found_ahead_do_not_change_the_buses() {
         assert!(found > 0, "先に探すバスがない");
         assert_eq!(w.state_hash(), plain.state_hash(), "{kind:?}");
     }
+}
+
+/// 住宅から西の停留所まで来る路線と、20 マス東の停留所から工場へ行く路線の街。乗り継ぐには、停留所のあいだを歩く。
+fn two_line_town() -> (World, LineId) {
+    let (mut w, _) = street_town(5, &[], &[]);
+    for (from, to) in [(-130, -10), (10, 130)] {
+        let (from, to) = (at(from, 0), at(to, 0));
+        ok(w.apply(&Command::CreateBusLine { from, to }));
+    }
+    let lines: Vec<LineId> = w.rail().bus_lines().map(|(id, _)| id).collect();
+    for line in &lines {
+        ok(w.apply(&Command::SetLineTrains {
+            line: *line,
+            trains: 4,
+        }));
+    }
+    (w, lines[1])
+}
+
+/// 1 本目を降りて、次の停留所へ歩いている人。
+fn changing(w: &World) -> Vec<TripId> {
+    let on_foot = |t: &crate::movement::Trip| t.ride_plan().is_some() && t.via() != Via::Walk;
+    let trips = w.trips().iter().filter(|(_, t)| on_foot(t));
+    trips.map(|(id, _)| id).collect()
+}
+
+fn run_until_changing(w: &mut World) -> Vec<TripId> {
+    for _ in 0..4 * TICKS_PER_DAY {
+        w.step();
+        let people = changing(w);
+        if !people.is_empty() {
+            return people;
+        }
+    }
+    panic!("だれも歩いて乗り換えていない");
+}
+
+/// 降りた停留所の近くに、行き先まで行く別の路線の停留所があれば、そこまで歩いて乗り換える。運賃は 1 回分で、書き出して
+/// 読み戻しても同じ街になる。
+#[test]
+fn riders_walk_to_a_nearby_stop_to_change() {
+    let (mut w, second) = two_line_town();
+    let id = run_until_changing(&mut w)[0];
+    let mut back = World::from_snapshot(&w.to_snapshot()).unwrap();
+    let mut boarded = false;
+    for _ in 0..2_000 {
+        w.step();
+        back.step();
+        let rider = w.rail().riders().find(|(_, r)| r.trip == id);
+        if let Some((_, r)) = rider {
+            assert_eq!((r.leg, r.queue_key().1), (1, second));
+            boarded |= r.train.is_some();
+        }
+        if w.trips().finished(id).is_some() {
+            break;
+        }
+    }
+    assert!(boarded, "乗り換え先のバスに乗っていない");
+    let f = w.trips().finished(id).expect("着いていない");
+    assert_eq!((f.reached, f.via), (true, Via::Bus));
+    assert_eq!(back.state_hash(), w.state_hash());
+    let tally = w.rail().ride_tally();
+    assert_eq!(tally.line_transfers.keys().copied().max(), Some(second));
+    // 2 本目に乗るときは、運賃を取らない。
+    let paid = u64::try_from(tally.fares / i64::from(w.rail().fare())).unwrap();
+    let free = tally.line_boarded.values().sum::<u64>() - paid;
+    assert!((1..=tally.transfers).contains(&free));
+    w.check_refs().unwrap();
+}
+
+/// 歩いて乗り換えるあいだに次の路線がなくなると、そこから行き先まで歩く。
+#[test]
+fn a_change_without_its_line_ends_on_foot() {
+    let (mut w, second) = two_line_town();
+    let id = run_until_changing(&mut w)[0];
+    ok(w.apply(&Command::RemoveLine { line: second }));
+    for _ in 0..3_000 {
+        w.step();
+        if let Some(f) = w.trips().finished(id) {
+            assert_eq!((f.reached, f.via), (true, Via::Bus));
+            return;
+        }
+    }
+    panic!("着いていない");
 }
