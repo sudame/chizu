@@ -46,7 +46,7 @@ const CAUSES_OF: Record<HappinessPartName, readonly HappinessCauseName[]> = {
   commute: ["longCommute"],
   services: ["noPower", "noWater"],
   parking: ["carless", "farParking", "parkingFee"],
-  wealth: ["jobless", "notWorkingAge", "lowSavings", "tax"],
+  wealth: ["jobless", "notWorkingAge", "lowSavings", "tax", "crampedHome"],
   environment: ["littleGreen", "noise", "pollution"],
   public: ["littleHealthcare", "littleGarbage", "littleEducation", "littleFire", "littlePolice"],
 };
@@ -96,6 +96,8 @@ function causeLabel(name: HappinessCauseName, c: HappinessCauses): string {
       return "消防が足りない";
     case "littlePolice":
       return "警察が足りない";
+    case "crampedHome":
+      return "子どものいる世帯に集合住宅は手狭";
   }
 }
 
@@ -113,6 +115,7 @@ const FIXES: Partial<Record<HappinessCauseName, CauseFix>> = {
   parkingFee: { kind: "finance" },
   lowSavings: { kind: "jobs" },
   tax: { kind: "finance" },
+  crampedHome: { kind: "tool", tool: "zone-ResidentialLow" },
   littleGreen: { kind: "tool", tool: "service-SmallPark" },
   littleHealthcare: { kind: "tool", tool: "service-Clinic" },
   littleGarbage: { kind: "tool", tool: "service-Landfill" },

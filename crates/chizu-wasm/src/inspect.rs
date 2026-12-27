@@ -7,7 +7,7 @@ use chizu_core::clock::GAME_SECONDS_PER_TICK;
 use chizu_core::happiness::{commute_time, total};
 use chizu_core::public_service::{PublicLevels, PublicService};
 use chizu_core::service::FacilityLevel;
-use chizu_core::world::economy::milestone_population;
+use chizu_core::world::economy::{earnings_percent, milestone_population};
 use chizu_core::{
     BuildingId, CarPlace, Congestion, Reading, SegmentId, SegmentKind, StationId, TilePos,
     TileRect, World, Zone, ZoneKind,
@@ -568,7 +568,8 @@ pub fn encode(found: Option<Found>) -> Vec<f64> {
             }
             out[27 + PublicService::ALL.len()] = f64::from(b.environment.land_value());
             if b.zone.kind() != ZoneKind::Industrial {
-                out[28 + PublicService::ALL.len()] = f64::from(b.environment.earnings_percent());
+                out[28 + PublicService::ALL.len()] =
+                    f64::from(earnings_percent(b.zone, b.environment));
             }
             out[..7].copy_from_slice(&[
                 1.0,

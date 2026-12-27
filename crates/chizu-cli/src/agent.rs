@@ -335,7 +335,8 @@ observe の population.happinessCauses（幸福度が満点から下がってい
   parking の点: carless 車を持てない、farParking 借りた共同の駐車場が遠い、parkingFee 料金が高い。
   wealth の点: jobless 働く年齢で職がない、notWorkingAge 子どもか高齢者、lowSavings 世帯の蓄えが 100000 より少ない
     （蓄えは 1 時間ごとに暮らしに見合った額へ近づく。働く人の職場の段階が高いほど増え、住宅の税率が 10% を超えると減る）、
-  tax 住宅の税率が 100‰ より高い（低ければ正）。environment の点: littleGreen 公園の緑が足りない、noise 騒音、pollution 汚染。
+  tax 住宅の税率が 100‰ より高い（低ければ正）、crampedHome 子どものいる世帯が集合住宅（Residential）に住んでいる（ResidentialLow の空き家があれば、少しずつ移る）。
+  environment の点: littleGreen 公園の緑が足りない、noise 騒音、pollution 汚染。
   public の点: littleHealthcare 求められている医療が十分に届いていない、littleGarbage 求められているゴミ処理が十分に届いていない、littleEducation 求められている教育が十分に届いていない、
   littleFire 求められている消防が十分に届いていない、littlePolice 求められている警察が十分に届いていない。
 
@@ -3687,6 +3688,7 @@ const WATCHED: &[&str] = &[
     "/population/happinessCauses/littleEducation/happiness",
     "/population/happinessCauses/littleFire/happiness",
     "/population/happinessCauses/littlePolice/happiness",
+    "/population/happinessCauses/crampedHome/happiness",
     "/publicServices/health/quality",
     "/publicServices/health/served",
     "/publicServices/health/capacity",

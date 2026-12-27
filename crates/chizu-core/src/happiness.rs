@@ -9,7 +9,7 @@
 //!   直線距離から見積もる。
 //! - 生活サービス：家に電気と水道が届いているか。
 //! - 駐車場：世帯が車を置く枠を持てたか、借りた共同の駐車場が遠くないか、料金が高くないか（[`parking_score`]）。
-//! - 暮らし向き：職があるか（働く年齢でなければ問わない）、世帯の蓄え、住宅の税率。
+//! - 暮らし向き：職があるか（働く年齢でなければ問わない）、世帯の蓄え、住宅の税率、子どものいる世帯には手狭な家か（[`cramped`]）。
 //! - 環境：家のまわりの騒音と汚染、公園の緑（[`Reading::score`](crate::environment::Reading::score)）。
 //! - 公共サービス：街の大きさに応じて求められるサービスが、家に届いているか（[`crate::public_service::score`]）。
 
@@ -18,7 +18,7 @@ use crate::car_place::{CarPlace, CarPlaces, LotFees, fee_cap, owns_car};
 use crate::citizens::{
     CitizenChange, CitizenRow, HAPPINESS_MAX, HappinessParts, Population, WORKING_AGES,
 };
-use crate::command::ZoneKind;
+use crate::command::{Density, ZoneKind};
 use crate::environment::{CLEAN_SCORE, Environment};
 use crate::id::{CitizenId, HouseholdId};
 use crate::network::TILE_MM;
@@ -58,6 +58,9 @@ pub const SAVINGS_BONUS_MAX: i64 = 40;
 
 /// 暮らし向きの点数に [`SAVINGS_BONUS_MAX`] を足す蓄え。
 pub const SAVINGS_FOR_FULL_BONUS: Money = Money(100_000);
+
+/// 子どものいる世帯が集合住宅に住むときに、暮らし向きの点数から引く値。
+pub const CRAMPED_PENALTY: u8 = 8;
 
 /// 幸福度を足すときの、通勤・生活サービス・駐車場・暮らし向き・環境の重み。渋滞を直す手が幸福度に効くよう、
 /// 通勤を暮らし向きの次に重くする。暮らし向きは全体の半分にして、税率の効きを保つ（`docs/design.md` の 1.6）。
@@ -282,6 +285,20 @@ pub fn household_parking(ctx: &CitizenContext, household: HouseholdId, home: &Bu
     parking_score(place, home.front, lot, fee, savings)
 }
 
+/// 大人になっていない子どものいる世帯か。
+pub fn has_children(p: &Population, household: HouseholdId) -> bool {
+    let child = |id: &CitizenId| {
+        let row = p.citizen(*id);
+        row.is_some_and(|r| r.age < *WORKING_AGES.start())
+    };
+    p.members(household).unwrap_or_default().iter().any(child)
+}
+
+/// 世帯が、家 `home` を手狭に感じるか。子どものいる世帯は、一軒家の並ぶ低密度の住宅を望む。
+pub fn cramped(p: &Population, household: HouseholdId, home: &Building) -> bool {
+    home.zone.density() == Density::High && has_children(p, household)
+}
+
 /// 住民 1 人の 6 つの点数。
 pub fn parts_of(ctx: &CitizenContext, row: &CitizenRow) -> HappinessParts {
     let home = ctx
@@ -305,11 +322,13 @@ pub fn parts_of(ctx: &CitizenContext, row: &CitizenRow) -> HappinessParts {
         .unwrap_or(Money::ZERO);
     // 家のない世帯は車を持てない世帯に数えないので、駐車場の点は満点にする。
     let parking = home.map_or(HAPPINESS_MAX, |b| household_parking(ctx, row.household, b));
+    let wealth = wealth_score(row.age, work.is_some(), savings, tax);
+    let small = home.is_some_and(|b| cramped(ctx.population, row.household, b));
     HappinessParts {
         commute,
         services,
         parking,
-        wealth: wealth_score(row.age, work.is_some(), savings, tax),
+        wealth: wealth.saturating_sub(u8::from(small) * CRAMPED_PENALTY),
         // 家のない世帯は、環境のよしあしのない所にいるものとみなす。
         environment: home.map_or(CLEAN_SCORE, |b| ctx.environment.at(b.front).score()),
         // 家のない世帯には、届いていないことを問わない。
