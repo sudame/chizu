@@ -799,7 +799,10 @@ fn mark_rail_layer(world: &World, grid: &mut Grid) {
     let stops = rail.stations().map(|(id, _)| id);
     let doors: Vec<(TilePos, i64)> = stops
         .chain(rail.bus_stops().map(|(id, _)| id))
-        .filter_map(|id| Some((rail.stop_door(net, id)?.tile, walk_radius(id))))
+        .flat_map(|id| {
+            let doors = rail.stop_doors(net, id);
+            doors.into_iter().map(move |p| (p.tile, walk_radius(id)))
+        })
         .collect();
     for (door, radius) in doors {
         let reach = radius / grid.scale + 2;

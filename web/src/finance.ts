@@ -1,5 +1,5 @@
-// 収支のパネル。区画の種類ごとの税収、共同の駐車場の料金の収入、鉄道の運賃の収入、道路と施設と鉄道の維持費、
-// 1 日あたりの差し引きを出し、税率と駐車場の料金と運賃を上げ下げし、街の政策を入れるか切ることができる。
+// 収支のパネル。1 日あたりの差し引きと、収入と支出の内訳を色で分けた 2 本の帯を上に出す。その下に、区画の種類ごとの税収、
+// 共同の駐車場の料金の収入、公共交通の運賃の収入、道具の帯と同じまとまりごとの維持費を並べ、税率と駐車場の料金と運賃を上げ下げし、街の政策を入れるか切ることができる。
 // DOM に触るのは setupFinance だけで、数の読み方と文言は Vitest で確かめられる。
 
 import type { Notice } from "./notice-center.ts";
@@ -23,9 +23,6 @@ export const RATE_STEP_PERMILLE = 10;
 
 /** ボタン 1 回で動かす駐車場の料金。 */
 export const FEE_STEP = 1;
-
-/** 維持費の行の数。道路、発電所、浄水場、駐車場、鉄道、公園と、公共サービスごとの施設。 */
-const EXPENSE_ROWS = 6 + PUBLIC_SERVICES.length;
 
 /** 政策の数が始まる位置。政策ごとに 3 つずつ並ぶ。 */
 const POLICIES_AT = 21;
@@ -265,13 +262,12 @@ export function canBuyPower(finance: Finance | null): boolean {
 
 export type FinanceRow = { label: string; value: string };
 
-/** 税収、駐車場の料金の収入、運賃の収入、維持費、差し引きの行。税率と料金と運賃の欄は含めない。 */
+/** 税収、駐車場の料金の収入、運賃の収入、維持費の行。税率と料金と運賃の欄は含めない。 */
 export function financeRows(finance: Finance): {
   taxes: FinanceRow[];
   parkingFees: FinanceRow;
   fares: FinanceRow;
   expenses: FinanceRow[];
-  net: FinanceRow;
 } {
   return {
     taxes: TAX_ZONES.map(({ label }, i) => ({
@@ -281,18 +277,17 @@ export function financeRows(finance: Finance): {
     parkingFees: { label: "駐車場の料金", value: formatSigned(finance.parkingFees) },
     fares: { label: "公共交通の運賃", value: formatSigned(finance.fares) },
     expenses: [
-      { label: "道路", value: formatSigned(-finance.roadUpkeep) },
-      { label: "発電所", value: formatSigned(-finance.powerUpkeep) },
-      { label: "浄水場", value: formatSigned(-finance.waterUpkeep) },
-      { label: "駐車場", value: formatSigned(-finance.parkingUpkeep) },
-      { label: "公共交通", value: formatSigned(-finance.railUpkeep) },
-      { label: "公園と名所", value: formatSigned(-finance.parkUpkeep) },
-      ...PUBLIC_SERVICES.map(({ label }, i) => ({
-        label,
+      { label: "道路の維持費", value: formatSigned(-finance.roadUpkeep) },
+      { label: "発電所の維持費", value: formatSigned(-finance.powerUpkeep) },
+      { label: "浄水場の維持費", value: formatSigned(-finance.waterUpkeep) },
+      { label: "駐車場の維持費", value: formatSigned(-finance.parkingUpkeep) },
+      { label: "公共交通の維持費", value: formatSigned(-finance.railUpkeep) },
+      { label: "公園と名所の維持費", value: formatSigned(-finance.parkUpkeep) },
+      ...PUBLIC_SERVICES.map(({ upkeepLabel }, i) => ({
+        label: upkeepLabel,
         value: formatSigned(-(finance.publicUpkeep[i] ?? 0)),
       })),
     ],
-    net: { label: "差し引き", value: formatSigned(finance.net) },
   };
 }
 
@@ -413,16 +408,104 @@ export const EXPENSE_ICONS = [
   ...PUBLIC_SERVICES.map(({ id }) => PUBLIC_ICONS[id]),
 ];
 
+/** 帯と行の色。左右に並ぶ色どうしが、色の見え方の違う人にも見分けられる組にしてある。同じものは収入でも支出でも同じ色にする。 */
+const COLORS = {
+  Residential: "#4f8a2c",
+  Commercial: "#3f66b8",
+  Industrial: "#a87a00",
+  Office: "#0e9fb5",
+  road: "#8f3f2f",
+  utility: "#d07a00",
+  transit: "#7a4fd0",
+  park: "#1f9d57",
+  service: "#b0306a",
+  policy: "#2f8fd8",
+} as const;
+
+/** 維持費のまとまり。道具の帯の分け方と絵にそろえる。rows は `financeRows` の expenses の番号。 */
+export const EXPENSE_GROUPS: readonly {
+  id: "road" | "utility" | "transit" | "park" | "service";
+  label: string;
+  icon: string;
+  rows: readonly number[];
+}[] = [
+  { id: "road", label: "道路・駐車場", icon: "i-road", rows: [0, 3] },
+  { id: "utility", label: "電気・水道", icon: "i-utility", rows: [1, 2] },
+  { id: "transit", label: "公共交通", icon: "i-rail", rows: [4] },
+  { id: "park", label: "公園・名所", icon: "i-tree", rows: [5] },
+  {
+    id: "service",
+    label: "サービス",
+    icon: "i-care",
+    rows: PUBLIC_SERVICES.map((_, i) => 6 + i),
+  },
+];
+
+/** 帯の 1 切れ。amount は 0 以上である。 */
+export type Slice = { id: string; label: string; icon: string; color: string; amount: number };
+
+/** 維持費の額。並びは `financeRows` の expenses と同じ。 */
+function upkeeps(finance: Finance): number[] {
+  return [
+    finance.roadUpkeep,
+    finance.powerUpkeep,
+    finance.waterUpkeep,
+    finance.parkingUpkeep,
+    finance.railUpkeep,
+    finance.parkUpkeep,
+    ...finance.publicUpkeep,
+  ];
+}
+
+/** 収入と支出の内訳。それぞれの合計は finance の income と expenses に等しい。 */
+export function breakdown(finance: Finance): { income: Slice[]; expenses: Slice[] } {
+  const spending = upkeeps(finance);
+  const policies = finance.policies.reduce((sum, p) => sum + (p.on ? p.cost : 0), 0);
+  return {
+    income: [
+      ...TAX_ZONES.map(({ zone, label }, i) => ({
+        id: zone,
+        label,
+        icon: TAX_ICONS[i] ?? "i-coin",
+        color: COLORS[zone],
+        amount: finance.taxes[i] ?? 0,
+      })),
+      {
+        id: "parking",
+        label: "駐車場",
+        icon: "i-parking",
+        color: COLORS.road,
+        amount: finance.parkingFees,
+      },
+      { id: "fare", label: "運賃", icon: "i-rail", color: COLORS.transit, amount: finance.fares },
+    ],
+    expenses: [
+      ...EXPENSE_GROUPS.map(({ id, label, icon, rows }) => ({
+        id,
+        label,
+        icon,
+        color: COLORS[id],
+        amount: rows.reduce((sum, i) => sum + (spending[i] ?? 0), 0),
+      })),
+      { id: "policy", label: "政策", icon: "i-flag", color: COLORS.policy, amount: policies },
+    ],
+  };
+}
+
+/** 帯の切れに絵を入れる、いちばん狭い割合。これより狭いと絵がはみ出す。 */
+const ICON_SHARE = 0.08;
+/** となりとの境の白い線を引く、いちばん狭い割合。これより狭いと、線で色が隠れる。 */
+const LINE_SHARE = 0.015;
+
 /** 棒の長さ（0〜1）。いちばん大きい額をいっぱいにする。 */
 export function barShare(amount: number, most: number): number {
   return most <= 0 ? 0 : Math.min(1, Math.abs(amount) / most);
 }
 
-/** 金額と、その大きさの棒を書く。0 の行は薄くする。 */
+/** 金額を書き、行の下の棒をその大きさにする。0 の行は薄くする。 */
 function showAmount(el: HTMLElement, text: string, amount: number, most: number): void {
   el.textContent = text;
-  el.style.setProperty("--v", barShare(amount, most).toFixed(3));
-  el.dataset.sign = amount < 0 ? "minus" : amount > 0 ? "plus" : "zero";
+  el.parentElement?.style.setProperty("--v", barShare(amount, most).toFixed(3));
   el.parentElement?.classList.toggle("finance-zero", amount === 0);
 }
 
@@ -447,16 +530,14 @@ export function setupFinance(
 
   const taxList = make("div", "", "finance-list");
   const expenseList = make("div", "", "finance-list");
-  const netRow = make("div", "", "finance-row finance-net");
-  const netLabel = make("span");
-  const netValue = make("span");
-  netRow.append(netLabel, netValue);
   const rateLabels: HTMLElement[] = [];
   const amounts: HTMLElement[] = [];
   const expenseValues: HTMLElement[] = [];
+  const groupValues: HTMLElement[] = [];
 
   // 学校で増えた分は住宅の税収に入っているので、そのすぐ下に内訳として出す
-  const schooled = make("div", "", "finance-row");
+  const schooled = make("div", "", "finance-row finance-part");
+  schooled.style.setProperty("--c", COLORS.Residential);
   schooled.dataset.schooled = "";
   schooled.title =
     "住宅の税収のうち、学校で増えた分。教育が満足に届く家の人は、まったく届かない家の人の 1.5 倍を稼ぐ。";
@@ -469,6 +550,7 @@ export function setupFinance(
   TAX_ZONES.forEach(({ zone, label }, i) => {
     const row = make("div", "", "finance-row");
     row.dataset.zone = zone;
+    row.style.setProperty("--c", COLORS[zone]);
     const name = make("span", label, "finance-name");
     const minus = make("button", "−");
     const plus = make("button", "＋");
@@ -502,6 +584,7 @@ export function setupFinance(
   // 欄の高さを抑えるため、料金は税率と同じ並びの最後の行に置く
   const feeRow = make("div", "", "finance-row");
   feeRow.dataset.parkingFee = "";
+  feeRow.style.setProperty("--c", COLORS.road);
   feeRow.title =
     "共同の駐車場の、借りた枠 1 台あたりの 1 日の街の料金。駐車場を押して出る欄で自分の料金を決めた駐車場には効かない。世帯は蓄えに応じて 10〜50 まで払い、超えると借りない。借りている世帯も 1 日 1 回の見直しで返す。料金が高いほど、借りている世帯の幸福度が下がる（0 なら下がらない）。";
   const feeMinus = make("button", "−");
@@ -537,6 +620,7 @@ export function setupFinance(
   // 運賃も駐車場の料金と同じ形の行にする
   const fareRow = make("div", "", "finance-row");
   fareRow.dataset.fare = "";
+  fareRow.style.setProperty("--c", COLORS.transit);
   fareRow.title =
     "鉄道とバスの 1 回の乗車の運賃。乗ったときに所持金に入る。住民は運賃 1 を 6〜24 秒の遠回り（蓄えの少ない世帯ほど重い）と同じに見て、歩きや車と比べて鉄道やバスを選ぶので、高いほど乗る人が減る。";
   const fareMinus = make("button", "−");
@@ -570,18 +654,44 @@ export function setupFinance(
   );
   taxList.append(fareRow);
 
-  for (let i = 0; i < EXPENSE_ROWS; i++) {
-    const row = make("div", "", "finance-row");
-    const label = make("span", "", "finance-name");
+  const expenseRow = (tag: "div" | "summary", id: string, label: string, className: string) => {
+    const row = make(tag, "", className);
     const value = make("span", "", "finance-amount");
-    row.append(icon(EXPENSE_ICONS[i] ?? "i-coin"), label, value);
-    expenseList.append(row);
-    expenseValues.push(value);
+    row.append(icon(id), make("span", label, "finance-name"), value);
+    return { row, value };
+  };
+  for (const { id, label, icon: picture, rows } of EXPENSE_GROUPS) {
+    const single = rows.length === 1;
+    const head = expenseRow(single ? "div" : "summary", picture, label, "finance-row");
+    groupValues.push(head.value);
+    const group = single ? head.row : make("details");
+    group.dataset.expense = id;
+    group.style.setProperty("--c", COLORS[id]);
+    if (!single) {
+      // 施設の種類ごとの額は、まとまりの行を押すと出る
+      group.append(head.row);
+      for (const i of rows) {
+        const part = expenseRow(
+          "div",
+          EXPENSE_ICONS[i] ?? "i-coin",
+          "",
+          "finance-row finance-part",
+        );
+        expenseValues[i] = part.value;
+        group.append(part.row);
+      }
+    }
+    expenseList.append(group);
   }
   const policyList = make("div", "", "finance-list");
   const policyRows = POLICIES.map(({ policy, label, effect }, i) => {
     const row = make("div", "", "finance-row finance-policy");
     row.dataset.policy = policy;
+    row.style.setProperty("--c", COLORS.policy);
+    row.title =
+      policy === "BuyPower"
+        ? "費用は、買った電気の量に応じて増える"
+        : "費用は、住民の数に応じて増える";
     const button = make("button");
     button.type = "button";
     button.setAttribute("aria-label", `政策「${label}」`);
@@ -599,62 +709,60 @@ export function setupFinance(
     policyList.append(row, make("p", `${effect}。`, "finance-note finance-effect"));
     return { row, button, note };
   });
-  // 収入と支出を、同じ物差しの 2 本の棒で見比べる
+  // 収入と支出を、同じ物差しの 2 本の帯で見比べる。短いほうの帯の余りが、黒字か赤字の大きさになる
   const balance = make("div", "", "finance-balance");
   const side = (sign: "plus" | "minus", name: string) => {
     const row = make("div", "", "finance-side");
-    row.dataset.sign = sign;
-    row.title = name;
-    const value = make("span");
-    row.append(make("span", name, "finance-sign"), make("span", "", "finance-bar"), value);
+    const value = make("span", "", "finance-total");
+    const bar = make("div", "", "finance-bar");
+    row.append(make("span", name, "finance-sign"), value, bar);
     balance.append(row);
-    return { row, value };
+    const slices = new Map<string, HTMLElement>();
+    return (total: number, longest: number, parts: Slice[]) => {
+      value.textContent = formatSigned(sign === "plus" ? total : -total);
+      for (const { id, label, icon: picture, color, amount } of parts) {
+        let slice = slices.get(id);
+        if (slice === undefined) {
+          slice = make("span", "", "finance-slice");
+          slice.dataset.slice = id;
+          slice.style.setProperty("--c", color);
+          slice.append(icon(picture));
+          slices.set(id, slice);
+          bar.append(slice);
+        }
+        const share = barShare(amount, longest);
+        slice.hidden = amount <= 0;
+        slice.title = `${label} ${formatSigned(sign === "plus" ? amount : -amount)}`;
+        slice.style.setProperty("--v", share.toFixed(4));
+        slice.classList.toggle("narrow", share < ICON_SHARE);
+        slice.classList.toggle("thin", share < LINE_SHARE);
+      }
+    };
   };
-  const incomeSide = side("plus", "収入");
-  const expenseSide = side("minus", "支出");
-  const expenseTitle = make("h3", "維持費");
+  const showIncome = side("plus", "収入");
+  const showExpenses = side("minus", "支出");
   body.append(
     balance,
     make("h3", "収入"),
     taxList,
-    expenseTitle,
+    make("h3", "維持費"),
     expenseList,
     make("h3", "政策"),
     policyList,
-    netRow,
-    make(
-      "p",
-      "1 日あたりの見込み。運賃は直近 24 時間の分。政策の費用は住民の数に、電気の買い足しは買った量に応じて増える。",
-      "finance-note",
-    ),
+    make("p", "1 日あたりの見込み。運賃は直近 24 時間の分。", "finance-note"),
   );
 
   const render = (finance: Finance) => {
     const rows = financeRows(finance);
     summary.textContent = summaryText(finance);
-    const total = Math.max(finance.income, finance.expenses);
-    incomeSide.value.textContent = formatSigned(finance.income);
-    incomeSide.row.style.setProperty("--v", barShare(finance.income, total).toFixed(3));
-    expenseSide.value.textContent = formatSigned(-finance.expenses);
-    expenseSide.row.style.setProperty("--v", barShare(finance.expenses, total).toFixed(3));
-    const spending = [
-      finance.roadUpkeep,
-      finance.powerUpkeep,
-      finance.waterUpkeep,
-      finance.parkingUpkeep,
-      finance.railUpkeep,
-      finance.parkUpkeep,
-      ...finance.publicUpkeep,
-    ];
-    // 収入の行と支出の行の棒も、同じ物差しで比べられるようにする
+    const longest = Math.max(finance.income, finance.expenses);
+    const parts = breakdown(finance);
+    showIncome(finance.income, longest, parts.income);
+    showExpenses(finance.expenses, longest, parts.expenses);
+    const spending = upkeeps(finance);
     const policies = finance.policies.map((p) => (p.on ? p.cost : 0));
-    const most = Math.max(
-      ...finance.taxes,
-      finance.parkingFees,
-      finance.fares,
-      ...spending,
-      ...policies,
-    );
+    // 収入の行と支出の行の棒も、同じ物差しで比べられるようにする
+    const most = Math.max(...[...parts.income, ...parts.expenses].map((p) => p.amount));
     root.classList.toggle("deficit", isDeficit(finance));
     // test:wasm が読む
     root.dataset.net = String(finance.net);
@@ -685,19 +793,18 @@ export function setupFinance(
     showAmount(fareAmount, rows.fares.value, finance.fares, most);
     fareRow.dataset.fare = String(finance.fare);
     fareRow.dataset.income = String(finance.fares);
+    groupValues.forEach((value, i) => {
+      const amount = -(parts.expenses[i]?.amount ?? 0);
+      showAmount(value, formatSigned(amount), amount, most);
+    });
     rows.expenses.forEach((r, i) => {
       const value = expenseValues[i];
       const label = value?.previousElementSibling;
       if (value !== undefined && label) {
         label.textContent = r.label;
         showAmount(value, r.value, -(spending[i] ?? 0), most);
-        // まだ持っていない施設の行は、読む行を減らすために出さない
-        if (value.parentElement !== null) {
-          value.parentElement.hidden = (spending[i] ?? 0) === 0;
-        }
       }
     });
-    expenseTitle.hidden = spending.every((amount) => amount === 0);
     policyRows.forEach(({ row, button, note }, i) => {
       const state = finance.policies[i];
       if (state === undefined) {
@@ -720,8 +827,6 @@ export function setupFinance(
       // 切っているあいだの費用は、差し引きに入っていないので薄くする
       row.classList.toggle("off", !state.on);
     });
-    netLabel.textContent = rows.net.label;
-    netValue.textContent = rows.net.value;
   };
 
   return {

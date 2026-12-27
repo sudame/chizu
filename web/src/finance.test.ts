@@ -3,9 +3,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   balanceNote,
   barShare,
+  breakdown,
   compactMoney,
   debtNotices,
   deficitNote,
+  EXPENSE_GROUPS,
   EXPENSE_ICONS,
   fareCommand,
   financeRows,
@@ -154,7 +156,7 @@ describe("文言と数字の整形", () => {
     expect(balanceNote(null)).toBe("");
   });
 
-  it("税収と維持費と差し引きの行を作る", () => {
+  it("税収と維持費の行を作る", () => {
     const f = parseFinance(SAMPLE);
     expect(f).not.toBeNull();
     if (f === null) {
@@ -168,21 +170,20 @@ describe("文言と数字の整形", () => {
       { label: "オフィス", value: "0" },
     ]);
     expect(rows.expenses).toEqual([
-      { label: "道路", value: "-180" },
-      { label: "発電所", value: "-1,200" },
-      { label: "浄水場", value: "0" },
-      { label: "駐車場", value: "-96" },
-      { label: "公共交通", value: "-24" },
-      { label: "公園と名所", value: "-150" },
-      { label: "医療", value: "-70" },
-      { label: "ゴミ処理", value: "-20" },
-      { label: "教育", value: "-5" },
-      { label: "消防", value: "-3" },
-      { label: "警察", value: "-2" },
+      { label: "道路の維持費", value: "-180" },
+      { label: "発電所の維持費", value: "-1,200" },
+      { label: "浄水場の維持費", value: "0" },
+      { label: "駐車場の維持費", value: "-96" },
+      { label: "公共交通の維持費", value: "-24" },
+      { label: "公園と名所の維持費", value: "-150" },
+      { label: "医療の維持費", value: "-70" },
+      { label: "ゴミ処理の維持費", value: "-20" },
+      { label: "教育の維持費", value: "-5" },
+      { label: "消防の維持費", value: "-3" },
+      { label: "警察の維持費", value: "-2" },
     ]);
     expect(rows.parkingFees).toEqual({ label: "駐車場の料金", value: "+120" });
     expect(rows.fares).toEqual({ label: "公共交通の運賃", value: "+60" });
-    expect(rows.net).toEqual({ label: "差し引き", value: "+130" });
   });
 });
 
@@ -350,10 +351,30 @@ describe("絵と棒", () => {
     expect(barShare(0, 0)).toBe(0);
   });
 
+  it("帯の内訳の合計は収入と支出に等しく、入れている政策だけを数える", () => {
+    const values = [...SAMPLE];
+    values.splice(24, 3, 1, 0, 60);
+    for (const finance of [parseFinance(SAMPLE), parseFinance(values)]) {
+      if (finance === null) {
+        throw new Error("読めない");
+      }
+      const { income, expenses } = breakdown(finance);
+      const sum = (parts: typeof income) => parts.reduce((total, p) => total + p.amount, 0);
+      expect(sum(income)).toBe(finance.income);
+      expect(sum(expenses)).toBe(finance.expenses);
+    }
+  });
+
+  it("維持費のどの行も、まとまりのちょうど 1 つに入る", () => {
+    const rows = EXPENSE_GROUPS.flatMap((g) => g.rows);
+    expect([...rows].sort((a, b) => a - b)).toEqual(EXPENSE_ICONS.map((_, i) => i));
+  });
+
   it("どの行にも絵があり、index.html に描いてある", () => {
     const finance = parseFinance(SAMPLE) as NonNullable<ReturnType<typeof parseFinance>>;
     expect(EXPENSE_ICONS).toHaveLength(financeRows(finance).expenses.length);
-    for (const id of [...TAX_ICONS, ...EXPENSE_ICONS, ...Object.values(POLICY_ICONS)]) {
+    const groups = EXPENSE_GROUPS.map((g) => g.icon);
+    for (const id of [...TAX_ICONS, ...EXPENSE_ICONS, ...groups, ...Object.values(POLICY_ICONS)]) {
       expect(html).toContain(`<symbol id="${id}"`);
     }
   });
