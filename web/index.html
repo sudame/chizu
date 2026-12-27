@@ -3446,6 +3446,57 @@
         display: none;
       }
 
+      /* 路線を引けなかったときの、線路の途切れた所と、折り返さないと通れない所の印 */
+      #rail-breaks {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+      #rail-breaks line {
+        stroke-linecap: round;
+      }
+      #rail-breaks .halo {
+        stroke: #fff;
+        stroke-width: 11;
+      }
+      #rail-breaks .dash {
+        stroke: var(--bad);
+        stroke-dasharray: 5 9;
+        stroke-width: 5;
+      }
+      #rail-breaks .rail-gap > circle {
+        fill: #fff;
+        stroke: var(--bad);
+        stroke-width: 3;
+      }
+      .rail-badge circle {
+        fill: var(--bad);
+        stroke: #fff;
+        stroke-width: 3;
+      }
+      .rail-badge use {
+        fill: none;
+        stroke: #fff;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .rail-badge .pop {
+        animation: rail-badge 0.5s ease-out 3;
+      }
+      @keyframes rail-badge {
+        50% {
+          transform: scale(1.35);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .rail-badge .pop {
+          animation: none;
+        }
+      }
+
       /* 火事の印。点の真ん中が建物の真ん中に来る */
       .fire-mark {
         position: fixed;
@@ -4642,6 +4693,8 @@
         <symbol id="i-care" viewBox="0 0 20 20"><path d="M10 2.500l6.500 2.300v5c0 3.700-2.700 6.300-6.500 7.700-3.800-1.400-6.500-4-6.500-7.700v-5zM10 7v6M7 10h6" /></symbol>
         <symbol id="i-tree" viewBox="0 0 20 20"><path d="M10 17.500v-7M10 13.500l2.500-2M6.500 13.500a3.500 3.500 0 01-1.300-6.700 4.900 4.900 0 019.600 0 3.500 3.500 0 01-1.300 6.700z" /></symbol>
         <symbol id="i-rail" viewBox="0 0 20 20"><path d="M7 3l-2.5 14M13 3l2.5 14M5.8 7h8.4M5 11h10M4.3 15h11.4" /></symbol>
+        <symbol id="i-rail-gap" viewBox="0 0 20 20"><path d="M7 2v4.5M13 2v4.5M5 4h10M7 13.5V18M13 13.5V18M5 16h10M4.5 10h1M9.5 10h1M14.5 10h1" /></symbol>
+        <symbol id="i-rail-turn" viewBox="0 0 20 20"><path d="M6 17V7.5a4 4 0 018 0V14M10.8 11.2L14 14.4l3.2-3.2" /></symbol>
         <symbol id="i-train" viewBox="0 0 20 20"><path d="M5 4.5A1.5 1.5 0 016.5 3h7A1.5 1.5 0 0115 4.5v9H5zM5 9h10M7 13.5L5 17M13 13.5l2 3.5" /><circle cx="7.6" cy="11.2" r=".6" /><circle cx="12.4" cy="11.2" r=".6" /></symbol>
         <symbol id="i-line-extend" viewBox="0 0 20 20"><path d="M5.5 10h5M15 6.5v7M11.5 10h7" /><circle cx="3.5" cy="10" r="2" /></symbol>
         <symbol id="i-line-insert" viewBox="0 0 20 20"><path d="M4.8 14.5h10.4M10 3v7M6.5 6.5h7M10 10v2" /><circle cx="3" cy="14.5" r="1.8" /><circle cx="17" cy="14.5" r="1.8" /><circle cx="10" cy="14.5" r="1.8" /></symbol>
@@ -4726,6 +4779,7 @@
     <svg id="inspect-links" aria-hidden="true"></svg>
     <div id="fire-marks" aria-hidden="true"></div>
     <div id="land-marks" aria-hidden="true"></div>
+    <svg id="rail-breaks" aria-hidden="true"></svg>
     <div id="first-marker" aria-hidden="true" hidden></div>
     <!-- 欄を開いたら、その下に隠れるように、overlay より前に置く -->
     <div id="ghost-bar" role="toolbar" aria-label="仮に置いた施設" hidden>
