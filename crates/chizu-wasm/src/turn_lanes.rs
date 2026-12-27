@@ -2,7 +2,7 @@
 
 use chizu_core::command::Heading;
 use chizu_core::movement::turn_lane::turn_zone;
-use chizu_core::network::{LinkId, TILE_MM};
+use chizu_core::network::{LinkId, TILE_MM, TURN_LANE_COST};
 use chizu_core::{TilePos, World};
 use wasm_bindgen::prelude::*;
 
@@ -68,6 +68,12 @@ pub fn turn_lane_waits(world: &World) -> Vec<u8> {
         .collect()
 }
 
+/// 右折レーンを 1 本足す費用。
+#[wasm_bindgen]
+pub fn turn_lane_cost() -> f64 {
+    TURN_LANE_COST.0 as f64
+}
+
 #[wasm_bindgen]
 impl Simulation {
     /// [`turn_lane_arms`]。
@@ -78,5 +84,57 @@ impl Simulation {
     /// [`turn_lane_waits`]。
     pub fn turn_lane_waits(&self) -> Vec<u8> {
         turn_lane_waits(self.0.world())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chizu_core::{ApplyOutcome, Command, RoadKind};
+
+    #[test]
+    fn arms_list_where_a_turn_lane_fits_and_which_are_built() {
+        let mut world = World::new(1);
+        let mut seq = 0;
+        let mut apply = |world: &mut World, c: Command| {
+            assert_eq!(world.apply_recorded(seq, &c), ApplyOutcome::Applied);
+            seq += 1;
+        };
+        // 南北の道路に、西からの道路が突き当たる丁字路。
+        for (from, to) in [((10, 0), (10, 20)), ((0, 10), (10, 10))] {
+            let c = Command::BuildRoad {
+                from: TilePos::new(from.0, from.1),
+                to: TilePos::new(to.0, to.1),
+                kind: RoadKind::Small,
+            };
+            apply(&mut world, c);
+        }
+        let of = |world: &World| -> Vec<(f64, f64, f64)> {
+            let arms = turn_lane_arms(world);
+            assert_eq!(arms.len() / 7, turn_lane_waits(world).len());
+            arms.chunks(7)
+                .map(|a| {
+                    assert_eq!(a[..2], [10.0, 10.0]);
+                    // 右折レーンは、停止線から交差点と反対の側へ延びる。
+                    assert!(0.0 < a[5] && a[5] < a[6] && a[6] <= 10.0, "{a:?}");
+                    (a[2], a[3], a[4])
+                })
+                .collect()
+        };
+        // 北から来る車は西へ右折でき、西から来る車は南へ右折できる。南から来る車には右へ曲がる道がない。
+        assert_eq!(of(&world), [(-1.0, 0.0, 0.0), (0.0, -1.0, 0.0)]);
+        let node = world
+            .network()
+            .nodes()
+            .find(|(_, n)| n.tile() == TilePos::new(10, 10))
+            .expect("交差点がない")
+            .0;
+        let c = Command::SetTurnLane {
+            node,
+            arm: Heading::W,
+            on: true,
+        };
+        apply(&mut world, c);
+        assert_eq!(of(&world), [(-1.0, 0.0, 1.0), (0.0, -1.0, 0.0)]);
     }
 }

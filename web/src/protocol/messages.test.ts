@@ -12,6 +12,7 @@ describe("isWorkerToMain", () => {
     n: 3,
     sum: 6n,
     roadCosts: [250, 450, 750, 8000, 11314],
+    turnLaneCost: 1500,
     serviceTable: [60000, 4, 4, 0, 25000, 2, 2, 0, 3000, 2, 2, 12, 72000, 4, 4, 240],
     seed: "0",
   };
@@ -20,6 +21,7 @@ describe("isWorkerToMain", () => {
     revision: 1,
     segments: new Float64Array([0, 0, 4, 0, 1]),
     nodes: new Float64Array([0, 0, 1, 0, 0, 4, 0, 1, 0, 0]),
+    turnLanes: new Float64Array(),
   };
   const chunk = { cx: -1, cy: 2, version: 3, owned: true, tiles: new ArrayBuffer(CHUNK_AREA) };
 

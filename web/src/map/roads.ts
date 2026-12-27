@@ -13,8 +13,10 @@ import {
 import type { Camera, Viewport } from "./camera.ts";
 import {
   BUS_STREET_CODE,
+  CENTER_LINE_HALF,
   carriagewayHalfWidth,
   crossSection,
+  DIVIDER_HALF,
   HIGHWAY_CODE,
   hasSidewalks,
   laneWidth,
@@ -35,6 +37,14 @@ import {
 import { type Color, facilityStyle, GROUND_COLOR, hex } from "./palette.ts";
 import { addPark, isParkKind } from "./parks.ts";
 import { stageWeights } from "./stages.ts";
+import {
+  type TurnLaneArm,
+  type TurnLanes,
+  turnLaneArrows,
+  turnLaneAt,
+  turnLaneFill,
+  turnLaneLines,
+} from "./turn-lanes.ts";
 
 export type { Color };
 
@@ -1086,13 +1096,32 @@ export function trimmer(segments: Float64Array, ends: RoadNodes) {
   };
 }
 
+const NO_TURN_LANES: TurnLanes = new Map();
+
+/** 区間 a → b の両端の右折レーン。`atA` は a の交差点へ、`atB` は b の交差点へ入る車のものである。 */
+function segmentTurnLanes(
+  lanes: TurnLanes,
+  a: Tile,
+  b: Tile,
+): { atA?: TurnLaneArm | undefined; atB?: TurnLaneArm | undefined } {
+  if (lanes.size === 0) {
+    return {};
+  }
+  const [dx, dy] = [b.x - a.x, b.y - a.y];
+  return { atA: turnLaneAt(lanes, a, dx, dy), atB: turnLaneAt(lanes, b, -dx, -dy) };
+}
+
 /**
  * 拡大したときの、車線ごとの道路の描き方。下から順に、ノードのマスを埋める歩道（高速道路は縁）の色の四角、
  * 車道の外の植え込み（高速道路は縁の色の路肩）、歩道とその外の縁の線、車道、車道の縁石の線、ノードの車道の四角を重ねる。
  * 交差点の四角は車道の幅だけを埋めるので、交差点の角には歩道が残る。
  * 路面の線は、縮尺に合わせて薄くするので roadMarkingGeometry で別に作る。
  */
-export function roadLaneGeometry(segments: Float64Array, nodes: Float64Array): Geometry {
+export function roadLaneGeometry(
+  segments: Float64Array,
+  nodes: Float64Array,
+  turnLanes: TurnLanes = NO_TURN_LANES,
+): Geometry {
   const geometry = new Geometry({ x: nodes[0] ?? 0, y: nodes[1] ?? 0 });
   const { ends, nodeList, each } = roadNet(segments, nodes);
   const trimOf = trimmer(segments, ends);
@@ -1165,6 +1194,12 @@ export function roadLaneGeometry(segments: Float64Array, nodes: Float64Array): G
         geometry.strip(a, b, side * (half - lane / 2), lane / 2, BUS_LANE_COLOR, 0);
       }
     }
+    const { atA, atB } = segmentTurnLanes(turnLanes, a, b);
+    for (const arm of [atA, atB]) {
+      if (arm !== undefined) {
+        turnLaneFill(geometry, arm, kind);
+      }
+    }
   });
   // 車道の縁石の線。斜めの区間には引かない。交差点では、ノードの車道の四角の手前で止める
   each((a, b, kind, n) => {
@@ -1224,12 +1259,38 @@ function nodeCurbs(geometry: Geometry, at: Tile, node: RoadNode): void {
  * 3 本以上が集まる交差点では、線を交差点の手前（横断歩道の始まり）で止める。2 本だけがつながる角では、
  * 線を折れ曲がりに沿ってつなぐ。
  */
-export function roadMarkingGeometry(segments: Float64Array, nodes: Float64Array): Geometry {
+export function roadMarkingGeometry(
+  segments: Float64Array,
+  nodes: Float64Array,
+  turnLanes: TurnLanes = NO_TURN_LANES,
+): Geometry {
   const geometry = new Geometry({ x: nodes[0] ?? 0, y: nodes[1] ?? 0 });
   const { ends, nodeList, each } = roadNet(segments, nodes);
   const trimOf = trimmer(segments, ends);
   each((a, b, kind, n) => {
     const colors = MARKING_COLORS[kind];
+    const { atA, atB } = segmentTurnLanes(turnLanes, a, b);
+    const limit = drawnAsphaltHalf(kind, a, b);
+    for (const [arm, atEnd] of [
+      [atA, false],
+      [atB, true],
+    ] as const) {
+      if (arm !== undefined) {
+        // 小の道路にはふだん線がないが、右折レーンのある所だけは、中央線と区切りを中の道路と同じ色で引く
+        const { center, divider } = colors ?? (MARKING_COLORS[2] as NonNullable<typeof colors>);
+        turnLaneLines(
+          geometry,
+          arm,
+          kind,
+          { color: center, half: CENTER_LINE_HALF },
+          { color: divider, half: DIVIDER_HALF },
+          trimOf(n, atEnd, 0, (node) => node.half),
+          limit,
+          THIN_PX,
+        );
+        turnLaneArrows(geometry, arm, kind);
+      }
+    }
     if (colors === undefined) {
       return;
     }
@@ -1241,8 +1302,9 @@ export function roadMarkingGeometry(segments: Float64Array, nodes: Float64Array)
       if (Math.abs(strip.offset) + strip.half > drawnAsphaltHalf(kind, a, b)) {
         continue;
       }
-      const trimA = trimOf(n, false, strip.offset, (node) => node.half);
-      const trimB = trimOf(n, true, strip.offset, (node) => node.half);
+      // 右折レーンのある所の線は、上で引いてある
+      const trimA = atA?.start ?? trimOf(n, false, strip.offset, (node) => node.half);
+      const trimB = atB?.start ?? trimOf(n, true, strip.offset, (node) => node.half);
       const color = colors[strip.role];
       geometry.strip(a, b, strip.offset, strip.half, color, THIN_PX, trimA, trimB);
     }
@@ -1373,6 +1435,9 @@ export function zebra(
   }
 }
 
+/** 右折の矢印の灯火。chizu-core の Light の Arrow の値で、直進と左折は赤である。 */
+export const ARROW_LIGHT = 3;
+
 // 信号の灯火の色。値は chizu-core の Light の値（0 青、1 黄、2 赤）である
 export const SIGNAL_COLOR: Record<number, Color> = {
   0: hex("#34a853"),
@@ -1406,7 +1471,15 @@ export function signalGeometry(lights: Float64Array): Geometry {
     const [x = 0, y = 0, dx = 0, dy = 0, light = 2] = lights.subarray(i, i + SIGNAL_STRIDE);
     const c = signalLampCenter(x, y, dx, dy);
     geometry.dot(c.x, c.y, SIGNAL_BASE_HALF, SIGNAL_BASE_COLOR);
-    geometry.dot(c.x, c.y, SIGNAL_LAMP_HALF, SIGNAL_COLOR[light] ?? SIGNAL_BASE_COLOR);
+    const lamp = light === ARROW_LIGHT ? 2 : light;
+    geometry.dot(c.x, c.y, SIGNAL_LAMP_HALF, SIGNAL_COLOR[lamp] ?? SIGNAL_BASE_COLOR);
+    if (light === ARROW_LIGHT) {
+      // 入ってくる車から見て右（交差点から出ていく向きの左）の半分を青にする
+      const len = Math.hypot(dx, dy) || 1;
+      const s = SIGNAL_LAMP_HALF / 2;
+      const green = SIGNAL_COLOR[0] ?? SIGNAL_BASE_COLOR;
+      geometry.dot(c.x + (dy / len) * s, c.y - (dx / len) * s, s, green);
+    }
   }
   return geometry;
 }
@@ -1417,12 +1490,16 @@ export function signalGeometry(lights: Float64Array): Geometry {
  */
 export type RoadMeshes = { minor: Geometry; major: Geometry; lanes: Geometry; markings: Geometry };
 
-export function roadMeshes(segments: Float64Array, nodes: Float64Array): RoadMeshes {
+export function roadMeshes(
+  segments: Float64Array,
+  nodes: Float64Array,
+  turnLanes: TurnLanes = NO_TURN_LANES,
+): RoadMeshes {
   return {
     minor: roadGeometry(segments, nodes, "minor"),
     major: roadGeometry(segments, nodes, "major"),
-    lanes: roadLaneGeometry(segments, nodes),
-    markings: roadMarkingGeometry(segments, nodes),
+    lanes: roadLaneGeometry(segments, nodes, turnLanes),
+    markings: roadMarkingGeometry(segments, nodes, turnLanes),
   };
 }
 

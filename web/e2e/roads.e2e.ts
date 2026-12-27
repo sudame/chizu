@@ -158,6 +158,35 @@ test("外した横断歩道を戻せる", async ({ page, game }) => {
   await expect(game.map).toHaveAttribute("data-removed-crosswalks", "0");
 });
 
+/** T 字路 (30, 32) の東の腕の、右折レーンの所を押す。東から来る車は、北へ右折する。 */
+async function clickEastTurnLane(game: Game): Promise<void> {
+  const p = await game.screenOf(33, 32.7);
+  await game.page.mouse.move(p.x, p.y, { steps: 2 });
+  await game.page.mouse.click(p.x, p.y);
+}
+
+test("交差点の腕を押すと、費用を払って右折レーンが付き、地図に描かれる", async ({ page, game }) => {
+  await game.open(T_JUNCTION, 1);
+  const money = await game.money();
+  await pickTool(page, "turn-lane-on");
+  // 西の腕の右には道がなく、作れるのは東と北の腕だけである
+  await expect(game.map).toHaveAttribute("data-turn-lane-targets", "2");
+  const result = await game.outcomeOf(() => clickEastTurnLane(game));
+  expect(result).toMatchObject({ command: "SetTurnLane", outcome: "Applied" });
+  await expect(game.map).toHaveAttribute("data-turn-lanes", "1");
+  await expect(game.map).toHaveAttribute("data-turn-lane-targets", "1");
+  await expect(page.locator("#hud")).toHaveAttribute("data-money", String(money - 1500));
+});
+
+test("右折レーンを外せる", async ({ page, game }) => {
+  await game.open([...T_JUNCTION, { type: "SetTurnLane", at: [30, 32], arm: "E", on: true }], 1);
+  await expect(game.map).toHaveAttribute("data-turn-lanes", "1");
+  await pickTool(page, "turn-lane-off");
+  const result = await game.outcomeOf(() => clickEastTurnLane(game));
+  expect(result.outcome).toBe("Applied");
+  await expect(game.map).toHaveAttribute("data-turn-lanes", "0");
+});
+
 test("取り壊しは、消える区間の全体を先に示し、消すと見積もりが新しい街のものに変わる", async ({
   page,
   game,

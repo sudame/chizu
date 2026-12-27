@@ -472,6 +472,38 @@ mod tests {
     }
 
     #[test]
+    fn set_turn_lane_finds_the_node_and_the_arm() {
+        let turn_lane = |x: f64, dx: f64, on: Field| {
+            object(&[
+                ("kind", Field::Text("SetTurnLane".into())),
+                ("x", Field::Number(x)),
+                ("y", Field::Number(4.0)),
+                ("dx", Field::Number(dx)),
+                ("dy", Field::Number(1.0)),
+                ("on", on),
+            ])
+        };
+        assert_eq!(
+            turn_lane(3.0, -1.0, Field::Bool(true)),
+            Ok(Command::SetTurnLane {
+                node: NodeId {
+                    index: 7,
+                    generation: 2
+                },
+                arm: Heading::SW,
+                on: true
+            })
+        );
+        let on = || Field::Bool(true);
+        assert_eq!(turn_lane(5.0, -1.0, on()), Err(InputError::NoNode));
+        assert_eq!(turn_lane(3.0, 2.0, on()), Err(InputError::BadArm));
+        assert_eq!(
+            turn_lane(3.0, -1.0, Field::Number(1.0)),
+            Err(InputError::BadBool("on"))
+        );
+    }
+
+    #[test]
     fn line_commands_find_the_stations_by_tile() {
         let num = |v: f64| Field::Number(v);
         let create = |to_x: f64| {

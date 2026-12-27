@@ -1026,8 +1026,8 @@ mod tests {
         assert!(invalid_command(&[18, 21, 0])); // 運賃 21
         assert!(CommandLog::decode(&single(0, 0, &[18, 20, 0])).is_ok());
         assert_eq!(
-            CommandLog::decode(&single(0, 0, &[24])),
-            Err(DecodeError::UnknownCommand(24))
+            CommandLog::decode(&single(0, 0, &[25])),
+            Err(DecodeError::UnknownCommand(25))
         );
         // 駐車場ごとの料金の own は 0 か 1 で、0 なら料金も 0 だけを読む。
         let lot_fee = |own: u8, fee: u8| {
@@ -1310,13 +1310,13 @@ mod tests {
                 applied: 9,
                 not_implemented: 0,
                 rejected: 0,
-                denied: 17,
+                denied: 18,
                 denied_by: {
                     let mut by = [0; DenyReason::ALL.len()];
                     by[DenyReason::NoFacilityToUpgrade.index()] = 1;
                     by[DenyReason::NotUnlocked.index()] = 1;
                     by[DenyReason::NoSharedLot.index()] = 2;
-                    by[DenyReason::NotJunction.index()] = 2;
+                    by[DenyReason::NotJunction.index()] = 3;
                     by[DenyReason::NoRoadAccess.index()] = 2;
                     by[DenyReason::NothingToBulldoze.index()] = 1;
                     by[DenyReason::NotAdjacent.index()] = 1;

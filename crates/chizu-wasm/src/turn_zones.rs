@@ -76,3 +76,65 @@ impl TurnZones {
         start.into_iter().chain(end).flatten().map(|v| v as f64)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn zones(lanes: i64) -> TurnZones {
+        TurnZones {
+            lanes,
+            width: 3_000,
+            own: Some(50_000),
+            opposite: Some(20_000),
+        }
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-6
+    }
+
+    #[test]
+    fn squeezed_lanes_fill_the_road_side_by_side() {
+        for lanes in 1..=3 {
+            let z = zones(lanes);
+            let edge = (lanes * 3_000) as f64;
+            let narrow = 2.0 * edge / (2 * lanes + 1) as f64;
+            // 終わりの交差点の手前では、左の車線から右折レーンまでが同じ幅で並び、左の端は動かない。
+            let own: Vec<f64> = (0..=lanes)
+                .map(|i| z.squeeze(60_000.0, edge - 1_500.0 - (i * 3_000) as f64))
+                .collect();
+            assert!(close(own[0], edge - narrow / 2.0), "{own:?}");
+            assert!(
+                own.windows(2).all(|p| close(p[0] - p[1], narrow)),
+                "{own:?}"
+            );
+            // 始まりの交差点を出た所では、対向の右折レーンの分だけ、左の端へ寄る。
+            let out: Vec<f64> = (0..lanes)
+                .map(|i| z.squeeze(10_000.0, edge - 1_500.0 - (i * 3_000) as f64))
+                .collect();
+            assert!(close(out[0], edge - narrow / 2.0), "{out:?}");
+            assert!(
+                out.windows(2).all(|p| close(p[0] - p[1], narrow)),
+                "{out:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn lanes_keep_their_place_between_the_zones_and_shift_without_a_jump() {
+        let z = zones(2);
+        for along in [20_000.0, 35_000.0, 50_000.0] {
+            assert!(close(z.squeeze(along, 1_500.0), 1_500.0), "{along}");
+        }
+        let blend = BLEND_MM as f64;
+        for at in [20_000.0 - blend, 20_000.0, 50_000.0, 50_000.0 + blend] {
+            let (a, b) = (z.squeeze(at - 1.0, 1_500.0), z.squeeze(at + 1.0, 1_500.0));
+            assert!((a - b).abs() < 2.0, "{at}: {a} {b}");
+        }
+        assert_eq!(
+            z.bends().collect::<Vec<_>>(),
+            [17_000.0, 20_000.0, 50_000.0, 53_000.0]
+        );
+    }
+}

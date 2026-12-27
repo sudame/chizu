@@ -18,6 +18,7 @@ import {
 } from "./lots.ts";
 import { type Color, hex } from "./palette.ts";
 import {
+  ARROW_LIGHT,
   asphaltHalfWidth,
   BUILDING_EDGE,
   BUILDING_INSET,
@@ -39,6 +40,7 @@ import {
   ZEBRA_LENGTH,
 } from "./roads.ts";
 import { RIDGE_BAND, showsFine, showsNear } from "./stages.ts";
+import { shiftedCenter, type TurnLanes, turnLaneAt } from "./turn-lanes.ts";
 import { isResidentialZone, ZONE_COMMERCIAL, ZONE_INDUSTRIAL, ZONE_OFFICE } from "./zones.ts";
 
 /** ワールド座標（マス）の長方形。min は含み、max は含まない。 */
@@ -377,6 +379,7 @@ export function streetGeometry(
   withShrubs = true,
   net: RoadNet = roadNet(segments, nodes),
   crossings: ReadonlySet<string> = NO_TILES,
+  turnLanes: TurnLanes = new Map(),
 ): Geometry {
   const geometry = new Geometry({ x: Math.floor(rect.minX), y: Math.floor(rect.minY) });
   const shrubs: [number, number][] = [];
@@ -404,7 +407,8 @@ export function streetGeometry(
       const kind = segments[arm.segment * SEGMENT_STRIDE + 4] ?? 0;
       if (kind !== HIGHWAY_CODE) {
         const zebra = (noCrosswalk & headingBit(arm)) === 0;
-        stopLine(geometry, { x, y }, arm, node.half, kind, zebra);
+        const turn = turnLaneAt(turnLanes, { x, y }, arm.dx, arm.dy);
+        stopLine(geometry, { x, y }, arm, node.half, kind, zebra, turn !== undefined);
       }
     }
   }
@@ -422,6 +426,7 @@ function stopLine(
   half: number,
   kind: number,
   zebra: boolean,
+  turnLane: boolean,
 ): void {
   const sx = Math.sign(arm.dx);
   const sy = Math.sign(arm.dy);
@@ -430,12 +435,14 @@ function stopLine(
   const len = Math.hypot(sx, sy);
   const carriage = carriagewayHalfWidth(kind);
   const width = diagonal ? Math.min(carriage, DIAGONAL_ASPHALT_HALF) : carriage;
+  // 右折レーンがあれば、対向の側へ寄った中央線まで引く
+  const inner = turnLane ? shiftedCenter(kind) : 0;
   const start = (diagonal ? half * Math.SQRT2 : half) + (zebra ? ZEBRA_LENGTH : 0) + STOP_LINE_GAP;
   geometry.strip(
     at,
     next,
-    width / 2,
-    width / 2,
+    (width + inner) / 2,
+    (width - inner) / 2,
     ZEBRA_COLOR,
     0,
     start,
@@ -482,9 +489,13 @@ export function lampGeometry(lights: Float64Array, rect: TileRect, round = true)
       SIGNAL_BASE_COLOR,
       1,
     );
+    if (light === ARROW_LIGHT) {
+      turnArrowLamp(geometry, c, [lx, ly]);
+    }
+    const lit = light === ARROW_LIGHT ? 2 : light;
     for (const [k, lamp] of LAMP_ORDER.entries()) {
       const s = (1 - k) * LAMP_SPACING;
-      const color = lamp === light ? (SIGNAL_COLOR[lamp] ?? SIGNAL_OFF_COLOR) : SIGNAL_OFF_COLOR;
+      const color = lamp === lit ? (SIGNAL_COLOR[lamp] ?? SIGNAL_OFF_COLOR) : SIGNAL_OFF_COLOR;
       // 低木を描かない引いた倍率では、灯火は 2px ほどなので四角にして頂点を減らす
       if (round) {
         geometry.disc(c.x + lx * s, c.y + ly * s, LAMP_HALF, color, 0.75, 6);
@@ -494,6 +505,22 @@ export function lampGeometry(lights: Float64Array, rect: TileRect, round = true)
     }
   }
   return geometry;
+}
+
+/** 赤の灯火の右に並べる、右折の矢印の灯火。`left` は、入ってくる車から見て左の向きである。 */
+function turnArrowLamp(geometry: Geometry, c: Tile, left: readonly [number, number]): void {
+  const [lx, ly] = left;
+  const s = HOUSING_HALF_LENGTH + HOUSING_HALF;
+  // 車の進む向きは、左の向きを右回りに 90 度回したものである
+  const at = (right: number, ahead: number) =>
+    [c.x - lx * (s + right) - ly * ahead, c.y - ly * (s + right) + lx * ahead] as const;
+  const green = SIGNAL_COLOR[0] ?? SIGNAL_OFF_COLOR;
+  geometry.disc(...at(0.02, 0), 0.085, SIGNAL_BASE_COLOR, 1.2, 8);
+  const [tail, tip] = [at(-0.035, 0), at(0.075, 0)];
+  geometry.line(...tail, ...tip, 0.012, green, 0.6);
+  for (const side of [-1, 1]) {
+    geometry.line(...at(0.03, side * 0.045), ...tip, 0.012, green, 0.6);
+  }
 }
 
 /** 細部の頂点。作り直したものだけを入れる。 */
@@ -542,6 +569,7 @@ export class DetailCache {
   #nearDirty = { ridges: true, nearTrees: true };
   // 道路網のつながり。細部の段で初めて要るときに作り、道路網が変わるまで使い回す
   #net: RoadNet | null = null;
+  #turnLanes: TurnLanes = new Map();
   /** 頂点を作った回数。test:wasm が、引いたときに作っていないかを見るのに使う。 */
   builds = 0;
 
@@ -552,7 +580,8 @@ export class DetailCache {
     this.#nearDirty.ridges = true;
   }
 
-  setRoads(segments: Float64Array, nodes: Float64Array): void {
+  setRoads(segments: Float64Array, nodes: Float64Array, turnLanes: TurnLanes = new Map()): void {
+    this.#turnLanes = turnLanes;
     this.#segments = segments;
     this.#nodes = nodes;
     this.#net = null;
@@ -609,6 +638,7 @@ export class DetailCache {
         shrubs,
         this.#net,
         this.#crossings,
+        this.#turnLanes,
       );
     }
     if (all || this.#dirty.lamps) {

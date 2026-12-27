@@ -1018,7 +1018,7 @@ fn turn_lanes_scenario_uses_the_lanes() {
         used += world
             .trips()
             .iter()
-            .filter(|(_, t)| net.turn_lane(t.link()) == Some(t.lane))
+            .filter(|(_, t)| net.turn_lane(t.link()) == Some(t.lane()))
             .count();
     }
     assert!(used > 0, "右折レーンに入った車がいない");

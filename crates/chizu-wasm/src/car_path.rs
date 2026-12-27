@@ -26,7 +26,6 @@
 //! 描いた曲線の始まりを [`Entry`] として呼ぶ側に覚えさせ、次の回に渡してもらう。
 
 use crate::turn_zones::TurnZones;
-use chizu_core::movement::lane_shift;
 use chizu_core::movement::stop_line::{self, DRAWN_CAR_HALF_MM, ZEBRA_MM};
 use chizu_core::network::TILE_MM;
 use chizu_core::{CarPath, Dir, LinkId, Mm, Network, NodeId};
@@ -1262,9 +1261,10 @@ pub fn draw(
     // 曲線の上の車は車線のずれによらず道筋の上にいる。ほかの車は、車線を移り終えていれば道筋の上にいる。
     // 中核は、ノードを越えた車を越えた先の所に置き、そこから前の車線のずれを今の車線のずれへ移す。
     // 曲線を通る道筋は前の車線から今の車線へつながっているので、その移り変わりのあいだも道筋の上に描く。
-    // リンクの途中で右折レーンへ移る車は、道筋の上にいない。
+    // 右折レーンにはリンクの途中で移るので、そこへ移る車は道筋の上にいない。右折レーンだけが中心線の右にある。
+    let turning = dot(mm(path.lane_shift), (g.dir.1, -g.dir.0)) < 0.0;
     let settling = shift != path.lane_shift
-        && path.along <= lane_shift::BLEND_MM
+        && !turning
         && path
             .prev
             .is_some_and(|(_, shown)| between(mm(shift), mm(shown), mm(path.lane_shift)));
