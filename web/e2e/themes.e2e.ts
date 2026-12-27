@@ -162,7 +162,7 @@ test("交通の主題図は、寄りの段で、車道の両端に緑の帯を�
 });
 
 test("地価の主題図では、何もない土地にも、いちばん安い色が付く", async ({ page, game }) => {
-  await game.open([ROAD]);
+  await game.open([ROAD], 1);
   await showTheme(page, "land");
   // 白で薄めた地面に、「安い」の色を 62% の濃さで重ねる。
   await game.expectColor(30.5, 50.5, mixHex(mixHex(GROUND, "#ffffff", 0.5), "#fde7a9", 0.62), 6);
