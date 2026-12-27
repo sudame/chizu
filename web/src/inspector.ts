@@ -184,8 +184,8 @@ export type RoadView = {
 
 export type InspectView = BuildingView | FacilityView | StationView | RoadView;
 
-/** 片側の車線の数ごとの、道路の種類の名前。0 は高速道路。 */
-const ROAD_NAMES = ["高速道路", "小さな道路", "中くらいの道路", "大きな道路"];
+/** 道路の種類の番号（chizu-core の RoadKind）ごとの名前。0 は高速道路。 */
+const ROAD_NAMES = ["高速道路", "小さな道路", "中くらいの道路", "大きな道路", "バス通り"];
 const CONGESTION_NAMES = ["空いている", "やや混んでいる", "混んでいる", "詰まっている"];
 
 const ZONES: Record<number, BuildingView["zone"]> = {

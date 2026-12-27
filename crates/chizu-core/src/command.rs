@@ -29,6 +29,8 @@ pub enum RoadKind {
     Medium = 2,
     /// 片側 3 車線。
     Large = 3,
+    /// バス通り。片側 2 車線で、道路の端の車線は路線バスだけが走る。
+    Bus = 4,
 }
 
 impl RoadKind {
@@ -37,6 +39,7 @@ impl RoadKind {
             1 => Some(RoadKind::Small),
             2 => Some(RoadKind::Medium),
             3 => Some(RoadKind::Large),
+            4 => Some(RoadKind::Bus),
             _ => None,
         }
     }

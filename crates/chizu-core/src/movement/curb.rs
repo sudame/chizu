@@ -211,6 +211,7 @@ impl Trips {
             (CurbUser::School, false) => parking::Then::SchoolHome,
             (CurbUser::Bus, _) => parking::Then::Bus,
         };
+        t.take_lane(net);
         // 停まっていた側の路肩から寄せながら描く。
         let parked = ends.map_or(t.link(), |((link, _), _)| link);
         let (from, here) = (lane_shift::curb(net, parked, stop.at.step), t.offset.0);

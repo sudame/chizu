@@ -75,8 +75,9 @@ pub fn classify(cars: u64, stopped: u64, capacity: u64) -> Congestion {
 
 /// リンク（区間の片側）に並べる車の台数の上限。交差点の出口は最後尾まで車 2 台ぶんの空きがないと入れないので、
 /// 車線ごとに車線の長さを車 1 台がふさぐ長さで割った台数（切り捨て）を足す。最低 1 台とする。
-pub(super) fn capacity_cars(net: &Network, link: LinkId) -> u64 {
-    net.link_lanes(link)
+/// `bus` なら路線バスが走る車線、そうでなければほかの車が走る車線で求める。
+pub(super) fn capacity_cars(net: &Network, link: LinkId, bus: bool) -> u64 {
+    net.lanes_for(link, bus)
         .filter_map(|l| net.lane(l))
         .map(|l| l.length.0.unsigned_abs() / SPACING_MM)
         .sum::<u64>()
@@ -103,7 +104,7 @@ pub(super) const SATURATED_PER_LANE: u64 = signal::GREEN * MS_PER_TICK / QUEUE_M
 /// 並べる台数の上限が埋まった列もさばききれていないとみなす。止まった 1 台の偶然で決めないよう、2 台より少ない列は数えない。
 fn saturated_queue(net: &Network, link: LinkId, lanes: u64) -> u64 {
     (SATURATED_PER_LANE * lanes)
-        .min(capacity_cars(net, link) - 1)
+        .min(capacity_cars(net, link, false) - 1)
         .max(1)
 }
 
@@ -159,6 +160,9 @@ impl Trips {
                 dir: lane.dir,
                 mode: LaneMode::Car,
             };
+            if t.is_bus() && net.has_bus_lane(link) {
+                continue;
+            }
             *queued.entry(link).or_insert(0) += 1;
         }
         let counted = |link: LinkId| net.segment(link.segment).is_some_and(|s| s.built < version);
@@ -169,7 +173,7 @@ impl Trips {
                     .iter()
                     .filter(|(link, _)| counted(**link))
                     .map(|(link, n)| {
-                        let lanes = net.link_lanes(*link).count().max(1) as u64;
+                        let lanes = net.lanes_for(*link, false).count().max(1) as u64;
                         (
                             *link,
                             u64::from(*n) * QUEUE_MS_PER_CAR * 1_000 / (lanes * ms),
@@ -179,7 +183,7 @@ impl Trips {
             })
             .unwrap_or_default();
         Delays::from_rows(queued.into_iter().map(|(link, n)| {
-            let lanes = net.link_lanes(link).count().max(1) as u64;
+            let lanes = net.lanes_for(link, false).count().max(1) as u64;
             let floor = n * QUEUE_MS_PER_CAR / lanes;
             let counted = counted(link);
             let measured = counted_ms
@@ -203,6 +207,10 @@ impl Trips {
         let mut counts = BTreeMap::<(SegmentId, Dir), Count>::new();
         for (_, t) in self.iter() {
             if t.mode != LaneMode::Car || t.waiting {
+                continue;
+            }
+            // 専用の車線のバスは、ほかの車の車線をふさがない。
+            if t.is_bus() && net.has_bus_lane(t.spot_link(self.clock)) {
                 continue;
             }
             // 粗い計算の車は車線の上にいない。いるはずのリンクに数え、区間の計算では列で待つ車を、一括の計算では
@@ -230,7 +238,7 @@ impl Trips {
                 dir,
                 mode: LaneMode::Car,
             };
-            let level = classify(c.cars, c.stopped, capacity_cars(net, link));
+            let level = classify(c.cars, c.stopped, capacity_cars(net, link, false));
             if level > Congestion::Free {
                 let e = out.entry(segment).or_default();
                 *e = (*e).max(level);
@@ -296,16 +304,16 @@ mod tests {
             (20, RoadKind::Large, 33),
         ] {
             let link = link_of(&mut n, (0, y), (10, y), kind);
-            assert_eq!(capacity_cars(&n, link), want, "{kind:?}");
+            assert_eq!(capacity_cars(&n, link, false), want, "{kind:?}");
         }
         // 斜めの 3 マスは 33,942mm で 4 台
         let link = link_of(&mut n, (0, 40), (3, 43), RoadKind::Small);
-        assert_eq!(capacity_cars(&n, link), 4);
+        assert_eq!(capacity_cars(&n, link, false), 4);
         // 1 マスと斜め 1 マスは 1 台
         let link = link_of(&mut n, (0, 60), (1, 60), RoadKind::Small);
-        assert_eq!(capacity_cars(&n, link), 1);
+        assert_eq!(capacity_cars(&n, link, false), 1);
         let link = link_of(&mut n, (0, 70), (1, 71), RoadKind::Small);
-        assert_eq!(capacity_cars(&n, link), 1);
+        assert_eq!(capacity_cars(&n, link, false), 1);
     }
 
     /// 遅れを見積もる。`now` は見積もる tick である。
@@ -435,7 +443,7 @@ mod tests {
         // 4 マスの 1 車線には 4 台しか並べないので、1 回の青でさばけない列の長さには届かない。
         let short = link_of(&mut n, (0, 0), (4, 0), RoadKind::Small);
         link_of(&mut n, (4, 0), (10, 0), RoadKind::Small);
-        assert_eq!(capacity_cars(&n, short), 4);
+        assert_eq!(capacity_cars(&n, short, false), 4);
         let mut trips = Trips::default();
         estimate(&mut trips, &n, BAND_TICKS);
         // 並べるだけ並んで抜けが遅ければ、さばききれていないとみなし、測った時間を足す。
@@ -450,7 +458,7 @@ mod tests {
         let mut n = Network::new();
         let short = link_of(&mut n, (0, 0), (2, 0), RoadKind::Small);
         link_of(&mut n, (2, 0), (10, 0), RoadKind::Small);
-        assert_eq!(capacity_cars(&n, short), 2);
+        assert_eq!(capacity_cars(&n, short, false), 2);
         let mut trips = Trips::default();
         estimate(&mut trips, &n, BAND_TICKS);
         // 2 台しか並べない道でも、1 台止まっているだけでは、抜けた車が少なくても測った時間は使わない。

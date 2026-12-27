@@ -11,6 +11,7 @@ import {
   SYMBOL_BORDER,
   symbolLook,
 } from "./facility-symbols.ts";
+import { BUS_STREET_CODE } from "./lanes.ts";
 import { detachedBody, homeCount, homeRects, type Lot, siteOf } from "./lots.ts";
 import {
   chunkOf,
@@ -137,7 +138,7 @@ export function labelStyle(kind: LabelKind, stage: number): LabelStyle | null {
 export function roadLabelKind(kindCode: number): LabelKind {
   if (kindCode === KIND_HIGHWAY) return "highway";
   if (kindCode === KIND_LARGE) return "large";
-  if (kindCode === KIND_MEDIUM) return "medium";
+  if (kindCode === KIND_MEDIUM || kindCode === BUS_STREET_CODE) return "medium";
   return "small";
 }
 

@@ -313,9 +313,15 @@ impl Curbside {
             }
             let node = end_node(net, t.link());
             let after = t.route.links.get(t.leg as usize + 2).copied();
-            out.entering
-                .0
-                .extend(lane_choices(net, conn, t.lane, node, next, after));
+            out.entering.0.extend(lane_choices(
+                net,
+                conn,
+                t.lane,
+                node,
+                next,
+                after,
+                t.is_bus(),
+            ));
         }
         out
     }
@@ -350,7 +356,7 @@ pub(super) fn place(
 ) -> bool {
     let Curbside { ix, entering } = side;
     let t = rows[i].as_mut().expect("置く車がない");
-    let lanes: Vec<LaneId> = net.link_lanes(t.link()).collect();
+    let lanes: Vec<LaneId> = net.lanes_for(t.link(), t.is_bus()).collect();
     let zones = jay.get(&t.link()).map_or(&[][..], Vec::as_slice);
     let spans: SmallVec<[(u32, u32); 2]> = rail
         .on_link(t.link(), t.link_len.0)
@@ -387,7 +393,7 @@ pub(super) fn keep_lane(
     index: usize,
 ) {
     let t = rows[i].as_ref().expect("置く車がない");
-    let lanes: Vec<LaneId> = net.link_lanes(t.link()).collect();
+    let lanes: Vec<LaneId> = net.lanes_for(t.link(), t.is_bus()).collect();
     let same = lanes[index.min(lanes.len() - 1)];
     let fits = |l: LaneId| ix.room_behind(l, t.offset) == Some(t.offset);
     let others: Vec<LaneId> = lanes.iter().copied().filter(|l| *l != same).collect();
@@ -543,7 +549,7 @@ impl LaneState {
 
 /// `next` のリンクで入りうる車線。`from` からつながる車線のうち、その次のリンク `after` へつながる車線にする。
 /// そういう車線がなければ、`from` からつながる車線すべてにする。`from` からつながる車線がなければ、
-/// `next` の車線から同じように選ぶ。
+/// `next` の車線から同じように選ぶ。どれも、路線バスか（`bus`）ほかの車が走る車線に限る。
 pub(super) fn lane_choices(
     net: &Network,
     conn: &Connectors,
@@ -551,6 +557,7 @@ pub(super) fn lane_choices(
     node: NodeId,
     next: LinkId,
     after: Option<LinkId>,
+    bus: bool,
 ) -> SmallVec<[LaneId; 4]> {
     let on = |l: LaneId, link: LinkId| {
         net.lane(l)
@@ -563,20 +570,22 @@ pub(super) fn lane_choices(
                 .any(|c| on(c.to, a))
         })
     };
+    let open: SmallVec<[LaneId; 4]> = net.lanes_for(next, bus).collect();
     let mut pool: SmallVec<[LaneId; 4]> = conn
         .from_lane(node, from)
         .iter()
         .map(|c| c.to)
-        .filter(|l| on(*l, next))
+        .filter(|l| open.contains(l))
         .collect();
     if pool.is_empty() {
-        pool = net.link_lanes(next).collect();
+        pool = open;
     }
     let good: SmallVec<[LaneId; 4]> = pool.iter().copied().filter(reaches).collect();
     if good.is_empty() { pool } else { good }
 }
 
 /// `next` のリンクで入る車線。[`lane_choices`] のうち車の少ない車線にする。同じなら番号の小さい車線にする。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn choose_lane(
     net: &Network,
     conn: &Connectors,
@@ -585,8 +594,9 @@ pub(super) fn choose_lane(
     node: NodeId,
     next: LinkId,
     after: Option<LinkId>,
+    bus: bool,
 ) -> LaneId {
-    lane_choices(net, conn, from, node, next, after)
+    lane_choices(net, conn, from, node, next, after, bus)
         .into_iter()
         .min_by_key(|l| (st.count(*l), *l))
         .expect("候補の車線がない")
@@ -606,7 +616,7 @@ fn junction_lane(
     after: Option<LinkId>,
     room: impl Fn(&LaneId) -> bool,
 ) -> LaneId {
-    let pool = lane_choices(net, conn, t.lane, node, next, after);
+    let pool = lane_choices(net, conn, t.lane, node, next, after, t.is_bus());
     if pool.len() > 1 {
         let index = |l: &LaneId| net.link_lanes(next).position(|x| x == *l);
         let side = match junction::Move::new(net, t.link(), next).bend() {
@@ -1160,7 +1170,7 @@ fn clear_run(
             run = run.min(i64::from(line_of(net, t)) - p);
         } else {
             let next = t.next_link().expect("次のリンクがない");
-            for l in net.link_lanes(next) {
+            for l in net.lanes_for(next, t.is_bus()) {
                 if let Some((a, w)) = st.last(l) {
                     let stops = braking_distance(i64::from(w.0.max(0)));
                     run = run.min(base + a + stops - spacing - p);
@@ -1255,7 +1265,7 @@ fn look(
         let rest = box_reach(net, node, next) + i64::from(t.link_len.0) - at;
         let lanes: SmallVec<[LaneId; 3]> = match to_lane {
             Some(l) => smallvec::smallvec![l],
-            None => net.link_lanes(next).collect(),
+            None => net.lanes_for(next, t.is_bus()).collect(),
         };
         out.inside_end.extend(lanes.into_iter().map(|l| Inside {
             node,
@@ -1282,7 +1292,16 @@ fn look(
     let next = t.next_link().expect("次のリンクがない");
     let after = t.route.links.get(t.leg as usize + 2).copied();
     if !junction::is_junction(net, node) {
-        out.next_lane = Some(choose_lane(net, conn, st, t.lane, node, next, after));
+        out.next_lane = Some(choose_lane(
+            net,
+            conn,
+            st,
+            t.lane,
+            node,
+            next,
+            after,
+            t.is_bus(),
+        ));
         return out;
     }
     let (to_lane, room) = exit_lane(net, conn, st, t, node, next, after, rail);
@@ -1373,7 +1392,7 @@ fn follower_fits(
     }
     let next = t.next_link().expect("次のリンクがない");
     let after = t.route.links.get(t.leg as usize + 2).copied();
-    let &[to_lane] = &lane_choices(net, conn, lane, node, next, after)[..] else {
+    let &[to_lane] = &lane_choices(net, conn, lane, node, next, after, t.is_bus())[..] else {
         return true;
     };
     // 停止線をまだ越えていない前の車は、車線の始まりの手前にいるものとして足す。
@@ -1393,6 +1412,7 @@ fn follower_fits(
                     node,
                     next,
                     a.route.links.get(leg + 2).copied(),
+                    a.is_bus(),
                 )[..]
                     == [to_lane]
         })
@@ -1659,7 +1679,7 @@ pub(super) fn step(
     signals: &signal::Demand,
     rail: &RailCrossings,
     exits: &mut BTreeMap<LinkId, u32>,
-    passed: &mut Vec<(LinkId, u64)>,
+    passed: &mut Vec<(LinkId, u64, bool)>,
 ) -> Vec<usize> {
     // 出発を待っている車を、主体の番号の順に置き直す。
     let waiting: Vec<usize> = (0..rows.len())
@@ -1942,7 +1962,7 @@ pub(super) fn step(
         let e = exits.entry(t.link()).or_insert(0);
         *e = e.saturating_add(1);
         if let Some(from) = t.entered.replace(now) {
-            passed.push((t.link(), now.0 - from.0));
+            passed.push((t.link(), now.0 - from.0, t.is_bus()));
         }
         t.leg += 1;
         (t.waited, t.yielded, t.bound) = (0, 0, None);

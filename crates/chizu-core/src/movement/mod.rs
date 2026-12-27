@@ -813,13 +813,23 @@ impl Trip {
     }
 
     /// いまの経路の番号のリンクに入る。車線を指定しなければ、リンクの最初の車線に入る。
+    /// 区切り `then` を決めたあとで、いまのリンクの車線を、この車が走れる車線にする。
+    fn take_lane(&mut self, net: &Network) {
+        if let Some(l) = net.lanes_for(self.link(), self.is_bus()).next() {
+            self.lane = l;
+        }
+    }
+
     fn enter(&mut self, net: &Network, offset: LaneOffset, lane: Option<LaneId>) {
         self.note_near();
         // 呼ぶ側は `leg` を進めてから呼ぶ。直前のリンクでのずれを、新しいリンクへ移すために覚える。
         let from = (self.leg > 0).then(|| self.shift_on_leg(net, self.leg as usize - 1));
         let link = self.link();
         let (start, step, len) = pos::link_geometry(net, link).expect("経路のリンクがない");
-        let lane = lane.unwrap_or_else(|| net.link_lanes(link).next().expect("リンクに車線がない"));
+        let lane = lane.unwrap_or_else(|| {
+            let mut lanes = net.lanes_for(link, self.is_bus());
+            lanes.next().expect("リンクに車線がない")
+        });
         (self.start, self.step, self.link_len, self.offset, self.lane) =
             (start, step, len, offset, lane);
         self.blend = from.map(|from| lane_shift::Blend {
@@ -1859,8 +1869,10 @@ impl Trips {
             .enumerate()
             .filter_map(advance)
             .collect();
-        let mut passed: Vec<(LinkId, u64)> =
-            walked.iter().flat_map(|w| w.3.iter().copied()).collect();
+        let mut passed: Vec<(LinkId, u64, bool)> = walked
+            .iter()
+            .flat_map(|w| w.3.iter().map(|(l, t)| (*l, *t, false)))
+            .collect();
         let mut arrived: Vec<usize> = walked.iter().filter(|w| w.1).map(|w| w.0).collect();
         let mut occupied = crossing::Occupied::of(net, walked.iter().filter_map(|w| w.2));
         // 長く待った人のいる横断歩道でも、止まりきれる車を止めて、人が渡り始められるようにする。
@@ -1879,8 +1891,8 @@ impl Trips {
             &mut self.exits,
             &mut passed,
         ));
-        for (link, ticks) in passed {
-            self.stats.passed(link, ticks, now);
+        for (link, ticks, bus) in passed {
+            self.note_passed(net, link, ticks, bus);
         }
         self.lights = signal::Lights {
             now,
@@ -1901,7 +1913,7 @@ impl Trips {
             row.as_ref()
                 .is_none_or(|t| self.slots.is_live(slot) && t.is_consistent(net, synced))
         });
-        rows && self.schedules_are_consistent()
+        rows && self.schedules_are_consistent(net)
             && self.stats.covers(net)
             && self
                 .commuters
@@ -2023,6 +2035,7 @@ impl Trips {
                     t.then,
                 ) = (speed, waiting, rejoining, waited, yielded, stalled, then);
                 t.via = via;
+                t.take_lane(net);
                 // いまの位置は、いまのリンクと同じ向きのリンクで表してあるので、そのリンクから
                 // 向きを変えたなら、側も入れ替わる。
                 t.walk.far ^= old_far;
@@ -2138,7 +2151,10 @@ fn make_trip(
     let first = route.links[0];
     let mut t = Trip {
         mode,
-        lane: net.link_lanes(first).next().expect("リンクに車線がない"),
+        lane: net
+            .lanes_for(first, false)
+            .next()
+            .expect("リンクに車線がない"),
         speed: MmPerTick::ZERO,
         waiting: false,
         rejoining: false,

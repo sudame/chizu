@@ -248,3 +248,16 @@ test("種類を変える道具は、道路の途中を押すと、その区間�
   });
   expect(dragged.outcome).toBe("Applied");
 });
+
+test("細い道をバス通りに変え、続きもバス通りで引ける", async ({ page, game }) => {
+  await game.open(T_JUNCTION, 1);
+  await pickTool(page, "upgrade-Bus");
+  const upgraded = await game.outcomeOf(() => game.clickTile(24, 32));
+  expect(upgraded).toMatchObject({ command: "UpgradeRoad", outcome: "Applied" });
+  await page.keyboard.press("Escape");
+  await pickTool(page, "road-Bus");
+  await expect(game.map).toHaveAttribute("data-tool", "road-Bus");
+  await game.clickTile(24, 32);
+  const built = await game.outcomeOf(() => game.clickTile(24, 44));
+  expect(built).toMatchObject({ command: "BuildRoad", outcome: "Applied" });
+});

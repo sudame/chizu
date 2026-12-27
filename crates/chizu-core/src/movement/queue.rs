@@ -26,7 +26,28 @@ const STUCK: u32 = super::junction::RESCUE;
 /// 列に並ぶ車を決めるもの。リンクを抜ける tick と行で、小さいほうが先に出る。
 type Place = (Tick, u32);
 
-/// リンク 1 本の待ち行列。
+/// 1 本の列になって並ぶ所。路線バスだけの車線のあるリンクでは、バスとほかの車が別の列に並ぶ。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(super) struct Track {
+    link: LinkId,
+    /// 路線バスだけの車線の列か。
+    bus: bool,
+}
+
+impl Track {
+    /// 車 `t` が、いまのリンクで並ぶ列。
+    pub(super) fn of(net: &Network, t: &super::Trip) -> Track {
+        Track::on(net, t.link(), t.is_bus())
+    }
+
+    /// 路線バスか（`bus`）ほかの車が、リンク `link` で並ぶ列。
+    fn on(net: &Network, link: LinkId, bus: bool) -> Track {
+        let bus = bus && net.has_bus_lane(link);
+        Track { link, bus }
+    }
+}
+
+/// 列 1 本。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Queue {
     /// 次のリンクへ移る車。出る順に並べる。
@@ -56,21 +77,21 @@ impl Queue {
     }
 }
 
-/// 車のいるリンクの待ち行列。
+/// 車のいる待ち行列。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Queues {
-    links: BTreeMap<LinkId, Queue>,
-    /// 列の先頭が次に出ようとする tick と、そのリンク。`links` から作り直せるので、書き出さない。
+    links: BTreeMap<Track, Queue>,
+    /// 列の先頭が次に出ようとする tick と、その列。`links` から作り直せるので、書き出さない。
     #[serde(skip)]
-    heads: BTreeSet<(Tick, LinkId)>,
+    heads: BTreeSet<(Tick, Track)>,
 }
 
 impl StateHash for Queues {
     fn write_state(&self, h: &mut StateHasher) {
         h.write_len(self.links.len());
         for (l, q) in &self.links {
-            h.write(&l.segment);
-            h.write(&(l.dir as u8));
+            h.write(&l.link.segment);
+            h.write(&(l.link.dir as u8 | u8::from(l.bus) << 1));
             h.write_len(q.cars.len());
             for (at, row) in &q.cars {
                 h.write(at);
@@ -83,29 +104,29 @@ impl StateHash for Queues {
 }
 
 impl Queues {
-    /// リンク `link` の列を `f` で変え、先頭の車が出ようとする tick を直す。車のいなくなったリンクは消す。
-    fn change<R>(&mut self, link: LinkId, f: impl FnOnce(&mut Queue) -> R) -> R {
-        let q = self.links.entry(link).or_default();
+    /// 列 `track` を `f` で変え、先頭の車が出ようとする tick を直す。車のいなくなった列は消す。
+    fn change<R>(&mut self, track: Track, f: impl FnOnce(&mut Queue) -> R) -> R {
+        let q = self.links.entry(track).or_default();
         let before = q.next();
         let out = f(q);
         let (after, empty) = (q.next(), q.len() == 0);
         if before != after {
             if let Some(at) = before {
-                self.heads.remove(&(at, link));
+                self.heads.remove(&(at, track));
             }
             if let Some(at) = after {
-                self.heads.insert((at, link));
+                self.heads.insert((at, track));
             }
         }
         if empty {
-            self.links.remove(&link);
+            self.links.remove(&track);
         }
         out
     }
 
     /// 車を入れる。`place` が `None` なら、リンクの途中に着く車である。
-    fn join(&mut self, link: LinkId, place: Option<Place>) {
-        self.change(link, |q| match place {
+    fn join(&mut self, track: Track, place: Option<Place>) {
+        self.change(track, |q| match place {
             None => q.ending += 1,
             Some(p) => {
                 let k = q.cars.partition_point(|c| *c < p);
@@ -115,8 +136,8 @@ impl Queues {
     }
 
     /// [`Queues::join`] で入れた車を出す。
-    pub(super) fn leave(&mut self, link: LinkId, place: Option<Place>) {
-        self.change(link, |q| match place {
+    pub(super) fn leave(&mut self, track: Track, place: Option<Place>) {
+        self.change(track, |q| match place {
             None => q.ending -= 1,
             Some(p) => {
                 let k = q.cars.binary_search(&p).expect("列に車がいない");
@@ -125,13 +146,13 @@ impl Queues {
         });
     }
 
-    fn count(&self, link: LinkId) -> u64 {
-        self.links.get(&link).map_or(0, Queue::len)
+    fn count(&self, track: Track) -> u64 {
+        self.links.get(&track).map_or(0, Queue::len)
     }
 
-    /// リンク `link` の列で、場所 `place` より前にいる車の行。
-    fn ahead(&self, link: LinkId, place: Place) -> impl Iterator<Item = usize> + '_ {
-        let cars = self.links.get(&link).map_or(&[][..], |q| &q.cars[..]);
+    /// 列 `track` で、場所 `place` より前にいる車の行。
+    fn ahead(&self, track: Track, place: Place) -> impl Iterator<Item = usize> + '_ {
+        let cars = self.links.get(&track).map_or(&[][..], |q| &q.cars[..]);
         let n = cars.partition_point(|c| *c < place);
         cars[..n].iter().map(|c| c.1 as usize)
     }
@@ -146,8 +167,8 @@ impl Queues {
         self.heads = heads.collect();
     }
 
-    /// 列が、車 `cars`（いるリンク、列での場所）とちょうど合うか。
-    pub(super) fn holds(&self, cars: impl Iterator<Item = (LinkId, Option<Place>)>) -> bool {
+    /// 列が、車 `cars`（いる列、列での場所）とちょうど合うか。
+    pub(super) fn holds(&self, cars: impl Iterator<Item = (Track, Option<Place>)>) -> bool {
         let mut expected = Queues::default();
         for (link, place) in cars {
             expected.links.entry(link).or_default().ending += u32::from(place.is_none());
@@ -167,15 +188,15 @@ impl Queues {
     }
 }
 
-/// リンクから車が 1 台出てから、次の車が出られるまでの間（ms）。
-fn headway(net: &Network, link: LinkId) -> u64 {
-    let lanes = net.link_lanes(link).count().max(1) as u64;
+/// 列から車が 1 台出てから、次の車が出られるまでの間（ms）。
+fn headway(net: &Network, track: Track) -> u64 {
+    let lanes = net.lanes_for(track.link, track.bus).count().max(1) as u64;
     QUEUE_MS_PER_CAR / lanes
 }
 
 impl Trips {
     /// 行 `i` の車を、いまのリンクの列に、いまの位置から入れる。
-    pub(super) fn enqueue(&mut self, i: usize) {
+    pub(super) fn enqueue(&mut self, net: &Network, i: usize) {
         let now = self.clock;
         let t = self.rows[i].as_mut().expect("列に入れる車がない");
         let link = t.link();
@@ -186,14 +207,16 @@ impl Trips {
             .stats
             .estimate(link, now)
             .expect("所要時間の表にリンクがない");
+        let delay = super::coarse::own_lane_delay(net, link, t.is_bus(), delay);
         // 待ちはリンクの終わりで起きるので、途中から入っても全部かかり、途中で着くならかからない。
         let ms = free * part / u64::from(t.link_len.0.max(1)) + if last { 0 } else { delay };
         // 切り上げると、リンクの数だけ遅れが積もるので、四捨五入する。
         let ticks = ((ms + MS_PER_TICK / 2) / MS_PER_TICK).max(1);
         let exit = Tick(now.0 + ticks);
         let place = (exit, super::coarse::row_id(i));
-        t.queued(now, place, link, last, part / ticks);
-        self.queues.join(link, (!last).then_some(place));
+        let track = Track::of(net, t);
+        t.queued(now, place, track, last, part / ticks);
+        self.queues.join(track, (!last).then_some(place));
         if last {
             self.due.insert(place);
         }
@@ -204,54 +227,56 @@ impl Trips {
         let now = self.clock;
         let heads = self.queues.heads.iter().take_while(|h| h.0 <= now);
         let mut turns: Vec<_> = heads
-            .map(|&(_, link)| {
-                let (_, i) = self.queues.links[&link].cars[0];
+            .map(|&(_, track)| {
+                let (_, i) = self.queues.links[&track].cars[0];
                 let t = self.rows[i as usize].as_ref().expect("列の車がない");
-                (core::cmp::Reverse(t.waited), i, link)
+                (core::cmp::Reverse(t.waited), i, track)
             })
             .collect();
         // 1 台ぶんの空きを何本ものリンクが取り合うときは、長く待った車から入れる。
         turns.sort_unstable();
         // この tick に空いた場所には、次の tick から入れる。すぐに入れると、先に確かめて待たされた車より、
         // あとで確かめる車が先に入る。
-        let mut freed = BTreeMap::<LinkId, u64>::new();
-        for (_, i, link) in turns {
+        let mut freed = BTreeMap::<Track, u64>::new();
+        for (_, i, track) in turns {
             let row = i as usize;
             let t = self.rows[row].as_mut().expect("列の車がない");
-            let next = t.route.links[t.leg as usize + 1];
+            let bus = t.is_bus();
+            let next = Track::on(net, t.route.links[t.leg as usize + 1], bus);
             let free = freed.get(&next).copied().unwrap_or(0);
-            let full = self.queues.count(next) + free >= capacity_cars(net, next);
+            let full = self.queues.count(next) + free >= capacity_cars(net, next.link, next.bus);
             if full && t.waited < STUCK {
                 // 先頭が出る tick は過ぎたままなので、次の tick にも確かめる。
                 t.waited += 1;
                 continue;
             }
             self.unschedule(row);
-            *freed.entry(link).or_default() += 1;
-            if self.queues.count(link) > 0 {
-                let (at, gap) = (now.0 * MS_PER_TICK, headway(net, link));
-                self.queues.change(link, |q| q.sent(at, gap));
+            *freed.entry(track).or_default() += 1;
+            if self.queues.count(track) > 0 {
+                let (at, gap) = (now.0 * MS_PER_TICK, headway(net, track));
+                self.queues.change(track, |q| q.sent(at, gap));
             }
             let t = self.rows[row].as_mut().expect("列の車がない");
             if let Some(from) = t.entered.replace(now) {
-                self.stats.passed(link, now.0 - from.0, now);
+                self.note_passed(net, track.link, now.0 - from.0, bus);
             }
+            let t = self.rows[row].as_mut().expect("列の車がない");
             t.waited = 0;
             t.leg += 1;
-            let lanes = net.link_lanes(next).count().max(1);
-            let lane = net.link_lanes(next).nth(row % lanes);
+            let lanes = net.lanes_for(next.link, bus).count().max(1);
+            let lane = net.lanes_for(next.link, bus).nth(row % lanes);
             t.enter(net, LaneOffset::START, lane);
             t.blend = None;
-            self.enqueue(row);
+            self.enqueue(net, row);
         }
     }
 
     /// 列の車が、同じ車線で前に並ぶ車の後ろに収まるように下げた位置。
     pub(super) fn behind_queue(&self, t: &super::Trip, at: LaneOffset) -> LaneOffset {
-        let Some((link, place)) = t.queue_place() else {
+        let Some((track, place)) = t.queue_place() else {
             return at;
         };
-        let rows = self.queues.ahead(link, place);
+        let rows = self.queues.ahead(track, place);
         let same = rows.filter(|i| self.rows[*i].as_ref().is_some_and(|c| c.lane == t.lane));
         let back = same.count() as u64 * SPACING_MM;
         let end = u64::from(t.link_len.0).saturating_sub(back);
@@ -313,14 +338,14 @@ mod tests {
         let mut trips = rush(&net, &mut router, 80);
         let route = trips.rows[0].as_ref().unwrap().route.links.clone();
         assert_eq!(route.len(), 3);
-        let room = capacity_cars(&net, route[1]);
+        let room = capacity_cars(&net, route[1], false);
         let (mut fullest, mut jammed) = (0, false);
         let mut last = 0;
         for tick in 0..2_000 {
             trips.begin_tick(&net, Tick(tick), Detail::Links);
             trips.step(&net, &mut router, Tick(tick));
             assert!(trips.is_consistent(&net, true));
-            let n = trips.queues.count(route[1]);
+            let n = trips.queues.count(Track::on(&net, route[1], false));
             assert!(n <= room, "{room} 台のリンクに {n} 台いる");
             fullest = fullest.max(n);
             jammed |= trips.congestion(&net).get(&route[0].segment) == Some(&Congestion::Jammed);
@@ -369,8 +394,8 @@ mod tests {
         let mut router = AstarRouter::new(&net);
         let mut trips = rush(&net, &mut router, 1);
         let next = trips.rows[0].as_ref().unwrap().route.links[1];
-        for _ in 0..capacity_cars(&net, next) {
-            trips.queues.join(next, None);
+        for _ in 0..capacity_cars(&net, next, false) {
+            trips.queues.join(Track::on(&net, next, false), None);
         }
         let entered = (0..1_000).find(|tick| {
             trips.begin_tick(&net, Tick(*tick), Detail::Links);
@@ -450,15 +475,17 @@ mod tests {
         let mut router = AstarRouter::new(&net);
         let good = rush(&net, &mut router, 3);
         assert!(good.is_consistent(&net, true));
-        let link = good.rows[0].as_ref().unwrap().link();
+        let track = Track::of(&net, good.rows[0].as_ref().unwrap());
         let place = good.rows[0].as_ref().unwrap().queue_place().unwrap().1;
         type Case<'a> = (&'a str, &'a dyn Fn(&mut Trips));
         let cases: [Case; 6] = [
-            ("列にいない車", &|t| t.queues.leave(link, Some(place))),
-            ("列にだけいる車", &|t| {
-                t.queues.join(link, Some((Tick(9), 99)));
+            ("列にいない車", &|t| {
+                t.queues.leave(track, Some(place))
             }),
-            ("多く数えた着く車", &|t| t.queues.join(link, None)),
+            ("列にだけいる車", &|t| {
+                t.queues.join(track, Some((Tick(9), 99)));
+            }),
+            ("多く数えた着く車", &|t| t.queues.join(track, None)),
             ("空の列", &|t| t.queues.clear()),
             ("別の計算に残った列", &|t| t.detail = Detail::Whole),
             ("抜ける tick のない予定", &|t| {

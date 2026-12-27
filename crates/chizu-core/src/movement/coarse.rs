@@ -10,7 +10,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::congestion::QUEUE_MS_PER_CAR;
 use super::link_stats::{HOUR_TICKS, MS_PER_TICK};
+use super::queue::Track;
 use super::{SidewalkPos, Trip, Trips, crossing, pos};
 use crate::command::Detail;
 use crate::network::{LaneMode, LinkId, Network};
@@ -25,8 +27,8 @@ pub(super) struct Schedule {
     since: Tick,
     /// `leg` から先のリンクを抜ける tick。最後は、着く tick である。
     ends: Vec<Tick>,
-    /// 区間の計算の車なら、列に入っているリンク、そこが着くリンクか、車の行。`ends` は、そのリンクを抜けるか着く tick だけになる。
-    queue: Option<(LinkId, bool, u32)>,
+    /// 区間の計算の車なら、入っている列、そこが着くリンクか、車の行。`ends` は、そのリンクを抜けるか着く tick だけになる。
+    queue: Option<(Track, bool, u32)>,
 }
 
 impl StateHash for Schedule {
@@ -49,8 +51,8 @@ impl Schedule {
         self.ends[..self.ends.len() - 1].partition_point(|t| *t <= now)
     }
 
-    /// 車の、列に入っているリンクと場所。
-    fn place(&self) -> Option<(LinkId, Option<(Tick, u32)>)> {
+    /// 車の、入っている列と場所。
+    fn place(&self) -> Option<(Track, Option<(Tick, u32)>)> {
         let (link, last, row) = self.queue?;
         Some((link, (!last).then(|| (self.arrival(), row))))
     }
@@ -70,7 +72,7 @@ impl Trip {
         &mut self,
         now: Tick,
         (exit, row): (Tick, u32),
-        link: LinkId,
+        track: Track,
         last: bool,
         speed: u64,
     ) {
@@ -78,12 +80,12 @@ impl Trip {
         self.schedule = Some(Schedule {
             since: now,
             ends: vec![exit],
-            queue: Some((link, last, row)),
+            queue: Some((track, last, row)),
         });
     }
 
-    /// 区間の計算の車の、列に入っているリンクと、そこを抜ける tick と行。
-    pub(super) fn queue_place(&self) -> Option<(LinkId, (Tick, u32))> {
+    /// 区間の計算の車の、入っている列と、そこを抜ける tick と行。
+    pub(super) fn queue_place(&self) -> Option<(Track, (Tick, u32))> {
         let s = self.schedule.as_ref()?;
         let (link, _, row) = s.queue?;
         Some((link, (s.arrival(), row)))
@@ -172,6 +174,15 @@ impl Trip {
 }
 
 impl Trips {
+    /// 車がリンク `link` を `ticks` で抜けたことを、所要時間の表に入れる。専用の車線を走ったバス（`bus`）は、台数だけを
+    /// 数えて時間は見込みのままにする。ほかの車の時間の見込みを、列に並ばないバスで短くしないためである。
+    pub(super) fn note_passed(&mut self, net: &Network, link: LinkId, ticks: u64, bus: bool) {
+        let own = bus && net.has_bus_lane(link);
+        let usual = self.stats.estimate(link, self.clock).filter(|_| own);
+        let ticks = usual.map_or(ticks, |(free, delay)| (free + delay).div_ceil(MS_PER_TICK));
+        self.stats.passed(link, ticks, self.clock);
+    }
+
     /// 粗い計算（区間の計算か一括の計算）で動かしているか。
     pub fn is_coarse(&self) -> bool {
         self.detail != Detail::Fine
@@ -264,7 +275,7 @@ impl Trips {
         self.unschedule(i);
         let car = self.rows[i].as_ref().map(|t| t.mode) == Some(LaneMode::Car);
         if self.detail == Detail::Links && car {
-            return self.enqueue(i);
+            return self.enqueue(net, i);
         }
         let now = self.clock;
         let t = self.rows[i].as_mut().expect("予定を立てる主体がない");
@@ -290,6 +301,7 @@ impl Trips {
                 .stats
                 .estimate(link, Tick(ms / MS_PER_TICK))
                 .expect("所要時間の表にリンクがない");
+            let delay = own_lane_delay(net, link, t.is_bus(), delay);
             // 待ちはリンクの終わりで起きるので、途中から入っても全部かかり、途中で着くならかからない。
             ms += free * part / u64::from(len.max(1)) + if last { 0 } else { delay };
             far += part;
@@ -364,12 +376,12 @@ impl Trips {
     }
 
     /// 読み戻した主体が、粗い計算のときだけ予定を持ち、予定が残りのリンクと、列がその車と合うか。
-    pub(super) fn schedules_are_consistent(&self) -> bool {
+    pub(super) fn schedules_are_consistent(&self, net: &Network) -> bool {
         let good = |(i, t): (usize, &Trip)| match &t.schedule {
             None => !self.is_coarse(),
             Some(s) if self.detail == Detail::Links && t.mode == LaneMode::Car => {
                 let last = t.leg as usize + 1 == t.route.links.len();
-                s.ends.len() == 1 && s.queue == Some((t.link(), last, row_id(i)))
+                s.ends.len() == 1 && s.queue == Some((Track::of(net, t), last, row_id(i)))
             }
             Some(s) => {
                 self.is_coarse()
@@ -444,6 +456,16 @@ impl Trips {
         let done = self.take_due(net, self.clock);
         self.advance_queues(net);
         done
+    }
+}
+
+/// 路線バスだけの車線を走るバス（`bus`）の、リンクを抜けるまでの遅れ（ms）。測った遅れ `delay` はほかの車の列に並ぶ
+/// 時間なので、交差点を 1 台ぶん待つ時間までにする。ほかの車と、専用の車線のないリンクでは `delay` のままにする。
+pub(super) fn own_lane_delay(net: &Network, link: LinkId, bus: bool, delay: u64) -> u64 {
+    if bus && net.has_bus_lane(link) {
+        delay.min(QUEUE_MS_PER_CAR)
+    } else {
+        delay
     }
 }
 

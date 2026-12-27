@@ -51,8 +51,8 @@ test("道路の種類は 2 段目で選び、選ぶと帯の「道路」が押�
   await road.click();
   await expect(menu).toBeVisible();
   await expect(road).toHaveAttribute("aria-expanded", "true");
-  await expect(menu.locator('button[data-tool^="road-"]')).toHaveCount(3);
-  await expect(menu.locator('button[data-tool^="upgrade-"]')).toHaveCount(3);
+  await expect(menu.locator('button[data-tool^="road-"]')).toHaveCount(4);
+  await expect(menu.locator('button[data-tool^="upgrade-"]')).toHaveCount(4);
   await page.locator('button[data-tool="upgrade-Large"]').click();
   await expect(game.map).toHaveAttribute("data-tool", "upgrade-Large");
   await expect(road).toHaveAttribute("aria-pressed", "true");

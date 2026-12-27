@@ -12,10 +12,12 @@ import {
 } from "../protocol/messages.ts";
 import type { Camera, Viewport } from "./camera.ts";
 import {
+  BUS_STREET_CODE,
   carriagewayHalfWidth,
   crossSection,
   HIGHWAY_CODE,
   hasSidewalks,
+  laneWidth,
   roadHalfWidth,
   SIDEWALK_WIDTH,
 } from "./lanes.ts";
@@ -156,7 +158,13 @@ export const EDGE_EXTRA_PX = 1;
 
 // 縮小したときの線の、世界の幅の半分（マス）。決まりの表の幅（小 0.62、中 0.80、大 0.96、高速 1.00）の半分である。
 // 画面での太さは `max(下限, 世界の幅 × 倍率)` で、下限は RoadStyle の minPx（表の下限の半分）にする
-const LINE_HALF: Record<number, number> = { 1: 0.31, 2: 0.4, 3: 0.48, [HIGHWAY_CODE]: 0.5 };
+const LINE_HALF: Record<number, number> = {
+  1: 0.31,
+  2: 0.4,
+  3: 0.48,
+  [HIGHWAY_CODE]: 0.5,
+  [BUS_STREET_CODE]: 0.4,
+};
 
 /** 縮小したときの線の、世界の半分の幅（マス）。斜めの区間は脇のマスの建物にかからない幅に抑える。 */
 export function lineHalfWidth(kindCode: number, a: Tile, b: Tile): number {
@@ -169,7 +177,11 @@ export const ROAD_STYLES: Record<number, RoadStyle> = {
   2: { asphalt: hex("#ffffff"), edge: hex("#b8b2a5"), minPx: 1.1 },
   3: { asphalt: hex("#ffe69a"), edge: hex("#ddb04a"), minPx: 1.6 },
   [HIGHWAY_CODE]: { asphalt: hex("#f7b267"), edge: hex("#d4843a"), minPx: 2.0 },
+  [BUS_STREET_CODE]: { asphalt: hex("#ffffff"), edge: hex("#c7745c"), minPx: 1.1 },
 };
+
+/** バス通りの、路線バスだけが走る車線の塗り。引いたときは車線が見えないので、車道の縁の色で見分ける。 */
+export const BUS_LANE_COLOR = hex("#efc0ae");
 
 export function roadStyle(kindCode: number): RoadStyle {
   return ROAD_STYLES[kindCode] ?? (ROAD_STYLES[1] as RoadStyle);
@@ -214,6 +226,7 @@ export const MARKING_COLORS: Record<number, { center: Color; divider: Color } | 
   2: { center: hex("#d9d3c7"), divider: hex("#e6e1d7") },
   3: { center: hex("#e0b450"), divider: hex("#f0cf7c") },
   [HIGHWAY_CODE]: { center: hex("#ffffff"), divider: hex("#fde3c4") },
+  [BUS_STREET_CODE]: { center: hex("#d9d3c7"), divider: hex("#ffffff") },
 };
 
 /**
@@ -1087,7 +1100,15 @@ export function roadLaneGeometry(segments: Float64Array, nodes: Float64Array): G
     }
   }
   each((a, b, kind) => {
-    geometry.strip(a, b, 0, drawnAsphaltHalf(kind, a, b), roadStyle(kind).asphalt, 0);
+    const half = drawnAsphaltHalf(kind, a, b);
+    geometry.strip(a, b, 0, half, roadStyle(kind).asphalt, 0);
+    if (kind === BUS_STREET_CODE) {
+      // 斜めの区間は車道を細く描くので、車線の塗りもその端に収める
+      const lane = laneWidth(kind) * (half / carriagewayHalfWidth(kind));
+      for (const side of [-1, 1]) {
+        geometry.strip(a, b, side * (half - lane / 2), lane / 2, BUS_LANE_COLOR, 0);
+      }
+    }
   });
   // 車道の縁石の線。斜めの区間には引かない。交差点では、ノードの車道の四角の手前で止める
   each((a, b, kind, n) => {

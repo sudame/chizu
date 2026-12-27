@@ -52,11 +52,16 @@ pub fn ticks_per_second() -> u32 {
     chizu_core::clock::TICKS_PER_SECOND_AT_NORMAL_SPEED
 }
 
-/// 道路の建設費の表。`[小, 中, 大の 1 マスあたりの費用, 1 マスの長さ (mm), 斜め 1 マスの長さ (mm)]`。
+/// 道路の建設費の表。`[小, 中, 大, バス通りの 1 マスあたりの費用, 1 マスの長さ (mm), 斜め 1 マスの長さ (mm)]`。
 /// 画面は、引く前の見積もりをこの表から出す。
 #[wasm_bindgen]
 pub fn road_cost_table() -> Vec<f64> {
-    let kinds = [RoadKind::Small, RoadKind::Medium, RoadKind::Large];
+    let kinds = [
+        RoadKind::Small,
+        RoadKind::Medium,
+        RoadKind::Large,
+        RoadKind::Bus,
+    ];
     kinds
         .map(|k| road_cost_per_tile(k).0 as f64)
         .into_iter()

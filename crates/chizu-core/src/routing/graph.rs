@@ -22,7 +22,7 @@ pub fn speed_limit(kind: SegmentKind) -> MmPerTick {
     match kind {
         // 時速 40km、50km、60km、100km。
         SegmentKind::Road(RoadKind::Small) => MmPerTick(11_111),
-        SegmentKind::Road(RoadKind::Medium) => MmPerTick(13_889),
+        SegmentKind::Road(RoadKind::Medium | RoadKind::Bus) => MmPerTick(13_889),
         SegmentKind::Road(RoadKind::Large) => MmPerTick(16_667),
         SegmentKind::Highway => MmPerTick(27_778),
     }

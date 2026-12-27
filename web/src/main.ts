@@ -76,6 +76,7 @@ import { DetailCache, roofBody } from "./map/detail.ts";
 import { InspectLinks } from "./map/inspect-links.ts";
 import { LabelLayer } from "./map/label-layer.ts";
 import { landOffer } from "./map/land.ts";
+import { BUS_STREET_CODE } from "./map/lanes.ts";
 import {
   abandonPending,
   adoptCreated,
@@ -1116,7 +1117,12 @@ const BUY_EDGE_PX = 2;
 const RAIL_PREVIEW_COLOR: Color = [RAIL_MID_COLOR[0], RAIL_MID_COLOR[1], RAIL_MID_COLOR[2], 0.7];
 const DASH_PX = 8;
 
-const ROAD_CODE: Record<RoadKindName, number> = { Small: 1, Medium: 2, Large: 3 };
+const ROAD_CODE: Record<RoadKindName, number> = {
+  Small: 1,
+  Medium: 2,
+  Large: 3,
+  Bus: BUS_STREET_CODE,
+};
 
 /**
  * 道路を引くときの仮の表示。置けるときは、選んだ種類の塗りの 70% に青の縁、

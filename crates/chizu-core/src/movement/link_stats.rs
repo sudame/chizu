@@ -91,7 +91,7 @@ impl Row {
         let len = u64::from(pos::link_geometry(net, link)?.2.0);
         let kind = net.segment(link.segment)?.kind;
         let (speed, lanes) = match link.mode {
-            LaneMode::Car => (speed_limit(kind), net.link_lanes(link).count() as u64),
+            LaneMode::Car => (speed_limit(kind), net.lanes_for(link, false).count() as u64),
             LaneMode::Sidewalk => (WALK_SPEED, 0),
         };
         Some(Row {

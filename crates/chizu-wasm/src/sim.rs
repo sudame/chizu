@@ -1485,11 +1485,14 @@ impl Sim {
     }
 }
 
-/// 画面に渡す区間の種類の番号。道路は `RoadKind` の値（1〜3）をそのまま使い、高速道路は 4 にする。
+/// 画面に渡す区間の種類の番号。小、中、大の道路は 1〜3、高速道路は 4、バス通りは 5 にする。
 pub fn segment_kind_code(kind: SegmentKind) -> u8 {
     match kind {
-        SegmentKind::Road(k) => k as u8,
+        SegmentKind::Road(chizu_core::RoadKind::Small) => 1,
+        SegmentKind::Road(chizu_core::RoadKind::Medium) => 2,
+        SegmentKind::Road(chizu_core::RoadKind::Large) => 3,
         SegmentKind::Highway => 4,
+        SegmentKind::Road(chizu_core::RoadKind::Bus) => 5,
     }
 }
 

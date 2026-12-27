@@ -41,6 +41,7 @@ pub fn road_cost_per_tile(kind: RoadKind) -> Money {
         RoadKind::Small => Money(250),
         RoadKind::Medium => Money(450),
         RoadKind::Large => Money(750),
+        RoadKind::Bus => Money(550),
     }
 }
 
@@ -227,9 +228,15 @@ impl SegmentKind {
     /// 片側の車の車線の数。
     pub fn car_lanes_per_side(self) -> u8 {
         match self {
-            SegmentKind::Road(k) => k as u8,
-            SegmentKind::Highway => 2,
+            SegmentKind::Road(RoadKind::Small) => 1,
+            SegmentKind::Road(RoadKind::Medium | RoadKind::Bus) | SegmentKind::Highway => 2,
+            SegmentKind::Road(RoadKind::Large) => 3,
         }
+    }
+
+    /// 道路の端の車線を、路線バスだけが走るか。
+    pub fn has_bus_lane(self) -> bool {
+        self == SegmentKind::Road(RoadKind::Bus)
     }
 
     pub fn has_sidewalks(self) -> bool {
@@ -242,7 +249,7 @@ impl SegmentKind {
     pub fn lane_width_mm(self) -> i64 {
         match self {
             SegmentKind::Road(RoadKind::Small) => 1_760,
-            SegmentKind::Road(RoadKind::Medium) => 1_280,
+            SegmentKind::Road(RoadKind::Medium | RoadKind::Bus) => 1_280,
             SegmentKind::Road(RoadKind::Large) => 1_120,
             SegmentKind::Highway => 2_000,
         }
@@ -665,6 +672,23 @@ impl Network {
                     .get(*l)
                     .is_some_and(|l| l.dir == link.dir && l.mode == link.mode)
             })
+    }
+
+    /// リンク `link` に、路線バスだけが走る車線があるか。
+    pub fn has_bus_lane(&self, link: LinkId) -> bool {
+        link.mode == LaneMode::Car
+            && self
+                .segment(link.segment)
+                .is_some_and(|s| s.kind.has_bus_lane())
+    }
+
+    /// リンク `link` の車線のうち、路線バスか（`bus`）、ほかの車が走る車線。[`Network::link_lanes`] の順に返す。
+    pub fn lanes_for(&self, link: LinkId, bus: bool) -> impl Iterator<Item = LaneId> + '_ {
+        let split = self.has_bus_lane(link);
+        self.link_lanes(link)
+            .enumerate()
+            .filter(move |(k, _)| !split || (*k == 0) == bus)
+            .map(|(_, l)| l)
     }
 
     /// 道路が通っているマスの数。

@@ -2996,6 +2996,25 @@
           height: 33px;
         }
       }
+      /* 1 段に並べきれない幅では、引く道具の真下に、同じ種類へ変える道具を置く */
+      @media (max-width: 480px) {
+        #menu-road {
+          flex-direction: column;
+          gap: 4px;
+        }
+        #menu-road .row {
+          justify-content: space-between;
+        }
+        #menu-road .row + .row {
+          padding: 4px 0 0;
+          margin-left: 0;
+          border-top: 1px solid var(--line);
+          border-left: 0;
+        }
+        #menu-road .tool-card {
+          width: 68px;
+        }
+      }
       @media (max-width: 380px) {
         #speeds button,
         #speeds button[data-speed],
@@ -3832,11 +3851,13 @@
           <button type="button" class="tool-card" data-tool="road-Small" aria-pressed="false" aria-label="道路 小">小</button>
           <button type="button" class="tool-card" data-tool="road-Medium" aria-pressed="false" aria-label="道路 中">中</button>
           <button type="button" class="tool-card" data-tool="road-Large" aria-pressed="false" aria-label="道路 大">大</button>
+          <button type="button" class="tool-card" data-tool="road-Bus" aria-pressed="false" aria-label="道路 バス通り">バス通り</button>
         </div>
         <div class="row">
           <button type="button" class="tool-card" data-tool="upgrade-Small" aria-pressed="false" aria-label="小に変える">小</button>
           <button type="button" class="tool-card" data-tool="upgrade-Medium" aria-pressed="false" aria-label="中に変える">中</button>
           <button type="button" class="tool-card" data-tool="upgrade-Large" aria-pressed="false" aria-label="大に変える">大</button>
+          <button type="button" class="tool-card" data-tool="upgrade-Bus" aria-pressed="false" aria-label="バス通りに変える">バス通り</button>
         </div>
       </div>
       <div id="menu-zone" class="tool-menu panel" hidden>

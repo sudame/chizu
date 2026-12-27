@@ -113,7 +113,7 @@ fn heading(step: (i8, i8)) -> u8 {
 pub(super) fn class(kind: SegmentKind) -> u8 {
     match kind {
         SegmentKind::Road(RoadKind::Small) => 1,
-        SegmentKind::Road(RoadKind::Medium) => 2,
+        SegmentKind::Road(RoadKind::Medium | RoadKind::Bus) => 2,
         SegmentKind::Road(RoadKind::Large) => 3,
         SegmentKind::Highway => 4,
     }

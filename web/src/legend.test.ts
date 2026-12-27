@@ -13,7 +13,7 @@ import {
 describe("凡例", () => {
   test("区画・建物・印・施設・道路・移動体の順に並ぶ。交通は主題図の凡例に出す", () => {
     const sections = legendSections();
-    expect(sections.map((s) => s.items.length)).toEqual([5, 5, 2, 7, 4, 1, 2]);
+    expect(sections.map((s) => s.items.length)).toEqual([5, 5, 2, 7, 5, 1, 2]);
     expect(sections[0]?.items.map((i) => i.label)).toEqual([
       "住宅（低密度）",
       "住宅（高密度）",
@@ -34,6 +34,7 @@ describe("凡例", () => {
       "小さい道路",
       "中くらいの道路",
       "大きい道路",
+      "バス通り（赤い車線はバスだけ）",
       "高速道路",
     ]);
   });

@@ -3,11 +3,12 @@
 
 import { cssColor } from "./legend.ts";
 import { GLYPH_PATHS, GLYPH_SCALE } from "./map/facility-symbols.ts";
-import { lanesPerSide } from "./map/lanes.ts";
+import { BUS_STREET_CODE, lanesPerSide } from "./map/lanes.ts";
 import { BUS_ID, lineColorCode } from "./map/lines.ts";
 import { CAR_COLORS } from "./map/mover-colors.ts";
 import { facilityStyle } from "./map/palette.ts";
 import {
+  BUS_LANE_COLOR,
   buildingColor,
   buildingEdgeColor,
   MARKING_COLORS,
@@ -52,7 +53,12 @@ function badge(kind: "add" | "remove" | "change"): string {
   );
 }
 
-const ROAD_KINDS: Readonly<Record<string, number>> = { Small: 1, Medium: 2, Large: 3 };
+const ROAD_KINDS: Readonly<Record<string, number>> = {
+  Small: 1,
+  Medium: 2,
+  Large: 3,
+  Bus: BUS_STREET_CODE,
+};
 /** 車線 1 本の太さ。 */
 const LANE = 4.6;
 
@@ -66,6 +72,12 @@ function road(kind: number, x0: number, x1: number, cars: boolean): string {
   let out =
     rect(x0, mid - half - 1.5, x1 - x0, 2 * half + 3, cssColor(style.edge)) +
     rect(x0, mid - half, x1 - x0, 2 * half, cssColor(style.asphalt));
+  const forBus = kind === BUS_STREET_CODE;
+  if (forBus) {
+    for (const y of [mid - half, mid + half - LANE]) {
+      out += rect(x0, y, x1 - x0, LANE, cssColor(BUS_LANE_COLOR));
+    }
+  }
   const line = (y: number, color: string, dash: string) =>
     path(`M${x0} ${y}H${x1}`, `stroke="${color}" stroke-width="1" ${dash}`);
   out += line(mid, marking === undefined ? "#d9d3c7" : cssColor(marking.center), "");
@@ -79,6 +91,10 @@ function road(kind: number, x0: number, x1: number, cars: boolean): string {
     for (let i = 0; i < 2 * lanes; i++) {
       const y = mid - half + (i + 0.5) * LANE;
       const x = x0 + 6 + ((i * 17) % (x1 - x0 - 18));
+      if (forBus && (i === 0 || i === 2 * lanes - 1)) {
+        out += rect(i === 0 ? x0 + 8 : x1 - 26, y - 1.7, 18, 3.4, lineColorCode(BUS_ID), 'rx="1"');
+        continue;
+      }
       const color = cssColor(CAR_COLORS[(i * 3 + 1) % CAR_COLORS.length] ?? [0.4, 0.4, 0.4]);
       out += rect(x, y - 1.3, 7, 2.6, color, 'rx="1"');
     }

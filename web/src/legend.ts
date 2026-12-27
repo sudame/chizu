@@ -1,7 +1,7 @@
 // 地図の色と印の凡例。色と形は描画で使う定数（map/roads.ts）から取る。主題図の凡例は map/themes.ts が作る。
 
 import { GLYPH_PATHS, GLYPH_SCALE } from "./map/facility-symbols.ts";
-import { HIGHWAY_CODE } from "./map/lanes.ts";
+import { BUS_STREET_CODE, HIGHWAY_CODE } from "./map/lanes.ts";
 import { CAR_COLORS, WALKER_COLOR } from "./map/mover-colors.ts";
 import { type FacilityGlyph, facilityStyle } from "./map/palette.ts";
 import { RAIL_FAR_COLOR, RAIL_MID_COLOR } from "./map/rail.ts";
@@ -64,6 +64,7 @@ const ROADS: [number, string][] = [
   [1, "小さい道路"],
   [2, "中くらいの道路"],
   [3, "大きい道路"],
+  [BUS_STREET_CODE, "バス通り（赤い車線はバスだけ）"],
   [HIGHWAY_CODE, "高速道路"],
 ];
 

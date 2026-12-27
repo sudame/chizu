@@ -23,7 +23,7 @@ pub const MAX_CELLS: u64 = 96 * 96;
 const SAMPLES_PER_SIDE: i64 = 8;
 
 /// 高速道路を表す、道路の種類の番号。通常の道路の `RoadKind` は 1〜3 である。
-const HIGHWAY: u8 = 4;
+const HIGHWAY: u8 = 0x10;
 
 pub const LEGEND: &str = "\
 凡例（重なったときは上のものを出す）
@@ -41,7 +41,7 @@ pub const LEGEND: &str = "\
   S s      信号のある交差点（s は横断歩道を外した腕がある。--layer traffic では混み具合の文字を先に出す）
   Z Y      信号のない交差点。Z は高速道路でないどの腕にも横断歩道があり、Y は横断歩道を外した腕がある
            （--layer traffic では混み具合の文字を先に出す）
-  H 1 2 3  道路（H 高速道路、1 2 3 は Small Medium Large）
+  H 1 2 3 4  道路（H 高速道路、1 2 3 4 は Small Medium Large Bus）
   T        線路（複線。駅の外のマス）
   =        私道の通るマス（私道の敷地の住宅の、端の列。私道の脇の枠もこの列にある。駐車場と建物より先に出す）
   p        建物の駐車場に切り欠いたマス（建物より先に出す。前面の帯のように 1 マスの一部だけの切り欠きも p にする）
