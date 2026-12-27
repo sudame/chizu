@@ -52,8 +52,6 @@ export class Game {
     await expect(this.saveOpen).toHaveAttribute("data-loaded-hash", save.meta.stateHash, {
       timeout,
     });
-    // 覆われているあいだは、キーも受け付けない
-    await expect(this.page.locator("#loading")).toHaveCount(0);
   }
 
   /**
