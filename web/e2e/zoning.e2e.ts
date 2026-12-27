@@ -183,3 +183,21 @@ test("上限まで寄ると、住宅に屋根の線を描き足す", async ({ ga
     .toBeLessThanOrEqual(8);
   await game.expectColor(right - 0.18, bottom - 0.04, "#d3e3c0", 8);
 });
+
+test("引きずっているあいだ、塗れないマスを除いた数だけを区画の色で見せる", async ({
+  page,
+  game,
+}) => {
+  await game.open([ROAD], 1);
+  await pickTool(page, "zone-Commercial");
+  const from = await game.screenOf(40.5, 33.5);
+  const to = await game.screenOf(49.5, 42.5);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 4 });
+  // 道路から 6 マスまでの 10 列
+  await expect(game.map).toHaveAttribute("data-preview-zone-tiles", "60");
+  const result = await game.outcomeOf(() => page.mouse.up());
+  expect(result).toMatchObject({ command: "PaintZone", outcome: "AppliedPartly" });
+  await expect(page.locator("#tool-message")).toHaveText("区画を塗った");
+});
