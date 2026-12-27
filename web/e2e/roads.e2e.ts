@@ -282,6 +282,13 @@ test("道路を押すと、欄の矢印で、区間か通りの端までを一�
   const arrows = page.locator("#inspect-links .way-head");
   await expect(way("both")).toHaveAttribute("aria-pressed", "true");
   await expect(arrows).toHaveCount(0);
+  // 押す前に、範囲の名前と、指している向きが地図の道路に出る
+  const tag = page.locator("#inspect-links .range-tag");
+  await expect(tag).toHaveText("この区間だけ");
+  await way("along").hover();
+  await expect(arrows).not.toHaveCount(0);
+  await inspector.locator(".card-head").hover();
+  await expect(arrows).toHaveCount(0);
   const money = await game.money();
   const result = await game.outcomeOf(() => way("along").click());
   expect(result).toMatchObject({ command: "SetOneWay", outcome: "Applied" });
@@ -292,6 +299,7 @@ test("道路を押すと、欄の矢印で、区間か通りの端までを一�
   const segment = await arrows.count();
 
   await inspector.locator('[data-road-scope="street"]').click();
+  await expect(tag).toHaveText("通りの端まで");
   // 通りの残りは両方の向きのままなので、どれも押した形にならない
   await expect(inspector.locator('[data-road-way][aria-pressed="true"]')).toHaveCount(0);
   await game.outcomeOf(() => way("back").click());

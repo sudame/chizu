@@ -1981,24 +1981,23 @@
       }
       /* 道路の、車の通る向きと、それを変える範囲 */
       #inspector .flow-picker {
-        display: flex;
-        gap: 8px;
+        display: grid;
+        gap: 6px;
       }
       #inspector .flow-picker > div {
         display: flex;
-        flex: 3;
         overflow: hidden;
         border: 1px solid var(--line);
         border-radius: var(--r-button);
       }
-      #inspector .flow-picker > .scopes {
-        flex: 2;
-      }
       #inspector .flow-picker button {
-        display: grid;
+        display: flex;
         flex: 1;
-        place-items: center;
-        height: 44px;
+        flex-direction: column;
+        gap: 1px;
+        align-items: center;
+        justify-content: center;
+        height: 52px;
         padding: 0;
         color: var(--ink-sub);
         cursor: pointer;
@@ -2009,8 +2008,48 @@
         border-left: 1px solid var(--line);
       }
       #inspector .flow-picker svg {
-        width: 28px;
-        height: 28px;
+        width: 26px;
+        height: 26px;
+      }
+      #inspector .flow-picker small {
+        font-size: 12px;
+        line-height: 1.2;
+        color: inherit;
+        white-space: nowrap;
+      }
+      /* いまの混み具合 */
+      #inspector .congestion {
+        display: flex;
+        gap: 4px;
+        align-items: center;
+        font-weight: 600;
+        color: var(--tone);
+      }
+      #inspector .congestion svg {
+        width: 24px;
+        height: 24px;
+      }
+      #inspector .congestion small,
+      #inspector .cap {
+        font-size: 12px;
+        font-weight: 400;
+        color: var(--ink-sub);
+      }
+      #inspector .cap {
+        display: flex;
+        gap: 4px;
+        align-items: baseline;
+        margin: 0;
+      }
+      #inspector .cap b {
+        font-size: 14px;
+        color: var(--ink);
+      }
+      #inspector .cap small {
+        margin-left: auto;
+      }
+      #inspector .movers .stat {
+        font-size: 13px;
       }
       #inspector .flow-picker button:hover {
         background: var(--hover);
@@ -2353,6 +2392,21 @@
       }
       #inspect-links .dotted {
         stroke-dasharray: 0.1 8;
+      }
+      #inspect-links .picked {
+        stroke-linecap: butt;
+      }
+      #inspect-links .range-end path:not(.halo) {
+        stroke: var(--accent);
+        stroke-width: 5px;
+      }
+      #inspect-links .range-tag rect {
+        fill: var(--accent);
+        stroke: #fff;
+        stroke-width: 2px;
+      }
+      #inspect-links .range-tag text {
+        font-size: 12px;
       }
       #inspect-links .way-head path {
         stroke: #fff;

@@ -47,9 +47,11 @@ import { setupHudPanel, trackHeight } from "./hud-panel.ts";
 import { burningCard, inspectCard, setupInspectCard } from "./inspect-card.ts";
 import { type InspectDetail, parseInspectDetail } from "./inspect-detail.ts";
 import {
+  type FlowWay,
   flowCommand,
   parseRoadDetail,
   type RoadDetail,
+  type RoadFlow,
   type RoadScope,
   roadCard,
 } from "./inspect-road.ts";
@@ -2540,6 +2542,8 @@ let inspectedDetail: Pick<InspectDetail | RoadDetail, "bounds"> | null = null;
 let stationSide: StationSide = "board";
 /** 道路の欄で、向きを変える範囲。 */
 let roadScope: RoadScope = "segment";
+/** 道路の欄の、カーソルで指している向き。押す前に、地図の道路に見せる。 */
+let pointedWay: FlowWay | null = null;
 /**
  * 最後に出した道路の、両端のマス。種類や向きを変えた道路と、取り消しで戻った道路は、別の区間に作り直されて識別子が変わる。
  * 区間が見つからなくなったら、この両端で引き直す。
@@ -2577,6 +2581,10 @@ const showCard = setupInspectCard(
     if ("scope" in pick) {
       roadScope = pick.scope;
       showInspected(inspectShown.view, inspectShown.data);
+      revealRange(road.flows[roadScope]);
+    } else if ("preview" in pick) {
+      pointedWay = pick.preview;
+      showInspected(inspectShown.view, inspectShown.data);
     } else if (road.flows[roadScope].now !== pick.way) {
       sendCommand(flowCommand(road.flows[roadScope], pick.way));
       requestInspect();
@@ -2595,6 +2603,32 @@ function fitInset() {
     bottom: 112,
   };
 }
+/** 向きを変える範囲の端が画面の外か欄の下にあれば、押す前にどこまで変わるかが見えるよう、範囲が収まるまで引く。 */
+function revealRange({ line }: RoadFlow): void {
+  const [inset, view] = [fitInset(), viewport()];
+  const hidden = [
+    { x: line.ax, y: line.ay },
+    { x: line.bx, y: line.by },
+  ].some((end) => {
+    const p = camera.worldToScreen(end.x, end.y, view);
+    return (
+      p.x < inset.left ||
+      p.x > view.width - inset.right ||
+      p.y < inset.top ||
+      p.y > view.height - inset.bottom
+    );
+  });
+  if (hidden) {
+    stopGlide();
+    const bounds = {
+      minX: Math.min(line.ax, line.bx) - 1,
+      minY: Math.min(line.ay, line.by) - 1,
+      maxX: Math.max(line.ax, line.bx) + 1,
+      maxY: Math.max(line.ay, line.by) + 1,
+    };
+    camera.fit(bounds, view, inset);
+  }
+}
 /** 押したものの絵と、地図の線を出す。null なら消す。`data` は inspect_detail の数の並び。 */
 function showInspected(view: InspectView | null, data: number[] = []): void {
   inspectShown = { view, data };
@@ -2609,7 +2643,7 @@ function showInspected(view: InspectView | null, data: number[] = []): void {
     const road = parseRoadDetail(data);
     inspectedDetail = road;
     showCard(road === null ? "" : roadCard(view, road, roadScope));
-    inspectLinks.showRoad(road, roadScope);
+    inspectLinks.showRoad(road, roadScope, pointedWay, view.highway);
     return;
   }
   const detail = view === null ? null : parseInspectDetail(data);
@@ -2986,6 +3020,7 @@ function clickTile(at: Tile): void {
     inspected = { kind: "tile", x: at.x, y: at.y };
     roadEnds = null;
     roadScope = "segment";
+    pointedWay = null;
     tapped = cursorPoint;
     requestInspect();
   }

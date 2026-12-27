@@ -72,7 +72,8 @@ describe("roadCard", () => {
     expect(html).toContain('class="hour bad now" title="7 時台：60 台、詰まる"');
     expect(html).toContain('class="hour mid" title="17 時台：30 台、混む"');
     expect(html).toContain("いちばん多いのは 7 時台の 60 台。混むのは 7 時台、17 時台");
-    expect(html).toContain('aria-label="直近 24 時間に通った車 90/24h"');
+    expect(html).toContain("<span>1 日に通る車</span><b>90</b> 台<small>7 時台が最多</small>");
+    expect(html).toContain("<small>いま</small>渋滞");
   });
 
   it("行き先を区画ごとにまとめ、通らない手段は出さない", () => {
@@ -99,7 +100,7 @@ describe("roadCard", () => {
     ]);
     expect(html).toContain('title="西への一方通行"');
     // 右向きの矢印の絵を、道路の向きに回す
-    expect(html.match(/rotate: -?\d+deg/g)?.slice(0, 3)).toEqual([
+    expect(html.match(/rotate: -?\d+deg/g)?.slice(2)).toEqual([
       "rotate: 180deg",
       "rotate: 0deg",
       "rotate: 0deg",
@@ -112,6 +113,14 @@ describe("roadCard", () => {
       ["both", "open"],
       ["along", "closed"],
     ]);
+    // 薄い矢印があるときだけ、押せない理由を添える
+    expect(card(DATA, "street")).toContain("選べない");
+    expect(card(DATA)).not.toContain("選べない");
+  });
+
+  it("ボタンに短い言葉を添え、範囲、向きの順に並べる", () => {
+    const texts = [...card(DATA).matchAll(/<small>([^<]+)<\/small><\/button>/g)].map((m) => m[1]);
+    expect(texts).toEqual(["この区間だけ", "通りの端まで", "一方通行", "両方向", "一方通行"]);
   });
 
   it("通りの一部でない道路には範囲のボタンを出さず、高速道路には向きのボタンも出さない", () => {
