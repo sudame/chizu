@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inspectCard, toneOf } from "./inspect-card.ts";
+import { burningCard, inspectCard, toneOf } from "./inspect-card.ts";
 import { type InspectDetail, parseInspectDetail } from "./inspect-detail.ts";
 import type { BuildingView, FacilityView } from "./inspector.ts";
 
@@ -26,6 +26,15 @@ const DETAIL = parseInspectDetail([
 ]) as InspectDetail;
 
 const count = (html: string, needle: string) => html.split(needle).length - 1;
+
+describe("burningCard", () => {
+  it("消し止められそうにないときだけ、消防分署の道具を出す", () => {
+    const card = (cover: number) =>
+      burningCard({ x: 0, y: 0, ticksLeft: 300, cover }, "<svg></svg>");
+    expect(card(49)).toContain('data-inspect-tool="service-FireHouse"');
+    expect(card(50)).not.toContain("data-inspect-tool");
+  });
+});
 
 describe("inspectCard", () => {
   it("住宅は、住民を 1 人ずつ人の形で並べ、色で幸福度を示す", () => {

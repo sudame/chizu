@@ -2949,12 +2949,31 @@
       }
       #inspector .burning {
         display: flex;
-        gap: 12px;
+        flex-wrap: wrap;
+        gap: 6px 12px;
         align-items: center;
         padding: 6px 8px;
         color: var(--tone);
         border: 2px solid var(--tone);
         border-radius: var(--r-button);
+      }
+      #inspector .burning-fix {
+        display: flex;
+        flex: 1 0 100%;
+        gap: 4px;
+        align-items: center;
+        justify-content: center;
+        height: 40px;
+        padding: 0 8px;
+        font-weight: 700;
+        color: #fff;
+        background: var(--accent);
+        border: 0;
+        border-radius: var(--r-button);
+        cursor: pointer;
+      }
+      #inspector .burning-fix:hover {
+        filter: brightness(1.1);
       }
 
       /* 幅 900px 以下では、下の道具の帯が左下と右下の部品に届くので、部品を帯の上へ上げる */
