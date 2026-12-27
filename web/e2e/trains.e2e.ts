@@ -81,9 +81,9 @@ for (const layer of ["traffic", "transit"]) {
     await game.open(TRAIN_UNDER_PASSAGE, 48, 100);
     await expect(game.map).toHaveAttribute("data-first-train-car", /^22\.25,30\.7/);
     await chooseLayer(page, layer);
-    // 列車は手前の線路（y = 30.7）に、駅の端から端まで停まっている。通路（x 29.4〜30）の脇には車体の縁が見える
+    // 列車は手前の線路（y = 30.7）に、駅の端から端まで停まっている。通路（x 30.2〜30.8）の脇には車体の縁が見える
     await game.expectColor(29.1, 30.83, LINE_COLOR, 6);
-    await game.expectColor(29.7, 30.83, layer === "transit" ? "#dcdfe1" : "#c5ccd5", 6);
+    await game.expectColor(30.4, 30.83, layer === "transit" ? "#c1cbd5" : "#8ea3bd", 6);
   });
 }
 

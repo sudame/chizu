@@ -9,8 +9,8 @@ import { layout } from "../protocol/snapshot.ts";
 import { TICKS_PER_SECOND } from "./mover-interpolation.ts";
 import { KIND_MISSED, KIND_WALK, STILL_BIT } from "./movers.ts";
 import { PARKED_CAR_WORDS, type ParkedCars, type TileRect } from "./parked.ts";
-import { type RailStation, stationFrame } from "./rail.ts";
 import { showsMovers } from "./stages.ts";
+import { type RailStation, stationFrame } from "./station.ts";
 
 /** ホームに立てる範囲。間口に沿う位置の端と、線路の中心から離れる幅（マス）。前のホームは駅舎の手前まで。 */
 const EDGE = 4.8;

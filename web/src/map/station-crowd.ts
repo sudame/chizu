@@ -5,7 +5,7 @@
 
 import { SYMBOL_BORDER } from "./facility-symbols.ts";
 import type { PlatformRecord } from "./platform-crowd.ts";
-import type { RailStation } from "./rail.ts";
+import type { RailStation } from "./station.ts";
 import { CROWD_LEVELS, crowdLevel } from "./transit.ts";
 
 /** 列車 1 本の定員。chizu-core の TRAIN_CAPACITY と同じ。 */

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { TRAFFIC_LEVELS } from "./layers.ts";
 import type { RailLineInfo } from "./lines.ts";
-import type { RailStation } from "./rail.ts";
 import { VERTEX_FLOATS } from "./roads.ts";
+import type { RailStation } from "./station.ts";
 import { STATION_WALK_RADIUS } from "./tools.ts";
 import {
   CROWD_LEVELS,
