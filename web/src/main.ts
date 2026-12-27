@@ -1848,6 +1848,8 @@ function updatePreview(): void {
   let info = "";
   let infoText = "";
   let tag = EMPTY_TAG;
+  // 中核の答えを待つあいだは、説明の行を書き直さず、ちらつかせない
+  let waiting = false;
   if (holdsBusStreet()) {
     geometry = new Geometry(cursor ?? { x: 0, y: 0 });
     drawBusStreets(geometry);
@@ -1908,6 +1910,7 @@ function updatePreview(): void {
     } else if (to.x !== from.x || to.y !== from.y) {
       const key = requestRailProbe(from, to);
       const answer = railShown?.key === key ? railShown : null;
+      waiting = answer === null;
       // 答えが届くまでは、引けるものとして示す
       const ok = answer === null || answer.reason === null;
       const length = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y));
@@ -2058,6 +2061,7 @@ function updatePreview(): void {
       // 実際に消える区間、施設、建物を、範囲より先に（下に）塗る
       const key = requestBulldozePreview(min, max);
       const preview = bulldozeShown?.key === key ? bulldozeShown.preview : null;
+      waiting = preview === null;
       if (preview !== null) {
         for (const t of removedRoadTiles(preview)) {
           geometry.square(t, ROAD_VISUAL_HALF, BULLDOZE_REACH_FILL_COLOR, MIN_PX);
@@ -2351,7 +2355,15 @@ function updatePreview(): void {
       if (offer.state !== "owned" && overview !== null) {
         tag = {
           refused: offer.state === "denied" ? offer.text.replace("買えない：", "") : null,
-          chips: [costChip(overview.chunkPrice, money)],
+          chips: [
+            costChip(overview.chunkPrice, money),
+            {
+              icon: "i-land",
+              label: "あと",
+              text: (overview.slots - overview.bought).toLocaleString("ja-JP"),
+              tone: "soft",
+            },
+          ],
         };
       }
     }
@@ -2376,7 +2388,14 @@ function updatePreview(): void {
   busTrash.toggleAttribute("data-refused", busGrip?.kind === "move" && !busGrip.removable);
   mapCanvas.toggleAttribute("data-panning", pointer?.mode === "pan");
   renderer?.roads.setPreview(geometry);
-  showToolInfo(infoText || info || toolHint(tool, touchScreen.matches), tag);
+  if (!waiting) {
+    // 使い方の文は札に出ないので、いつも見せる
+    const estimate = infoText || info;
+    showToolInfo(
+      estimate || toolHint(tool, touchScreen.matches),
+      estimate === "" ? EMPTY_TAG : tag,
+    );
+  }
   cursorTag.show(tag);
 }
 

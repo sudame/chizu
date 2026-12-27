@@ -88,7 +88,7 @@ export function lossChips(
     }));
 }
 
-/** 引くとできる踏切の数と、そのために減る列車の本数。踏切ができなければ並べない。 */
+/** 引くとできる踏切の数と、そのために下がる列車の本数の上限。踏切ができなければ並べない。 */
 export function crossingChips(probe: RoadProbe | null): Chip[] {
   if (probe === null || probe.crossings === 0) {
     return [];
@@ -96,7 +96,7 @@ export function crossingChips(probe: RoadProbe | null): Chip[] {
   const fewer = probe.lowered.reduce((sum, l) => sum + l.before - l.after, 0);
   return [
     { icon: "i-rail", label: "踏切", text: `+${n(probe.crossings)}` },
-    ...lossChips([["i-train", fewer, "列車"]]),
+    ...lossChips([["i-train", fewer, "本数の上限"]]),
   ];
 }
 

@@ -91,7 +91,7 @@ describe("visiblePart", () => {
 });
 
 describe("crossingChips", () => {
-  test("できる踏切の数と、減る列車の本数を並べる", () => {
+  test("できる踏切の数と、下がる本数の上限を並べる", () => {
     expect(crossingChips(null)).toEqual([]);
     expect(crossingChips({ crossings: 0, lowered: [] })).toEqual([]);
     expect(crossingChips({ crossings: 1, lowered: [] })).toEqual([
@@ -103,7 +103,7 @@ describe("crossingChips", () => {
     ];
     expect(crossingChips({ crossings: 2, lowered })).toEqual([
       { icon: "i-rail", label: "踏切", text: "+2" },
-      { icon: "i-train", label: "列車", text: "−3", tone: "bad" },
+      { icon: "i-train", label: "本数の上限", text: "−3", tone: "bad" },
     ]);
   });
 });
