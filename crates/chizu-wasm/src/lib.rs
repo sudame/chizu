@@ -346,8 +346,8 @@ impl Simulation {
         .collect()
     }
 
-    /// 駅を間口のマス (x, y) に置いたときの、向き 0〜3 ごとの `[出入口の x, y, 徒歩圏の世帯, 車を持てない世帯]`。
-    /// 置けない向きは null。
+    /// 駅を間口のマス (x, y) に置いたときの、向き 0〜3 ごとの
+    /// `[徒歩圏の世帯, 車を持てない世帯, 出入口の x, y]`。出入口が 2 つなら x と y を続ける。置けない向きは null。
     pub fn station_probe(&self, x: f64, y: f64) -> Result<js_sys::Array, JsError> {
         let coord = |v: f64| {
             (v.fract() == 0.0 && v.abs() <= 9_007_199_254_740_991.0)
