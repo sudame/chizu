@@ -1,4 +1,5 @@
-// 移動体の色（docs/map-style.md の「移動体」）。車は移動体の ID から決めた色にばらつかせ、歩く人は車にない赤紫にする。
+// 移動体の色（docs/map-style.md の「移動体」）。車は移動体の ID から決めた色にばらつかせ、歩く人は車にない紫にする。
+// 赤は、制動灯、渋滞、火事など、困りごとの印に取っておく。
 // 色はどれも鮮やかな色にし、地面、道路の塗りと縁、歩道、路面の線のどの色からも離す。
 // 信号の台と灯火（青、黄、赤）の色からも離す（mover-colors.test.ts）。
 // 白、銀、黄、橙の車は、道路の白と黄、高速道路の橙、横断歩道の縞と見分けられないので使わない。
@@ -19,12 +20,12 @@ export const CAR_COLORS: readonly Rgb[] = [
   "#3c7652",
 ].map(hexRgb);
 
-export const WALKER_COLOR: Rgb = hexRgb("#d6336c");
+export const WALKER_COLOR: Rgb = hexRgb("#703ab5");
 
 /** 人の形が見える細部の段での、服の色。引いたときの丸は、見分けやすいよう WALKER_COLOR だけにする。 */
 export const CLOTHES_COLORS: readonly Rgb[] = [
-  "#d6336c",
-  "#e8590c",
+  "#8a4f7d",
+  "#d98a3d",
   "#f2b01e",
   "#2f9e63",
   "#2b7fd4",
