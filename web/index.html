@@ -3481,6 +3481,31 @@
       #first-steps-close:hover {
         background: var(--hover);
       }
+      /* 指では、欄の中の小さなボタンを押しやすい大きさにする。× は、見た目の位置を保って押せる範囲だけ広げる */
+      @media (pointer: coarse) {
+        #inspector-close,
+        #first-steps-close {
+          flex: none;
+          width: 40px;
+          height: 40px;
+          margin: -8px;
+        }
+        #inspector .lot-fee-row button {
+          width: 36px;
+          height: 36px;
+          font-size: 16px;
+        }
+        #inspector summary,
+        #legend summary {
+          align-items: center;
+          min-height: 36px;
+          line-height: 36px;
+        }
+        .upgrade-button,
+        #controls .chip {
+          min-height: 36px;
+        }
+      }
 
       /* display を決めた部品も、hidden のときは隠す */
       .tool-menu[hidden],
