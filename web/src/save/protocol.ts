@@ -42,7 +42,11 @@ export function savedView(value: unknown): SavedView | null {
  * IndexedDB の 1 枠に書くもの。commands は記録を encode したもの。state は街の状態を書き出したもので、
  * 街の状態を入れる前の保存データにはない。読み込むときは state があればそこから開き、なければ記録を再生する。
  */
-export type SaveRecord = SaveContent & { slot: SlotId };
+export type SaveRecord = SaveContent & {
+  slot: SlotId;
+  /** ファイルから開いた街なら、開いたときの記録。いまの記録と同じなら、開いてから何も操作していない。 */
+  openedCommands?: ArrayBuffer;
+};
 
 /** 1 つの街の保存データ。枠にも、ダウンロードするファイルにも、これを書く。 */
 export type SaveContent = {
@@ -129,6 +133,22 @@ export function isSaveMeta(value: unknown): value is SaveMeta {
 
 export function isSaveRecord(value: unknown): value is SaveRecord {
   return isObject(value) && isSlotId(value.slot) && isSaveContent(value);
+}
+
+/**
+ * 自動保存を「自動保存（前の街）」へ退避するか。何も操作していない街と、ファイルから開いただけの街は退避しない。
+ * 手元のファイルから開き直せるのに、退避してある、ほかに残っていない街を消してしまうためである。
+ */
+export function worthRetiring(record: SaveRecord): boolean {
+  if (record.meta.commandCount === 0) {
+    return false;
+  }
+  const opened = record.openedCommands;
+  if (!(opened instanceof ArrayBuffer) || opened.byteLength !== record.commands.byteLength) {
+    return true;
+  }
+  const now = new Uint8Array(record.commands);
+  return new Uint8Array(opened).some((b, i) => b !== now[i]);
 }
 
 export function isSaveContent(value: unknown): value is SaveContent {

@@ -9,6 +9,7 @@ import {
   savedPicture,
   savedView,
   unreadableReason,
+  worthRetiring,
 } from "./protocol.ts";
 
 const record: SaveRecord = {
@@ -35,6 +36,22 @@ describe("保存データ", () => {
   it("記録の形式の版が違えば読めない", () => {
     expect(unreadableReason(record, 1)).toBeNull();
     expect(unreadableReason(record, 2)).toContain("読めない");
+  });
+
+  it("操作していない街と、ファイルから開いただけの街は退避しない", () => {
+    const commands = new Uint8Array([1, 2, 3]).buffer;
+    const played = { ...record, commands };
+    expect(worthRetiring(played)).toBe(true);
+    expect(worthRetiring({ ...played, meta: { ...record.meta, commandCount: 0 } })).toBe(false);
+    expect(worthRetiring({ ...played, openedCommands: commands.slice(0) })).toBe(false);
+    // 取り消して別の操作をすると、件数は同じで中身が変わる
+    for (const opened of [
+      [1, 2, 4],
+      [1, 2],
+    ]) {
+      const openedCommands = new Uint8Array(opened).buffer;
+      expect(worthRetiring({ ...played, openedCommands })).toBe(true);
+    }
   });
 
   it("値の壊れたものを受け付けない", () => {

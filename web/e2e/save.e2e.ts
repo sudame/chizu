@@ -289,6 +289,22 @@ test("遊んでいる途中でファイルを開くと、いまの街を「自�
   await chooseFile(page, "#save-open-file", file);
   await expect(game.saveOpen).toHaveAttribute("data-loaded-money", before);
   await expect(game.saveOpen).toHaveAttribute("data-last-slot", "auto");
+  // 開いただけのファイルの街は退避しないので、続けて開いても、遊んでいた街が残る
+  await openHudDetails(page);
+  await game.saveOpen.click();
+  await page.evaluate(() => {
+    document.body.dataset.beforeReload = "";
+  });
+  await chooseFile(page, "#save-open-file", file);
+  await expect(page.locator("body[data-before-reload]")).toHaveCount(0);
+  await expect(game.saveOpen).toHaveAttribute("data-loaded-money", before);
+  await expect(game.saveOpen).toHaveAttribute("data-last-slot", "auto");
+  await page.reload();
+  // 開いた直後の自動保存にも、ファイルに入っていた街の絵が付く
+  await expect(slot(page, "auto").locator(".save-picture img")).toHaveJSProperty(
+    "naturalWidth",
+    320,
+  );
   await game.openSlot("auto-previous");
   await expect(game.saveOpen).toHaveAttribute("data-loaded-money", money);
 });
@@ -317,6 +333,27 @@ test("街の状態の版が古いファイルは、記録から作り直して�
   await chooseFile(page, "#start-file", old);
   await expect(game.saveOpen).toHaveAttribute("data-from-state", "false");
   await expect(game.saveOpen).toHaveAttribute("data-loaded-hash", header.meta.stateHash);
+});
+
+test("自動保存を持たないタブでは、保存の画面を開くたびに、いまの街を残さないことを確かめる", async ({
+  page,
+  game,
+  context,
+}) => {
+  await game.start();
+  const second = await context.newPage();
+  await drawSlowly(second);
+  await second.goto(page.url());
+  await expect(second.locator("#hud")).toHaveAttribute("data-tick", /./);
+  await openHudDetails(second);
+  const button = second.locator("#save-open-file");
+  for (let i = 0; i < 2; i++) {
+    await second.locator("#save-open").click();
+    await expect(button).not.toHaveAttribute("data-armed");
+    await button.click();
+    await expect(button).toHaveAttribute("data-armed", "");
+    await second.keyboard.press("Escape");
+  }
 });
 
 test("街のファイルでないファイルは、理由を示して断り、いまの街を続ける", async ({ page, game }) => {

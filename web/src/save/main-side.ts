@@ -19,6 +19,7 @@ import {
   savedPicture,
   savedView,
   unreadableReason,
+  worthRetiring,
 } from "./protocol.ts";
 import { SaveStore } from "./store.ts";
 
@@ -94,7 +95,17 @@ export function setupSaves(
   let storage = true;
   let autoSave = true;
   // 読み込みを頼んだ街。読み込んだあと、作り直した状態ハッシュと比べる
-  let loading: { name: string; fromFile: boolean; content: SaveContent } | null = null;
+  let loading: {
+    name: string;
+    fromFile: boolean;
+    content: SaveContent;
+    openedCommands: ArrayBuffer | null;
+  } | null = null;
+
+  // 遊んでいる街をファイルから開いたなら、開いたときの記録
+  let openedCommands: ArrayBuffer | null = null;
+  // ファイルの街を開いた直後の自動保存に添える見え方。地図の表が届く前なので、いまの画面からは取れない
+  let openedLook: Pick<SaveContent, "view" | "picture" | "population"> | null = null;
 
   const startDialog = make("dialog", "", { id: "save-start" });
   const startList = make("div", "", { class: "save-cards" });
@@ -297,7 +308,9 @@ export function setupSaves(
     if (trouble !== null) {
       button.dataset.unreadable = "true";
     } else if (record !== undefined) {
-      button.addEventListener("click", () => load(record, SLOT_NAMES[record.slot], false));
+      button.addEventListener("click", () =>
+        load(record, SLOT_NAMES[record.slot], false, record.openedCommands ?? null),
+      );
     }
     return button;
   }
@@ -322,6 +335,7 @@ export function setupSaves(
 
   function renderSaveList(): void {
     openFileButton.disabled = !storage;
+    delete openFileButton.dataset.armed;
     saveList.replaceChildren(
       ...MANUAL_SLOTS.map((slot) => {
         const button = slotCard(
@@ -359,8 +373,13 @@ export function setupSaves(
     }
   };
 
-  function load(content: SaveContent, name: string, fromFile: boolean): void {
-    loading = { name, fromFile, content };
+  function load(
+    content: SaveContent,
+    name: string,
+    fromFile: boolean,
+    openedCommands: ArrayBuffer | null,
+  ): void {
+    loading = { name, fromFile, content, openedCommands };
     setStartBusy(true);
     startMessage.textContent = `${name}を読み込んでいる`;
     progress.hidden = false;
@@ -380,7 +399,7 @@ export function setupSaves(
   /** 次の自動保存で消えないように、前の街の自動保存を「自動保存（前の街）」へ退避する。 */
   async function retireAutoSave(): Promise<void> {
     const previous = records.get("auto");
-    if (storage && autoSave && previous !== undefined) {
+    if (storage && autoSave && previous !== undefined && worthRetiring(previous)) {
       const moved: SaveRecord = { ...previous, slot: "auto-previous" };
       await (await storePromise).put(moved);
       records.set(moved.slot, moved);
@@ -406,10 +425,7 @@ export function setupSaves(
       return;
     }
     try {
-      // 何も建てていない街は残さない。退避してある本物の街を消してしまうためである
-      if ((records.get("auto")?.meta.commandCount ?? 0) > 0) {
-        await retireAutoSave();
-      }
+      await retireAutoSave();
     } catch (error) {
       autoSave = false;
       showNotice(
@@ -460,7 +476,7 @@ export function setupSaves(
       if (inGame) {
         await reopenWith(content);
       } else {
-        load(content, FILE_NAME, true);
+        load(content, FILE_NAME, true, content.commands);
       }
     } catch (error) {
       const reason = error instanceof CityFileError ? error.message : String(error);
@@ -508,7 +524,7 @@ export function setupSaves(
       if (handover !== null) {
         renderStartList();
         startDialog.showModal();
-        load(handover, FILE_NAME, true);
+        load(handover, FILE_NAME, true, handover.commands);
         return;
       }
       if (records.size === 0 && broken.size === 0) {
@@ -543,21 +559,32 @@ export function setupSaves(
     if (target !== "file" && (!storage || (target === "auto" && !autoSave))) {
       return false;
     }
-    const { view, picture, population } = currentLook();
+    const look = currentLook();
+    let shown: Pick<SaveContent, "view" | "picture" | "population"> = {
+      view: look.view,
+      population: look.population,
+      ...(look.picture === null ? {} : { picture: look.picture }),
+    };
+    if (target === "auto" && openedLook !== null) {
+      shown = openedLook;
+      openedLook = null;
+    }
     const content: SaveContent = {
       savedAt: Date.now(),
       meta: message.meta,
       commands: message.commands,
       state: message.state,
-      view,
-      population,
-      ...(picture === null ? {} : { picture }),
+      ...shown,
     };
     if (target === "file") {
       await download(content);
       return true;
     }
-    const record: SaveRecord = { ...content, slot: target };
+    const record: SaveRecord = {
+      ...content,
+      slot: target,
+      ...(openedCommands === null ? {} : { openedCommands }),
+    };
     try {
       await (await storePromise).put(record);
     } catch (error) {
@@ -616,7 +643,14 @@ export function setupSaves(
           message.loaded === null ? null : savedView(loading?.content.view),
         );
         saveButton.disabled = false;
+        openedCommands = loading?.openedCommands ?? null;
         if (loading?.fromFile) {
+          const { view, picture, population } = loading.content;
+          openedLook = {
+            ...(view === undefined ? {} : { view }),
+            ...(picture === undefined ? {} : { picture }),
+            ...(population === undefined ? {} : { population }),
+          };
           void keepOpenedFile();
         }
         const loaded = message.loaded;
