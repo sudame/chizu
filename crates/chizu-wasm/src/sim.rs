@@ -2380,7 +2380,7 @@ mod tests {
         );
         // 線路の維持費が収支の運賃の手前に出る
         let finance = sim.finance();
-        assert_eq!(finance.len(), 38);
+        assert_eq!(finance.len(), 39);
         assert_eq!(finance[16], sim.world().finances().rail_upkeep.0 as f64);
         assert!(finance[16] > 0.0);
     }
@@ -3015,7 +3015,7 @@ mod tests {
     fn finance_includes_the_parking_fee_and_its_income() {
         let (mut sim, _guard) = crate::test_town::carless_town(1);
         let f = sim.finance();
-        assert_eq!(f.len(), 38);
+        assert_eq!(f.len(), 39);
         assert_eq!(f[13], f64::from(chizu_core::world::INITIAL_PARKING_FEE));
         assert_eq!(f[14], f64::from(chizu_core::command::MAX_PARKING_FEE));
         assert_eq!(f[15], 0.0);

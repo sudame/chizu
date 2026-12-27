@@ -323,7 +323,6 @@ mod tests {
         assert!((1..100).contains(&some), "{some}");
     }
 
-    /// 借金がかさむほど、公共サービスの届き方が落ちる。返せば戻る。
     /// 学校を置くと、教育の届く割合に応じて住宅の税収だけが増える。
     #[test]
     fn a_school_raises_the_wages_of_the_homes_it_reaches() {
@@ -355,6 +354,7 @@ mod tests {
         }
     }
 
+    /// 借金がかさむほど、公共サービスの届き方が落ちる。返せば戻る。
     #[test]
     fn debt_starves_the_public_services() {
         let mut w = grown();

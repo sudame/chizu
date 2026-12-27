@@ -15,6 +15,8 @@ test("収支の欄は閉じて始まり、赤字かどうかが欄と所持金�
 test("税率を 1% ずつ上げ下げできる", async ({ page, game }) => {
   await game.open([], 1);
   await page.locator("#finance-toggle").click();
+  // 学校のない街では、学校で増えた分の行を出さない
+  await expect(page.locator("#finance [data-schooled]")).toBeHidden();
   const row = page.locator('#finance [data-zone="Residential"]');
   await expect(row).toHaveAttribute("data-permille", "100");
   await row.getByLabel("住宅の税率を上げる").click();
