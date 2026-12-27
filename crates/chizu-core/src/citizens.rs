@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 
+use crate::building::{BuildingCounts, Buildings};
 use crate::id::{BuildingId, CitizenId, HouseholdId, Slots, TripId};
 use crate::rng::Pcg32;
 use crate::schedule::DepartureQueue;
@@ -300,6 +301,28 @@ impl Population {
         self.contains_citizen(id)
             .then(|| self.citizens.workplace[id.slot()])
             .flatten()
+    }
+
+    /// 住民 `id` の幸福度。行をまるごと読むより軽い。
+    pub fn happiness(&self, id: CitizenId) -> Option<HappinessParts> {
+        self.contains_citizen(id)
+            .then(|| self.citizens.happiness[id.slot()])
+    }
+
+    /// 建物ごとの、そこで働く住民の数。消えた建物を指す住民は数えない。
+    pub fn workers_by_building<'a>(&self, buildings: &'a Buildings) -> BuildingCounts<'a> {
+        let c = &self.citizens;
+        BuildingCounts::tally(buildings, c.slots.len(), |row| {
+            c.slots.current(row).and(c.workplace[row])
+        })
+    }
+
+    /// 建物ごとの、そこに住む世帯の数。消えた建物を指す世帯は数えない。
+    pub fn households_by_building<'a>(&self, buildings: &'a Buildings) -> BuildingCounts<'a> {
+        let h = &self.households;
+        BuildingCounts::tally(buildings, h.slots.len(), |row| {
+            h.slots.current(row).and(h.home[row])
+        })
     }
 
     /// いる住民の ID を ID の順に返す。

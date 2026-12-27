@@ -289,9 +289,14 @@ impl AstarRouter {
 
     /// 網からグラフを作る。網の中身が食い違っていたら `Err` を返す。読み戻した街に使う。
     pub fn try_new(net: &Network) -> Result<AstarRouter, GraphError> {
-        let car = Graph::try_build(net, LaneMode::Car)?;
-        let walk = Graph::try_build(net, LaneMode::Sidewalk)?;
-        let connectors = Connectors::try_new(net)?;
+        let car = || Graph::try_build(net, LaneMode::Car);
+        let walk = || Graph::try_build(net, LaneMode::Sidewalk);
+        let connectors = || Connectors::try_new(net);
+        #[cfg(feature = "parallel")]
+        let (car, (walk, connectors)) = rayon::join(car, || rayon::join(walk, connectors));
+        #[cfg(not(feature = "parallel"))]
+        let (car, (walk, connectors)) = (car(), (walk(), connectors()));
+        let (car, walk, connectors) = (car?, walk?, connectors?);
         let bus = BusRouter::of(net, &car, &connectors);
         let router = AstarRouter::with_graphs(net.version(), car, walk, connectors);
         Ok(AstarRouter { bus, ..router })

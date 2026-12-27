@@ -14,9 +14,9 @@ use chizu_core::world::growth::GROWTH_INTERVAL;
 use chizu_core::world::happiness_causes::HappinessCause;
 use chizu_core::zone::ZONE_DEPTH;
 use chizu_core::{
-    ApplyOutcome, CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Command, CommandLog, DenyReason, GameTime,
-    Layer, Line, NodeControl, SegmentKind, ServiceKind, SiteBlock, SitePreview, StateHasher,
-    TerrainTiles, Tick, TilePos, TileRect, TileUse, World, terrain,
+    ApplyOutcome, BuildingId, CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Command, CommandLog, DenyReason,
+    GameTime, Layer, Line, NodeControl, SegmentKind, ServiceKind, SiteBlock, SitePreview,
+    StateHasher, TerrainTiles, Tick, TilePos, TileRect, TileUse, World, terrain,
 };
 
 use crate::snapshot::{Header, Mover, TripleBuffer};
@@ -82,6 +82,9 @@ pub fn unlocks_json() -> String {
     format!("[\n{}\n]\n", rows.join(",\n"))
 }
 
+/// 火事を消し止める割合を求め直す時の区切り。道路網の版、施設の数、時である。
+type CoverKey = (u64, usize, u64, u64);
+
 pub struct Sim {
     world: World,
     log: CommandLog,
@@ -113,6 +116,9 @@ pub struct Sim {
     buildings_version: Cell<Option<(usize, u64, f64)>>,
     /// 街の数字の電気と水道の分の控え。`(供給の版, 値)` で、版が変わったときだけ計算し直す。
     utility_cache: Cell<Option<(u64, [f64; 17])>>,
+    /// 燃えている建物の、消し止める割合の控え。`((道路網の版, 施設の数, 時), 割合)` で、画面に何度も送る値を、
+    /// 街じゅうの消防をたどって毎回求め直さないためにある。
+    fire_covers: std::cell::RefCell<(CoverKey, BTreeMap<BuildingId, u8>)>,
     /// 線路と駅の版。線路や駅を変えうるコマンドを受けるたびに上げる。画面向けで、状態には入れない。
     rail_revision: u64,
     /// バスの路線が通る道の控え。`(線路と駅の版, 道)` で、版が変わったときだけ求め直す。
@@ -157,6 +163,7 @@ impl Sim {
             unrecorded_ops: 0,
             buildings_version: Cell::new(None),
             utility_cache: Cell::new(None),
+            fire_covers: std::cell::RefCell::default(),
             rail_revision: 0,
             bus_routes: std::cell::RefCell::new(None),
             history: History::default(),
@@ -312,6 +319,7 @@ impl Sim {
         self.note_edge_changes();
         self.buildings_version.set(None);
         self.utility_cache.set(None);
+        self.fire_covers.take();
         // 時刻が同じなら移動体の位置も同じなので、前に描いたものを使い続ける。
         let same_tick = before.tick() == self.world.tick();
         self.movers_key = None;
@@ -1324,7 +1332,8 @@ impl Sim {
     /// 道路の維持費、発電所と浄水場の維持費、共同の駐車場の維持費、共同の駐車場の料金、料金の上限、料金の収入、鉄道の維持費、
     /// 鉄道の運賃、運賃の上限、直近 24 時間の運賃の収入、公園の維持費。そのあとに、街の政策（[`Policy::ALL`] の順）ごとに、
     /// 入れていれば 1、入れられるようになる人口（もう入れられるなら 0）、入れたときの 1 日の費用の 3 つを並べる。
-    /// 最後に、公共サービス（医療、ゴミ処理、教育、消防、警察）ごとの施設の維持費を置く（ほかの要素の位置を変えないよう末尾にした）。
+    /// 次に、公共サービス（医療、ゴミ処理、教育、消防、警察）ごとの施設の維持費を置く。
+    /// 最後は、住宅の税収のうち学校で増えた分である（ほかの要素の位置を変えないよう末尾にした）。
     /// 区画の種類の順は住宅、商業、工業、オフィス。金額はどれも 1 日あたりである。
     pub fn finance(&self) -> Vec<f64> {
         let f = self.world.finances();
@@ -1354,6 +1363,7 @@ impl Sim {
             out.push(costs[p.index()].0 as f64);
         }
         out.extend(f.public_upkeep.map(|m| m.0 as f64));
+        out.push(f.schooled_taxes.0 as f64);
         out
     }
 
@@ -1377,14 +1387,28 @@ impl Sim {
         out
     }
 
-    /// 街の火事を、次の数で返す。燃えている建物の数 n、直近の 1 日に消し止めた数、
-    /// 燃えている建物 n 棟の真ん中の `[x, y]`、直近の 1 日に焼け落ちた建物のあったマスの `[x, y]`（新しい順）が続く。
+    /// 建物 `id` の火事を消し止める割合（%）。
+    fn fire_cover(&self, id: BuildingId) -> u8 {
+        let w = &self.world;
+        let hour = w.tick().0 / (chizu_core::TICKS_PER_DAY / 24);
+        // 住宅の届き方は、時のはじめではなく、公共サービスを計算し直したときに変わる
+        let public = w.public_state().version;
+        let key = (w.network().version(), w.facilities().len(), hour, public);
+        let mut cache = self.fire_covers.borrow_mut();
+        if cache.0 != key {
+            *cache = (key, BTreeMap::new());
+        }
+        *cache.1.entry(id).or_insert_with(|| w.fire_cover(id))
+    }
+
+    /// 街の火事を、次の数で返す。燃えている建物の数 n、
+    /// 燃えている建物 n 棟の `[真ん中の x, y, 燃え終わるまでの tick, 消し止める割合（%）]`、
+    /// 直近の 1 日に終わった火事の `[終わった tick, 建物のあったマスの x, y, 消し止めたか]`（新しい順）が続く。
     /// 状態は変えない。
     pub fn fires(&self) -> Vec<f64> {
         let fires = self.world.fires();
-        let saved = fires.ended().iter().filter(|e| e.saved).count();
-        let mut out = vec![fires.burning().len() as f64, saved as f64];
-        for (id, _) in fires.burning() {
+        let mut out = vec![fires.burning().len() as f64];
+        for (id, until) in fires.burning() {
             let area = self
                 .world
                 .buildings()
@@ -1393,9 +1417,16 @@ impl Sim {
                 .area;
             out.push((area.min.x + area.max.x + 1) as f64 / 2.0);
             out.push((area.min.y + area.max.y + 1) as f64 / 2.0);
+            out.push(until.0.saturating_sub(self.world.tick().0) as f64);
+            out.push(f64::from(self.fire_cover(id)));
         }
-        for e in fires.ended().iter().rev().filter(|e| !e.saved) {
-            out.extend([e.front.x as f64, e.front.y as f64]);
+        for e in fires.ended().iter().rev() {
+            out.extend([
+                e.tick.0 as f64,
+                e.front.x as f64,
+                e.front.y as f64,
+                f64::from(u8::from(e.saved)),
+            ]);
         }
         out
     }
@@ -2378,7 +2409,7 @@ mod tests {
         );
         // 線路の維持費が収支の運賃の手前に出る
         let finance = sim.finance();
-        assert_eq!(finance.len(), 38);
+        assert_eq!(finance.len(), 39);
         assert_eq!(finance[16], sim.world().finances().rail_upkeep.0 as f64);
         assert!(finance[16] > 0.0);
     }
@@ -2615,7 +2646,7 @@ mod tests {
     fn finance_follows_tax_rate_commands_and_the_log() {
         let mut sim = Sim::new(0);
         let before = sim.finance();
-        assert_eq!(before.len(), 38);
+        assert_eq!(before.len(), 39);
         assert_eq!(before[0], f64::from(MAX_TAX_PERMILLE));
         // 住宅、商業、工業、オフィスの順の税率
         assert_eq!(&before[1..5], &[100.0; 4]);
@@ -3001,19 +3032,19 @@ mod tests {
     }
 
     #[test]
-    fn finance_ends_with_the_upkeep_of_the_public_services() {
+    fn finance_ends_with_the_public_services_and_the_school_taxes() {
         let (mut sim, _guard) = crate::test_town::carless_town(0);
-        assert_eq!(sim.finance()[33..], [0.0; 5]);
+        assert_eq!(sim.finance()[33..], [0.0; 6]);
         crate::test_town::place_lot(&mut sim, ServiceKind::Clinic, 28);
         let clinic = ServiceKind::Clinic.upkeep_per_day().0 as f64;
-        assert_eq!(sim.finance()[33..], [clinic, 0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(sim.finance()[33..], [clinic, 0.0, 0.0, 0.0, 0.0, 0.0]);
     }
 
     #[test]
     fn finance_includes_the_parking_fee_and_its_income() {
         let (mut sim, _guard) = crate::test_town::carless_town(1);
         let f = sim.finance();
-        assert_eq!(f.len(), 38);
+        assert_eq!(f.len(), 39);
         assert_eq!(f[13], f64::from(chizu_core::world::INITIAL_PARKING_FEE));
         assert_eq!(f[14], f64::from(chizu_core::command::MAX_PARKING_FEE));
         assert_eq!(f[15], 0.0);
