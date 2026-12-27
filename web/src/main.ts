@@ -1044,25 +1044,25 @@ function drawFirstSteps(vp: Viewport): void {
   });
 }
 
-/** 寄りの段に入っていて、台数か駐車場の形が変わったか、画面が前に作った範囲を出たら、停まっている車の頂点を作り直す。 */
+/** 寄りの段に入っていて、台数か駐車場の形が変わったか、画面が前に作った範囲を出たら、停まっている車を並べ直す。 */
 function rebuildParked(vp: Viewport, camera: Camera): void {
   const min = camera.screenToWorld(0, 0, vp);
   const max = camera.screenToWorld(vp.width, vp.height, vp);
   const started = performance.now();
-  const meshes = parkedCars.update(camera.zoom, {
+  const cars = parkedCars.update(camera.zoom, {
     minX: min.x,
     minY: min.y,
     maxX: max.x,
     maxY: max.y,
   });
-  if (meshes === null) {
+  if (cars === null) {
     return;
   }
-  renderer?.roads.setParked(meshes);
-  // 手元の計測用。parkedMs は頂点を作って送るまでにかかった時間（ミリ秒）
+  renderer?.movers.setParked(cars);
+  // 手元の計測用。parkedMs は車を並べて送るまでにかかった時間（ミリ秒）
   mapCanvas.dataset.parkedMs = (performance.now() - started).toFixed(2);
   mapCanvas.dataset.parkedBuilds = String(parkedCars.builds);
-  mapCanvas.dataset.parkedVertices = String(meshes.cars.vertexCount);
+  mapCanvas.dataset.parkedCars = String(cars.count);
 }
 
 /** 寄りか細部の段に入っていて、画面が前に作った範囲を出たか、形が変わっていれば、描き足すものの頂点を作り直す。 */

@@ -10,6 +10,7 @@ import { LINE_COLORS } from "./lines.ts";
 import { CAR_COLORS, CLOTHES_COLORS, HAIR_COLORS, WALKER_COLOR } from "./mover-colors.ts";
 import { MoverInterpolator, type MoverPaths } from "./mover-interpolation.ts";
 import { hex, hexRgb, type Rgb } from "./palette.ts";
+import { PARKED_CAR_WORDS, type ParkedCars } from "./parked.ts";
 import { showsMovers, stageWeights } from "./stages.ts";
 
 /** 種類の番号。chizu-wasm の movers::KIND_WALK などと同じ。 */
@@ -19,6 +20,9 @@ export const KIND_CAR = 2;
 export const KIND_TRUCK = 4;
 /** 宅配の車。 */
 export const KIND_VAN = 5;
+
+/** 駐車場に停まっている車。画面の中だけで使う番号で、走る車と同じ形に描き、灯火だけを消す。 */
+const KIND_PARKED = 6;
 
 /** 路線バス。路線の色の番号（0〜7）を足した番号で届く。 */
 export const KIND_BUS = 16;
@@ -76,6 +80,8 @@ uniform vec2 u_offset;
 uniform float u_zoom;
 uniform vec2 u_viewport;
 uniform float u_fine;
+// 0 でなければ、どの移動体もこの種類とみなす
+uniform uint u_kind;
 // v_local は、移動体の中心からの、進む向きと横の向きの画面のピクセル。v_shadow は、影のずれ（右下へ
 // ${SHADOW_SHIFT_PX}px）を同じ向きで表したもの
 out vec2 v_local;
@@ -96,7 +102,7 @@ ${glslColors("CAR", CAR_COLORS)}
 ${glslColors("CLOTHES", CLOTHES_COLORS)}
 ${glslColors("HAIR", HAIR_COLORS)}
 void main() {
-  uint raw = a_heading_kind >> 16u;
+  uint raw = u_kind != 0u ? u_kind : a_heading_kind >> 16u;
   uint kind = raw & ${STILL_BIT - 1}u;
   v_still = (raw & ${STILL_BIT}u) != 0u ? 1.0 : 0.0;
   float angle = float(a_heading_kind & 0xffffu) * (6.2831853 / 65536.0);
@@ -237,7 +243,7 @@ vec4 vehicle() {
   if (v_half_px.y >= 1.3) {
     vec3 body = bus
       ? (v_half_px.y >= 2.0 ? busBody(k, c) : c)
-      : v_kind == ${KIND_CAR}u
+      : v_kind == ${KIND_CAR}u || v_kind == ${KIND_PARKED}u
       ? carBody(k, c)
       : truckBody(k, c, v_kind == ${KIND_VAN}u);
     // 縁を少し暗くして、明るい道路から浮かせる
@@ -254,7 +260,7 @@ vec4 vehicle() {
       c = mix(c, ${glslVec3(TAIL_COLOR)}, u_fine);
     }
   } else if (lamp && end > 0.12 && end < 0.42) {
-    c = mix(c, ${glslVec3(HEADLIGHT_COLOR)}, u_fine);
+    c = mix(c, v_kind == ${KIND_PARKED}u ? mix(c, vec3(1.0), 0.6) : ${glslVec3(HEADLIGHT_COLOR)}, u_fine);
   }
   return vec4(mix(${glslVec3(SHADOW_RGB)}, c, cover / alpha), alpha);
 }
@@ -299,8 +305,12 @@ export class MoverLayer {
   readonly #program: WebGLProgram;
   readonly #vao: WebGLVertexArrayObject;
   readonly #instances: WebGLBuffer;
+  readonly #parked: WebGLBuffer;
+  readonly #parkedVao: WebGLVertexArrayObject;
+  #parkedCount = 0;
+  #parkedOrigin = { x: 0, y: 0 };
   readonly #u: Record<
-    "offset" | "zoom" | "viewport" | "alpha" | "fine" | "pixel",
+    "offset" | "zoom" | "viewport" | "alpha" | "fine" | "pixel" | "kind",
     WebGLUniformLocation | null
   >;
   // WebGL に SharedArrayBuffer を直に渡せないブラウザがあるので、枠の中身をここに写してから送る
@@ -330,32 +340,108 @@ export class MoverLayer {
       alpha: gl.getUniformLocation(program, "u_alpha"),
       fine: gl.getUniformLocation(program, "u_fine"),
       pixel: gl.getUniformLocation(program, "u_pixel"),
+      kind: gl.getUniformLocation(program, "u_kind"),
     };
-    this.#vao = gl.createVertexArray();
-    gl.bindVertexArray(this.#vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    const corners = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, corners);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    const corner = gl.getAttribLocation(program, "a_corner");
-    gl.enableVertexAttribArray(corner);
-    gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
-
     this.#instances = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.#instances);
     gl.bufferData(gl.ARRAY_BUFFER, this.#copy.byteLength, gl.DYNAMIC_DRAW);
-    const stride = layout.moverWords * 4;
+    this.#vao = this.#instanceArray(corners, this.#instances, layout.moverWords, layout.mover);
+    this.#parked = gl.createBuffer();
+    this.#parkedVao = this.#instanceArray(corners, this.#parked, PARKED_CAR_WORDS, {
+      x: 0,
+      headingKind: 2,
+      id: 3,
+    });
+  }
+
+  /** 1 体が `stride` 語の並びを、四角 1 つずつに読む頂点の配列を作る。`at` は、その中の語の位置。 */
+  #instanceArray(
+    corners: WebGLBuffer,
+    instances: WebGLBuffer,
+    stride: number,
+    at: { x: number; headingKind: number; id: number },
+  ): WebGLVertexArrayObject {
+    const gl = this.#gl;
+    const program = this.#program;
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, corners);
+    const corner = gl.getAttribLocation(program, "a_corner");
+    gl.enableVertexAttribArray(corner);
+    gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, instances);
     const pos = gl.getAttribLocation(program, "a_pos");
     gl.enableVertexAttribArray(pos);
-    gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, stride, layout.mover.x * 4);
+    gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, stride * 4, at.x * 4);
     gl.vertexAttribDivisor(pos, 1);
     const headingKind = gl.getAttribLocation(program, "a_heading_kind");
     gl.enableVertexAttribArray(headingKind);
-    gl.vertexAttribIPointer(headingKind, 1, gl.UNSIGNED_INT, stride, layout.mover.headingKind * 4);
+    gl.vertexAttribIPointer(headingKind, 1, gl.UNSIGNED_INT, stride * 4, at.headingKind * 4);
     gl.vertexAttribDivisor(headingKind, 1);
     const id = gl.getAttribLocation(program, "a_id");
     gl.enableVertexAttribArray(id);
-    gl.vertexAttribIPointer(id, 1, gl.UNSIGNED_INT, stride, layout.mover.id * 4);
+    gl.vertexAttribIPointer(id, 1, gl.UNSIGNED_INT, stride * 4, at.id * 4);
     gl.vertexAttribDivisor(id, 1);
     gl.bindVertexArray(null);
+    return vao;
+  }
+
+  /** 停まっている車（parked.ts）を差し替える。 */
+  setParked(cars: ParkedCars): void {
+    const gl = this.#gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.#parked);
+    gl.bufferData(gl.ARRAY_BUFFER, cars.words, gl.DYNAMIC_DRAW);
+    this.#parkedCount = cars.count;
+    this.#parkedOrigin = cars.origin;
+  }
+
+  /** 停まっている車を、走る車と同じ形、同じ倍率で描く。 */
+  drawParked(camera: Camera, viewport: Viewport): void {
+    if (showsMovers(camera.zoom) && this.#parkedCount > 0) {
+      this.#drawInstances(
+        this.#parkedVao,
+        this.#parkedCount,
+        this.#parkedOrigin,
+        KIND_PARKED,
+        camera,
+        viewport,
+      );
+    }
+  }
+
+  /** `kind` が 0 なら、種類は 1 体ごとの語から読む。 */
+  #drawInstances(
+    vao: WebGLVertexArrayObject,
+    count: number,
+    origin: { x: number; y: number },
+    kind: number,
+    camera: Camera,
+    viewport: Viewport,
+  ): void {
+    const gl = this.#gl;
+    const weights = stageWeights(camera.zoom);
+    gl.useProgram(this.#program);
+    gl.uniform1f(this.#u.zoom, camera.zoom);
+    gl.uniform2f(this.#u.viewport, viewport.width, viewport.height);
+    gl.uniform2f(
+      this.#u.offset,
+      (origin.x - camera.x) * camera.zoom,
+      (origin.y - camera.y) * camera.zoom,
+    );
+    gl.uniform1f(this.#u.fine, weights.fine);
+    gl.uniform1f(this.#u.alpha, weights.movers);
+    gl.uniform1f(this.#u.pixel, viewport.width / gl.drawingBufferWidth);
+    gl.uniform1ui(this.#u.kind, kind);
+    gl.enable(gl.BLEND);
+    // 色だけを重ね、フレームバッファのアルファは 1 のまま保つ（キャンバスがページの背景と混ざって白く飛ばないように）
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    gl.bindVertexArray(vao);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
+    gl.bindVertexArray(null);
+    gl.disable(gl.BLEND);
   }
 
   /**
@@ -418,25 +504,8 @@ export class MoverLayer {
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, this.#instances);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.#copy, 0, used);
-    gl.useProgram(this.#program);
-    gl.uniform1f(this.#u.zoom, camera.zoom);
-    const weights = stageWeights(camera.zoom);
-    gl.uniform2f(this.#u.viewport, viewport.width, viewport.height);
-    gl.uniform2f(
-      this.#u.offset,
-      (header.baseCx * CHUNK_SIDE - camera.x) * camera.zoom,
-      (header.baseCy * CHUNK_SIDE - camera.y) * camera.zoom,
-    );
-    gl.enable(gl.BLEND);
-    // 色だけを重ね、フレームバッファのアルファは 1 のまま保つ（キャンバスがページの背景と混ざって白く飛ばないように）
-    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
-    gl.bindVertexArray(this.#vao);
-    gl.uniform1f(this.#u.fine, weights.fine);
-    gl.uniform1f(this.#u.pixel, viewport.width / gl.drawingBufferWidth);
-    gl.uniform1f(this.#u.alpha, weights.movers);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
-    gl.bindVertexArray(null);
-    gl.disable(gl.BLEND);
+    const origin = { x: header.baseCx * CHUNK_SIDE, y: header.baseCy * CHUNK_SIDE };
+    this.#drawInstances(this.#vao, count, origin, 0, camera, viewport);
     return count;
   }
 }
