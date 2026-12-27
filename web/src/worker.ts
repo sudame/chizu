@@ -137,7 +137,8 @@ function sendRail(sim: Simulation): void {
   const trainPaths = sim.train_paths();
   const crossovers = sim.rail_crossovers();
   const buses = sim.bus_network();
-  const data = { tracks, stations, lines, crossings, trainPaths, crossovers, buses };
+  const changes = sim.change_walks();
+  const data = { tracks, stations, lines, crossings, trainPaths, crossovers, buses, changes };
   reply(
     { kind: "rail", revision, ...data },
     Object.values(data).map((v) => v.buffer),

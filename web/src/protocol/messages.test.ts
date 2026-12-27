@@ -53,6 +53,7 @@ describe("isWorkerToMain", () => {
       tick: 10,
       stats: new Float64Array(4),
       buses: new Float64Array(2),
+      changes: new Float64Array(0),
     };
     expect(isWorkerToMain(stats)).toBe(true);
     expect(isWorkerToMain({ ...stats, tick: 1.5 })).toBe(false);

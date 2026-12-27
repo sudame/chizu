@@ -1172,6 +1172,11 @@ impl Sim {
         self.with_bus_routes(crate::buses::network)
     }
 
+    /// 歩いて乗り換えられるバス停と駅の組。並びは [`crate::buses::changes`] のとおりである。
+    pub fn change_walks(&mut self) -> Vec<f64> {
+        crate::buses::changes(&mut self.world)
+    }
+
     /// バス停とバスの路線の、混み具合と乗る人の数。並びは [`crate::buses::stats`] のとおりである。
     pub fn bus_stats(&self) -> Vec<f64> {
         self.with_bus_routes(crate::buses::stats)

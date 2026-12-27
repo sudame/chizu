@@ -70,3 +70,20 @@ test("バス通りの道具を持つと、バスの通る道が地図に出て�
   await game.hoverTile(30, 24);
   await expect(tag.locator('.tag-item[data-tone="bad"] use')).toHaveAttribute("href", "#i-bus");
 });
+
+test("別の路線の停留所を近くに置くと、歩いて乗り換えられる所としてつながる", async ({
+  page,
+  game,
+}) => {
+  const cross: Command = { type: "BuildRoad", from: [32, 16], to: [32, 48], kind: "Small" };
+  await game.open([ROAD, cross, ...BUS_LINE], 16);
+  await expect(game.map).toHaveAttribute("data-change-walks", "0");
+  await pickTool(page, "bus");
+  for (const y of [20, 38]) {
+    await game.hoverTile(32, y);
+    await expect(game.map).toHaveAttribute("data-bus-at", `32,${y}`);
+    await game.clickTile(32, y);
+  }
+  // 端の 2 つと、新しい 2 つの停留所が、どれも 200m 以内に入る
+  await expect(game.map).toHaveAttribute("data-change-walks", "4");
+});

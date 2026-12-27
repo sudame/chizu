@@ -97,6 +97,27 @@ pub fn network(world: &World, routes: &Routes) -> Vec<f64> {
     out
 }
 
+/// 歩いて乗り換えられるバス停と駅の組を、組ごとに `[a の x, y, b の x, y]` で返す。バス停はバスの停まるマス、駅は
+/// 出入口のマスである。
+pub fn changes(world: &mut World) -> Vec<f64> {
+    let pairs = world
+        .rail_planner()
+        .map_or_else(Vec::new, |p| p.change_pairs());
+    let spot = |id: StationId| {
+        if id.is_bus() {
+            Some(world.bus_spot(id)?.tile)
+        } else {
+            world.station_door(id)
+        }
+    };
+    pairs
+        .into_iter()
+        .filter_map(|(a, b)| Some([spot(a)?, spot(b)?]))
+        .flatten()
+        .flat_map(|t| [t.x as f64, t.y as f64])
+        .collect()
+}
+
 /// 混み具合と乗る人の数を、`[バス停の数, 路線の数]`、バス停ごとの `[添え字, 世代, 待っている人, 乗った人（積み上げ）,
 /// 直近 24 時間に乗った人, 降りた人, 直前に乗りきれず人が残ったか（0 か 1）]`、路線ごとの `[添え字, 世代, いちばん混んだバスの
 /// 乗車率（‰）, 乗った人（積み上げ）, 待っている人, 乗りきれず人が残った（停留所、向き）の数, バスに乗っている人, 走っているバス,
@@ -221,6 +242,18 @@ mod tests {
         assert_eq!(xs, [40.0, 0.0, 40.0, 24.0, 8.0, 0.0, 40.0, 0.0]);
         let s = sim.bus_stats();
         assert_eq!(s.len(), 2 + 2 * STATS_STOP + STATS_LINE + 2);
+    }
+
+    /// 別の路線の停留所が近くにできると、歩いて乗り換えられる組が増える。
+    #[test]
+    fn stops_of_another_line_nearby_can_be_changed_to() {
+        let mut sim = town();
+        assert!(sim.change_walks().is_empty());
+        let (from, to) = (at(20, 0), at(40, 12));
+        submit(&mut sim, Command::CreateBusLine { from, to });
+        let pairs: Vec<Vec<f64>> = sim.change_walks().chunks(4).map(<[f64]>::to_vec).collect();
+        assert!(pairs.contains(&vec![8.0, 0.0, 20.0, 0.0]), "{pairs:?}");
+        assert!(pairs.contains(&vec![40.0, 24.0, 40.0, 12.0]), "{pairs:?}");
     }
 
     #[test]

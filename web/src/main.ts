@@ -64,9 +64,11 @@ import {
   type BusStats,
   busPreview,
   busStopMesh,
+  type ChangeWalk,
   EMPTY_BUS_DRAFT,
   parseBusNetwork,
   parseBusStats,
+  parseChanges,
   pressBusStop,
 } from "./map/bus.ts";
 import { type BusStreetUse, busStreetUses } from "./map/bus-street.ts";
@@ -563,6 +565,7 @@ setupSaves(worker, element<HTMLElement>("#controls"), currentLook, (isNew, view)
 // 路線の道具の途中の状態。路線を作るコマンドを送った時点で知っていた路線を覚え、できた路線を見分ける
 let lineDraft: LineDraft = EMPTY_DRAFT;
 let busNetwork: BusNetwork = { stops: [], lines: [] };
+let changeWalks: ChangeWalk[] = [];
 let busStats: BusStats | null = null;
 let busDraft: BusDraft = EMPTY_BUS_DRAFT;
 /** 指しているマスに決まる停留所。答えが届くまでは null。 */
@@ -750,6 +753,10 @@ function applyTheme(): void {
     button.append(themeDot(shown));
   }
 }
+/** 駅の出入口のマス。 */
+function stationDoors(): Tile[] {
+  return railStats?.stations.filter((s) => s.hasDoor).map((s) => s.door) ?? [];
+}
 /** 公共交通の主題図を選んでいるあいだだけ、徒歩圏の円、路線、駅と、駅の下の世帯の数を作り直して渡す。 */
 function rebuildTransit(): void {
   const on = theme === "transit";
@@ -763,6 +770,7 @@ function rebuildTransit(): void {
             railStats,
             { stops: busNetwork.stops, stats: busStats },
             railCuts,
+            changeWalks,
           )
         : null,
     );
@@ -1698,7 +1706,7 @@ function updatePreview(): void {
     // 次のマスの答えが届くまでは、前の答えを出したままにして、印をちらつかせない
     const p = cursor === null ? null : busShown;
     const next = p === null ? null : { at: { x: p.atX, y: p.atY }, ok: p.reason === null };
-    geometry = busPreview(busNetwork, busDraft, next);
+    geometry = busPreview(busNetwork, busDraft, next, stationDoors());
     if (p !== null) {
       tag = { refused: p.reason, chips: p.cost > 0 ? [costChip(p.cost, money)] : [] };
     }
@@ -3140,6 +3148,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     railLines = parseLines(message.lines);
     lineMeshesLast = lineMeshes(railLines, railCuts);
     busNetwork = parseBusNetwork(message.buses);
+    changeWalks = parseChanges(message.changes);
+    mapCanvas.dataset.changeWalks = String(changeWalks.length);
     renderer?.roads.setBusStops(busStopMesh(busNetwork));
     busDraft = adoptBusLines(busDraft, busNetwork.lines, knownBusLines);
     if (tool.kind === "bus" || holdsBusStreet()) {

@@ -4,12 +4,16 @@
 import type { CommandMessage } from "../protocol/messages.ts";
 import type { LineRef } from "./line-tool.ts";
 import { lineColorCode, MAX_LINE_TRAINS, type RailLineInfo } from "./lines.ts";
+import { WALKER_COLOR } from "./mover-colors.ts";
 import { type Color, hex } from "./palette.ts";
 import { Geometry, type Tile } from "./roads.ts";
 import type { LineStat } from "./transit.ts";
 
 /** バス停まで歩く範囲（マス）。chizu-core の BUS_WALK_RADIUS と同じ。 */
 export const BUS_WALK_RADIUS = 40;
+
+/** 降りた所から歩いて乗り換えられる距離（マス）。chizu-core の CHANGE_WALK_RADIUS と同じ。 */
+export const CHANGE_WALK_RADIUS = 25;
 
 /** chizu-wasm の buses の数の個数。 */
 const NETWORK_STOP = 6;
@@ -62,6 +66,40 @@ export function parseBusNetwork(data: ArrayLike<number>): BusNetwork {
     i = tracksAt + tracks.length * 4;
   }
   return { stops, lines };
+}
+
+/** 歩いて乗り換えられる 2 か所。 */
+export type ChangeWalk = { a: Tile; b: Tile };
+
+/** 歩いて乗り換えられるバス停と駅の組の並びを読む。 */
+export function parseChanges(data: ArrayLike<number>): ChangeWalk[] {
+  const at = (i: number) => data[i] ?? 0;
+  return Array.from({ length: Math.floor(data.length / 4) }, (_, k) => ({
+    a: { x: at(k * 4), y: at(k * 4 + 1) },
+    b: { x: at(k * 4 + 2), y: at(k * 4 + 3) },
+  }));
+}
+
+/** 足あとの間隔と半径（マス）と、画面での半径の下限（ピクセル）。白い縁は、路線の色の上でも見分けるために付ける。 */
+const STEP_GAP = 2;
+const STEP_HALF = 0.42;
+const STEP_PX = 2;
+const STEP_EDGE = 0.25;
+const STEP_EDGE_PX = 1.2;
+
+/** 歩いて乗り換えられる 2 か所のあいだに、歩く人と同じ紫の点を並べる。 */
+export function changeSteps(g: Geometry, { a, b }: ChangeWalk): void {
+  const count = Math.max(1, Math.round(Math.hypot(b.x - a.x, b.y - a.y) / STEP_GAP));
+  const [r, green, blue] = WALKER_COLOR;
+  for (const [half, px, color] of [
+    [STEP_HALF + STEP_EDGE, STEP_PX + STEP_EDGE_PX, hex("#ffffff")],
+    [STEP_HALF, STEP_PX, [r, green, blue, 1] as Color],
+  ] as const) {
+    for (let k = 0; k <= count; k++) {
+      const t = k / count;
+      g.disc(a.x + (b.x - a.x) * t + 0.5, a.y + (b.y - a.y) * t + 0.5, half, color, px, 8);
+    }
+  }
 }
 
 export type BusStopStat = {
@@ -223,6 +261,7 @@ export function busPreview(
   net: BusNetwork,
   draft: BusDraft,
   next: { at: Tile; ok: boolean } | null,
+  stationDoors: readonly Tile[] = [],
 ): Geometry {
   const target = busTarget(draft, net.lines);
   const last = target?.stations.at(-1) ?? draft.first;
@@ -231,6 +270,16 @@ export function busPreview(
   if (last !== null && last !== undefined && next !== null) {
     const [r, green, b] = next.ok ? color : hex("#d93025");
     g.segment(last, next.at, 0.35, [r, green, b, 0.5], 3);
+  }
+  if (next?.ok) {
+    // 置く前に、ここから歩いて乗り換えられる、ほかの路線の停留所と駅を見せる
+    const own = new Set((target?.stations ?? [draft.first]).map((s) => `${s?.x},${s?.y}`));
+    for (const at of [...net.stops.map((s) => s.at), ...stationDoors]) {
+      const far = Math.hypot(at.x - next.at.x, at.y - next.at.y);
+      if (far > 0 && far <= CHANGE_WALK_RADIUS && !own.has(`${at.x},${at.y}`)) {
+        changeSteps(g, { a: next.at, b: at });
+      }
+    }
   }
   for (const s of net.stops) {
     stopSign(g, s.at.x + 0.5, s.at.y + 0.5, 0.7, stopColor(s.at, net.lines));

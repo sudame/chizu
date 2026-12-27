@@ -404,6 +404,11 @@ export function themeLegend(
           kind: "fill",
           color: cssColor(hex("#1a73e8", 0.35)),
         },
+        {
+          label: "紫の点：歩いて乗り換えられる",
+          kind: "fill",
+          color: cssColor(hex("#703ab5")),
+        },
         ...onScale(
           CROWD_LEVELS.map(
             (l): ThemeLegendItem => ({
