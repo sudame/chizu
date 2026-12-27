@@ -536,6 +536,8 @@ impl Trips {
                         transfer: o.transfer,
                         to,
                         walk_estimate: u32::try_from(o.walk_to_board).unwrap_or(u32::MAX),
+                        origin: r.from,
+                        goal: r.to,
                     });
                     out[*i] = Some(id);
                 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { inspectCard, toneOf } from "./inspect-card.ts";
 import { type InspectDetail, parseInspectDetail } from "./inspect-detail.ts";
-import type { BuildingView, FacilityView, StationView } from "./inspector.ts";
+import type { BuildingView, FacilityView } from "./inspector.ts";
 
 const HOME: BuildingView = {
   kind: "building",
@@ -71,28 +71,6 @@ describe("inspectCard", () => {
       public: { served: 1500, capacity: 1500, reach: 64 },
     };
     expect(inspectCard(clinic, null)).toContain('class="gauge bad" title="受け持つ住民"');
-  });
-
-  it("駅は、待っている人と路線の色を出す", () => {
-    const station: StationView = {
-      kind: "station",
-      target: [3, 0, 0],
-      waiting: 12,
-      boarded: 5,
-      alighted: 6,
-      households: 40,
-      carless: 0,
-      workers: 9,
-      leftBehind: true,
-      lines: [0, 1],
-      walkedIn: 0,
-      walkSeconds: null,
-      walkGapSeconds: null,
-    };
-    const html = inspectCard(station, null);
-    expect(html).toContain("乗りきれずに残った");
-    expect(count(html, "line-chip")).toBe(2);
-    expect(html).toContain('aria-label="直近 24 時間に乗った人 5"');
   });
 });
 

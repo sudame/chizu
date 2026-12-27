@@ -6,6 +6,7 @@ pub mod command_input;
 pub mod inspect;
 pub mod inspect_detail;
 mod inspect_road;
+mod inspect_station;
 pub mod layers;
 pub mod lots;
 pub mod movers;

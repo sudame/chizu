@@ -104,12 +104,14 @@ pub mod bus;
 pub mod choice;
 pub mod crossing;
 pub mod crowd;
+pub mod journey;
 pub mod line;
 pub mod rider;
 pub mod train;
 
 pub use bus::{BUS_CAPACITY, Bus, BusLine, BusState, Buses};
 pub use crossing::{CROSSING_WARN_TICKS, CrossingTally};
+pub use journey::{StationFlow, StationFlows};
 pub use line::{CapLimit, LineCapacity, RailLine, ShortSpan, Step, StepKind, TurnLimit, ZoneShare};
 pub use rider::{
     Exit, ExitFrom, FARE_SECONDS, FARE_WEIGHT_POOR_PERMILLE, FARE_WEIGHT_RICH_PERMILLE,
@@ -231,6 +233,8 @@ pub struct Rail {
     exits: Vec<Exit>,
     /// 乗る人の読み取り用の数。状態ハッシュには入れない。
     ride_tally: RideTally,
+    /// 直近 24 時間に鉄道で着いた人の道のり。計算には使わず、状態ハッシュには入れない。
+    journeys: journey::JourneyLog,
     /// バス停とバスの路線とバス。乗る人の表は鉄道と共用する。
     bus: Buses,
     /// テスト用。終点の駅で折り返せる本数（[`RailLine::turn_cap`]）で走らせる本数を抑えない。行き詰まりを防ぐ
@@ -324,6 +328,7 @@ impl Rail {
             fare_due: 0,
             exits: Vec::new(),
             ride_tally: RideTally::default(),
+            journeys: journey::JourneyLog::default(),
             bus: Buses::default(),
             #[cfg(test)]
             lift_turn_caps: false,

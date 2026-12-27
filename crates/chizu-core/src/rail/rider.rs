@@ -24,7 +24,7 @@ use super::line::{RailLine, StepKind};
 use super::train::{DWELL_TICKS, Train};
 use super::{LineId, Rail, RiderId, StationId, TrainId};
 use crate::day_window::DayWindow;
-use crate::id::TripId;
+use crate::id::{BuildingId, TripId};
 use crate::movement::SidewalkPos;
 use crate::service::Facility;
 use crate::state_hash::{StateHash, StateHasher};
@@ -95,6 +95,9 @@ pub struct RidePlan {
     /// 乗る駅まで歩く時間の見積もり（移動の秒）。駅に着いたときに、実際に歩いた時間と比べて数えるだけで
     /// （[`StationWalks`]）、状態ハッシュには入れない。
     pub walk_estimate: u32,
+    /// 出てきた建物と、行き先の建物。駅を通る人の流れを数えるだけで（[`super::StationFlows`]）、状態ハッシュには入れない。
+    pub origin: BuildingId,
+    pub goal: BuildingId,
 }
 
 /// 駅で待っているか、列車に乗っている人。
@@ -693,7 +696,12 @@ impl Rail {
             let x = *self.riders.get(r).expect("乗る人がいない");
             match x.plan.transfer {
                 Some(t) if x.leg == 0 && x.plan.alight == s => self.transfer(r, s, &t, now),
-                _ => self.evict(r, ExitFrom::Station(s), true),
+                _ => {
+                    if x.leg_route().3 == s {
+                        self.journeys.add(&x.plan, now);
+                    }
+                    self.evict(r, ExitFrom::Station(s), true);
+                }
             }
         }
         if !stay.is_empty() {
