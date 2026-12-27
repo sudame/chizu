@@ -1727,6 +1727,48 @@
         margin-left: 0;
         font-size: 15px;
       }
+      /* ホームで待つ人の絵。人の形 1 つが 10 人で、赤は乗り損ねた人、薄い形は空き */
+      #inspector .platform-crowd {
+        display: grid;
+        grid-template-columns: repeat(20, 1fr);
+        gap: 3px 1px;
+        padding: 8px 6px 6px;
+        background: #dadce0;
+        border-top: 3px solid #fff;
+        border-radius: 4px;
+        box-shadow: 0 -2px 0 #80868b;
+      }
+      #inspector .platform-crowd i {
+        position: relative;
+        height: 14px;
+        color: #c3c7cd;
+      }
+      #inspector .platform-crowd i::before,
+      #inspector .platform-crowd i::after {
+        position: absolute;
+        left: 50%;
+        content: "";
+        background: currentcolor;
+        transform: translateX(-50%);
+      }
+      #inspector .platform-crowd i::before {
+        top: 0;
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+      }
+      #inspector .platform-crowd i::after {
+        top: 6px;
+        width: 9px;
+        height: 8px;
+        border-radius: 4px 4px 1px 1px;
+      }
+      #inspector .platform-crowd .waiting {
+        color: #703ab5;
+      }
+      #inspector .platform-crowd .missed {
+        color: #d93025;
+      }
       #inspector .line-pill {
         padding: 1px 8px;
         font-size: 12px;

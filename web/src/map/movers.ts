@@ -7,7 +7,13 @@ import { layout, type SnapshotHeader } from "../protocol/snapshot.ts";
 import type { Camera, ChunkRange, Viewport } from "./camera.ts";
 import { SIDEWALK_WIDTH } from "./lanes.ts";
 import { LINE_COLORS } from "./lines.ts";
-import { CAR_COLORS, CLOTHES_COLORS, HAIR_COLORS, WALKER_COLOR } from "./mover-colors.ts";
+import {
+  CAR_COLORS,
+  CLOTHES_COLORS,
+  HAIR_COLORS,
+  MISSED_COLOR,
+  WALKER_COLOR,
+} from "./mover-colors.ts";
 import { MoverInterpolator, type MoverPaths } from "./mover-interpolation.ts";
 import { hex, hexRgb, type Rgb } from "./palette.ts";
 import { PARKED_CAR_WORDS, type ParkedCars } from "./parked.ts";
@@ -24,11 +30,14 @@ export const KIND_VAN = 5;
 /** 駐車場に停まっている車。画面の中だけで使う番号で、走る車と同じ形に描き、灯火だけを消す。 */
 const KIND_PARKED = 6;
 
+/** 満員の列車に乗り損ねて、ホームに残っている人。画面の中だけで使う番号で、歩く人と同じ形を赤で描く。 */
+export const KIND_MISSED = 7;
+
 /** 路線バス。路線の色の番号（0〜7）を足した番号で届く。 */
 export const KIND_BUS = 16;
 
 /** 止まっている移動体に立てる、種類の番号の印。画面の中だけで使う。車は制動灯を点け、人は足をそろえる。 */
-const STILL_BIT = 0x8000;
+export const STILL_BIT = 0x8000;
 
 const glslVec3 = ([r, g, b]: readonly number[]) => `vec3(${r}, ${g}, ${b})`;
 
@@ -115,7 +124,8 @@ void main() {
   // トラックは車の 1.6 倍、宅配の車は 1.15 倍の長さにする
   // バスはいちばん長く、少し広くして、遠目でも車と見分けられるようにする
   bool bus = kind >= ${KIND_BUS}u;
-  bool car = kind != ${KIND_WALK}u;
+  bool missed = kind == ${KIND_MISSED}u;
+  bool car = kind != ${KIND_WALK}u && !missed;
   vec2 half_px = car
     ? (bus
       ? max(vec2(0.42, 0.085) * u_zoom, vec2(4.5, 1.5))
@@ -148,6 +158,8 @@ void main() {
     ? BUS[(kind - ${KIND_BUS}u) % ${LINE_COLORS.length}u]
     : car
     ? CAR[h % ${CAR_COLORS.length}u]
+    : missed
+    ? ${glslVec3(MISSED_COLOR)}
     : mix(${glslVec3(WALKER_COLOR)}, CLOTHES[h % ${CLOTHES_COLORS.length}u], u_fine);
   v_hair = HAIR[(h >> 8u) % ${HAIR_COLORS.length}u];
   // 足は、時刻でなく進んだ距離で動かす。ゲームを止めれば足も止まる
@@ -293,7 +305,7 @@ vec4 walker() {
   return vec4(mix(coarse.rgb * coarse.a, fine.rgb * fine.a, u_fine) / max(a, 1e-3), a);
 }
 void main() {
-  vec4 c = v_kind == ${KIND_WALK}u ? walker() : vehicle();
+  vec4 c = v_kind == ${KIND_WALK}u || v_kind == ${KIND_MISSED}u ? walker() : vehicle();
   if (c.a <= 0.0) {
     discard;
   }
@@ -309,6 +321,10 @@ export class MoverLayer {
   readonly #parkedVao: WebGLVertexArrayObject;
   #parkedCount = 0;
   #parkedOrigin = { x: 0, y: 0 };
+  readonly #crowd: WebGLBuffer;
+  readonly #crowdVao: WebGLVertexArrayObject;
+  #crowdCount = 0;
+  #crowdOrigin = { x: 0, y: 0 };
   readonly #u: Record<
     "offset" | "zoom" | "viewport" | "alpha" | "fine" | "pixel" | "kind",
     WebGLUniformLocation | null
@@ -350,11 +366,10 @@ export class MoverLayer {
     gl.bufferData(gl.ARRAY_BUFFER, this.#copy.byteLength, gl.DYNAMIC_DRAW);
     this.#vao = this.#instanceArray(corners, this.#instances, layout.moverWords, layout.mover);
     this.#parked = gl.createBuffer();
-    this.#parkedVao = this.#instanceArray(corners, this.#parked, PARKED_CAR_WORDS, {
-      x: 0,
-      headingKind: 2,
-      id: 3,
-    });
+    const placed = { x: 0, headingKind: 2, id: 3 };
+    this.#parkedVao = this.#instanceArray(corners, this.#parked, PARKED_CAR_WORDS, placed);
+    this.#crowd = gl.createBuffer();
+    this.#crowdVao = this.#instanceArray(corners, this.#crowd, PARKED_CAR_WORDS, placed);
   }
 
   /** 1 体が `stride` 語の並びを、四角 1 つずつに読む頂点の配列を作る。`at` は、その中の語の位置。 */
@@ -410,6 +425,24 @@ export class MoverLayer {
         viewport,
       );
     }
+  }
+
+  /** ホームで待つ人（platform-crowd.ts）を差し替える。 */
+  setCrowd(people: ParkedCars): void {
+    const gl = this.#gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.#crowd);
+    gl.bufferData(gl.ARRAY_BUFFER, people.words, gl.DYNAMIC_DRAW);
+    this.#crowdCount = people.count;
+    this.#crowdOrigin = people.origin;
+  }
+
+  /** ホームで待つ人を、歩く人と同じ形、同じ倍率で描く。列車に乗る人が車体の下に隠れるよう、列車より先に描く。 */
+  drawCrowd(camera: Camera, viewport: Viewport): number {
+    if (!showsMovers(camera.zoom) || this.#crowdCount === 0) {
+      return 0;
+    }
+    this.#drawInstances(this.#crowdVao, this.#crowdCount, this.#crowdOrigin, 0, camera, viewport);
+    return this.#crowdCount;
   }
 
   /** `kind` が 0 なら、種類は 1 体ごとの語から読む。 */

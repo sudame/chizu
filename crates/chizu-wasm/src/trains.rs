@@ -134,4 +134,4 @@ pub fn collect_cars(world: &World, course: &RailCourse, out: &mut Vec<Mover>) ->
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

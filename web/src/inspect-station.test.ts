@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  crowdPicture,
   FLOW_HEADER,
   parseStationDetail,
   STATION_HEADER,
@@ -30,7 +31,8 @@ const VIEW: StationView = {
   households: 40,
   carless: 0,
   workers: 9,
-  leftBehind: true,
+  missed: 5,
+  missedDay: 70,
   lines: [0, 1],
   walkedIn: 0,
   walkSeconds: null,
@@ -60,12 +62,30 @@ describe("parseStationDetail", () => {
   });
 });
 
+describe("crowdPicture", () => {
+  const cells = (waiting: number, missed: number) =>
+    [...crowdPicture({ waiting, missed }).matchAll(/<i( class="(\w+)")?>/g)].map((m) => m[2] ?? "");
+
+  it("人の形 1 つを 10 人とし、乗り損ねた人を先に並べる", () => {
+    const got = cells(35, 12);
+    expect(got).toHaveLength(40);
+    expect(got.slice(0, 5)).toEqual(["missed", "missed", "waiting", "waiting", ""]);
+  });
+
+  it("列車 1 本の定員より多くても、はみ出さない", () => {
+    expect(cells(900, 900).every((c) => c === "missed")).toBe(true);
+    expect(cells(900, 900)).toHaveLength(40);
+    expect(cells(0, 0).every((c) => c === "")).toBe(true);
+  });
+});
+
 describe("stationCard", () => {
   it("どの数にも言葉と単位を添え、来た所と降りた駅を並べる", () => {
     const html = stationCard(VIEW, parsed(), "board", nameOf);
     expect(html).toContain("西&lt;駅");
     expect(html).toMatch(/いま待っている人<\/span><b>12<small> 人/);
-    expect(html).toContain("満員で、列車に乗れない人がいる");
+    expect(html).toMatch(/列車に乗り損ねた人<\/span><b>5<small> 人/);
+    expect(html).toMatch(/直近 24 時間に乗り損ねた人<\/span><b>70<small> 人/);
     expect(html.split("line-pill").length - 1).toBe(2);
     expect(html).toMatch(
       /どこから来たか.*家.*乗り換え.*今はない建物.*どの駅で降りたか.*東駅.*バス停/,

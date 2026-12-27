@@ -71,6 +71,7 @@ describe("三重バッファ", () => {
       trainBaseCx: 2,
       trainBaseCy: -7,
       closedCrossingCount: 0,
+      platformCount: 0,
     });
   });
 
