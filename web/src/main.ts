@@ -539,6 +539,8 @@ let busDraft: BusDraft = EMPTY_BUS_DRAFT;
 /** 指しているマスに決まる停留所。答えが届くまでは null。 */
 let busShown: Extract<WorkerToMain, { kind: "bus-probe" }> | null = null;
 let busSent = "";
+/** 前に描いたときに、バス停を置くものとして選んでいたマス。 */
+let busAsked: Tile | null = null;
 const LOOPED_NOTICE = "環状にした路線は、これ以上駅を足せない";
 let knownLines = new Set<string>();
 /** 路線を作るコマンドを送ったときに、もうあったバスの路線。 */
@@ -1288,8 +1290,9 @@ function followCursor(): void {
   cursorPoint = camera.screenToWorld(hover.x, hover.y, viewport());
   const at = screenToTile(camera, hover.x, hover.y, viewport());
   // 寄せる範囲は倍率で変わるので、同じマスでも見せ直す
-  if (cursor?.x !== at.x || cursor.y !== at.y || rescaled) {
-    cursor = at;
+  const moved = cursor?.x !== at.x || cursor.y !== at.y;
+  cursor = at;
+  if (moved || rescaled || (tool.kind === "bus" && !samePlace(busStopAt(), busAsked))) {
     updatePreview();
   }
 }
@@ -1342,6 +1345,18 @@ function upgradeLine(): { from: Tile; to: Tile } | null {
     }
   }
   return picked;
+}
+
+/** 道路から少し外れても選ぶ、いちばん狭い距離（マス）。寄って見ると、道路はマスより太く見える。 */
+const BUS_REACH_MIN = 0.5;
+
+/** バスの道具で、押したらバス停にするマス。道路のそばなら道路に寄せる。駅の上は駅をそのまま停留所にする。 */
+function busStopAt(): Tile | null {
+  if (cursor === null || cursorPoint === null || nearestTarget(railStations, cursorPoint, 0)) {
+    return cursor;
+  }
+  const reach = Math.max(BUS_REACH_MIN, targetReach(camera.zoom, touchScreen.matches));
+  return segmentAt(roadSegments, cursorPoint, reach)?.near ?? cursor;
 }
 
 function updatePreview(): void {
@@ -1453,10 +1468,12 @@ function updatePreview(): void {
         ? "駅がない。先に「施設」から駅を置く"
         : lineToolHint(lineDraft, stationLabel, (line) => lineName(line.index));
   } else if (tool.kind === "bus") {
-    const key = cursor === null ? "" : `${cursor.x},${cursor.y}`;
-    if (cursor !== null && key !== busSent) {
+    const at = busStopAt();
+    busAsked = at;
+    const key = at === null ? "" : `${at.x},${at.y}`;
+    if (at !== null && key !== busSent) {
       busSent = key;
-      send({ kind: "probe-bus", x: cursor.x, y: cursor.y });
+      send({ kind: "probe-bus", x: at.x, y: at.y });
     }
     // 次のマスの答えが届くまでは、前の答えを出したままにして、印をちらつかせない
     const p = cursor === null ? null : busShown;
@@ -2220,14 +2237,15 @@ function clickTile(at: Tile): void {
     updatePreview();
   } else if (tool.kind === "bus") {
     cursor = at;
+    const stop = busStopAt() ?? at;
     // 停まれない所を押したら、送らずに理由を見せる。答えが届いていなければ、中核に決めさせる
-    const p = busShown?.x === at.x && busShown.y === at.y ? busShown : null;
+    const p = busShown?.x === stop.x && busShown.y === stop.y ? busShown : null;
     if (p?.reason != null) {
       showToolMessage(p.reason);
       cursorTag.settle(p.reason);
       return;
     }
-    const step = pressBusStop(busDraft, p === null ? at : { x: p.atX, y: p.atY });
+    const step = pressBusStop(busDraft, p === null ? stop : { x: p.atX, y: p.atY });
     busDraft = step.draft;
     if (step.command !== null) {
       knownBusLines = new Set(busNetwork.lines.map(lineKey));
@@ -2440,7 +2458,8 @@ mapCanvas.addEventListener("pointermove", (event) => {
     (tool.kind === "crosswalk" &&
       pickCrosswalk(crosswalks, cursorPoint, tool.on) !== shownCrosswalk) ||
     (tool.kind === "signal" && !samePlace(pickJunction()?.min ?? null, shownSignal)) ||
-    (tool.kind === "line" && !samePlace(pickStation()?.min ?? null, shownStation));
+    (tool.kind === "line" && !samePlace(pickStation()?.min ?? null, shownStation)) ||
+    (tool.kind === "bus" && !samePlace(busStopAt(), busAsked));
   if (cursor?.x !== at.x || cursor?.y !== at.y || noSnap !== event.altKey || picked) {
     noSnap = event.altKey;
     cursor = at;

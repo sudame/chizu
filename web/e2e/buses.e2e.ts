@@ -21,6 +21,19 @@ test("道路を 2 か所押すとバスの路線ができ、続けて押すと�
   await expect(game.map).toHaveAttribute("data-bus-lines", "3");
 });
 
+test("道路から少し外れて押しても、そばの道路にバス停ができる", async ({ page, game }) => {
+  await game.open([ROAD], 16);
+  await pickTool(page, "bus");
+  // 道路は y = 32 を通る。答えを待つためにカーソルを乗せてから押す
+  await game.hoverTile(16, 33);
+  await expect(game.map).toHaveAttribute("data-bus-at", "16,32");
+  await game.clickTile(16, 33);
+  await game.hoverTile(32, 31);
+  await expect(game.map).toHaveAttribute("data-bus-at", "32,32");
+  await game.clickTile(32, 31);
+  await expect(game.map).toHaveAttribute("data-bus-lines", "2");
+});
+
 test("道路でない所は、停まれないと示す", async ({ page, game }) => {
   await game.open([ROAD], 16);
   await pickTool(page, "bus");
