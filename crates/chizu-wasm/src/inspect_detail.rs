@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::inspect::Target;
 use chizu_core::clock::GAME_SECONDS_PER_TICK;
 use chizu_core::happiness::{commute_time, total};
+use chizu_core::movement::Place;
 use chizu_core::{
     BuildingId, CarPlace, CitizenId, CitizenPlace, CitizenRow, TileRect, World, ZoneKind,
     citizens::WORKING_AGES,
@@ -80,7 +81,7 @@ pub struct Detail {
     pub jobless: u64,
     /// 家、職場、用の行き先、歩き、車、鉄道の順の、いま居る人数。
     pub places: [u64; 6],
-    /// 職場の建物だけ。店の客や仕事の相手など、用で来て、いま中にいる人。
+    /// 職場の建物と公園だけ。店の客、仕事の相手、公園で遊ぶ人など、用で来て、いま中にいる人。
     pub customers: u64,
     /// 幸福度の和と、通勤、電気と水道、駐車場、暮らし向き、環境、公共サービスの点の和。
     happiness: [u64; 7],
@@ -193,6 +194,19 @@ pub fn detail(world: &World, target: Target) -> Detail {
                     }
                 }
             }
+            let park = Place::Park(min);
+            for (c, place) in world.errands() {
+                // 次の行き先を決めてある人も、出るまではここにいる
+                let here = world.errand_place(c) == Some(park);
+                out.customers += u64::from(here);
+                if !here && place != park {
+                    continue;
+                }
+                let row = world.population().citizen(c);
+                if let Some(home) = row.and_then(|r| home_of(world, &r)) {
+                    *counts.entry((Role::Errand, home)).or_default() += 1;
+                }
+            }
             out.set_links(counts);
             out
         }
@@ -228,7 +242,9 @@ fn home_detail(world: &World, id: BuildingId) -> Detail {
             out.households.push(members);
         }
     }
-    for (_, place) in world.errands().filter(|(c, _)| residents.contains(c)) {
+    // 公園へは線を引かない
+    let places = world.errands().filter(|(c, _)| residents.contains(c));
+    for place in places.filter_map(|(_, p)| p.building()) {
         *counts.entry((Role::Errand, place)).or_default() += 1;
     }
     out.set_links(counts);
@@ -250,9 +266,9 @@ fn workplace_detail(world: &World, id: BuildingId) -> Detail {
     }
     for (c, place) in world.errands() {
         // 次の行き先を決めてある人も、出るまではここにいる
-        let here = world.errand_place(c) == Some(id);
+        let here = world.errand_place(c) == Some(id.into());
         out.customers += u64::from(here);
-        if !here && place != id {
+        if !here && place != id.into() {
             continue;
         }
         if let Some(home) = pop.citizen(c).and_then(|r| home_of(world, &r)) {
@@ -410,6 +426,44 @@ mod tests {
                 count: l.count,
             }));
         }
+    }
+
+    /// 公園を押すと、いま遊びに来ている人の数と、その人たちの家が分かる。
+    #[test]
+    fn a_park_shows_its_visitors_and_their_homes() {
+        use chizu_core::{Command, ServiceKind, TilePos};
+        let mut sim = town(true);
+        let home = busiest_home(sim.world());
+        let front = sim.world().buildings().get(home).unwrap().front;
+        let kind = ServiceKind::SmallPark;
+        let (at, rotation) = (-24..=24)
+            .flat_map(|x| (-24..=24).map(move |y| TilePos::new(front.x + x, front.y + y)))
+            .flat_map(|at| [0, 1, 2, 3].map(|r| (at, r)))
+            .find(|(at, r)| sim.world().check_service(kind, *at, *r).is_ok())
+            .expect("公園を置く場所がない");
+        sim.submit(Command::PlaceBuilding { kind, at, rotation })
+            .unwrap();
+        sim.advance(1);
+        let park = sim.world().facilities().last().unwrap().area.min;
+        let (mut most, mut leaving) = (0, 0);
+        for _ in 0..2 * chizu_core::clock::TICKS_PER_DAY / 20 {
+            sim.advance(20);
+            let w = sim.world();
+            let n = w.park_visitors().get(&park).copied().unwrap_or(0);
+            let d = detail(w, Target::Facility(park));
+            assert_eq!(d.customers, n);
+            let coming: u64 = d.links.iter().map(|l| l.count).sum();
+            assert!(coming >= n, "{coming} {n}");
+            assert!(d.links.iter().all(|l| l.role == Role::Errand));
+            most = most.max(n);
+            // 公園にいて、次に寄る店を決めてある人
+            let next = w.errands().filter(|(c, to)| {
+                w.errand_place(*c) == Some(Place::Park(park)) && to.park().is_none()
+            });
+            leaving += next.count();
+        }
+        assert!(most > 0, "公園に誰も来ない");
+        assert!(leaving > 0, "公園から次の店へ寄る人がいない");
     }
 
     #[test]

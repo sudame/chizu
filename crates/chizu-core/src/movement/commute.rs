@@ -25,8 +25,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::PARK_RADIUS;
 use super::car_pace::CarPace;
-use super::parking::{lot_exists, lot_near, shared_facility};
-use super::{LotId, Trips, building_spot};
+use super::parking::{lot_exists, lot_near, place_spot, shared_facility};
+use super::{LotId, Place, Trips, building_spot};
 use crate::building::Buildings;
 use crate::car_place::CarPlace;
 use crate::citizens::Activity;
@@ -221,8 +221,8 @@ impl StateHash for Commuters {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CommuteRequest {
     pub who: Commuter,
-    pub from: BuildingId,
-    pub to: BuildingId,
+    pub from: Place,
+    pub to: Place,
     /// 住民の家。
     pub home: Option<BuildingId>,
     /// 住民の世帯の、車を置く枠。枠のない世帯は車を持たず、どの移動も歩く。
@@ -299,16 +299,17 @@ impl Trips {
         (buildings, facilities): (&Buildings, &[Facility]),
     ) -> u64 {
         let mut s = PARK_SECONDS;
-        if let Some(dest) = buildings.get(r.to)
+        if let Some(to) = r.to.building()
+            && let Some(dest) = buildings.get(to)
             && self
                 .parking
-                .first_choice((buildings, facilities), (r.to, dest), r.own_lot(), r.home)
+                .first_choice((buildings, facilities), (to, dest), r.own_lot(), r.home)
                 .is_none()
         {
             s += walk_seconds(PARK_RADIUS * TILE_MM.unsigned_abs() / 2);
         }
         if let (Some(CarPlace::Shared(c)), Some(h)) = (r.place, r.home)
-            && (r.from == h || r.to == h)
+            && [r.from, r.to].contains(&h.into())
         {
             if let (Some(f), Some(home)) = (shared_facility(facilities, c), buildings.get(h)) {
                 s += walk_seconds(tile_distance_mm(home.front, f.front));
@@ -357,12 +358,16 @@ impl Trips {
         let picks: Vec<Pick> = requests
             .iter()
             .map(|r| {
+                // 公園へは、近くの住民が歩いて行き、歩いて帰る。
+                let Some((from, to)) = r.from.building().zip(r.to.building()) else {
+                    return Pick::Walk;
+                };
                 // 鉄道の候補。費用 `base` に `extra` を足したものより小さいときだけ返す。
                 let ride = |base: &dyn Fn((TilePos, TilePos), u64) -> u64,
                             extra: u64|
                  -> Option<RideOffer> {
                     let c = rides?;
-                    let (a, b, d) = front_distance(buildings, r.from, r.to)?;
+                    let (a, b, d) = front_distance(buildings, from, to)?;
                     if d < OWNER_DRIVE_MIN_MM.unsigned_abs() {
                         return None;
                     }
@@ -376,7 +381,7 @@ impl Trips {
                             WalkEnd::on_link(net, tile, b.entrance, b.entrance_at)
                         })
                     };
-                    c.offer_for(&end(r.from, a)?, &end(r.to, b)?, r.savings)
+                    c.offer_for(&end(from, a)?, &end(to, b)?, r.savings)
                         .filter(|o| o.cost < base((a, b), d) + extra)
                 };
                 let walk = || ride(&|_, mm| walk_seconds(mm), 0).map_or(Pick::Walk, Pick::Ride);
@@ -389,11 +394,11 @@ impl Trips {
                         if *by == r.who.citizen
                             && Some(*lot) != r.own_lot()
                             && lot_exists(*lot, buildings, facilities)
-                            && lot_near(*lot, r.from, buildings, facilities)
+                            && lot_near(*lot, from, buildings, facilities)
                             && (r.who.to == Activity::Home
-                                || r.leaves_errand && !lot_near(*lot, r.to, buildings, facilities))
+                                || r.leaves_errand && !lot_near(*lot, to, buildings, facilities))
                 );
-                if !fetch && !far_enough(buildings, r.from, r.to, r.owns_car) {
+                if !fetch && !far_enough(buildings, from, to, r.owns_car) {
                     return walk();
                 }
                 if r.place.is_none() {
@@ -417,10 +422,10 @@ impl Trips {
                     // 世帯の枠に停めた車は、家に帰る住民が取りに行かない。枠は家の近くにあり、出発の建物の
                     // 近くに見えても、そこから乗って 0m だけ走ることになる。
                     Some(HouseholdCar::Parked { lot, by })
-                        if Some(lot) == r.own_lot() && r.home == Some(r.from)
+                        if Some(lot) == r.own_lot() && r.home == Some(from)
                             || by == r.who.citizen
                                 && !(Some(lot) == r.own_lot() && r.who.to == Activity::Home)
-                                && lot_near(lot, r.from, buildings, facilities) =>
+                                && lot_near(lot, from, buildings, facilities) =>
                     {
                         Some(lot)
                     }
@@ -464,7 +469,7 @@ impl Trips {
                     net,
                     router,
                     (buildings, facilities),
-                    (r.from, r.to),
+                    (from, to),
                     take,
                     (r.own_lot(), r.home),
                     now,
@@ -478,12 +483,12 @@ impl Trips {
                 // 取りに帰る移動は、鉄道と比べないので測らない。
                 if !leaves_car
                     && !fetch
-                    && let Some((from, to, d)) = front_distance(buildings, r.from, r.to)
+                    && let Some((a, b, d)) = front_distance(buildings, from, to)
                     && d >= OWNER_DRIVE_MIN_MM.unsigned_abs()
                 {
                     let drive = Drive {
-                        from,
-                        to,
+                        from: a,
+                        to: b,
                         mm: d,
                         ..Drive::default()
                     };
@@ -500,7 +505,7 @@ impl Trips {
                 Pick::Walk | Pick::Ride(_) => None,
             })
             .collect();
-        let spot = |b: BuildingId| building_spot(net, buildings.get(b)?);
+        let spot = |p: Place| place_spot(net, (buildings, facilities), p);
         // 歩く移動と、駅まで歩く移動を、依頼の順にまとめて作る。
         let walks: Vec<(usize, _)> = picks
             .iter()
@@ -525,6 +530,8 @@ impl Trips {
             match (&picks[*i], id) {
                 (Pick::Ride(o), Some(id)) => {
                     let to = spot(r.to).expect("行き先の出入口がない");
+                    let ends = r.from.building().zip(r.to.building());
+                    let (origin, goal) = ends.expect("公園への移動が鉄道に乗る");
                     self.rows[id.slot()]
                         .as_mut()
                         .expect("作った主体がない")
@@ -538,8 +545,8 @@ impl Trips {
                             transfer: o.transfer,
                             to,
                             walk_estimate: u32::try_from(o.walk_to_board).unwrap_or(u32::MAX),
-                            origin: r.from,
-                            goal: r.to,
+                            origin,
+                            goal,
                         },
                     };
                     out[*i] = Some(id);
@@ -571,13 +578,14 @@ impl Trips {
     /// 見ないので、[`Trips::start_commutes_with_rides`] の選び方と違うことがある。
     pub(super) fn expected_lot(&self, r: &CommuteRequest, buildings: &Buildings) -> Option<LotId> {
         let own = r.own_lot()?;
+        let (from, to) = r.from.building().zip(r.to.building())?;
         let lot = match self.commuters.cars.get(&r.who.household) {
             Some(HouseholdCar::Parked { lot, by }) if *lot == own || *by == r.who.citizen => *lot,
             Some(_) => return None,
-            None => LotId::Building(r.from),
+            None => LotId::Building(from),
         };
         let fetch = (r.who.to == Activity::Home || r.leaves_errand) && lot != own;
-        (fetch || far_enough(buildings, r.from, r.to, r.owns_car)).then_some(lot)
+        (fetch || far_enough(buildings, from, to, r.owns_car)).then_some(lot)
     }
 
     /// 移動が終わった主体 `id` の住民を返し、覚えていた分を消す。通勤でなければ `None`。

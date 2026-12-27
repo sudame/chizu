@@ -67,9 +67,9 @@ pub use junction::Rescues;
 pub use link_stats::RoadHours;
 pub(crate) use parking::lot_near;
 pub use parking::{
-    CurbWait, DailyLotMisses, Lot, LotEnd, LotId, LotMisses, PARK_RADIUS, ParkingTally,
+    CurbWait, DailyLotMisses, Lot, LotEnd, LotId, LotMisses, PARK_RADIUS, ParkingTally, Place,
     SHORTAGE_LOTS_FULL, SharedLot, building_spot, facility_end, facility_spot, lane_tiles, lot_end,
-    lot_spot, lot_tiles, shared_facility,
+    lot_spot, lot_tiles, park_facility, shared_facility,
 };
 pub use pos::SidewalkPos;
 pub use rail_crossing::RailCrossings;

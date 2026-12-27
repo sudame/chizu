@@ -42,8 +42,14 @@ export function savedView(value: unknown): SavedView | null {
  * IndexedDB の 1 枠に書くもの。commands は記録を encode したもの。state は街の状態を書き出したもので、
  * 街の状態を入れる前の保存データにはない。読み込むときは state があればそこから開き、なければ記録を再生する。
  */
-export type SaveRecord = {
+export type SaveRecord = SaveContent & {
   slot: SlotId;
+  /** ファイルから開いた街なら、開いたときの記録。いまの記録と同じなら、開いてから何も操作していない。 */
+  openedCommands?: ArrayBuffer;
+};
+
+/** 1 つの街の保存データ。枠にも、ダウンロードするファイルにも、これを書く。 */
+export type SaveContent = {
   /** 保存した日時（Date.now()）。 */
   savedAt: number;
   meta: SaveMeta;
@@ -56,6 +62,9 @@ export type SaveRecord = {
   population?: number;
 };
 
+/** 保存データの行き先。file は、ファイルにしてダウンロードする。 */
+export type SaveTarget = SlotId | "file";
+
 /** Worker に渡して読み込む保存データ。 */
 export type SaveBody = { meta: SaveMeta; commands: ArrayBuffer; state: ArrayBuffer | null };
 
@@ -66,7 +75,7 @@ export type SaveToWorker =
       save: SaveBody | null;
       autoSave: boolean;
     }
-  | { kind: "save:request"; slot: SlotId };
+  | { kind: "save:request"; target: SaveTarget };
 
 export type SaveFromWorker =
   /** Worker が WASM を読み込み、始め方を待っている。 */
@@ -83,7 +92,13 @@ export type SaveFromWorker =
       kind: "save:started";
       loaded: { meta: SaveMeta; rulesChanged: boolean; fromState: boolean } | null;
     }
-  | { kind: "save:data"; slot: SlotId; meta: SaveMeta; commands: ArrayBuffer; state: ArrayBuffer };
+  | {
+      kind: "save:data";
+      target: SaveTarget;
+      meta: SaveMeta;
+      commands: ArrayBuffer;
+      state: ArrayBuffer;
+    };
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -91,6 +106,10 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 export function isSlotId(value: unknown): value is SlotId {
   return SLOTS.some((s) => s === value);
+}
+
+function isSaveTarget(value: unknown): value is SaveTarget {
+  return value === "file" || isSlotId(value);
 }
 
 const count = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
@@ -113,9 +132,28 @@ export function isSaveMeta(value: unknown): value is SaveMeta {
 }
 
 export function isSaveRecord(value: unknown): value is SaveRecord {
+  return isObject(value) && isSlotId(value.slot) && isSaveContent(value);
+}
+
+/**
+ * 自動保存を「自動保存（前の街）」へ退避するか。何も操作していない街と、ファイルから開いただけの街は退避しない。
+ * 手元のファイルから開き直せるのに、退避してある、ほかに残っていない街を消してしまうためである。
+ */
+export function worthRetiring(record: SaveRecord): boolean {
+  if (record.meta.commandCount === 0) {
+    return false;
+  }
+  const opened = record.openedCommands;
+  if (!(opened instanceof ArrayBuffer) || opened.byteLength !== record.commands.byteLength) {
+    return true;
+  }
+  const now = new Uint8Array(record.commands);
+  return new Uint8Array(opened).some((b, i) => b !== now[i]);
+}
+
+export function isSaveContent(value: unknown): value is SaveContent {
   return (
     isObject(value) &&
-    isSlotId(value.slot) &&
     Number.isFinite(value.savedAt) &&
     isSaveMeta(value.meta) &&
     value.commands instanceof ArrayBuffer &&
@@ -140,7 +178,7 @@ export function isSaveToWorker(value: unknown): value is SaveToWorker {
       );
     }
     case "save:request":
-      return isSlotId(value.slot);
+      return isSaveTarget(value.target);
     default:
       return false;
   }
@@ -167,7 +205,7 @@ export function isSaveFromWorker(value: unknown): value is SaveFromWorker {
       );
     case "save:data":
       return (
-        isSlotId(value.slot) &&
+        isSaveTarget(value.target) &&
         isSaveMeta(value.meta) &&
         value.commands instanceof ArrayBuffer &&
         value.state instanceof ArrayBuffer
@@ -201,7 +239,7 @@ export function describeSavedAt(savedAt: number, now: Date): string {
 }
 
 /** 読み上げと、乗せたときに出す説明。保存した日時、ゲーム内の日付、所持金、人口。 */
-export function describeSave(record: SaveRecord): string {
+export function describeSave(record: SaveContent): string {
   const at = new Date(record.savedAt);
   const saved = `${at.getFullYear()}/${pad(at.getMonth() + 1)}/${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
   const { day, secondOfDay, money } = record.meta;
@@ -213,7 +251,7 @@ export function describeSave(record: SaveRecord): string {
 }
 
 /** 読み込めない理由。読み込めるなら null。 */
-export function unreadableReason(record: SaveRecord, formatVersion: number): string | null {
+export function unreadableReason(record: SaveContent, formatVersion: number): string | null {
   if (record.meta.formatVersion !== formatVersion) {
     return `読めない（記録の形式の版 ${record.meta.formatVersion}、読めるのは ${formatVersion}）`;
   }

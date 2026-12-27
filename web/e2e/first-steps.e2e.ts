@@ -50,3 +50,22 @@ test("案内を閉じると、次に新しく始めたときも出ない", async
   await game.start();
   await expect(card(game)).toBeHidden();
 });
+
+for (const [name, width, height] of [
+  ["タブレット", 1024, 768],
+  ["横向きのスマホ", 844, 390],
+] as const) {
+  test(`${name}の大きさでも、道路の道具を選んだあと、高速道路の端を押せる`, async ({
+    page,
+    game,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await game.start();
+    await game.waitAllDrawn();
+    await pickTool(page, "road-Medium");
+    const from = await markerAt(game);
+    const hit = () =>
+      page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, { x: from.x, y: from.y });
+    await expect.poll(hit).toBe("map");
+  });
+}
