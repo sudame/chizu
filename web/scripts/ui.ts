@@ -44,6 +44,13 @@ export async function pickSpeed(page: Page, speed: number | string): Promise<voi
   await button.click();
 }
 
+/** 路線のパネルを、閉じていれば開く。 */
+export async function openLines(page: Page): Promise<void> {
+  if (!(await page.locator("#lines-panel").isVisible())) {
+    await page.locator("#lines-open").click();
+  }
+}
+
 /** 主題図を選ぶ。パネルが閉じていれば開いてから押す。layer は主題図の名前（"none"、"traffic" など）。 */
 export async function chooseLayer(page: Page, layer: string): Promise<void> {
   if (!(await page.locator("#layer-panel").isVisible())) {

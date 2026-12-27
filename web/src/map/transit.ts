@@ -11,15 +11,17 @@ import {
 } from "./bus.ts";
 import { laneLayout, lineColorCode, MAX_LANES, type RailLineInfo } from "./lines.ts";
 import { type Color, hex } from "./palette.ts";
-import { parseDoors, type RailStation } from "./rail.ts";
+import { parseDoors } from "./rail.ts";
 import {
   type CoursePiece,
   coursePieces,
+  isHigh,
   type NodeCuts,
   pieceOffsets,
   ribbon,
 } from "./rail-course.ts";
 import { Geometry, type Tile } from "./roads.ts";
+import type { RailStation } from "./station.ts";
 import { STATION_WALK_RADIUS } from "./tools.ts";
 
 /** chizu-wasm の rail_stats の見出しの数と、駅 1 つ、路線 1 本の数の個数。 */
@@ -226,6 +228,8 @@ export function stationCrowded(s: StationStat): boolean {
 export type TransitMeshes = {
   circles: Geometry;
   lines: Geometry;
+  /** 高架と坂の上の路線。高架の床版の上に描く。 */
+  highLines: Geometry;
   stations: Geometry;
 };
 
@@ -258,6 +262,7 @@ export function transitMeshes(
   const meshes: TransitMeshes = {
     circles: new Geometry(origin),
     lines: new Geometry(origin),
+    highLines: new Geometry(origin),
     stations: new Geometry(origin),
   };
   const statOf = new Map(stats?.stations.map((s) => [`${s.min.x},${s.min.y}`, s]));
@@ -282,7 +287,7 @@ export function transitMeshes(
     );
   }
   const loads = [...(stats?.lines ?? []), ...(buses.stats?.lines ?? [])];
-  addLines(meshes.lines, lines, new Map(loads.map((l) => [stationKey(l), l])), cuts);
+  addLines(meshes, lines, new Map(loads.map((l) => [stationKey(l), l])), cuts);
   for (const change of changes) {
     changeSteps(meshes.stations, change);
   }
@@ -309,7 +314,7 @@ export function transitMeshes(
 }
 
 function addLines(
-  g: Geometry,
+  meshes: Pick<TransitMeshes, "lines" | "highLines">,
   lines: readonly RailLineInfo[],
   stats: ReadonlyMap<string, LineStat>,
   cuts: NodeCuts,
@@ -366,6 +371,7 @@ function addLines(
       });
     }
   }
+  const meshOf = (p: Piece) => (isHigh(p.course) ? meshes.highLines : meshes.lines);
   // 縁取りをすべて引いてから線を重ねる。折れ目で、隣の線路の縁取りが線にかからない
   const running = pieces.filter((p) => !p.line.stopped && p.line.allowed > 0);
   for (const p of running) {
@@ -374,10 +380,17 @@ function addLines(
     const half = LINE_HALF + GAP + CROWD_BAND_MIN + (CROWD_BAND_MAX - CROWD_BAND_MIN) * t;
     const px = LINE_PX + GAP_PX + CROWD_PX_MIN + (CROWD_PX_MAX - CROWD_PX_MIN) * t;
     const color = CROWD_LEVELS[level]?.color ?? hex("#63d668");
-    ribbon(g, p.course, ...p.offsets, half * p.scale, color, px);
+    ribbon(meshOf(p), p.course, ...p.offsets, half * p.scale, color, px);
   }
   for (const p of running) {
-    ribbon(g, p.course, ...p.offsets, (LINE_HALF + GAP) * p.scale, GAP_COLOR, LINE_PX + GAP_PX);
+    ribbon(
+      meshOf(p),
+      p.course,
+      ...p.offsets,
+      (LINE_HALF + GAP) * p.scale,
+      GAP_COLOR,
+      LINE_PX + GAP_PX,
+    );
   }
   for (const p of pieces) {
     const dim = p.line.stopped;
@@ -385,7 +398,7 @@ function addLines(
     // 走らせる列車が 0 本の路線は薄く描く
     const color: Color = p.line.allowed === 0 && !dim ? [base[0], base[1], base[2], 0.5] : base;
     const half = LINE_HALF * p.scale * (dim ? 0.6 : 1);
-    ribbon(g, p.course, ...p.offsets, half, color, LINE_PX);
+    ribbon(meshOf(p), p.course, ...p.offsets, half, color, LINE_PX);
   }
 }
 

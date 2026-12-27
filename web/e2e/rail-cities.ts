@@ -77,3 +77,13 @@ export const VIADUCT_OVER_ROADS: Command[] = [
   { type: "BuildElevatedRail", from: [30, 30], to: [61, 30] },
   ...ONE_TRAIN,
 ];
+
+/** 線路の上を高架が縦に横切る街。185〜191 tick に、列車が高架の下を通る。 */
+export const VIADUCT_OVER_TRAIN: Command[] = [
+  { type: "BuildRoad", from: [8, 32], to: [80, 32], kind: "Small" },
+  { type: "PlaceBuilding", kind: "Station", at: [30, 31], rotation: 2 },
+  { type: "PlaceBuilding", kind: "Station", at: [70, 31], rotation: 2 },
+  { type: "BuildRail", from: [30, 30], to: [61, 30] },
+  { type: "BuildElevatedRail", from: [44, 12], to: [44, 50] },
+  ...ONE_TRAIN,
+];

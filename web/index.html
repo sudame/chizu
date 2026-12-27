@@ -160,23 +160,46 @@
         border-color: transparent;
         font-weight: 600;
       }
-      /* 鉄道の帯の中の路線の一覧。路線が多いときは縦にスクロールする */
+      /* 路線のパネルの一覧。1 本を 1 行にし、押した 1 本だけ詳細を開く */
       .lines {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        max-height: 28vh;
         padding: 0;
         margin: 0;
-        overflow-y: auto;
+        font-size: 12px;
         list-style: none;
       }
       .lines li {
+        border-radius: var(--r-button);
+      }
+      .lines li + li {
+        margin-top: 2px;
+      }
+      .lines li[data-open] {
+        background: color-mix(in srgb, var(--line-color) 10%, var(--panel));
+      }
+      .line-head {
         display: flex;
-        flex-wrap: wrap;
-        gap: 6px 8px;
+        gap: 8px;
         align-items: center;
-        font-size: 12px;
+        width: 100%;
+        min-height: 40px;
+        padding: 4px 6px;
+        text-align: left;
+        background: none;
+        border: 0;
+        border-radius: var(--r-button);
+      }
+      .line-head:hover {
+        background: var(--hover);
+      }
+      .line-chevron {
+        flex: none;
+        width: 12px;
+        height: 12px;
+        color: var(--ink-sub);
+        rotate: 90deg;
+      }
+      .line-head[aria-expanded="true"] > .line-chevron {
+        rotate: -90deg;
       }
       /* 絵の横に添える短い言葉 */
       .word {
@@ -187,6 +210,7 @@
       /* 路線の色の丸に、乗り物の絵 */
       .line-badge {
         display: grid;
+        flex: none;
         place-items: center;
         width: 24px;
         height: 24px;
@@ -199,18 +223,118 @@
         height: 16px;
       }
       .line-name {
-        flex: 1 1 0;
-        min-width: 48px;
+        flex: none;
+        width: 8.6em;
+        overflow: hidden;
         font-weight: 600;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
-      .line-stepper,
-      .line-actions {
+      .line-stops {
+        display: flex;
+        flex: 1;
+        gap: 4px;
+        align-items: center;
+        min-width: 0;
+        color: var(--ink-sub);
+      }
+      /* 路線の色の線に、止まる所の丸を等間隔に並べる */
+      .line-track {
+        display: flex;
+        flex: 0 1 88px;
+        justify-content: space-between;
+        min-width: 0;
+        background: linear-gradient(var(--line-color), var(--line-color)) center / 100% 3px no-repeat;
+      }
+      .line-track > i {
+        box-sizing: border-box;
+        flex: none;
+        width: 9px;
+        height: 9px;
+        background: #fff;
+        border: 2px solid var(--line-color);
+        border-radius: 50%;
+      }
+      .line-figure {
+        display: flex;
+        gap: 3px;
+        align-items: center;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .line-stops > svg,
+      .line-figure > svg {
+        flex: none;
+        width: 14px;
+        height: 14px;
+      }
+      .line-head > .line-figure {
+        min-width: 32px;
+      }
+      /* まだ 1 本も走らせていない路線と、走れないか本数を抑えられている路線を、開かなくても見分ける */
+      .line-head > .line-figure[data-next] {
+        color: var(--accent);
+        font-weight: 700;
+      }
+      .line-head > .line-figure[data-warning] {
+        color: var(--bad);
+        font-weight: 700;
+      }
+      .line-net {
+        min-width: 4em;
+        font-size: 13px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+      }
+      .line-net[data-net="plus"] {
+        color: var(--good);
+      }
+      .line-net[data-net="minus"] {
+        color: var(--bad);
+      }
+      .line-body {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 2px 8px 8px;
+      }
+      .line-body[hidden] {
+        display: none;
+      }
+      /* 両端の駅の名前を、路線の色の線で結ぶ */
+      .line-ends {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .line-ends > i {
+        flex: 1 0 16px;
+        height: 3px;
+        background: var(--line-color);
+        border-radius: 2px;
+      }
+      .line-end {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .line-service,
+      .line-stepper {
         display: flex;
         align-items: center;
       }
+      .line-service {
+        gap: 12px;
+      }
       .line-stepper {
-        background: var(--hover);
+        background: rgb(60 64 67 / 8%);
         border-radius: 16px;
+      }
+      .line-stepper > svg {
+        width: 16px;
+        height: 16px;
+        margin-left: 8px;
       }
       .line-count {
         min-width: 26px;
@@ -237,91 +361,26 @@
       .line-button:disabled {
         opacity: 0.3;
       }
-      .line-button[aria-pressed="true"] {
-        color: var(--accent);
-        background: var(--accent-bg);
-      }
       .line-button[data-next] {
         color: #fff;
         background: var(--accent);
       }
-      .line-shape {
-        display: flex;
-        flex: 1 1 100%;
-        gap: 12px;
-        align-items: center;
-        color: var(--ink-sub);
-      }
-      .line-stops {
-        display: flex;
-        flex: 1;
-        gap: 6px;
-        align-items: center;
-        min-width: 0;
-      }
-      .line-end {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      /* 路線の色の線に、止まる所の丸を等間隔に並べる */
-      .line-track {
-        display: flex;
-        flex: 1 0 64px;
-        justify-content: space-between;
-        max-width: 200px;
-        background: linear-gradient(var(--line-color), var(--line-color)) center / 100% 3px no-repeat;
-      }
-      .line-track > i {
-        box-sizing: border-box;
-        width: 9px;
-        height: 9px;
-        background: #fff;
-        border: 2px solid var(--line-color);
-        border-radius: 50%;
-      }
-      .line-figure {
-        display: flex;
-        gap: 3px;
-        align-items: center;
-        white-space: nowrap;
-      }
-      .line-stops > svg,
-      .line-figure > svg {
-        flex: none;
-        width: 14px;
-        height: 14px;
-      }
       /* 運賃と、運賃の収入（緑）と維持費（赤）の棒。棒はどの路線も同じ物差しで比べる */
       .line-money {
         display: flex;
-        flex: 2 1 400px;
-        min-width: 0;
+        flex-wrap: wrap;
         gap: 8px;
         align-items: center;
-        color: var(--ink-sub);
-      }
-      /* 駅の名前のない路線は、幅があれば形と収支を 1 段に並べ、見比べられる路線を増やす */
-      .lines li:not(:has(.line-end)) > .line-shape {
-        flex: 1 1 200px;
-      }
-      /* 棒の始まりを、どの路線もそろえる */
-      .line-money > .line-figure {
-        min-width: 58px;
       }
       .line-money[hidden] {
         display: none;
       }
-      .line-fare {
-        color: var(--ink);
-      }
-      .line-fare > svg {
-        width: 16px;
-        height: 16px;
-        margin-left: 8px;
-      }
       .line-money[data-own="true"] .line-fare > .line-count {
         color: var(--accent);
+      }
+      /* 街の運賃のままなら、使わないボタンの場所を空けない */
+      .line-money[data-own="false"] > .line-fare-reset {
+        display: none;
       }
       .line-fare-reset {
         margin: 0 -6px;
@@ -329,14 +388,13 @@
       }
       .line-bars {
         display: grid;
-        flex: 1;
+        flex: 1 0 100%;
         gap: 3px;
-        min-width: 48px;
       }
       .line-bars > i {
         height: 7px;
         background: linear-gradient(var(--bar), var(--bar)) 0 0 / calc(var(--v, 0) * 100%) 100%
-          no-repeat var(--hover);
+          no-repeat rgb(60 64 67 / 8%);
         border-radius: 4px;
       }
       .line-bars > i[data-sign="plus"] {
@@ -345,38 +403,38 @@
       .line-bars > i[data-sign="minus"] {
         --bar: var(--bad);
       }
-      .line-net {
-        min-width: 4em;
-        font-size: 14px;
-        font-weight: 700;
-        font-variant-numeric: tabular-nums;
-        text-align: right;
+      .line-actions {
+        display: flex;
+        gap: 6px;
       }
-      /* 狭い画面では、使わないボタンの場所を空けず、差し引きの数を切らさない */
-      @media (max-width: 480px) {
-        .line-money {
-          flex-wrap: wrap;
-        }
-        .line-money[data-own="false"] > .line-fare-reset {
-          display: none;
-        }
-        .line-money > .line-bars {
-          min-width: 16px;
-        }
-        .line-money > .line-net {
-          min-width: 0;
-          margin-left: auto;
-        }
+      .line-action {
+        display: flex;
+        flex: 1;
+        gap: 4px;
+        align-items: center;
+        justify-content: center;
+        height: 32px;
+        padding: 0 6px;
+        font-size: 12px;
+        white-space: nowrap;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: var(--r-button);
       }
-      .line-money[data-net="plus"] > .line-net {
-        color: var(--good);
+      .line-action:hover {
+        background: var(--hover);
       }
-      .line-money[data-net="minus"] > .line-net {
-        color: var(--bad);
+      .line-action > svg {
+        width: 16px;
+        height: 16px;
+      }
+      .line-action[aria-pressed="true"] {
+        color: var(--accent);
+        background: var(--accent-bg);
+        border-color: transparent;
       }
       .line-warn {
         display: flex;
-        flex: 1 1 100%;
         gap: 6px;
         align-items: center;
         color: var(--bad);
@@ -2896,12 +2954,6 @@
         color: var(--bad);
       }
 
-      /* 右下の凡例に届かない幅で折り返す。凡例を隠す狭い画面では、幅いっぱいまで使う */
-      @media (min-width: 1041px) {
-        #lines-panel {
-          max-width: calc(100vw - 2 * (var(--edge) + 40px + 2 * var(--gap) + var(--legend-width)));
-        }
-      }
       /* 右下。拡大縮小と、その上のレイヤーのボタン */
       #map-controls {
         position: fixed;
@@ -2951,6 +3003,87 @@
       }
       .layer-wrap {
         position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: var(--gap);
+      }
+      #lines-open {
+        position: relative;
+        flex-direction: column;
+        font-size: 10px;
+        line-height: 1.1;
+        border-radius: var(--r-button);
+        box-shadow: var(--shadow);
+      }
+      #lines-open[hidden] {
+        display: none;
+      }
+      #lines-open > svg {
+        width: 18px;
+        height: 18px;
+      }
+      #lines-open[aria-expanded="true"] {
+        color: var(--accent);
+        background: var(--accent-bg);
+      }
+      /* 走れない路線は赤、まだ 1 本も走らせていない路線は青の点で知らせる */
+      #lines-open:not([data-mark=""])::after {
+        position: absolute;
+        top: -4px;
+        left: -4px;
+        width: 10px;
+        height: 10px;
+        background: var(--accent);
+        border: 2px solid var(--panel);
+        border-radius: 50%;
+        content: "";
+      }
+      #lines-open[data-mark="bad"]::after {
+        background: var(--bad);
+      }
+      /* 地図を触りながら見られるよう、右端に縦に長く開く */
+      #lines-panel {
+        position: absolute;
+        right: calc(100% + var(--gap));
+        /* 下の端はレイヤーのボタン（画面の下から 100px）にそろえ、道具の説明の文が出たら、その上へ上げる。
+           上は、上の帯に重ならないところで止める */
+        --lift: max(0px, calc(var(--toolbar-h, 64px) + var(--edge) + var(--gap) - 100px));
+        bottom: var(--lift);
+        box-sizing: border-box;
+        width: 340px;
+        padding: 8px;
+        max-height: min(560px, calc(100vh - 160px - var(--lift)));
+      }
+      /* 見出しと閉じるボタンを残し、一覧だけを送る */
+      #lines-panel:not([hidden]) {
+        display: flex;
+        flex-direction: column;
+      }
+      #lines-panel > .lines {
+        min-height: 0;
+        overflow-y: auto;
+      }
+      #lines-panel > header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-left: 6px;
+      }
+      #lines-panel h2 {
+        margin: 0;
+      }
+      #lines-close {
+        width: 32px;
+        height: 32px;
+        padding: 0;
+        font-size: 18px;
+        color: var(--ink-sub);
+        background: none;
+        border: 0;
+        border-radius: 50%;
+      }
+      #lines-close:hover {
+        background: var(--hover);
       }
       #layer-panel {
         position: absolute;
@@ -3045,15 +3178,10 @@
         pointer-events: none;
       }
       body[data-layers-open] #theme-legend,
+      body[data-lines-open] #theme-legend,
       body[data-notices-open] #theme-legend,
       body[data-menu-open] #theme-legend {
         display: none;
-      }
-      /* 路線の一覧は幅があるので、並ばない幅では凡例を隠す。凡例はレイヤーのパネルで見られる */
-      @media (max-width: 1200px) {
-        body:has(#lines-panel:not([hidden])) #theme-legend {
-          display: none;
-        }
       }
       .theme-legend li {
         display: flex;
@@ -3765,12 +3893,15 @@
           bottom: calc(var(--toolbar-h, 64px) + var(--edge) + var(--gap));
         }
         /* 上の帯に重ならない高さまでにする。80px は、下に並ぶ拡大と縮小のボタンの高さ */
-        #layer-panel {
+        #lines-panel {
+          --lift: 0px;
+        }
+        #layer-panel,
+        #lines-panel {
           box-sizing: border-box;
           max-height: calc(
             100vh - var(--hudbar-h, 64px) - var(--bar-h, 64px) - 80px - 2 * var(--edge) - 3 * var(--gap)
           );
-          overflow-y: auto;
         }
         /* 道具の 2 段目を開いているあいだは、隅の部品が 2 段目に重なるので隠す */
         body[data-menu-open] #map-controls,
@@ -3808,9 +3939,12 @@
         body[data-notices-open] #inspector,
         body[data-notices-open] #hud-details,
         body[data-layers-open] #notices,
+        body[data-lines-open] #notices,
         body[data-notices-open] #first-steps,
         body[data-layers-open] #first-steps,
-        body[data-layers-open] #map-meta {
+        body[data-lines-open] #first-steps,
+        body[data-layers-open] #map-meta,
+        body[data-lines-open] #map-meta {
           visibility: hidden;
         }
         /* 狭い画面では浮かべた凡例が左下の部品と知らせに届くので、レイヤーのパネルの中の凡例だけにする */
@@ -3820,6 +3954,29 @@
         /* 右下の拡大と縮小のボタンに届かない幅で折り返す */
         #tool-status {
           max-width: calc(100vw - 2 * (var(--edge) + 40px + var(--gap)));
+        }
+      }
+      /* 横向きのスマートフォンでは、右上のボタンに届かないよう、路線とレイヤーのボタンを横に並べる */
+      @media (max-width: 1040px) and (max-height: 420px) {
+        .layer-wrap {
+          flex-direction: row;
+        }
+      }
+      /* 左上の欄と並ばない幅では、路線のパネルを道具の帯の上いっぱいに開き、上に地図を残す */
+      @media (max-width: 760px) {
+        #lines-panel {
+          position: fixed;
+          right: var(--edge);
+          bottom: calc(var(--toolbar-h, 64px) + var(--edge) + var(--gap));
+          left: var(--edge);
+          width: auto;
+          max-height: 50dvh;
+          visibility: visible;
+        }
+        body[data-lines-open] #map-controls,
+        body[data-lines-open] #inspector,
+        body[data-lines-open] #hud-details {
+          visibility: hidden;
         }
       }
       /* 名前を添えた 10 個の道具が 1 段に収まらない幅では、帯を絵だけにする */
@@ -3933,10 +4090,6 @@
         .vsep,
         #hud-goal {
           display: none;
-        }
-        /* 路線の一覧が右下のボタンに届くので、開いているあいだは隠す */
-        body:has(#lines-panel:not([hidden])) #map-controls {
-          visibility: hidden;
         }
         /* 止めたときに帯の行が増えないよう、速度の文字は見せず、押した状態のボタンで示す */
         #hud-speed {
@@ -4062,7 +4215,8 @@
         }
         /* 右の端から開く一覧と、下から伸びるレイヤーの欄に重なるので隠す */
         body[data-notices-open] #history,
-        body[data-layers-open] #history {
+        body[data-layers-open] #history,
+        body[data-lines-open] #history {
           visibility: hidden;
         }
         /* 案内は、いまの手順だけを絵にし、ほかは点にして 1 行に収める */
@@ -4838,6 +4992,7 @@
         <symbol id="i-rail-gap" viewBox="0 0 20 20"><path d="M7 2v4.5M13 2v4.5M5 4h10M7 13.5V18M13 13.5V18M5 16h10M4.5 10h1M9.5 10h1M14.5 10h1" /></symbol>
         <symbol id="i-rail-turn" viewBox="0 0 20 20"><path d="M6 17V7.5a4 4 0 018 0V14M10.8 11.2L14 14.4l3.2-3.2" /></symbol>
         <symbol id="i-train" viewBox="0 0 20 20"><path d="M5 4.5A1.5 1.5 0 016.5 3h7A1.5 1.5 0 0115 4.5v9H5zM5 9h10M7 13.5L5 17M13 13.5l2 3.5" /><circle cx="7.6" cy="11.2" r=".6" /><circle cx="12.4" cy="11.2" r=".6" /></symbol>
+        <symbol id="i-lines" viewBox="0 0 20 20"><path d="M4 13.500V8a3 3 0 016 0v4a3 3 0 006 0V6.500" /><circle cx="4" cy="15.500" r="2" /><circle cx="16" cy="4.500" r="2" /></symbol>
         <symbol id="i-line-extend" viewBox="0 0 20 20"><path d="M5.5 10h5M15 6.5v7M11.5 10h7" /><circle cx="3.5" cy="10" r="2" /></symbol>
         <symbol id="i-line-insert" viewBox="0 0 20 20"><path d="M4.8 14.5h10.4M10 3v7M6.5 6.5h7M10 10v2" /><circle cx="3" cy="14.5" r="1.8" /><circle cx="17" cy="14.5" r="1.8" /><circle cx="10" cy="14.5" r="1.8" /></symbol>
         <symbol id="i-trash" viewBox="0 0 20 20"><path d="M4 5.5h12M8 5.5V3.5h4v2M5.5 5.5l.8 11h7.4l.8-11M8.5 8.5v5M11.5 8.5v5" /></symbol>
@@ -5149,9 +5304,6 @@
           <button type="button" class="tool-card" data-tool="bus" aria-pressed="false">バスを走らせる</button>
         </div>
       </div>
-      <div id="lines-panel" class="tool-menu panel" hidden>
-        <ul id="line-list" class="lines" aria-label="路線の一覧"></ul>
-      </div>
       <div id="menu-signal" class="tool-menu panel" hidden>
         <div class="row">
           <button type="button" class="tool-card" data-tool="signal-on" aria-pressed="false">信号を置く</button>
@@ -5181,6 +5333,14 @@
     <svg id="coach" aria-hidden="true"></svg>
     <div id="map-controls">
       <div class="layer-wrap">
+        <button type="button" id="lines-open" data-map-panel class="map-button" title="路線" aria-controls="lines-panel" aria-expanded="false" hidden><svg class="icon" aria-hidden="true"><use href="#i-lines" /></svg><span>路線</span></button>
+        <div id="lines-panel" data-map-panel class="panel" hidden>
+          <header>
+            <h2>路線</h2>
+            <button type="button" id="lines-close" aria-label="閉じる">×</button>
+          </header>
+          <ul id="line-list" class="lines" aria-label="路線の一覧"></ul>
+        </div>
         <button type="button" id="layers-open" data-map-panel class="map-button" aria-label="レイヤー" aria-controls="layer-panel" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-layers" /></svg></button>
         <ul id="theme-legend" data-map-panel class="theme-legend" aria-label="主題図の凡例" hidden></ul>
         <div id="layer-panel" data-map-panel class="panel" hidden>

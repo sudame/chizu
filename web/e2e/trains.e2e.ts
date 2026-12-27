@@ -62,7 +62,8 @@ test("＋を押すと本数が増え、4 両の列車が走る", async ({ page, 
   await game.clickTile(25, 30);
   await game.hoverTile(45, 30);
   await game.clickTile(45, 30);
-  // 作ったばかりの路線は 1 本も走らないので、次に押す＋を青く塗る
+  // 作ったばかりの路線は 1 本も走らないので、路線のパネルが詳細つきで開き、次に押す＋を青く塗る
+  await expect(page.locator("#lines-panel")).toBeVisible();
   const add = page.getByRole("button", { name: /の本数を増やす$/ });
   await expect(add).toHaveAttribute("data-next");
   await add.click();
@@ -81,9 +82,9 @@ for (const layer of ["traffic", "transit"]) {
     await game.open(TRAIN_UNDER_PASSAGE, 48, 100);
     await expect(game.map).toHaveAttribute("data-first-train-car", /^22\.25,30\.7/);
     await chooseLayer(page, layer);
-    // 列車は手前の線路（y = 30.7）に、駅の端から端まで停まっている。通路（x 29.4〜30）の脇には車体の縁が見える
+    // 列車は手前の線路（y = 30.7）に、駅の端から端まで停まっている。通路（x 30.2〜30.8）の脇には車体の縁が見える
     await game.expectColor(29.1, 30.83, LINE_COLOR, 6);
-    await game.expectColor(29.7, 30.83, layer === "transit" ? "#dcdfe1" : "#c5ccd5", 6);
+    await game.expectColor(30.4, 30.83, layer === "transit" ? "#c1cbd5" : "#8ea3bd", 6);
   });
 }
 

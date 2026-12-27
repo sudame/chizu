@@ -68,10 +68,12 @@ describe("届いた数の読み方", () => {
   it("主題図では、バスだけの街でも円と線と丸を描く", () => {
     const net = parseBusNetwork(NETWORK);
     const buses = { stops: net.stops, stats: parseBusStats(STATS) };
-    const meshes = transitMeshes(net.lines, [], null, buses);
-    for (const mesh of Object.values(meshes)) {
+    const { highLines, ...ground } = transitMeshes(net.lines, [], null, buses);
+    for (const mesh of Object.values(ground)) {
       expect(mesh.vertexCount).toBeGreaterThan(0);
     }
+    // 高架の路線の分は、高架を通る路線がなければ空である
+    expect(highLines.vertexCount).toBe(0);
   });
 });
 

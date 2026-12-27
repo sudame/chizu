@@ -7,7 +7,7 @@
 // 高架と坂は、地図アプリの立体交差と同じく、線路の両脇に白い縁と細い線を付けて、下を通る道路と線路を途切れさせる。
 // 寄りでは、明るい床版の両端に高欄の線を引き、下に薄い影を落とす。坂では、縁と影が高さに合わせて広がる。
 // 高架は別のメッシュにし、下を通る車と人と列車のあとに描く（renderer.ts の drawAbove）。
-// 駅の敷地の面は施設の描き方（roads.ts の facilities）が引きから描く。ここでは寄りの段で、ホームの面と駅舎を描き足す。
+// 駅の敷地の面は施設の描き方（roads.ts の facilities）が引きから描く。寄りの段で描き足すホームや駅舎は station.ts にある。
 
 import {
   RAIL_CROSSING_STRIDE,
@@ -27,6 +27,7 @@ import {
   tileKey,
 } from "./rail-course.ts";
 import { Geometry, type Tile } from "./roads.ts";
+import { addStation, type RailStation } from "./station.ts";
 
 export const RAIL_FAR_COLOR = hex("#80868b");
 export const RAIL_MID_COLOR = hex("#5f6368");
@@ -46,14 +47,6 @@ const CASING_EDGE_PX = 0.9;
 const DECK_EDGE_PX = 1.4;
 /** 高架の影を、右下へずらす長さ（マス）。 */
 const DECK_SHADOW_SHIFT = 0.16;
-export const STATION_PLATFORM_COLOR = hex("#dadce0");
-export const STATION_BUILDING_COLOR = hex("#c5ccd5");
-export const STATION_BUILDING_EDGE_COLOR = hex("#8f98a5");
-export const STATION_PLATFORM_LINE_COLOR = hex("#ffffff");
-/** 出入口の印の丸（駅の記号と同じ交通の系統の灰青）と矢印、道路がなくてまだ開いていない出入口の印。 */
-export const DOOR_MARK_COLOR = hex("#5f6b7a");
-const DOOR_ARROW_COLOR = hex("#ffffff");
-const DOOR_CLOSED_COLOR = hex("#9aa0a6");
 
 /** 引きと標準の線の、世界の半分の幅（マス）。道路の「中」（0.80）と同じ。 */
 export const RAIL_LINE_HALF = 0.4;
@@ -74,21 +67,6 @@ const RAIL_MIN_PX = 0.5;
 /** 枕木の、世界の間隔（マス）と、枕木の長さの半分（マス）。間隔は 0.6m で、負にして世界の距離で破線にする。 */
 const SLEEPER_PERIOD = 0.075;
 const SLEEPER_HALF = 0.14;
-/** 駅舎を、駅の間口の両端からこれだけ（マス）内側に置く。 */
-const BUILDING_MARGIN = 1;
-/** 駅舎の、道路の側の列のうち、道路に近い側の厚み（マス）と、道路の側の縁からの余白（マス）。 */
-const BUILDING_DEPTH = 0.5;
-const BUILDING_EDGE_GAP = 0.05;
-/** 反対側の駅舎の間口の半分と、線路をまたぐ通路の幅の半分（マス）。 */
-const BACK_HALL_HALF = 1.5;
-const PASSAGE_HALF = 0.3;
-/** 出入口の印の半径と白い縁の幅（マス）と、画面での半径の下限（ピクセル）。 */
-const DOOR_MARK_HALF = 0.42;
-const DOOR_MARK_EDGE = 0.08;
-const DOOR_MARK_MIN_PX = 5;
-/** ホームの端の白線を、ホームの線路側の縁から離す幅（マス）。 */
-const PLATFORM_LINE_GAP = 0.08;
-const PLATFORM_LINE_HALF = 0.03;
 
 /** 線路 1 本。`cutA` と `cutB` は、a の端と b の端で円弧に譲る長さ（マス）で、折れない端は 0 である。 */
 export type RailTrack = {
@@ -98,8 +76,6 @@ export type RailTrack = {
   cutA: number;
   cutB: number;
 };
-/** 駅。`doors` は出入口の前の道路のマスで、駅舎の側、線路をはさんだ反対側の順に並べる。道路に面していない側は入らない。 */
-export type RailStation = { min: Tile; max: Tile; toward: Tile; doors: Tile[] };
 
 /** chizu-wasm の rail_tracks の数の並びを読む。 */
 export function parseTracks(data: ArrayLike<number>): RailTrack[] {
@@ -169,151 +145,11 @@ export type RailMeshes = {
   station: Geometry;
   /** 細部。ホームの端の白線。 */
   stationFine: Geometry;
-  /** 寄り。反対側の駅舎、線路をまたぐ通路、出入口の印。列車と人より上に描く。 */
+  /** 寄り。屋根、駅舎、跨線橋、出入口の印。列車と人より上に描く。 */
   stationOver: Geometry;
   /** 高架と坂。段の分け方は地上の線路と同じで、`deck` は影、高欄、床版である。 */
   high: Record<"far" | "mid" | "deck" | "rails" | "sleepers", Geometry>;
 };
-
-/**
- * 駅の敷地を、道路の側から数えた 3 列に分けるための座標。`s` は間口に沿った位置、`d` は敷地の真ん中から
- * 道路へ向かう位置で、どちらもマスの単位である。列 0 が道路の側（駅舎とホーム）、列 1 が線路、列 2 が奥のホーム。
- */
-export function stationFrame(st: RailStation): {
-  point: (s: number, d: number) => { x: number; y: number };
-  frontage: number;
-} {
-  const [ux, uy] = [st.toward.x, st.toward.y];
-  const [fx, fy] = [-uy, ux];
-  const cx = (st.min.x + st.max.x + 1) / 2;
-  const cy = (st.min.y + st.max.y + 1) / 2;
-  const frontage = ux !== 0 ? st.max.y - st.min.y + 1 : st.max.x - st.min.x + 1;
-  return {
-    point: (s, d) => ({ x: cx + fx * s + ux * d, y: cy + fy * s + uy * d }),
-    frontage,
-  };
-}
-
-/** 駅の敷地の中の長方形（間口の位置 s0〜s1、道路への位置 d0〜d1）を塗る。 */
-function stationBox(
-  g: Geometry,
-  st: RailStation,
-  s0: number,
-  s1: number,
-  d0: number,
-  d1: number,
-  color: readonly [number, number, number, number],
-): void {
-  const { point } = stationFrame(st);
-  const p = point(s0, d0);
-  const q = point(s1, d1);
-  g.box(Math.min(p.x, q.x), Math.min(p.y, q.y), Math.max(p.x, q.x), Math.max(p.y, q.y), color);
-}
-
-function stationOutline(
-  g: Geometry,
-  st: RailStation,
-  s0: number,
-  s1: number,
-  d0: number,
-  d1: number,
-): void {
-  const { point } = stationFrame(st);
-  const p = point(s0, d0);
-  const q = point(s1, d1);
-  g.outline(
-    Math.min(p.x, q.x),
-    Math.min(p.y, q.y),
-    Math.max(p.x, q.x),
-    Math.max(p.y, q.y),
-    STATION_BUILDING_EDGE_COLOR,
-    1,
-  );
-}
-
-/** 出入口が両側にある駅の、反対側の小さな駅舎と、2 つの駅舎を結んで線路をまたぐ通路。 */
-function addPassage(g: Geometry, st: RailStation): void {
-  const { frontage } = stationFrame(st);
-  const cx = (st.min.x + st.max.x + 1) / 2;
-  const cy = (st.min.y + st.max.y + 1) / 2;
-  // 敷地の真ん中から道路へ向かう向きの位置が負なら、反対側の出入口である
-  const back = st.doors.find(
-    (t) => (t.x + 0.5 - cx) * st.toward.x + (t.y + 0.5 - cy) * st.toward.y < 0,
-  );
-  if (back === undefined) {
-    return;
-  }
-  const along = (back.x + 0.5 - cx) * -st.toward.y + (back.y + 0.5 - cy) * st.toward.x;
-  const end = frontage / 2 - BUILDING_MARGIN;
-  const clamp = (half: number) => Math.min(Math.max(along, half - end), end - half);
-  const edge = 1.5 - BUILDING_EDGE_GAP;
-  const hall = clamp(BACK_HALL_HALF);
-  const box = [hall - BACK_HALL_HALF, hall + BACK_HALL_HALF, -edge, BUILDING_DEPTH - edge] as const;
-  stationBox(g, st, ...box, STATION_BUILDING_COLOR);
-  stationOutline(g, st, ...box);
-  const s = clamp(PASSAGE_HALF);
-  const bridge = [s - PASSAGE_HALF, s + PASSAGE_HALF, BUILDING_DEPTH - edge, edge - BUILDING_DEPTH];
-  const [s0 = 0, s1 = 0, d0 = 0, d1 = 0] = bridge;
-  stationBox(g, st, s0, s1, d0, d1, STATION_BUILDING_COLOR);
-  stationOutline(g, st, s0, s1, d0, d1);
-}
-
-/** 出入口の印の中心と、中へ向かう向き。敷地の縁の、出入口のマス `door` にいちばん近いマスの前に置く。 */
-export function doorMarkAt(min: Tile, max: Tile, door: Tile): { at: Tile; into: Tile } {
-  const x = Math.min(Math.max(door.x, min.x), max.x);
-  const y = Math.min(Math.max(door.y, min.y), max.y);
-  const up = door.y > max.y ? 1 : door.y < min.y ? -1 : 0;
-  // 縁のどちらかの外にある。上下の外でなければ左右の外である
-  const side = up !== 0 ? 0 : door.x > max.x ? 1 : -1;
-  return {
-    at: { x: x + 0.5 + side / 2, y: y + 0.5 + up / 2 },
-    into: { x: -side, y: -up },
-  };
-}
-
-/**
- * 出入口の印。白い縁の丸に、駅の中へ向かう矢印を描く。`open` が偽なら、道路を引けば開く出入口として、
- * 中を抜いた薄い印にする。
- */
-export function doorMark(g: Geometry, min: Tile, max: Tile, door: Tile, open = true): void {
-  const { at, into } = doorMarkAt(min, max, door);
-  const { x, y } = at;
-  const ring = open ? DOOR_MARK_COLOR : DOOR_CLOSED_COLOR;
-  if (open) {
-    g.disc(x, y, DOOR_MARK_HALF + DOOR_MARK_EDGE, DOOR_ARROW_COLOR, DOOR_MARK_MIN_PX + 1, 24);
-    g.disc(x, y, DOOR_MARK_HALF, ring, DOOR_MARK_MIN_PX, 24);
-  } else {
-    g.disc(x, y, DOOR_MARK_HALF + DOOR_MARK_EDGE, ring, DOOR_MARK_MIN_PX + 1, 24);
-    g.disc(x, y, DOOR_MARK_HALF, DOOR_ARROW_COLOR, DOOR_MARK_MIN_PX, 24);
-  }
-  const [ux, uy] = [into.x, into.y];
-  const p = (along: number, across: number): [number, number] => [
-    x + (ux * along - uy * across) * DOOR_MARK_HALF,
-    y + (uy * along + ux * across) * DOOR_MARK_HALF,
-  ];
-  g.polygon([p(0.65, 0), p(-0.4, 0.6), p(-0.4, -0.6)], open ? DOOR_ARROW_COLOR : ring);
-}
-
-/** 駅を置く前の出入口の印。裏に道路がなければ、道路を引けば開く所に、中を抜いた印を出す。 */
-export function stationDoorMarks(g: Geometry, min: Tile, max: Tile, doors: readonly Tile[]): void {
-  const [front, back] = doors;
-  if (front === undefined) {
-    return;
-  }
-  doorMark(g, min, max, front);
-  if (back !== undefined) {
-    doorMark(g, min, max, back);
-    return;
-  }
-  const { at, into } = doorMarkAt(min, max, front);
-  const [w, h] = [max.x - min.x + 1, max.y - min.y + 1];
-  // 敷地をはさんだ真向かいの、1 マス外側
-  const across = {
-    x: Math.floor(at.x - into.x / 2 + into.x * (w + 1)),
-    y: Math.floor(at.y - into.y / 2 + into.y * (h + 1)),
-  };
-  doorMark(g, min, max, across, false);
-}
 
 type RailPiece = Pick<CoursePiece, "points" | "length" | "heights">;
 
@@ -505,36 +341,7 @@ export function railMeshes(
     }
   }
   for (const st of stations) {
-    const { frontage } = stationFrame(st);
-    const half = frontage / 2;
-    // 道路の側の列と奥の列は、ホームの面。道路の側の列には、道路に近い側に駅舎を置く
-    stationBox(meshes.station, st, -half, half, 0.5, 1.5, STATION_PLATFORM_COLOR);
-    stationBox(meshes.station, st, -half, half, -1.5, -0.5, STATION_PLATFORM_COLOR);
-    const s0 = -half + BUILDING_MARGIN;
-    const s1 = half - BUILDING_MARGIN;
-    const d0 = 1.5 - BUILDING_EDGE_GAP - BUILDING_DEPTH;
-    const d1 = 1.5 - BUILDING_EDGE_GAP;
-    stationBox(meshes.station, st, s0, s1, d0, d1, STATION_BUILDING_COLOR);
-    stationOutline(meshes.station, st, s0, s1, d0, d1);
-    // 細部では、ホームの線路側の縁に白線を引く
-    const { point } = stationFrame(st);
-    for (const d of [0.5 + PLATFORM_LINE_GAP, -0.5 - PLATFORM_LINE_GAP]) {
-      const p = point(-half + 0.2, d);
-      const q = point(half - 0.2, d);
-      meshes.stationFine.line(
-        p.x,
-        p.y,
-        q.x,
-        q.y,
-        PLATFORM_LINE_HALF,
-        STATION_PLATFORM_LINE_COLOR,
-        RAIL_MIN_PX,
-      );
-    }
-    addPassage(meshes.stationOver, st);
-    for (const door of st.doors) {
-      doorMark(meshes.stationOver, st.min, st.max, door);
-    }
+    addStation(meshes, st);
   }
   return meshes;
 }

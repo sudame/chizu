@@ -3,8 +3,8 @@
 
 import type { CommandMessage } from "../protocol/messages.ts";
 import { MAX_LINE_TRAINS, type RailLineInfo } from "./lines.ts";
-import type { RailStation } from "./rail.ts";
 import type { Tile } from "./roads.ts";
+import type { RailStation } from "./station.ts";
 
 /** 路線を指す。rail_lines が添える添え字と世代である。 */
 export type LineRef = { index: number; generation: number };

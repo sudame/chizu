@@ -1,7 +1,7 @@
-import { pickTool } from "../scripts/ui.ts";
+import { chooseLayer, pickTool } from "../scripts/ui.ts";
 import { ROAD } from "./cities.ts";
 import { expect, type Game, test } from "./fixtures.ts";
-import { VIADUCT_OVER_ROADS } from "./rail-cities.ts";
+import { VIADUCT_OVER_ROADS, VIADUCT_OVER_TRAIN } from "./rail-cities.ts";
 
 const DECK = "#eceae5";
 const numberOf = async (game: Game, name: string) =>
@@ -53,3 +53,22 @@ test("取り壊しの範囲は、高架の上に見える", async ({ page, game 
   await page.mouse.up();
   await expect.poll(() => numberOf(game, "data-rail-high-tracks")).toBeLessThan(3);
 });
+
+for (const [layer, color] of [
+  ["traffic", DECK],
+  // 主題図は、床版の色を地面の色へ半分寄せる
+  ["transit", "#f0eee9"],
+] as const) {
+  test(`地上の列車は、高架の下に隠れる（${layer}）`, async ({ page, game }) => {
+    await game.open(VIADUCT_OVER_TRAIN, 24, 189);
+    await chooseLayer(page, layer);
+    await page.keyboard.press("Escape");
+    // 先頭の車両が、もう高架（x 44）の先にいる
+    await expect.poll(() => numberOfFirst(game)).toBeGreaterThan(45);
+    await game.expectColor(44.87, 27, color, 4);
+    await game.expectColor(44.87, 30.3, color, 4);
+  });
+}
+
+const numberOfFirst = async (game: Game) =>
+  Number.parseFloat((await game.map.getAttribute("data-first-train-car")) ?? "0");
