@@ -52,6 +52,18 @@ import {
   removedRoadTiles,
 } from "./map/bulldoze-preview.ts";
 import {
+  adoptBusLines,
+  type BusDraft,
+  type BusNetwork,
+  type BusStats,
+  busPreview,
+  busStopMesh,
+  EMPTY_BUS_DRAFT,
+  parseBusNetwork,
+  parseBusStats,
+  pressBusStop,
+} from "./map/bus.ts";
+import {
   Camera,
   type ChunkRange,
   chunksByDistance,
@@ -76,7 +88,14 @@ import {
   lineKey,
   lineToolHint,
 } from "./map/line-tool.ts";
-import { lineColorCode, lineMeshes, lineName, parseLines, type RailLineInfo } from "./map/lines.ts";
+import {
+  isBusLine,
+  lineColorCode,
+  lineMeshes,
+  lineName,
+  parseLines,
+  type RailLineInfo,
+} from "./map/lines.ts";
 import { homeCount, lotKey, parseLots, siteOf } from "./map/lots.ts";
 import { MoverPaths } from "./map/mover-interpolation.ts";
 import { KIND_CAR, KIND_WALK, moverArea } from "./map/movers.ts";
@@ -244,6 +263,7 @@ import {
   TILE_ROAD,
   TILE_WATER,
   TILE_ZONE_SHIFT,
+  type WorkerToMain,
   type ZoneName,
 } from "./protocol/messages.ts";
 import { type SnapshotHeader, SnapshotReader } from "./protocol/snapshot.ts";
@@ -512,8 +532,16 @@ setupSaves(worker, element<HTMLElement>("#controls"), currentLook, (isNew, view)
 });
 // 路線の道具の途中の状態。路線を作るコマンドを送った時点で知っていた路線を覚え、できた路線を見分ける
 let lineDraft: LineDraft = EMPTY_DRAFT;
+let busNetwork: BusNetwork = { stops: [], lines: [] };
+let busStats: BusStats | null = null;
+let busDraft: BusDraft = EMPTY_BUS_DRAFT;
+/** 指しているマスに決まる停留所。答えが届くまでは null。 */
+let busShown: Extract<WorkerToMain, { kind: "bus-probe" }> | null = null;
+let busSent = "";
 const LOOPED_NOTICE = "環状にした路線は、これ以上駅を足せない";
 let knownLines = new Set<string>();
+/** 路線を作るコマンドを送ったときに、もうあったバスの路線。 */
+let knownBusLines = new Set<string>();
 // 細部の段で描き足すもの。細部の段に入っているときだけ、見えている範囲のぶんを作る
 const detail = new DetailCache();
 // 駐車場に停まっている車の頂点（寄りの段から、見えている範囲のぶんだけ作る）
@@ -659,7 +687,14 @@ function rebuildTransit(): void {
   const on = theme === "transit";
   if (renderer !== null) {
     renderer.transit = on;
-    renderer.roads.setTransit(on ? transitMeshes(railLines, railStations, railStats) : null);
+    renderer.roads.setTransit(
+      on
+        ? transitMeshes([...railLines, ...busNetwork.lines], railStations, railStats, {
+            stops: busNetwork.stops,
+            stats: busStats,
+          })
+        : null,
+    );
   }
   labels.setTransit(on ? transitTexts(railStations, railStats) : []);
 }
@@ -711,6 +746,7 @@ mapCanvas.addEventListener("webglcontextrestored", () => {
   if (lineMeshesLast !== null) {
     renderer?.roads.setRailLines(lineMeshesLast);
   }
+  renderer?.roads.setBusStops(busStopMesh(busNetwork));
   if (crossingBase !== null) {
     renderer?.roads.setCrossings(crossingBase);
   }
@@ -1410,6 +1446,20 @@ function updatePreview(): void {
       railStations.length === 0
         ? "駅がない。先に「施設」から駅を置く"
         : lineToolHint(lineDraft, stationLabel, (line) => lineName(line.index));
+  } else if (tool.kind === "bus") {
+    const key = cursor === null ? "" : `${cursor.x},${cursor.y}`;
+    if (cursor !== null && key !== busSent) {
+      busSent = key;
+      send({ kind: "probe-bus", x: cursor.x, y: cursor.y });
+    }
+    // 次のマスの答えが届くまでは、前の答えを出したままにして、印をちらつかせない
+    const p = cursor === null ? null : busShown;
+    const next = p === null ? null : { at: { x: p.atX, y: p.atY }, ok: p.reason === null };
+    geometry = busPreview(busNetwork, busDraft, next);
+    if (p !== null) {
+      tag = { refused: p.reason, chips: p.cost > 0 ? [costChip(p.cost, money)] : [] };
+    }
+    mapCanvas.dataset.busAt = next?.ok === true ? `${next.at.x},${next.at.y}` : "";
   } else if (tool.kind === "road" && cursor !== null) {
     const { from, to } = roadEndpoints(
       roadIndex,
@@ -1866,8 +1916,14 @@ function forgetProbes(): void {
   bulldozeShown = null;
   railSent = "";
   railShown = null;
+  busSent = "";
   roadProbe.reset();
-  if (tool.kind === "service" || tool.kind === "bulldoze" || tool.kind === "rail") {
+  if (
+    tool.kind === "service" ||
+    tool.kind === "bulldoze" ||
+    tool.kind === "rail" ||
+    tool.kind === "bus"
+  ) {
     updatePreview();
   }
 }
@@ -1981,7 +2037,8 @@ const linesPanel = element<HTMLElement>("#lines-panel");
 const railMenu = element<HTMLElement>("#menu-rail");
 /** 路線の一覧は、路線の道具を使っているか、鉄道の帯を開いているあいだ、路線があれば出す。 */
 function updateLinesPanel(): void {
-  linesPanel.hidden = railLines.length === 0 || !(tool.kind === "line" || !railMenu.hidden);
+  const none = railLines.length === 0 && busNetwork.lines.length === 0;
+  linesPanel.hidden = none || !(tool.kind === "line" || tool.kind === "bus" || !railMenu.hidden);
 }
 let lineListShown = "";
 /** 駅の名前。地図に出している施設の名前を引き、まだ名前がないあいだは「駅」とする。 */
@@ -1992,23 +2049,30 @@ function stationLabel(min: Tile): string {
 /** 路線の一覧を書き直す。中身が変わっていないときは、押している途中のボタンを作り直さない。 */
 function showLines(): void {
   updateLinesPanel();
+  const lines = [...railLines, ...busNetwork.lines];
+  const extending = lineDraft.extend ?? busDraft.extend;
   const key = JSON.stringify([
-    railLines,
+    lines,
     railLines.flatMap((l) => l.stations.map(stationLabel)),
-    lineDraft.extend,
+    extending,
     lineDraft.insert?.line,
   ]);
   if (key === lineListShown) {
     return;
   }
   lineListShown = key;
-  renderLines(lineList, railLines, stationLabel, lineDraft.extend, lineDraft.insert?.line ?? null, {
+  renderLines(lineList, lines, stationLabel, extending, lineDraft.insert?.line ?? null, {
     send: sendCommand,
     extend: (line: LineRef) => {
-      const button = toolButtons.find((b) => b.dataset.tool === "line");
+      const kind = isBusLine(line) ? "bus" : "line";
+      const button = toolButtons.find((b) => b.dataset.tool === kind);
       if (button !== undefined) {
-        selectTool({ kind: "line" }, button);
-        lineDraft = { ...EMPTY_DRAFT, extend: line };
+        selectTool({ kind }, button);
+        if (kind === "bus") {
+          busDraft = { ...EMPTY_BUS_DRAFT, extend: line };
+        } else {
+          lineDraft = { ...EMPTY_DRAFT, extend: line };
+        }
         showLines();
         updatePreview();
       }
@@ -2045,6 +2109,7 @@ function cancelTool(): void {
   roadStart = null;
   chained.clear();
   lineDraft = EMPTY_DRAFT;
+  busDraft = EMPTY_BUS_DRAFT;
   showLines();
   if (pointer?.mode === "area") {
     pointer = null;
@@ -2147,6 +2212,23 @@ function clickTile(at: Tile): void {
     }
     showLines();
     updatePreview();
+  } else if (tool.kind === "bus") {
+    cursor = at;
+    // 停まれない所を押したら、送らずに理由を見せる。答えが届いていなければ、中核に決めさせる
+    const p = busShown?.x === at.x && busShown.y === at.y ? busShown : null;
+    if (p?.reason != null) {
+      showToolMessage(p.reason);
+      cursorTag.settle(p.reason);
+      return;
+    }
+    const step = pressBusStop(busDraft, p === null ? at : { x: p.atX, y: p.atY });
+    busDraft = step.draft;
+    if (step.command !== null) {
+      knownBusLines = new Set(busNetwork.lines.map(lineKey));
+      sendCommand(step.command);
+    }
+    showLines();
+    updatePreview();
   } else if (tool.kind === "buy") {
     sendCommand(buyChunkCommand(at));
   } else if (tool.kind === "signal") {
@@ -2181,6 +2263,7 @@ function escapeOnce(): void {
     lineDraft.first !== null ||
     lineDraft.extend !== null ||
     lineDraft.insert !== null ||
+    busDraft !== EMPTY_BUS_DRAFT ||
     pointer?.mode === "area" ||
     devWalks?.pending() === true;
   if (escapeStep(drawing) === "cancel-drawing") {
@@ -2529,7 +2612,11 @@ for (const button of toolButtons) {
                 ? { kind: "signal", on: name === "signal-on" }
                 : name === "crosswalk-on" || name === "crosswalk-off"
                   ? { kind: "crosswalk", on: name === "crosswalk-on" }
-                  : name === "bulldoze" || name === "buy" || name === "rail" || name === "line"
+                  : name === "bulldoze" ||
+                      name === "buy" ||
+                      name === "rail" ||
+                      name === "line" ||
+                      name === "bus"
                     ? { kind: name }
                     : { kind: "none" };
     selectTool(next, button);
@@ -2542,6 +2629,8 @@ const DONE: Record<CommandMessage["kind"], string> = {
   CreateLine: "路線を引いた",
   ExtendLine: "路線に駅を足した",
   InsertLineStation: "路線に駅を挿した",
+  CreateBusLine: "バスが走り出した",
+  ExtendBusLine: "停留所を足した",
   RemoveLine: "路線を消した",
   SetLineTrains: "本数を変えた",
   UpgradeRoad: "道路の種類を変えた",
@@ -2566,6 +2655,8 @@ const MAP_COMMANDS: ReadonlySet<CommandMessage["kind"]> = new Set([
   "CreateLine",
   "ExtendLine",
   "InsertLineStation",
+  "CreateBusLine",
+  "ExtendBusLine",
   "UpgradeRoad",
   "Bulldoze",
   "BuyChunk",
@@ -2716,6 +2807,12 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     closedKey = null;
     railLines = parseLines(message.lines);
     lineMeshesLast = lineMeshes(railLines);
+    busNetwork = parseBusNetwork(message.buses);
+    renderer?.roads.setBusStops(busStopMesh(busNetwork));
+    busDraft = adoptBusLines(busDraft, busNetwork.lines, knownBusLines);
+    if (tool.kind === "bus") {
+      updatePreview();
+    }
     renderer?.roads.setRailLines(lineMeshesLast);
     lineDraft = adoptCreated(lineDraft, railLines, knownLines);
     // 延ばしていた路線が消えるか、環状になったら、延ばすのをやめる
@@ -2743,6 +2840,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     mapCanvas.dataset.railStations = String(stations.length);
     mapCanvas.dataset.railCrossings = String(crossings.length);
     mapCanvas.dataset.railLines = String(railLines.length);
+    mapCanvas.dataset.busLines = busNetwork.lines
+      .map((l) => `${l.stations.length}${l.looped ? "o" : ""}`)
+      .join(",");
     mapCanvas.dataset.railRevision = String(message.revision);
     return;
   }
@@ -2750,6 +2850,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     railStats = parseRailStats(message.tick, message.stats);
     gaveUpWindow.update(railStats.tick, railStats.gaveUp);
     recentRides.update(railStats);
+    busStats = parseBusStats(message.buses);
+    mapCanvas.dataset.busRunning = busStats.lines.map((l) => l.running).join(",");
     rebuildTransit();
     updateRailNotices();
     // test:wasm が読む
@@ -2762,6 +2864,13 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     const { x0, y0, x1, y1, reason, cost } = message;
     railShown = { key: `${x0},${y0},${x1},${y1}`, reason, cost };
     updatePreview();
+    return;
+  }
+  if (message.kind === "bus-probe") {
+    busShown = message;
+    if (tool.kind === "bus") {
+      updatePreview();
+    }
     return;
   }
   if (message.kind === "road-probe") {
@@ -2912,6 +3021,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     }
     forgetProbes();
     // 路線を作れなかったら、最初の駅を選んだ状態に戻す
+    if (command === "CreateBusLine" && message.outcome !== "Applied") {
+      busDraft = { ...busDraft, pending: false };
+    }
     if (command === "CreateLine" && message.outcome !== "Applied") {
       lineDraft = abandonPending(lineDraft);
       showLines();

@@ -440,11 +440,22 @@ pub enum Command {
         after_index: u8,
         station: StationId,
     },
-    /// 路線をなくす。走っている列車も消える。
+    /// 道路のマス `from` と `to` のそばにバス停を置き、そのあいだを往復するバスの路線を作る。近くにバス停か駅があれば、
+    /// 新しく置かずにそれを使う。
+    CreateBusLine {
+        from: TilePos,
+        to: TilePos,
+    },
+    /// バスの路線 `line` の終点の先に、道路のマス `at` のそばのバス停か駅を足す。最初の停留所を指せば環状の路線にする。
+    ExtendBusLine {
+        line: LineId,
+        at: TilePos,
+    },
+    /// 路線をなくす。走っている列車も消える。鉄道とバスのどちらの路線も指せる。
     RemoveLine {
         line: LineId,
     },
-    /// 路線を走らせる列車の本数を決める。`0..=MAX_LINE_TRAINS` の外は受け付けない。
+    /// 路線を走らせる列車かバスの本数を決める。`0..=MAX_LINE_TRAINS` の外は受け付けない。
     SetLineTrains {
         line: LineId,
         trains: u8,
@@ -564,10 +575,12 @@ impl Command {
         match *self {
             Command::BuildRoad { from, to, .. }
             | Command::UpgradeRoad { from, to, .. }
-            | Command::BuildRail { from, to } => from.in_world() && to.in_world(),
+            | Command::BuildRail { from, to }
+            | Command::CreateBusLine { from, to } => from.in_world() && to.in_world(),
             Command::Bulldoze { area } | Command::PaintZone { area, .. } => area.in_world(),
             Command::PlaceBuilding { at, .. }
             | Command::UpgradeFacility { at, .. }
+            | Command::ExtendBusLine { at, .. }
             | Command::SetLotFee { at, .. } => at.in_world(),
             Command::BuyChunk { coord } => coord.in_world(),
             Command::SetSignal { .. }
@@ -661,6 +674,8 @@ impl Command {
             | Command::CreateLine { .. }
             | Command::ExtendLine { .. }
             | Command::InsertLineStation { .. }
+            | Command::CreateBusLine { .. }
+            | Command::ExtendBusLine { .. }
             | Command::RemoveLine { .. }
             | Command::SetPolicy { .. } => Ok(()),
         }

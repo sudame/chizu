@@ -17,15 +17,28 @@ pub const KIND_WALK: u16 = 1;
 pub const KIND_CAR: u16 = 2;
 pub const KIND_TRUCK: u16 = 4;
 pub const KIND_VAN: u16 = 5;
+/// 路線バス。路線の色の番号（0〜7）を足す。
+pub const KIND_BUS: u16 = 16;
+
+/// 走っているバスの、路線の色の番号。
+type BusColors = BTreeMap<chizu_core::TripId, u16>;
+
+fn bus_colors(world: &World) -> BusColors {
+    let buses = world.rail().buses();
+    buses
+        .map(|(_, b)| (b.trip, crate::buses::bus_color(b.line) as u16))
+        .collect()
+}
 
 /// 移動体の手段を種類の番号に直す。
-fn kind_of(m: &CoreMover) -> u16 {
+fn kind_of(m: &CoreMover, buses: &BusColors) -> u16 {
     match m.mode {
         LaneMode::Sidewalk => KIND_WALK,
         LaneMode::Car => match m.vehicle {
             VehicleKind::Car => KIND_CAR,
             VehicleKind::Truck => KIND_TRUCK,
             VehicleKind::Van => KIND_VAN,
+            VehicleKind::Bus => KIND_BUS + buses.get(&m.id).copied().unwrap_or(0),
         },
     }
 }
@@ -152,6 +165,7 @@ pub fn visible_movers(
         net,
         tick: world.tick().0,
         walks: &walks,
+        buses: &bus_colors(world),
     };
     draw_movers(&scene, &found, base, out, memory, before);
     base
@@ -162,6 +176,7 @@ struct Scene<'a> {
     net: &'a chizu_core::Network,
     tick: u64,
     walks: &'a dyn Fn(chizu_core::TripId) -> Option<chizu_core::WalkPath>,
+    buses: &'a BusColors,
 }
 
 /// `found` の移動体を、基準のチャンク `base` の原点からのマスの座標に直して `out` に入れる。
@@ -204,7 +219,7 @@ fn draw_movers(
             x,
             y,
             heading,
-            kind: kind_of(m),
+            kind: kind_of(m, scene.buses),
             id: m.id.index,
             generation: u32::from(m.id.generation),
             path: 0,
@@ -609,17 +624,21 @@ mod tests {
             shift: (Mm(0), Mm(0)),
             path: None,
         };
-        assert_eq!(kind_of(&m(LaneMode::Sidewalk)), KIND_WALK);
-        assert_eq!(kind_of(&m(LaneMode::Car)), KIND_CAR);
+        assert_eq!(
+            kind_of(&m(LaneMode::Sidewalk), &BusColors::new()),
+            KIND_WALK
+        );
+        assert_eq!(kind_of(&m(LaneMode::Car), &BusColors::new()), KIND_CAR);
         for (vehicle, kind) in [
             (VehicleKind::Truck, KIND_TRUCK),
             (VehicleKind::Van, KIND_VAN),
+            (VehicleKind::Bus, KIND_BUS),
         ] {
             let m = CoreMover {
                 vehicle,
                 ..m(LaneMode::Car)
             };
-            assert_eq!(kind_of(&m), kind);
+            assert_eq!(kind_of(&m, &BusColors::new()), kind);
         }
     }
 

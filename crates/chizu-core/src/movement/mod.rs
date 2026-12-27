@@ -182,6 +182,8 @@ pub enum Via {
     Walk,
     Car,
     Rail,
+    /// 路線バス。バスと鉄道を乗り継いだ移動は鉄道に数える。
+    Bus,
 }
 
 /// 駅の出入口に着いて、休ませた移動。`World` が駅の待ち行列に入れる。
@@ -280,7 +282,8 @@ impl Trip {
             | parking::Then::Curb
             | parking::Then::Base
             | parking::Then::SchoolCurb
-            | parking::Then::SchoolHome => None,
+            | parking::Then::SchoolHome
+            | parking::Then::Bus => None,
             parking::Then::Drive { lot, to, .. } | parking::Then::Walk { lot, to } => {
                 lot.map(|lot| (lot, to))
             }
@@ -396,12 +399,19 @@ impl Trip {
         )
     }
 
+    /// 路線バスか。
+    pub fn is_bus(&self) -> bool {
+        self.then == parking::Then::Bus
+    }
+
     /// 描くときの車の形。
     fn vehicle(&self) -> VehicleKind {
         if self.is_truck() {
             VehicleKind::Truck
         } else if self.is_van() {
             VehicleKind::Van
+        } else if self.is_bus() {
+            VehicleKind::Bus
         } else {
             VehicleKind::Car
         }
@@ -901,6 +911,8 @@ pub enum VehicleKind {
     Truck,
     /// 宅配の車。
     Van,
+    /// 路線バス。
+    Bus,
 }
 
 /// 画面に描く移動体。
@@ -1091,6 +1103,57 @@ fn driven_ms(g: &Graph, route: &Route, (from, to): Ends) -> Option<u64> {
             acc.checked_add(part)?
                 .checked_add(if i == last { 0 } else { wait })
         })
+}
+
+/// 2 点の組ごとに、いまの遅れを入れて車で走る時間（tick）を見込む。道がなければ `None`。
+pub(crate) fn drive_ticks(
+    net: &Network,
+    router: &mut AstarRouter,
+    pairs: &[(SidewalkPos, SidewalkPos)],
+) -> Vec<Option<u64>> {
+    pairs
+        .iter()
+        .map(|(a, b)| {
+            let a = a.resolve_on(net, LaneMode::Car)?;
+            let b = b.resolve_on(net, LaneMode::Car)?;
+            let (route, ends, _) = plan(router, net, LaneMode::Car, &[(a, b)], false).remove(0)?;
+            Some(driven_ms(router.graph(LaneMode::Car), &route, ends)?.div_ceil(1_000))
+        })
+        .collect()
+}
+
+/// 2 点の組ごとに、車で走る道の端と、通る交差点のマスを順に並べる。道がなければ空にする。描くために使い、状態は変えない。
+pub(crate) fn drive_paths(
+    net: &Network,
+    g: &Graph,
+    pairs: &[Option<(SidewalkPos, SidewalkPos)>],
+) -> Vec<Vec<TilePos>> {
+    let mut s = Scratch::default();
+    let mut path = |(a, b): (SidewalkPos, SidewalkPos)| -> Option<Vec<TilePos>> {
+        let ends = (
+            a.resolve_on(net, LaneMode::Car)?,
+            b.resolve_on(net, LaneMode::Car)?,
+        );
+        let mut best: Option<(u64, Route)> = None;
+        for e in candidates(net, ends, false)
+            .into_iter()
+            .filter(|e| !behind(e))
+        {
+            let found = one_to_many(g, e.0.0, &[e.1.0], Toward::Forward, &mut s).remove(0);
+            if let Some((ms, r)) = found.and_then(|r| Some((driven_ms(g, &r, e)?, r)))
+                && best.as_ref().is_none_or(|(old, _)| ms < *old)
+            {
+                best = Some((ms, r));
+            }
+        }
+        let turns = best?.1.links.into_iter().skip(1);
+        let turns = turns.filter_map(|l| Some(pos::link_geometry(net, l)?.0));
+        Some([a.tile].into_iter().chain(turns).chain([b.tile]).collect())
+    };
+    pairs
+        .iter()
+        .map(|p| p.and_then(&mut path).unwrap_or_default())
+        .collect()
 }
 
 /// 組を選ぶ計算をスレッドに分け始める依頼の数。1 件は数マイクロ秒である。
@@ -1710,7 +1773,7 @@ impl Trips {
             if links.len() > 1 {
                 self.stats.passed_partly(*last);
             }
-            if !t.is_van() && t.then != parking::Then::SchoolHome {
+            if !t.is_van() && !t.is_bus() && t.then != parking::Then::SchoolHome {
                 self.stats.passed_partly(*first);
             }
         }

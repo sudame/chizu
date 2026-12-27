@@ -7,7 +7,6 @@
 use std::collections::BTreeMap;
 
 use super::World;
-use crate::movement::facility_spot;
 use crate::rail::StationId;
 use crate::rail::choice::{STATION_WALK_RADIUS, in_walk_range};
 use crate::tile::TilePos;
@@ -29,8 +28,7 @@ pub struct Catchment {
 impl World {
     /// 駅 `id` の出入口のマス。道路に面していない駅は `None`。
     pub fn station_door(&self, id: StationId) -> Option<TilePos> {
-        let station = self.rail.station(id)?;
-        facility_spot(&self.network, &station.site()).map(|p| p.tile)
+        self.rail.stop_door(&self.network, id).map(|p| p.tile)
     }
 
     /// 出入口のマス `doors` のそれぞれの徒歩圏の世帯の数を、同じ並びで返す。

@@ -207,6 +207,14 @@ enum CommandJson {
         after_index: u8,
         station: NodeJson,
     },
+    CreateBusLine {
+        from: [i64; 2],
+        to: [i64; 2],
+    },
+    ExtendBusLine {
+        line: NodeJson,
+        at: [i64; 2],
+    },
     RemoveLine {
         line: NodeJson,
     },
@@ -351,6 +359,14 @@ impl From<Command> for CommandJson {
                 after_index,
                 station: station_json(station),
             },
+            Command::CreateBusLine { from, to } => CommandJson::CreateBusLine {
+                from: tile_json(from),
+                to: tile_json(to),
+            },
+            Command::ExtendBusLine { line, at } => CommandJson::ExtendBusLine {
+                line: line_json(line),
+                at: tile_json(at),
+            },
             Command::RemoveLine { line } => CommandJson::RemoveLine {
                 line: line_json(line),
             },
@@ -452,6 +468,14 @@ impl CommandJson {
                 line: line_id(line),
                 after_index,
                 station: station_id(station),
+            },
+            CommandJson::CreateBusLine { from, to } => Command::CreateBusLine {
+                from: tile(from),
+                to: tile(to),
+            },
+            CommandJson::ExtendBusLine { line, at } => Command::ExtendBusLine {
+                line: line_id(line),
+                at: tile(at),
             },
             CommandJson::RemoveLine { line } => Command::RemoveLine {
                 line: line_id(line),
@@ -577,6 +601,8 @@ mod tests {
             json!({"type":"CreateLine","from":{"index":0,"generation":0},"to":{"index":1,"generation":0}}),
             json!({"type":"ExtendLine","line":{"index":0,"generation":0},"station":{"index":2,"generation":1}}),
             json!({"type":"InsertLineStation","line":{"index":0,"generation":0},"after_index":0,"station":{"index":2,"generation":1}}),
+            json!({"type":"CreateBusLine","from":[0,1],"to":[50,6]}),
+            json!({"type":"ExtendBusLine","line":{"index":2147483648_u32,"generation":0},"at":[50,60]}),
             json!({"type":"RemoveLine","line":{"index":0,"generation":0}}),
             json!({"type":"SetLineTrains","line":{"index":0,"generation":0},"trains":16}),
             json!({"type":"SetFare","fare":20}),
@@ -740,6 +766,17 @@ mod tests {
                 },
                 trains: 16,
             },
+            Command::CreateBusLine {
+                from: TilePos::new(-3, 7),
+                to: TilePos::new(40, 7),
+            },
+            Command::ExtendBusLine {
+                line: LineId {
+                    index: 1 << 31,
+                    generation: 2,
+                },
+                at: TilePos::new(-3, 70),
+            },
             Command::SetFare { fare: 7 },
             Command::UpgradeFacility {
                 at: TilePos::new(-3, 7),
@@ -783,9 +820,11 @@ mod tests {
                 Command::UpgradeFacility { .. } => 18,
                 Command::SetPolicy { .. } => 19,
                 Command::SetLotFee { .. } => 20,
+                Command::CreateBusLine { .. } => 21,
+                Command::ExtendBusLine { .. } => 22,
             }
         }
-        let mut seen = [false; 21];
+        let mut seen = [false; 23];
         for c in commands {
             seen[kind(&c)] = true;
             let json = to_json(c);

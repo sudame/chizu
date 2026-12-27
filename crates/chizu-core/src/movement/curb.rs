@@ -34,6 +34,17 @@ const PULL_IN_TICKS: u64 = 3;
 /// 駐車場から出る車のように、列の後ろまで下げて置くことはしない。
 const LEAVE_BACK_MM: u32 = 3_000;
 
+/// 路肩に停まる車の種類。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CurbUser {
+    /// 宅配の車。
+    Van,
+    /// 子どもの送り迎えの車。
+    School,
+    /// 路線バス。
+    Bus,
+}
+
 /// 路肩に停まっている移動。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CurbStop {
@@ -41,8 +52,8 @@ pub struct CurbStop {
     pub at: SidewalkPos,
     /// 着いた tick。
     pub since: Tick,
-    /// 宅配の車でなく、子どもの送り迎えの車か。停まっている車を持つ側の表と必ず合うので、状態ハッシュには入れない。
-    pub family: bool,
+    /// 停まっている車。停まっている車を持つ側の表と必ず合うので、状態ハッシュには入れない。
+    pub user: CurbUser,
     /// 車線を外れた所から `at` までの距離。描画のためだけの値で、状態ハッシュには入れない。
     pulled: u32,
 }
@@ -105,18 +116,51 @@ impl Trips {
         self.curb.iter().map(|(id, s)| (*id, *s))
     }
 
+    /// 路肩の `at` に停まっているバスを作る。
+    pub fn spawn_bus(&mut self, at: SidewalkPos, now: Tick) -> TripId {
+        let ((index, generation), new) = self.slots.alloc();
+        if new {
+            self.rows.push(None);
+        }
+        let id = TripId { index, generation };
+        let stop = CurbStop {
+            at,
+            since: now,
+            user: CurbUser::Bus,
+            pulled: 0,
+        };
+        self.curb.insert(id, stop);
+        id
+    }
+
+    /// 移動 `id` が路肩に停まっているか。
+    pub fn at_curb(&self, id: TripId) -> bool {
+        self.curb.contains_key(&id)
+    }
+
+    /// 移動 `id` が停まっている路肩の位置。
+    pub fn curb_at(&self, id: TripId) -> Option<SidewalkPos> {
+        self.curb.get(&id).map(|s| s.at)
+    }
+
     /// 路肩に着いた行 `i` を休ませて、停車に移す。
     pub(super) fn stop_at_curb(&mut self, net: &Network, i: usize, now: Tick) {
         let (index, generation) = self.slots.current(i).expect("着いた主体がない");
         let id = TripId { index, generation };
         let t = self.rows[i].take().expect("着いた主体がない");
-        let family = t.is_school_car();
+        let user = if t.is_school_car() {
+            CurbUser::School
+        } else if t.is_bus() {
+            CurbUser::Bus
+        } else {
+            CurbUser::Van
+        };
         if !t.last_leg() || t.offset < t.dest_offset {
             // 詰まりの救済で着いたことになった車は、ほかの車と同じく行き先へ移す。
             let stop = CurbStop {
                 at: t.dest,
                 since: now,
-                family,
+                user,
                 pulled: 0,
             };
             self.curb.insert(id, stop);
@@ -128,7 +172,7 @@ impl Trips {
         let stop = CurbStop {
             at: SidewalkPos::along(t.start, t.step, LaneOffset(at)),
             since: now,
-            family,
+            user,
             pulled: at.saturating_sub(t.offset.0),
         };
         self.curb.insert(id, stop);
@@ -151,20 +195,25 @@ impl Trips {
             .at
             .resolve_on(net, LaneMode::Car)
             .zip(to.resolve_on(net, LaneMode::Car));
-        // 停まっている車は、向きを変えずに出る。
-        let found = ends.and_then(|e| plan(router, net, LaneMode::Car, &[e], true).remove(0));
+        // 停まっている車は、向きを変えずに出る。バスは、道の両側にあるバス停のどちらからも出られる。向きを変えられないと、
+        // 折り返すたびに街区を回り、乗る人を遠回りさせる。
+        let keeps = stop.user != CurbUser::Bus;
+        let found = ends.and_then(|e| plan(router, net, LaneMode::Car, &[e], keeps).remove(0));
         let Some((route, e, jay)) = found else {
             return LeaveCurb::NoRoute;
         };
         let mut t = make_trip(net, route, e, to, now, jay);
         t.via = Via::Car;
-        t.then = match (stop.family, stop_again) {
-            (false, true) => parking::Then::Curb,
-            (false, false) => parking::Then::Base,
-            (true, true) => parking::Then::SchoolCurb,
-            (true, false) => parking::Then::SchoolHome,
+        t.then = match (stop.user, stop_again) {
+            (CurbUser::Van, true) => parking::Then::Curb,
+            (CurbUser::Van, false) => parking::Then::Base,
+            (CurbUser::School, true) => parking::Then::SchoolCurb,
+            (CurbUser::School, false) => parking::Then::SchoolHome,
+            (CurbUser::Bus, _) => parking::Then::Bus,
         };
-        let (from, here) = (lane_shift::curb(net, t.link(), t.step), t.offset.0);
+        // 停まっていた側の路肩から寄せながら描く。
+        let parked = ends.map_or(t.link(), |((link, _), _)| link);
+        let (from, here) = (lane_shift::curb(net, parked, stop.at.step), t.offset.0);
         if self.is_coarse() {
             // 粗い計算では車線の空きを見ない。
             t.waiting = false;
@@ -252,10 +301,10 @@ impl Trips {
                     pos: at.world(),
                     heading: s.at.step,
                     mode: LaneMode::Car,
-                    vehicle: if s.family {
-                        VehicleKind::Car
-                    } else {
-                        VehicleKind::Van
+                    vehicle: match s.user {
+                        CurbUser::Van => VehicleKind::Van,
+                        CurbUser::School => VehicleKind::Car,
+                        CurbUser::Bus => VehicleKind::Bus,
                     },
                     stopped: true,
                     shift: (Mm(mix(lane.0, curb.0)), Mm(mix(lane.1, curb.1))),

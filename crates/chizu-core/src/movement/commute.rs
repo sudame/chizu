@@ -707,6 +707,7 @@ impl Trips {
     /// 移動を途中でやめさせる。押さえていた駐車場の空きは返す。
     pub fn cancel(&mut self, id: TripId) {
         self.commuters.forget_trip(id);
+        self.curb.remove(&id);
         self.remove(id);
     }
 }

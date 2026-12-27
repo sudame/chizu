@@ -8,7 +8,7 @@ const HEADER = [
   ...[0, 5, 10, 6, 0.5, 5.5, 9.5, 5.5, 7],
   ...hours({ 7: 60, 17: 30 }),
   ...hours({ 7: 900, 17: 600 }),
-  ...[2, 1, 4, 0, 0, 2, 2, 5, -20, 5, 40, 30],
+  ...[2, 1, 4, 0, 0, 0, 2, 2, 5, -20, 5, 40, 30],
 ];
 const PATHS = [9.5, 5.5, 20.5, 5.5, 0, 5, -20, 5.5, 0.5, 5.5, 3, 0];
 const ENDS = [40, 30, 3, 5, 4, 15, 6, 0, 5, 1];
@@ -21,7 +21,7 @@ describe("parseRoadDetail", () => {
     expect(d).toMatchObject({
       line: { ax: 0.5, ay: 5.5, bx: 9.5, by: 5.5 },
       hour: 7,
-      movers: [2, 1, 4, 0, 0],
+      movers: [2, 1, 4, 0, 0, 0],
       bounds: { minX: -20, minY: 5, maxX: 40, maxY: 30 },
     });
     expect(d?.cars[17]).toBe(30);
@@ -69,7 +69,7 @@ describe("roadCard", () => {
   });
 
   it("車も人も通らない道路では、棒だけを出す", () => {
-    const quiet = [...HEADER.slice(0, 9), ...Array(48 + 5 + 3).fill(0), 0, 5, 10, 6];
+    const quiet = [...HEADER.slice(0, 9), ...Array(48 + 6 + 3).fill(0), 0, 5, 10, 6];
     const html = card(quiet);
     expect(html).toContain("車は通っていない");
     expect(html).not.toContain("data-inspect-fit");

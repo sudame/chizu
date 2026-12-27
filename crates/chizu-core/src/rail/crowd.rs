@@ -50,14 +50,70 @@ pub fn felt_extra(ticks: u64, permille: u64) -> u64 {
     ticks * over * FULL_EXTRA_PERMILLE / ((1_000 - SEATED_PERMILLE) * 1_000)
 }
 
-/// 1 つの区間の 1 つの時間帯。
+/// 1 つの区間の 1 つの時間帯に測った値。混み具合では、1 本あたりの人数 × 走っている本数である。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Cell {
-    /// 見込み（1 本あたりの人数 × 走っている本数）。まだ測っていなければ `None`。
+    /// 見込み。まだ測っていなければ `None`。
     expected: Option<u32>,
     /// その日に測った値の和と、測った列車の数。
     sum: u32,
     trains: u32,
+}
+
+impl Cell {
+    fn add(&mut self, value: u32) {
+        self.sum = self.sum.saturating_add(value);
+        self.trains += 1;
+    }
+
+    /// 1 日ぶんを見込みに混ぜる。測らなかった時間帯の見込みは変えない。
+    fn end_day(&mut self) {
+        if let Some(mean) = self.sum.checked_div(self.trains) {
+            self.expected = Some(self.expected.map_or(mean, |before| before.midpoint(mean)));
+        }
+        (self.sum, self.trains) = (0, 0);
+    }
+}
+
+/// 道路を走る路線の、区間と時間帯ごとのふだんの所要時間（tick）。直前に走った車の時間だけで選ぶと、朝の渋滞の前に家を
+/// 出る人が、渋滞する区間を空いたつもりで選んでしまう。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotTicks {
+    cells: Vec<[Cell; CROWD_SLOTS]>,
+}
+
+impl SlotTicks {
+    pub(super) fn new(stops: usize) -> SlotTicks {
+        SlotTicks {
+            cells: vec![Default::default(); stops],
+        }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.cells.len()
+    }
+
+    /// `left` に区間 `k` へ向かった車が、次に着くまで `ticks` かかった。
+    pub(super) fn measure(&mut self, k: usize, left: u64, ticks: u32) {
+        if let Some(r) = self.cells.get_mut(k) {
+            r[crowd_slot(left)].add(ticks);
+        }
+    }
+
+    pub(super) fn end_day(&mut self) {
+        self.cells.iter_mut().flatten().for_each(Cell::end_day);
+    }
+
+    /// 区間 `k` に時間帯 `slot` に入るときの見込み。まだ測った日がなければ `None`。
+    pub fn expected(&self, k: usize, slot: usize) -> Option<u32> {
+        self.cells.get(k)?[slot].expected
+    }
+}
+
+impl StateHash for SlotTicks {
+    fn write_state(&self, h: &mut StateHasher) {
+        h.write(&self.cells);
+    }
 }
 
 impl StateHash for Cell {
@@ -95,20 +151,13 @@ impl LineCrowd {
     /// 走っていた。
     pub(super) fn measure(&mut self, k: usize, now: u64, people: usize, running: usize) {
         if let Some(c) = self.cells.get_mut(k).map(|r| &mut r[crowd_slot(now)]) {
-            let n = u32::try_from(people * running).unwrap_or(u32::MAX);
-            c.sum = c.sum.saturating_add(n);
-            c.trains += 1;
+            c.add(u32::try_from(people * running).unwrap_or(u32::MAX));
         }
     }
 
     /// 1 日ぶんを見込みに混ぜる。列車が出なかった時間帯は、人がいなかったとは言えないので、見込みを変えない。
     pub(super) fn end_day(&mut self) {
-        for c in self.cells.iter_mut().flatten() {
-            if let Some(mean) = c.sum.checked_div(c.trains) {
-                c.expected = Some(c.expected.map_or(mean, |before| before.midpoint(mean)));
-            }
-            (c.sum, c.trains) = (0, 0);
-        }
+        self.cells.iter_mut().flatten().for_each(Cell::end_day);
     }
 
     /// `running` 本を走らせたときの、区間 `k` の時間帯 `slot` の乗車率の見込み（‰）。乗りきれない人がいれば
@@ -148,22 +197,26 @@ pub struct SegmentCrowd {
 
 impl Rail {
     fn running(&self, id: LineId) -> u32 {
-        let n = self.trains().filter(|(_, t)| t.line == id).count();
+        let trains = self.trains().filter(|(_, t)| t.line == id).count();
+        let n = trains + self.buses_on(id);
         u32::try_from(n).expect("列車が多すぎる")
     }
 
     /// 路線 `id` の区間ごとの混み具合。止まる要素の順に並べる。走る列車がなければ、1 本あたりの人数が決まらないので
     /// 空にする。読み取り用で、走らせ方と選び方には使わない。
     pub fn segment_crowds(&self, id: LineId, now: Tick) -> Vec<SegmentCrowd> {
-        let Some(line) = self.line(id) else {
+        let (stops, crowd) = if let Some(line) = self.line(id) {
+            (line_stops(line), line.crowd())
+        } else if let Some(line) = self.bus_line(id) {
+            (line.calls(), line.crowd())
+        } else {
             return Vec::new();
         };
         let running = self.running(id);
         if running == 0 {
             return Vec::new();
         }
-        let stops = line_stops(line);
-        let shown = |k, slot| line.crowd().shown_permille(k, slot, running);
+        let shown = |k, slot| crowd.shown_permille(k, slot, running);
         (0..stops.len())
             .map(|k| {
                 // 同じ混み具合なら、早い時間帯を選ぶ。

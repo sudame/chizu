@@ -873,6 +873,10 @@ impl Rail {
     /// 列車を 1 tick 進める。`occupied` は、車か人が中にいる踏切である。止まりきれる列車はその手前で止まる。
     /// 閉じてから [`super::CROSSING_WARN_TICKS`] tick たっていない踏切にも、列車は入らない。
     pub fn step_with(&mut self, tick: Tick, occupied: &BTreeSet<TilePos>) {
+        if tick.0.is_multiple_of(crate::clock::TICKS_PER_DAY) {
+            self.end_bus_day();
+        }
+        self.give_up(tick.0);
         if self.lines.is_unused() {
             return;
         }
@@ -885,7 +889,6 @@ impl Rail {
                 self.lines.get_mut(id).expect("路線がない").crowd.end_day();
             }
         }
-        self.give_up(tick.0);
         self.count_down();
         let mut held = self.occupancy();
         let mut quota = self.quota();

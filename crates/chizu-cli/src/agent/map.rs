@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use chizu_core::chunk::Layer;
 use chizu_core::movement::{lane_tiles, lot_tiles};
 use chizu_core::network::{NodeControl, SegmentKind};
-use chizu_core::rail::choice::{STATION_WALK_RADIUS, in_walk_range};
+use chizu_core::rail::choice::{walk_radius, within};
 use chizu_core::tile::local_index;
 use chizu_core::{
     CHUNK_SIDE, CROWD_LEVELS, Congestion, NATURAL_SEED_BIT, PublicService, Reading, ServiceKind,
@@ -36,6 +36,7 @@ pub const LEGEND: &str = "\
   k q      警察（k 交番、q 警察署）
   b t a v  名所（b 植物園、t 展望タワー、a 大学、v 見本市会場）
   E        駅（駅の中の線路のマスも E にする）
+  @        バス停（道路と交差点より先に出す）
   F        踏切（道路と線路が交わるマス。交差点と道路より先に出す）
   S s      信号のある交差点（s は横断歩道を外した腕がある。--layer traffic では混み具合の文字を先に出す）
   Z Y      信号のない交差点。Z は高速道路でないどの腕にも横断歩道があり、Y は横断歩道を外した腕がある
@@ -78,7 +79,7 @@ const RAIL_LEGEND_LINES: &str = "  A B J K M N Q U  路線の通る線路のマ�
   x        止まっている路線の線路のマス（線路がつながっていない）
   T        どの路線も通らない線路のマス
   !        乗りきれず人が残った駅か、待っている人が 100 人以上の駅（E の代わりに出す）
-  :        駅の出入口から駅まで歩く範囲（64 マス）の中の、ほかに何も載らない空きマス";
+  :        駅の出入口から駅まで歩く範囲（64 マス）か、バス停まで歩く範囲（40 マス）の中の、ほかに何も載らない空きマス";
 
 /// 騒音、汚染、公園の層で、凡例の終わりに足す行。
 fn environment_legend(name: &str) -> String {
@@ -200,6 +201,8 @@ struct Cell {
     facility: [u32; ServiceKind::ALL.len()],
     /// 駅のマスの数。
     station: u32,
+    /// バス停の数。
+    bus_stop: u32,
     /// 線路が通るマスの数（駅の中を除く）。
     rail: u32,
     /// 踏切のマスの数。
@@ -299,7 +302,7 @@ fn facility_letter(k: ServiceKind) -> char {
 }
 
 impl Cell {
-    /// 載せる文字。公共施設、駅、踏切、信号、横断歩道のある交差点（この 2 つは交通の層では道路のあと）、道路、線路、私道、駐車場、建物、区画、水辺、買っていない土地、空きマスの順に選び、
+    /// 載せる文字。公共施設、駅、バス停、踏切、信号、横断歩道のある交差点（この 2 つは交通の層では道路のあと）、道路、線路、私道、駐車場、建物、区画、水辺、買っていない土地、空きマスの順に選び、
     /// 同じ種類の中では数の多いものを選ぶ（道路は種類の大きいもの）。
     /// 歩く人の溜まり場は、歩く人の層でだけ、どれよりも先に出す。
     fn glyph(&self) -> char {
@@ -319,6 +322,9 @@ impl Cell {
             } else {
                 facility_letter(ServiceKind::Station)
             };
+        }
+        if self.bus_stop > 0 {
+            return '@';
         }
         if self.crossing > 0 {
             return 'F';
@@ -604,6 +610,11 @@ pub fn render(
             cell.crossing += 1;
         }
     }
+    for (_, at) in rail.bus_stops() {
+        if let Some(cell) = grid.cell_mut(at.tile) {
+            cell.bus_stop += 1;
+        }
+    }
     if layer == MapLayer::Rail {
         mark_rail_layer(world, &mut grid);
     }
@@ -770,12 +781,13 @@ fn mark_rail_layer(world: &World, grid: &mut Grid) {
             grid.each_tile_in(s.area, |cell, _| cell.crowded = true);
         }
     }
-    let doors: Vec<TilePos> = rail
-        .stations()
-        .filter_map(|(_, s)| chizu_core::movement::facility_spot(net, &s.site()).map(|p| p.tile))
+    let stops = rail.stations().map(|(id, _)| id);
+    let doors: Vec<(TilePos, i64)> = stops
+        .chain(rail.bus_stops().map(|(id, _)| id))
+        .filter_map(|id| Some((rail.stop_door(net, id)?.tile, walk_radius(id))))
         .collect();
-    let reach = STATION_WALK_RADIUS / grid.scale + 2;
-    for door in doors {
+    for (door, radius) in doors {
+        let reach = radius / grid.scale + 2;
         let (col0, row0) = (
             (door.x - grid.rect.min.x).div_euclid(grid.scale),
             (door.y - grid.rect.min.y).div_euclid(grid.scale),
@@ -786,11 +798,24 @@ fn mark_rail_layer(world: &World, grid: &mut Grid) {
                     grid.rect.min.x + col * grid.scale + grid.scale / 2,
                     grid.rect.min.y + row * grid.scale + grid.scale / 2,
                 );
-                if in_walk_range(at, door) {
+                if within(at, door, radius) {
                     grid.cells[row as usize * grid.cols + col as usize].walk = true;
                 }
             }
         }
+    }
+    for (id, line) in rail.bus_lines() {
+        let queues = rail.queues().filter(|((_, l, _), _)| *l == id);
+        let waiting: usize = queues.map(|(_, q)| q.len()).sum();
+        grid.notes.push(format!(
+            "  @ バス（路線 {}）：停留所 {}、台数 {}、走っている {}、いちばん混んだバス {}%、待っている人 {}",
+            id.index,
+            line.stops.len(),
+            line.buses,
+            rail.buses_on(id),
+            rail.line_load_permille(id) / 10,
+            waiting
+        ));
     }
     for (id, line) in rail.lines() {
         let name = format!(

@@ -12,6 +12,7 @@ const MENUS: Record<string, string> = {
   service: "service",
   rail: "rail",
   line: "rail",
+  bus: "rail",
   signal: "signal",
   crosswalk: "signal",
 };

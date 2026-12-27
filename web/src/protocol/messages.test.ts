@@ -48,10 +48,18 @@ describe("isWorkerToMain", () => {
     ).toBe(false);
     // 駅の向きごとの出入口は配列で届く
     expect(isWorkerToMain({ ...answer, results: [null, null, null, null], doors: 3 })).toBe(false);
-    const stats = { kind: "rail-stats", tick: 10, stats: new Float64Array(4) };
+    const stats = {
+      kind: "rail-stats",
+      tick: 10,
+      stats: new Float64Array(4),
+      buses: new Float64Array(2),
+    };
     expect(isWorkerToMain(stats)).toBe(true);
     expect(isWorkerToMain({ ...stats, tick: 1.5 })).toBe(false);
     expect(isWorkerToMain({ ...stats, stats: [0, 0, 0, 0] })).toBe(false);
+    const stop = { kind: "bus-probe", x: 3, y: 4, reason: null, atX: 3, atY: 5, existing: false };
+    expect(isWorkerToMain({ ...stop, cost: 200 })).toBe(true);
+    expect(isWorkerToMain({ ...stop, cost: null })).toBe(false);
     const inspect = { kind: "inspect", query: { kind: "tile", x: 3, y: -4 }, info: [], detail: [] };
     expect(isWorkerToMain(inspect)).toBe(true);
     expect(isWorkerToMain({ ...inspect, info: [2, 1, 1200, 1200] })).toBe(true);

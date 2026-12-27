@@ -67,6 +67,20 @@ impl SidewalkPos {
         }
     }
 
+    /// 同じ位置の、マスの中心ちょうどなら [`SidewalkPos::tile`] がそのマスになる表し方。位置をマスで見せるときに使う。
+    pub fn on_own_tile(self, net: &Network) -> SidewalkPos {
+        if self.along.0 < step_mm(self.step) {
+            return self;
+        }
+        let next = SidewalkPos {
+            tile: shift(self.tile, self.step, 1),
+            along: LaneOffset(0),
+            ..self
+        };
+        let kept = next.resolve_on(net, LaneMode::Car) == self.resolve_on(net, LaneMode::Car);
+        if kept { next } else { self }
+    }
+
     /// 歩道のリンク `link` の、始まりから `offset` の位置。リンクがなければ `None`。
     pub fn on_link(net: &Network, link: LinkId, offset: LaneOffset) -> Option<SidewalkPos> {
         let sidewalk = net.segment(link.segment)?.kind.has_sidewalks();

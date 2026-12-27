@@ -871,6 +871,54 @@ fn act_creates_a_line_and_observe_shows_the_trains() {
     );
 }
 
+/// 道路の 2 か所を指すとバスの路線ができ、延ばせて、observe と地図に停留所とバスが出る。
+/// 道路を取り壊すと、行けなくなった停留所を路線から外したことを act が答える。
+#[test]
+fn act_creates_a_bus_line_and_observe_and_map_show_it() {
+    let dir = session("agent-bus-line");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "0"]);
+    let cmds = write(
+        &dir.join("b.json"),
+        r#"[{"type":"BuildRoad","from":[0,10],"to":[70,10],"kind":"Small"},
+            {"type":"BuildRoad","from":[45,10],"to":[45,20],"kind":"Small"},
+            {"type":"CreateBusLine","from":[8,10],"to":[36,10]},
+            {"type":"CreateBusLine","from":[8,30],"to":[36,10]}]"#,
+    );
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    let results = acted["results"].as_array().unwrap();
+    assert_eq!(results[2]["outcome"], "Applied", "{acted}");
+    assert_eq!(results[3]["reason"], "NoBusRoad", "{acted}");
+    let line = results[2]["busLine"]["line"].clone();
+    assert!(line["index"].is_u64(), "{acted}");
+    let grow = serde_json::json!([{"type":"ExtendBusLine","line":line,"at":[60,10]}]);
+    let cmds = write(&dir.join("b.json"), &grow.to_string());
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    assert_eq!(acted["results"][0]["outcome"], "Applied", "{acted}");
+
+    cli(&["agent", "advance", d, "400"]);
+    let bus = json(&cli(&["agent", "observe", d]))["bus"].clone();
+    assert_eq!(bus["stops"].as_array().unwrap().len(), 3, "{bus}");
+    assert_eq!(bus["lines"][0]["id"], line, "{bus}");
+    assert_eq!(
+        bus["lines"][0]["stops"].as_array().unwrap().len(),
+        3,
+        "{bus}"
+    );
+    assert_eq!(bus["lines"][0]["running"], 2, "{bus}");
+    assert_eq!(bus["buses"].as_array().unwrap().len(), 2, "{bus}");
+    let map = cli(&["agent", "map", d, "0", "6", "69", "14"]);
+    assert!(map.contains('@'), "{map}");
+
+    let cut = r#"[{"type":"Bulldoze","area":[[50,10],[70,10]]}]"#;
+    let cmds = write(&dir.join("b.json"), cut);
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    assert!(
+        !acted["results"][0]["shortenedBusLines"].is_null(),
+        "{acted}"
+    );
+}
+
 /// ほかの路線を走れなくする路線は断る。上限が 0 の路線は observe の capReason に理由が出て、
 /// 線路を取り壊して走れなくなった路線は act の haltedLines に出る。
 #[test]

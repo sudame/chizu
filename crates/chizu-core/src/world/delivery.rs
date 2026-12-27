@@ -18,7 +18,7 @@ use crate::command::ZoneKind;
 use crate::id::{BuildingId, TripId};
 use crate::movement::SidewalkPos;
 use crate::movement::building_spot;
-use crate::movement::curb::{CurbStop, LeaveCurb, curb_spot, may_stop};
+use crate::movement::curb::{CurbStop, CurbUser, LeaveCurb, curb_spot, may_stop};
 use crate::rng::{RngPurpose, rng};
 use crate::state_hash::{StateHash, StateHasher};
 use crate::tile::TilePos;
@@ -120,7 +120,11 @@ fn apart(a: TilePos, b: TilePos) -> u64 {
 impl World {
     /// 宅配の車の台数。状態は変えない。
     pub fn vans(&self) -> VanCounts {
-        let stopped = self.trips.curb_stops().filter(|(_, s)| !s.family).count() as u64;
+        let stopped = self
+            .trips
+            .curb_stops()
+            .filter(|(_, s)| s.user == CurbUser::Van)
+            .count() as u64;
         VanCounts {
             driving: self.delivery.out.len() as u64 - stopped,
             stopped,
@@ -283,7 +287,7 @@ impl World {
         let ready: Vec<(TripId, SidewalkPos, u64)> = self
             .trips
             .curb_stops()
-            .filter(|(_, s)| !s.family)
+            .filter(|(_, s)| s.user == CurbUser::Van)
             .filter_map(|(id, s)| Some((id, s.at, self.overstayed(id, s)?)))
             .filter(|(.., over)| over.is_multiple_of(RETRY_TICKS))
             .collect();

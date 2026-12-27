@@ -4,7 +4,7 @@
 import { cssColor } from "./legend.ts";
 import { GLYPH_PATHS, GLYPH_SCALE } from "./map/facility-symbols.ts";
 import { lanesPerSide } from "./map/lanes.ts";
-import { lineColorCode } from "./map/lines.ts";
+import { BUS_ID, lineColorCode } from "./map/lines.ts";
 import { CAR_COLORS } from "./map/mover-colors.ts";
 import { facilityStyle } from "./map/palette.ts";
 import {
@@ -223,6 +223,23 @@ function line(): string {
   );
 }
 
+/** 正面から見たバスと、停留所の標識。 */
+function bus(): string {
+  const color = lineColorCode(BUS_ID);
+  return (
+    rect(4, 4, 29, 28, color, 'rx="5"') +
+    rect(7.5, 9, 22, 11, "#e8f0fe", 'rx="2"') +
+    disc(10, 26, 2.4, "#fff") +
+    disc(27, 26, 2.4, "#fff") +
+    rect(7, 32, 6, 4, "#3c4043", 'rx="1.5"') +
+    rect(24, 32, 6, 4, "#3c4043", 'rx="1.5"') +
+    rect(43, 14, 2.4, 22, "#5f6b7a") +
+    disc(44.2, 11, 7.5, "#fff") +
+    disc(44.2, 11, 6, color) +
+    disc(44.2, 11, 2.6, "#fff")
+  );
+}
+
 function signal(on: boolean): string {
   return (
     rect(20, 3, 14, 32, "#3c4043", 'rx="6"') +
@@ -269,6 +286,7 @@ export function toolPicture(
   const others: Readonly<Record<string, () => string>> = {
     rail: track,
     line,
+    bus,
     "signal-on": () => signal(true),
     "signal-off": () => signal(false),
     "crosswalk-on": () => crosswalk(true),

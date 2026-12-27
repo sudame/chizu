@@ -19,26 +19,30 @@ use crate::tile::TilePos;
 pub enum RoadMover {
     /// 家、職場、店まで歩く人。車を停めてから歩く人も含む。
     Walk = 0,
-    /// 駅まで歩く人と、駅から歩く人。
+    /// 駅かバス停まで歩く人と、駅かバス停から歩く人。
     RailWalk = 1,
     Car = 2,
     /// 物流のトラック。
     Truck = 3,
     /// 宅配の車。
     Van = 4,
+    /// 路線バス。
+    Bus = 5,
 }
 
 impl RoadMover {
-    pub const COUNT: usize = 5;
+    pub const COUNT: usize = 6;
 
     fn of(trip: &Trip) -> RoadMover {
         if trip.is_truck() {
             RoadMover::Truck
         } else if trip.is_van() {
             RoadMover::Van
+        } else if trip.is_bus() {
+            RoadMover::Bus
         } else if trip.mode() == LaneMode::Car {
             RoadMover::Car
-        } else if trip.via() == Via::Rail || trip.ride_plan().is_some() {
+        } else if matches!(trip.via(), Via::Rail | Via::Bus) || trip.ride_plan().is_some() {
             RoadMover::RailWalk
         } else {
             RoadMover::Walk

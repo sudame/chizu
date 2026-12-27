@@ -32,9 +32,20 @@ export const LINE_HEADER = 26;
 /** 本数の上限。chizu-core の MAX_LINE_TRAINS と同じ。 */
 export const MAX_LINE_TRAINS = 16;
 
-/** 路線の色の番号。chizu-wasm の trains::line_color と同じ。 */
+/** バスの路線の添え字に足してある数。chizu-core の BUS_ID と同じ。 */
+export const BUS_ID = 2 ** 31;
+
+/** バスの路線か。 */
+export function isBusLine(line: { index: number }): boolean {
+  return line.index >= BUS_ID;
+}
+
+/**
+ * 路線の色の番号。chizu-wasm の trains::line_color と buses::bus_color と同じ。
+ * バスの路線は、はじめの鉄道の路線と同じ色にならないよう 4 つずらす。
+ */
 export function lineColorIndex(index: number): number {
-  return index % LINE_COLORS.length;
+  return (index + (index >= BUS_ID ? 4 : 0)) % LINE_COLORS.length;
 }
 
 /** 路線の色（`#rrggbb`）。 */
@@ -44,8 +55,8 @@ export function lineColorCode(index: number): string {
 
 /** 路線の名前。色の呼び名に「線」を付け、8 本を超える路線には、同じ色の何本目かを添える。 */
 export function lineName(index: number): string {
-  const name = `${LINE_COLOR_NAMES[lineColorIndex(index)] ?? ""}線`;
-  const round = Math.floor(index / LINE_COLORS.length);
+  const name = `${LINE_COLOR_NAMES[lineColorIndex(index)] ?? ""}${index >= BUS_ID ? "のバス" : "線"}`;
+  const round = Math.floor((index % BUS_ID) / LINE_COLORS.length);
   return round === 0 ? name : `${name}（${round + 1}）`;
 }
 

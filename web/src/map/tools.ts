@@ -22,6 +22,8 @@ export type Tool =
   | { kind: "rail" }
   /** 駅を 1 つずつ押して、路線を作る・延ばす。 */
   | { kind: "line" }
+  /** 道路を順に押して、バスの路線を作る・延ばす。 */
+  | { kind: "bus" }
   /** なぞった直線が通る既存の道路を、区間ごと road の種類に変える。 */
   | { kind: "upgrade"; road: RoadKindName }
   | { kind: "bulldoze" }
@@ -110,6 +112,8 @@ export function toolHint(tool: Tool): string {
       return "道路を押すと、その区間の種類が変わる。なぞると続けて変わる";
     case "line":
       return "つなぐ駅を順に押す";
+    case "bus":
+      return "バスを停める道路を順に押す";
     case "zone":
       return tool.zone === "Clear" ? "消したい区画を引きずって囲む" : "道路沿いを引きずって塗る";
     case "bulldoze":

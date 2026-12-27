@@ -35,6 +35,8 @@ pub struct DayTraffic {
     pub drove: u64,
     /// 着いた移動のうち、鉄道に乗ったものの数。
     pub rode: u64,
+    /// 着いた移動のうち、路線バスだけに乗ったものの数。
+    pub bused: u64,
     /// 着いた移動のうち、家から職場へ向かったものの数。
     pub to_work: u64,
     /// 着いた移動のうち、店や用事先や会う人の家など、通勤でない用の行き先へ向かったものの数。
@@ -242,6 +244,7 @@ impl World {
                 Via::Walk => day.walked += 1,
                 Via::Car => day.drove += 1,
                 Via::Rail => day.rode += 1,
+                Via::Bus => day.bused += 1,
             }
             match to {
                 Activity::Work => day.to_work += 1,

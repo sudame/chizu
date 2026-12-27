@@ -3615,6 +3615,7 @@
         <symbol id="i-zone" viewBox="0 0 20 20"><rect x="3.5" y="3.5" width="5.5" height="5.5" rx="1" /><rect x="11" y="3.5" width="5.5" height="5.5" rx="1" /><rect x="3.5" y="11" width="5.5" height="5.5" rx="1" /><rect x="11" y="11" width="5.5" height="5.5" rx="1" /></symbol>
         <symbol id="i-service" viewBox="0 0 20 20"><path d="M10 17.5s-5.5-4.6-5.5-9a5.5 5.5 0 0111 0c0 4.4-5.5 9-5.5 9z" /><circle cx="10" cy="8.5" r="2" /></symbol>
         <symbol id="i-rail" viewBox="0 0 20 20"><path d="M7 3l-2.5 14M13 3l2.5 14M5.8 7h8.4M5 11h10M4.3 15h11.4" /></symbol>
+        <symbol id="i-bus" viewBox="0 0 20 20"><path d="M4 4.5a1.5 1.5 0 0 1 1.5-1.5h9a1.5 1.5 0 0 1 1.5 1.5v10.5h-12zM4 10.5h12M6 15v2M14 15v2" /><circle cx="7" cy="12.8" r=".6" /><circle cx="13" cy="12.8" r=".6" /></symbol>
         <symbol id="i-signal" viewBox="0 0 20 20"><rect x="6.5" y="2.5" width="7" height="15" rx="3" /><circle cx="10" cy="6.2" r=".8" /><circle cx="10" cy="10" r=".8" /><circle cx="10" cy="13.8" r=".8" /></symbol>
         <symbol id="i-land" viewBox="0 0 20 20"><path d="M3 5.5L7.5 3.5l5 2 4.5-2v11l-4.5 2-5-2-4.5 2zM7.5 3.5v11M12.5 5.5v11" /></symbol>
         <symbol id="i-bulldoze" viewBox="0 0 20 20"><path d="M3.5 16.5h13M5 13.5h10l-1.5-8h-7z" /></symbol>
@@ -3895,6 +3896,7 @@
         <div class="row">
           <button type="button" class="tool-card" data-tool="rail" aria-pressed="false">線路を引く</button>
           <button type="button" class="tool-card" data-tool="line" aria-pressed="false">路線を引く</button>
+          <button type="button" class="tool-card" data-tool="bus" aria-pressed="false">バスを走らせる</button>
         </div>
       </div>
       <div id="lines-panel" class="tool-menu panel" hidden>
@@ -3914,7 +3916,7 @@
         <button type="button" class="tool" data-menu="road" aria-pressed="false" aria-controls="menu-road" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-road" /></svg><span>道路</span></button>
         <button type="button" class="tool" data-menu="zone" aria-pressed="false" aria-controls="menu-zone" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-zone" /></svg><span>区画</span></button>
         <button type="button" class="tool" data-menu="service" aria-pressed="false" aria-controls="menu-service" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-service" /></svg><span>施設</span></button>
-        <button type="button" class="tool" data-menu="rail" aria-pressed="false" aria-controls="menu-rail" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-rail" /></svg><span>鉄道</span></button>
+        <button type="button" class="tool" data-menu="rail" aria-pressed="false" aria-controls="menu-rail" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-rail" /></svg><span>公共交通</span></button>
         <button type="button" class="tool" data-menu="signal" aria-pressed="false" aria-controls="menu-signal" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-signal" /></svg><span>信号</span></button>
         <button type="button" class="tool" data-tool="buy" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-land" /></svg><span>土地</span></button>
         <span class="vsep" aria-hidden="true"></span>

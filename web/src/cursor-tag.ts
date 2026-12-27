@@ -23,6 +23,7 @@ export const EMPTY_TAG: CursorTag = { refused: null, chips: [] };
  * 文は chizu-wasm の `deny_text` と、画面の側の見積もりが作る。
  */
 const REASON_ICONS: readonly (readonly [string, string])[] = [
+  ["バス", "i-bus"],
   ["まだ調べていない", "i-clock"],
   ["所持金", "i-coin"],
   ["名所", "i-flag"],
