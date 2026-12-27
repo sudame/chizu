@@ -9,8 +9,8 @@ import {
   type ChangeWalk,
   changeSteps,
 } from "./bus.ts";
-import { miterCorners, trackLanes } from "./line-lanes.ts";
-import { lineColorCode, MAX_LANES, type RailLineInfo } from "./lines.ts";
+import { miterCorners, splitShared, trackLanes } from "./line-lanes.ts";
+import { isBusLine, lineColorCode, MAX_LANES, type RailLineInfo } from "./lines.ts";
 import { type Color, hex } from "./palette.ts";
 import { parseDoors } from "./rail.ts";
 import { type CoursePiece, coursePieces, isHigh, type NodeCuts } from "./rail-course.ts";
@@ -369,8 +369,18 @@ function addLines(
   stats: ReadonlyMap<string, LineStat>,
   cuts: NodeCuts,
 ): void {
-  const live = lines.filter((l) => l.tracks.length > 0);
-  const laid = trackLanes(live);
+  // 鉄道の線路は、どの路線も同じ線路網の 1 本ずつを通るので、分けなくても端が合う
+  const buses = lines.filter((l) => l.tracks.length > 0 && isBusLine(l));
+  const live = [
+    ...lines
+      .filter((l) => l.tracks.length > 0 && !isBusLine(l))
+      .map((line) => ({ line, tracks: line.tracks, from: line.tracks.map((_, t) => [t]) })),
+    ...splitShared(buses).flatMap((split, i) => {
+      const line = buses[i];
+      return line === undefined ? [] : [{ line, ...split }];
+    }),
+  ];
+  const laid = trackLanes(live.map(({ line, tracks }) => ({ index: line.index, tracks })));
   type Piece = {
     course: CoursePiece;
     ends: [Lane, Lane];
@@ -378,15 +388,19 @@ function addLines(
     level: number;
   };
   const pieces: Piece[] = [];
-  live.forEach((line, i) => {
+  live.forEach(({ line, tracks, from }, i) => {
     const stat = stats.get(`${line.index}.${line.generation}`);
-    for (const course of miterCorners(coursePieces(line.tracks, cuts), line.tracks)) {
+    for (const course of miterCorners(coursePieces(tracks, cuts), tracks)) {
       const [first = ONE_LANE, last = first] = course.tracks.map(({ track, forward }) => {
         const lane = laid[i]?.[track];
         return lane && placeLane(lane.count, lane.slot, forward ? lane.side : -lane.side);
       });
-      // つなぎは、前後の線路の混んだほうの色にする
-      const load = Math.max(...course.tracks.map((t) => stat?.trackPermille[t.track] ?? 0));
+      // つなぎと、1 本の路線が重ねて通る道は、混んだほうの色にする
+      const load = Math.max(
+        ...course.tracks
+          .flatMap((t) => from[t.track] ?? [])
+          .map((t) => stat?.trackPermille[t] ?? 0),
+      );
       pieces.push({ course, ends: [first, last], line, level: crowdLevel(load) });
     }
   });
