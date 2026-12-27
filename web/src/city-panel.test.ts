@@ -441,28 +441,33 @@ describe("utilityKey", () => {
 describe("塗るボタン", () => {
   const stats = (low: number, high: number) => {
     const v = new Array(CITY_STATS_LENGTH).fill(0);
-    v[29] = low;
-    v[30] = high;
-    return parseCityStats(v);
+    v.splice(CITY_STATS_LENGTH - 2, 2, low, high);
+    // 固定の並びのすぐあとに、住宅の内訳が続く
+    return parseCityStats([...v, 1, FACTOR_KIND.base, 7, 0, 0, 0]);
   };
 
-  test("住宅は低密度と高密度に分け、需要の大きいほうを先に出す", () => {
-    const tools = (low: number, high: number) =>
-      paintButtons(stats(low, high), 0).map((b) => [b.tool, b.value]);
+  test("住宅は低密度と高密度に分け、需要の大きいほうに印を付ける", () => {
+    const buttons = (low: number, high: number) =>
+      paintButtons(stats(low, high), 0).map((b) => [b.tool, b.value, b.wanted]);
     const [house, flat] = ["zone-ResidentialLow", "zone-Residential"];
-    expect(tools(130, 60)).toEqual([
-      [house, 130],
-      [flat, 60],
+    expect(buttons(130, 60)).toEqual([
+      [house, 130, true],
+      [flat, 60, false],
     ]);
-    expect(tools(-20, 60)).toEqual([
-      [flat, 60],
-      [house, -20],
+    expect(buttons(-20, 60)).toEqual([
+      [house, -20, false],
+      [flat, 60, true],
     ]);
+    expect(buttons(-20, -30).some((b) => b[2])).toBe(false);
+  });
+
+  test("密度ごとの需要を足しても、内訳は同じように読める", () => {
+    expect(stats(1, 2).demandFactors[0]).toEqual([{ kind: FACTOR_KIND.base, value: 7 }]);
   });
 
   test("ほかの区画は 1 つだけ出す", () => {
     expect(paintButtons(stats(1, 2), 2)).toEqual([
-      { tool: "zone-Industrial", name: "工業の区画を塗る", text: "塗る", value: null },
+      { tool: "zone-Industrial", name: "工業の区画を塗る", text: "塗る", value: null, wanted: false },
     ]);
   });
 });

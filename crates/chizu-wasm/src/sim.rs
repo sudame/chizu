@@ -16,7 +16,7 @@ use chizu_core::zone::ZONE_DEPTH;
 use chizu_core::{
     ApplyOutcome, BuildingId, CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Command, CommandLog, DenyReason,
     GameTime, Layer, Line, NodeControl, SegmentKind, ServiceKind, SiteBlock, SitePreview,
-    StateHasher, TerrainTiles, Tick, TilePos, TileRect, TileUse, World, terrain,
+    StateHasher, TerrainTiles, Tick, TilePos, TileRect, TileUse, World, Zone, terrain,
 };
 
 use crate::rail_course::RailCourse;

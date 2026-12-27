@@ -613,17 +613,17 @@ impl World {
                 }
                 let id = u64::from(zone as u8) * u64::from(MAX_SPAWN_PER_ZONE) + u64::from(attempt);
                 let mut r = rng(self.seed, RngPurpose::BuildingGrowth, id, tick);
-                let len = u32::try_from(list.len()).expect("候補の数が u32 に収まらない");
-                let front = *list.iter().nth(r.below(len) as usize).expect("候補がない");
-                // 引いた間口から順に見て、建てる区画の最初の間口にする。区画は需要の大きさの比で選ぶ。
-                let Some(lot_zone) = draw_zone(&mut r, &wants) else {
-                    break;
+                // 需要の大きさの比で区画を選び、その区画の間口から 1 つ引く。
+                let lot_zone = draw_zone(&mut r, &wants).expect("需要のある区画がない");
+                let of_zone = || {
+                    let fronts = self.lots.fronts.iter();
+                    fronts.filter(|(_, (z, _))| *z == lot_zone).map(|(t, _)| *t)
                 };
-                let is_wanted = |t: &&TilePos| self.lots.fronts[*t].0 == lot_zone;
-                let after = list.range(front..).chain(list.range(..front));
-                let Some(front) = after.copied().find(|t| is_wanted(&t)) else {
+                let len = u32::try_from(of_zone().count()).expect("候補の数が u32 に収まらない");
+                if len == 0 {
                     continue;
-                };
+                }
+                let front = of_zone().nth(r.below(len) as usize).expect("候補がない");
                 let (_, d) = self.lots.fronts[&front];
                 let toward_road = FRONT_DIRS[usize::from(d)];
                 let low = lot_zone.density() == Density::Low;

@@ -942,6 +942,18 @@
       #demand-factors .effects {
         flex: 1;
       }
+      /* 住宅は塗るボタンが 2 つあるので、内訳の下に並べる */
+      #demand-factors[data-zone="0"] {
+        flex-direction: column;
+        align-items: stretch;
+      }
+      #demand-factors[data-zone="0"] .paints button {
+        flex: 1;
+      }
+      .paints button[data-wanted="true"] {
+        font-weight: 700;
+        border-color: var(--accent);
+      }
       #demand-factors .paints {
         display: flex;
         flex-wrap: wrap;

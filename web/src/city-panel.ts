@@ -490,30 +490,39 @@ const ZONE_TOOLS = [
   { tool: "zone-Office", icon: "#i-office", color: "#84bbc1" },
 ] as const;
 
-/** 内訳の欄に出す、塗るボタン。`value` があれば、その区画だけの需要を添える。 */
-export type PaintButton = { tool: string; name: string; text: string; value: number | null };
+/** 内訳の欄に出す、塗るボタン。`value` があれば、その区画だけの需要を添える。`wanted` なら勧める印を付ける。 */
+export type PaintButton = {
+  tool: string;
+  name: string;
+  text: string;
+  value: number | null;
+  wanted: boolean;
+};
 
-/** 区画の種類ごとの、塗るボタン。住宅は低密度と高密度を選べるようにし、需要の大きいほうを先に出す。 */
+/**
+ * 区画の種類ごとの、塗るボタン。住宅は低密度と高密度を選べるようにし、需要の大きいほうに印を付ける。
+ * 押すあいだに入れ替わらないよう、並びは需要で変えない。
+ */
 export function paintButtons(stats: CityStats, zone: number): PaintButton[] {
   const tool = ZONE_TOOLS[zone]?.tool;
   if (tool === undefined) {
     return [];
   }
   if (zone !== 0) {
-    return [{ tool, name: `${ZONE_NAMES[zone]}の区画を塗る`, text: "塗る", value: null }];
+    return [{ tool, name: `${ZONE_NAMES[zone]}の区画を塗る`, text: "塗る", value: null, wanted: false }];
   }
   const { low, high } = stats.homeDemand;
-  const button = (tool: string, text: string, value: number) => ({
+  const button = (tool: string, text: string, value: number, other: number) => ({
     tool,
     name: `${text}の住宅の区画を塗る（需要 ${formatSigned(value)}）`,
     text,
     value,
+    wanted: value > 0 && value > other,
   });
-  const buttons = [
-    button("zone-ResidentialLow", "低密度", low),
-    button("zone-Residential", "高密度", high),
+  return [
+    button("zone-ResidentialLow", "低密度", low, high),
+    button("zone-Residential", "高密度", high, low),
   ];
-  return low >= high ? buttons : buttons.reverse();
 }
 
 let latestStats: CityStats | null = null;
@@ -559,6 +568,7 @@ function renderFactors(): void {
       return;
     }
     el.dataset.paint = button.tool;
+    el.dataset.wanted = String(button.wanted);
     el.setAttribute("aria-label", button.name);
     el.style.setProperty("--c", zone.color);
     el.querySelector("use")?.setAttribute("href", zone.icon);
