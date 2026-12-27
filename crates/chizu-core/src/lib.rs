@@ -45,8 +45,8 @@ pub use environment::{Environment, Park, Reading};
 pub use id::{BuildingId, CitizenId, HouseholdId, TripId};
 pub use movement::{
     CROWD_LEVELS, CarPath, Congestion, CurbWait, DailyLotMisses, HouseholdCar, LotId, LotMisses,
-    Mover, ParkingTally, Rescues, RoadHours, SHORTAGE_LOTS_FULL, SharedLot, SidewalkPos, Trip,
-    Trips, VehicleKind, WalkAhead, WalkPath, crowd_level,
+    Mover, ParkingTally, Rescues, RoadHours, SHORTAGE_LOTS_FULL, SharedLot, Shoulder, SidewalkPos,
+    Trip, Trips, VehicleKind, WalkAhead, WalkPath, crowd_level,
 };
 pub use network::{
     Dir, FlowChange, KindChange, Lane, LaneId, LaneMode, Line, LinkId, Network, Node, NodeControl,

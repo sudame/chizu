@@ -43,6 +43,17 @@ fn kind_of(m: &CoreMover, buses: &BusColors) -> u16 {
     }
 }
 
+/// 描く位置から、後ろの車輪までの長さ（mm）。描く車の後ろの端（web/src/map/movers.ts の車の形）より少し内側に置く。
+fn rear_of(vehicle: VehicleKind) -> f64 {
+    let tiles = match vehicle {
+        VehicleKind::Car => 0.15,
+        VehicleKind::Van => 0.2,
+        VehicleKind::Truck => 0.34,
+        VehicleKind::Bus => 0.5,
+    };
+    tiles * TILE_MM as f64
+}
+
 /// 8 方向の向きを、x 軸から y 軸（画面の下）へ回る角度に直す。1 周を 65536 とする。
 fn heading_code((x, y): (i8, i8)) -> u16 {
     const EIGHTH: u16 = 8192;
@@ -234,7 +245,15 @@ fn draw_movers(
             // 同じ tick に描き直すときは、前の tick に描いた道筋を引き継ぐ。
             let last = memo.and_then(|k| if k.tick == tick { k.before } else { k.last });
             let entry = entries.get(&id).map(|(_, e)| *e);
-            let placed = car_path::draw(net, paths, &p, m.shift, entry.as_ref(), last.as_ref());
+            let placed = car_path::draw(
+                net,
+                paths,
+                &p,
+                m.shift,
+                rear_of(m.vehicle),
+                entry.as_ref(),
+                last.as_ref(),
+            );
             match placed.and_then(|p| p.entry) {
                 Some(e) => {
                     entries.insert(id, (tick, e));
