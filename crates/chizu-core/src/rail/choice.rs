@@ -632,13 +632,15 @@ impl RailPlanner {
         }
     }
 
-    /// 歩いて乗り換えられる駅の組。片方にしか止まらない路線のある組だけを、ID の小さいほうを先にして 1 度ずつ返す。
+    /// 歩いて乗り換えられる駅の組。走っている路線が同じでない組だけを、ID の小さいほうを
+    /// 先にして 1 度ずつ返す。
     pub fn change_pairs(&self) -> Vec<(StationId, StationId)> {
         let lines = |id: StationId| {
             let i = self.doors.binary_search_by_key(&id, |(s, _, _)| *s);
             let on = &self.serves[i.expect("出入口のない駅")];
             on.iter()
                 .map(|(l, _)| *l)
+                .filter(|l| self.lines.iter().any(|s| s.line == *l && s.trains > 0))
                 .collect::<SmallVec<[LineId; 2]>>()
         };
         let mut pairs: Vec<(StationId, StationId)> = self

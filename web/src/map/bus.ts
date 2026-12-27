@@ -273,10 +273,16 @@ export function busPreview(
   }
   if (next?.ok) {
     // 置く前に、ここから歩いて乗り換えられる、ほかの路線の停留所と駅を見せる
-    const own = new Set((target?.stations ?? [draft.first]).map((s) => `${s?.x},${s?.y}`));
+    const key = (s: Tile) => `${s.x},${s.y}`;
+    // 延ばしている路線だけが停まる所には、乗り換える先がない
+    const others = new Set(
+      net.lines.filter((l) => l !== target).flatMap((l) => l.stations.map(key)),
+    );
+    const mine = target?.stations ?? (draft.first === null ? [] : [draft.first]);
+    const own = new Set(mine.map(key).filter((k) => !others.has(k)));
     for (const at of [...net.stops.map((s) => s.at), ...stationDoors]) {
       const far = Math.hypot(at.x - next.at.x, at.y - next.at.y);
-      if (far > 0 && far <= CHANGE_WALK_RADIUS && !own.has(`${at.x},${at.y}`)) {
+      if (far > 0 && far <= CHANGE_WALK_RADIUS && !own.has(key(at))) {
         changeSteps(g, { a: next.at, b: at });
       }
     }

@@ -254,6 +254,10 @@ mod tests {
         let pairs: Vec<Vec<f64>> = sim.change_walks().chunks(4).map(<[f64]>::to_vec).collect();
         assert!(pairs.contains(&vec![8.0, 0.0, 20.0, 0.0]), "{pairs:?}");
         assert!(pairs.contains(&vec![40.0, 24.0, 40.0, 12.0]), "{pairs:?}");
+        // バスを 1 台も走らせない路線には乗り換えられない。
+        let line = sim.world().rail().bus_lines().last().unwrap().0;
+        submit(&mut sim, Command::SetLineTrains { line, trains: 0 });
+        assert!(sim.change_walks().is_empty());
     }
 
     #[test]

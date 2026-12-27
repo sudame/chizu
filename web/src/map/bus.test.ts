@@ -128,4 +128,14 @@ describe("歩いて乗り換えられる所", () => {
     expect(preview(-40, [{ x: -40, y: 20 }])).toBeGreaterThan(alone);
     expect(preview(-40, [{ x: -40, y: 30 }])).toBe(alone);
   });
+
+  it("延ばしている路線だけが停まる所には点を出さず、ほかの路線も停まる所には出す", () => {
+    const extend = { index: BUS_ID, generation: 3 };
+    const draw = (lines: typeof net.lines, x: number) =>
+      busPreview({ ...net, lines }, { ...EMPTY_BUS_DRAFT, extend }, { at: { x, y: 0 }, ok: true })
+        .vertexCount;
+    expect(draw(net.lines, -10)).toBe(draw(net.lines, -40));
+    const both = net.lines.flatMap((l) => [l, { ...l, index: BUS_ID + 1 }]);
+    expect(draw(both, -10)).toBeGreaterThan(draw(both, -40));
+  });
 });
