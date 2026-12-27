@@ -1544,15 +1544,19 @@
       }
       .notice-jump,
       .notice-fix {
+        grid-auto-flow: column;
+        gap: 4px;
         height: 44px;
+        padding: 0 10px 0 6px;
+        color: var(--ink);
         border: 1px solid var(--line);
       }
       .notice-jump {
-        width: 44px;
         color: var(--accent);
       }
-      .notice-fix {
-        width: 60px;
+      /* 施設の絵は、丸の左右が空いている */
+      .notice-fix[data-fix^="service-"] > svg {
+        margin: 0 -8px;
       }
       .notice-close:hover,
       .notice-jump:hover,
