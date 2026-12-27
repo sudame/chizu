@@ -16,6 +16,7 @@ const record = (x: number, front: boolean, waiting: number, missed = 0): Platfor
   front,
   waiting,
   missed,
+  alighted: 0,
 });
 
 describe("stationCrowds", () => {

@@ -257,6 +257,37 @@ function addStairs(pen: Pen, fine: Pen, s: number, along: number, side: number):
   pen.outline(s, end, a, b, STAIR_STEP_COLOR);
 }
 
+/** 出入口の、間口に沿う位置。道路に面していない側は undefined になる。 */
+export type StationWays = {
+  front: number | undefined;
+  back: number | undefined;
+  /** 跨線橋の真ん中の、間口に沿う位置。裏に出入口がなければ跨線橋もない。 */
+  passage: number | null;
+};
+
+const clampTo = (s: number, room: number, end: number) =>
+  Math.min(Math.max(s, room - end), end - room);
+
+/** 駅の出入口と跨線橋の場所。 */
+export function stationWays(st: RailStation): StationWays {
+  const [cx, cy] = [(st.min.x + st.max.x + 1) / 2, (st.min.y + st.max.y + 1) / 2];
+  const { toward } = st;
+  // 敷地の真ん中から道路へ向かう向きの位置が負なら、反対側の出入口である
+  const doorOf = (side: number) => {
+    const door = st.doors.find(
+      (t) => ((t.x + 0.5 - cx) * toward.x + (t.y + 0.5 - cy) * toward.y) * side > 0,
+    );
+    return door && (door.x + 0.5 - cx) * -toward.y + (door.y + 0.5 - cy) * toward.x;
+  };
+  const back = doorOf(-1);
+  const end = stationFrame(st).frontage / 2 - END_GAP;
+  return {
+    front: doorOf(1),
+    back,
+    passage: back === undefined ? null : clampTo(back, PASSAGE_HALF, end),
+  };
+}
+
 /** 駅 1 つを描き足す。 */
 export function addStation(meshes: StationMeshes, st: RailStation): void {
   const { frontage } = stationFrame(st);
@@ -265,18 +296,8 @@ export function addStation(meshes: StationMeshes, st: RailStation): void {
   const ground = stationPen(meshes.station, st);
   const fine = stationPen(meshes.stationFine, st);
   const over = stationPen(meshes.stationOver, st);
-  const clamp = (s: number, room: number) => Math.min(Math.max(s, room - end), end - room);
-  const [cx, cy] = [(st.min.x + st.max.x + 1) / 2, (st.min.y + st.max.y + 1) / 2];
-  const { toward } = st;
-  // 出入口の、間口に沿う位置。敷地の真ん中から道路へ向かう向きの位置が負なら、反対側の出入口である
-  const doorOf = (side: number) => {
-    const door = st.doors.find(
-      (t) => ((t.x + 0.5 - cx) * toward.x + (t.y + 0.5 - cy) * toward.y) * side > 0,
-    );
-    return door && (door.x + 0.5 - cx) * -toward.y + (door.y + 0.5 - cy) * toward.x;
-  };
-  const back = doorOf(-1);
-  const passage = back === undefined ? null : clamp(back, PASSAGE_HALF);
+  const clamp = (s: number, room: number) => clampTo(s, room, end);
+  const { front, back, passage } = stationWays(st);
   if (passage !== null) {
     // 影は、つながる駅舎の屋根にかからないよう先に描く
     const [s0, s1] = [passage - PASSAGE_HALF, passage + PASSAGE_HALF];
@@ -293,7 +314,7 @@ export function addStation(meshes: StationMeshes, st: RailStation): void {
       const along = passage > 0 ? -1 : 1;
       addStairs(ground, fine, passage + along * PASSAGE_HALF, along, side);
     }
-    const door = side > 0 ? (doorOf(1) ?? 0) : back;
+    const door = side > 0 ? (front ?? 0) : back;
     if (door === undefined) {
       addCanopy(over, -end, end, side);
       continue;
@@ -311,7 +332,7 @@ export function addStation(meshes: StationMeshes, st: RailStation): void {
     addPassage(over, passage);
   }
   for (const side of [1, -1]) {
-    const door = doorOf(side);
+    const door = side > 0 ? front : back;
     if (door !== undefined) {
       const s = clamp(door, PORCH_HALF);
       const [a, b] = [side * (ROOF_OUT - 0.12), side * (1.5 + PORCH_OUT)];

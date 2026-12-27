@@ -123,7 +123,7 @@ export class SnapshotReader {
   }
 
   /**
-   * 読んでいる枠の、人が待っている駅のホームを、1 つ platformWords 語で並べたまま返す。
+   * 読んでいる枠の、人が待っているか人が降りた駅のホームを、1 つ platformWords 語で並べたまま返す。
    * 中身は次に acquire するまで変わらない。count は acquire が返した platformCount にする。
    */
   platforms(count: number): Int32Array {

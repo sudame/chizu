@@ -487,6 +487,11 @@ impl Rail {
         (self.aboard(id).len() * 1000 / room) as u64
     }
 
+    /// 列車 `id` が、いちばん後に駅に止まった tick。まだ止まっていなければ `None`。
+    pub fn last_stop_at(&self, id: TrainId) -> Option<u64> {
+        self.last_stop.get(&id).map(|(_, at)| *at)
+    }
+
     /// 乗る人の読み取り用の数。
     pub fn ride_tally(&self) -> &RideTally {
         &self.ride_tally
