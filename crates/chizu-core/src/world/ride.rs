@@ -7,13 +7,14 @@
 //! - 集めた運賃を所持金に入れる。
 
 use serde::{Deserialize, Serialize};
+use smallvec::{SmallVec, smallvec};
 
 use super::World;
 use crate::id::TripId;
-use crate::movement::{ResumedWalk, Via, facility_spot};
+use crate::movement::{ResumedWalk, SidewalkPos, Via};
 use crate::network::LaneMode;
-use crate::rail::ExitFrom;
-use crate::rail::choice::{RailPlanner, RideChoice, WalkTables};
+use crate::rail::choice::{RailPlanner, RideChoice, WalkEnd, WalkTables, tile_distance_mm};
+use crate::rail::{ExitFrom, station_doors};
 use crate::routing::Graph;
 
 /// 駅の組の表を置く所。状態に入れず、`World` どうしを比べるときも見ない。
@@ -49,6 +50,9 @@ impl PlannerSlot {
         }
     }
 }
+
+/// 歩き出す出入口と、着く所の組。
+pub(crate) type ExitWalks = SmallVec<[(SidewalkPos, SidewalkPos); 2]>;
 
 impl World {
     /// 駅の組の表を、路線があれば作っておく。道路の網が表を作ったときから変わっていれば（横断歩道を外すなど、
@@ -171,6 +175,41 @@ impl World {
         while self.release_exits_once() {}
     }
 
+    /// `from` から `goals` のどれかへ歩く人の、歩き出す出入口と着く所の組を、試す順に返す。駅に出入口が 2 つあるときと、
+    /// 着く所（乗り換える駅の出入口）が 2 つあるときは、歩く時間の短い順に並べる。歩く表で着けない組は、着ける組より
+    /// 後ろに、直線の近い順に並べる。同じなら駅舎の側を先にする。歩き出せる所がなければ空である。
+    pub(crate) fn exit_walks(&mut self, from: ExitFrom, goals: &[SidewalkPos]) -> ExitWalks {
+        let (id, doors) = match from {
+            ExitFrom::Door(p) => (None, smallvec![p]),
+            // 入ってきた側の道路がなくなっていても、もう一方の出入口から出られる。
+            ExitFrom::Waiting(p, s) => {
+                let mut doors = self.rail.stop_doors(&self.network, s);
+                if !doors.contains(&p) {
+                    doors.push(p);
+                }
+                (Some(s), doors)
+            }
+            ExitFrom::Station(s) => (Some(s), self.rail.stop_doors(&self.network, s)),
+            ExitFrom::Site(site) => (None, station_doors(&self.network, &site)),
+            ExitFrom::Nowhere => return ExitWalks::new(),
+        };
+        let mut walks: ExitWalks = doors
+            .iter()
+            .flat_map(|d| goals.iter().map(move |g| (*d, *g)))
+            .collect();
+        if walks.len() > 1 {
+            self.ensure_planner();
+            let (net, planner) = (&self.network, self.planner.planner.as_ref());
+            walks.sort_by_cached_key(|(d, g)| {
+                let walk = id
+                    .zip(planner)
+                    .and_then(|(id, p)| p.walk_from(id, *d, &WalkEnd::new(net, g.tile, *g)));
+                (walk.unwrap_or(u64::MAX), tile_distance_mm(d.tile, g.tile))
+            });
+        }
+        walks
+    }
+
     /// いま鉄道とバスを離れる人を歩く移動に戻す。離れる人がいなければ偽を返す。
     fn release_exits_once(&mut self) -> bool {
         let fares = self.rail.take_fares();
@@ -180,6 +219,7 @@ impl World {
             return false;
         }
         self.sync_router();
+        // 歩く移動と、そこへ歩けなかったときに次に試すもの（試す順の逆に並べる）。
         let mut walks = Vec::new();
         let mut ended = Vec::new();
         for e in exits {
@@ -188,26 +228,30 @@ impl World {
                 (true, false) => Via::Rail,
                 (true, true) => Via::Bus,
             };
-            let from = match e.from {
-                ExitFrom::Door(p) => Some(p),
-                ExitFrom::Station(s) => self.rail.stop_door(&self.network, s),
-                ExitFrom::Site(site) => facility_spot(&self.network, &site),
-                ExitFrom::Nowhere => None,
-            };
-            // 乗り換える駅の出入口がなければ、行き先まで歩く。
-            let change = e.change.and_then(|plan| {
-                let door = self.rail.stop_door(&self.network, plan.transfer?.board)?;
-                Some((plan, door))
-            });
-            match from {
-                Some(from) => walks.push(ResumedWalk {
+            let walk = |change| {
+                move |(from, to)| ResumedWalk {
                     trip: e.trip,
                     from,
-                    to: change.map_or(e.to, |(_, door)| door),
+                    to,
                     started: e.started,
                     via,
-                    change: change.map(|(plan, _)| plan),
-                }),
+                    change,
+                }
+            };
+            // 乗り換える駅へ歩けないか、その駅に出入口がなければ、行き先まで歩く。
+            let mut tries: Vec<ResumedWalk> = Vec::new();
+            if let Some((plan, t)) = e.change.and_then(|p| Some((p, p.transfer?))) {
+                let doors = self.rail.stop_doors(&self.network, t.board);
+                tries.extend(
+                    self.exit_walks(e.from, &doors)
+                        .into_iter()
+                        .map(walk(Some(plan))),
+                );
+            }
+            tries.extend(self.exit_walks(e.from, &[e.to]).into_iter().map(walk(None)));
+            tries.reverse();
+            match tries.pop() {
+                Some(first) => walks.push((first, tries)),
                 // 歩き出せる駅がない。3.6 の救済と同じく、行き先に着いたことにする。
                 None => {
                     self.trips.finish_suspended(e.trip, true, e.started, via);
@@ -216,21 +260,17 @@ impl World {
             }
         }
         while !walks.is_empty() {
+            let now: Vec<ResumedWalk> = walks.iter().map(|(w, _)| *w).collect();
             let ok = self
                 .trips
-                .resume_walks(&self.network, &mut self.router.router, &walks);
+                .resume_walks(&self.network, &mut self.router.router, &now);
             let mut again = Vec::new();
-            for (w, ok) in walks.iter().zip(ok) {
+            for ((w, mut rest), ok) in walks.into_iter().zip(ok) {
                 if ok || !self.trips.is_suspended(w.trip) {
                     continue;
                 }
-                match w.change {
-                    // 乗り換える駅へ歩けなければ、行き先まで歩く。
-                    Some(plan) => again.push(ResumedWalk {
-                        to: plan.to,
-                        change: None,
-                        ..*w
-                    }),
+                match rest.pop() {
+                    Some(next) => again.push((next, rest)),
                     // 行き先へ歩けなければ、途中で消えた移動と同じく、着かずに終える。
                     None => {
                         self.trips.finish_suspended(w.trip, false, w.started, w.via);

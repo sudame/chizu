@@ -1,7 +1,7 @@
 //! 駅の徒歩圏の読み取り。画面の主題図と検査の欄、駅を置く前の円が、駅まで歩く範囲の中の世帯の数を知るために使う。
 //!
 //! 範囲の決め方は、手段を選ぶときの候補の探し方（[`crate::rail::choice`]）と同じである。家の正面のマスから、
-//! 駅の出入口のマス（施設と同じ `facility_spot`）までの直線が [`STATION_WALK_RADIUS`] マス以内なら、その駅の徒歩圏に入る。
+//! 駅の出入口のマス（[`crate::rail::station_doors`]）のどれかまでの直線が [`STATION_WALK_RADIUS`] マス以内なら、その駅の徒歩圏に入る。
 //! 状態は変えず、状態ハッシュにも入れない。
 
 use std::collections::BTreeMap;
@@ -26,16 +26,18 @@ pub struct Catchment {
 }
 
 impl World {
-    /// 駅 `id` の出入口のマス。道路に面していない駅は `None`。
-    pub fn station_door(&self, id: StationId) -> Option<TilePos> {
-        self.rail.stop_door(&self.network, id).map(|p| p.tile)
+    /// 駅 `id` の出入口のマス。駅舎の側、線路をはさんだ反対側の順に並べ、道路に面していない側は入れない。
+    pub fn station_doors(&self, id: StationId) -> Vec<TilePos> {
+        let doors = self.rail.stop_doors(&self.network, id);
+        doors.into_iter().map(|p| p.tile).collect()
     }
 
-    /// 出入口のマス `doors` のそれぞれの徒歩圏の世帯の数を、同じ並びで返す。
+    /// 駅ごとの出入口のマス `stations` から、それぞれの駅の徒歩圏の世帯の数を、同じ並びで返す。どれか 1 つの出入口の
+    /// 徒歩圏に入れば、その駅の徒歩圏に 1 回だけ数える。
     /// 家のある世帯は、家の建物の正面のマスで数える。車を置く枠の有無は [`World::carless_households`] と同じ決まりである。
-    pub fn catchments(&self, doors: &[TilePos]) -> Vec<Catchment> {
-        let mut out = vec![Catchment::default(); doors.len()];
-        if doors.is_empty() {
+    pub fn catchments<D: AsRef<[TilePos]>>(&self, stations: &[D]) -> Vec<Catchment> {
+        let mut out = vec![Catchment::default(); stations.len()];
+        if stations.is_empty() {
             return out;
         }
         // 出入口を STATION_WALK_RADIUS マス四方の区切りに分け、世帯ごとに隣り合う区切りだけを調べる
@@ -45,10 +47,27 @@ impl World {
                 t.y.div_euclid(STATION_WALK_RADIUS),
             )
         };
-        let mut cells: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
-        for (i, d) in doors.iter().enumerate() {
-            cells.entry(cell(*d)).or_default().push(i);
+        let mut cells: BTreeMap<(i64, i64), Vec<(usize, TilePos)>> = BTreeMap::new();
+        for (i, doors) in stations.iter().enumerate() {
+            for d in doors.as_ref() {
+                cells.entry(cell(*d)).or_default().push((i, *d));
+            }
         }
+        // 徒歩圏に `front` の入る駅の番号を、重ねずに `hits` に集める
+        let near = |front: TilePos, hits: &mut Vec<usize>| {
+            hits.clear();
+            let (cx, cy) = cell(front);
+            for x in cx - 1..=cx + 1 {
+                for y in cy - 1..=cy + 1 {
+                    for (i, d) in cells.get(&(x, y)).into_iter().flatten() {
+                        if in_walk_range(front, *d) && !hits.contains(i) {
+                            hits.push(*i);
+                        }
+                    }
+                }
+            }
+        };
+        let mut hits: Vec<usize> = Vec::new();
         let p = &self.population;
         for h in p.household_ids() {
             let Some(front) = p
@@ -60,23 +79,11 @@ impl World {
                 continue;
             };
             let carless = self.car_places.get(h).is_none() && self.owns_car(h);
-            let (cx, cy) = cell(front);
-            let mut hits: Vec<usize> = Vec::new();
-            for x in cx - 1..=cx + 1 {
-                for y in cy - 1..=cy + 1 {
-                    for i in cells.get(&(x, y)).into_iter().flatten() {
-                        if in_walk_range(front, doors[*i]) {
-                            out[*i].households += 1;
-                            out[*i].carless += u32::from(carless);
-                            hits.push(*i);
-                        }
-                    }
-                }
-            }
-            if hits.len() > 1 {
-                for i in hits {
-                    out[i].shared += 1;
-                }
+            near(front, &mut hits);
+            for i in &hits {
+                out[*i].households += 1;
+                out[*i].carless += u32::from(carless);
+                out[*i].shared += u32::from(hits.len() > 1);
             }
         }
         for c in p.citizen_ids() {
@@ -88,15 +95,9 @@ impl World {
             else {
                 continue;
             };
-            let (cx, cy) = cell(front);
-            for x in cx - 1..=cx + 1 {
-                for y in cy - 1..=cy + 1 {
-                    for i in cells.get(&(x, y)).into_iter().flatten() {
-                        if in_walk_range(front, doors[*i]) {
-                            out[*i].workers += 1;
-                        }
-                    }
-                }
+            near(front, &mut hits);
+            for i in &hits {
+                out[*i].workers += 1;
             }
         }
         out

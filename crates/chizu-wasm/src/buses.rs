@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use chizu_core::rail::bus::BUS_STOP_COST;
+use chizu_core::rail::choice::tile_distance_mm;
 use chizu_core::world::BusCall;
 use chizu_core::{LineId, StationId, TilePos, World};
 
@@ -98,21 +99,25 @@ pub fn network(world: &World, routes: &Routes) -> Vec<f64> {
 }
 
 /// 歩いて乗り換えられるバス停と駅の組を、組ごとに `[a の x, y, b の x, y]` で返す。バス停はバスの停まるマス、駅は
-/// 出入口のマスである。
+/// 相手に近いほうの出入口のマスである。
 pub fn changes(world: &mut World) -> Vec<f64> {
     let pairs = world
         .rail_planner()
         .map_or_else(Vec::new, |p| p.change_pairs());
-    let spot = |id: StationId| {
+    let spots = |id: StationId| {
         if id.is_bus() {
-            Some(world.bus_spot(id)?.tile)
+            world.bus_spot(id).map(|p| p.tile).into_iter().collect()
         } else {
-            world.station_door(id)
+            world.station_doors(id)
         }
     };
     pairs
         .into_iter()
-        .filter_map(|(a, b)| Some([spot(a)?, spot(b)?]))
+        .filter_map(|(a, b)| {
+            let (from, to) = (spots(a), spots(b));
+            let pairs = from.iter().flat_map(|a| to.iter().map(move |b| [*a, *b]));
+            pairs.min_by_key(|[a, b]| tile_distance_mm(*a, *b))
+        })
         .flatten()
         .flat_map(|t| [t.x as f64, t.y as f64])
         .collect()

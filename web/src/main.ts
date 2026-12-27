@@ -14,6 +14,7 @@ import { closeEscapePanels, closeWithEscape, escapeStep, handlesEscape } from ".
 import { setupFeedback } from "./feedback.ts";
 import {
   balanceNote,
+  barShare,
   canBuyPower,
   compactMoney,
   debtNotices,
@@ -144,6 +145,7 @@ import {
   type RailMeshes,
   type RailStation,
   railMeshes,
+  stationDoorMarks,
 } from "./map/rail.ts";
 import { type NodeCuts, nodeCuts } from "./map/rail-course.ts";
 import { MapRenderer } from "./map/renderer.ts";
@@ -245,7 +247,9 @@ import { trainCarTiles } from "./map/trains.ts";
 import {
   householdsText,
   parseRailStats,
+  parseStationProbe,
   type RailStats,
+  tileCenter,
   transitMeshes,
   transitTexts,
 } from "./map/transit.ts";
@@ -399,6 +403,23 @@ function alignSpeed(speed: number): void {
   }
 }
 
+const hudBalance = element<HTMLElement>("#hud-balance");
+let shownBalance: Finance | null = null;
+/** 所持金の横の、収入と支出の小さな棒。長いほうをいっぱいにする。 */
+function showHudBalance(): void {
+  if (finance === shownBalance || finance === null) {
+    return;
+  }
+  shownBalance = finance;
+  const { income, expenses } = finance;
+  const longest = Math.max(income, expenses);
+  hudBalance.hidden = longest === 0;
+  [income, expenses].forEach((amount, i) => {
+    const bar = hudBalance.children[i] as HTMLElement | undefined;
+    bar?.style.setProperty("--v", barShare(amount, longest).toFixed(3));
+  });
+}
+
 function draw(header: SnapshotHeader): void {
   alignSpeed(header.speed);
   setText(hudTime, describeTime(header));
@@ -418,6 +439,7 @@ function draw(header: SnapshotHeader): void {
   }
   hudDeficit.hidden = finance === null || finance.net === 0;
   hudDeficit.dataset.deficit = String(note !== "");
+  showHudBalance();
   const speed = header.speed;
   setText(hudSpeed, header.paused ? "一時停止中" : describeSpeed(speed));
   // 帯のボタンに出ていない速度（288 倍）のときと、止めているときだけ、速度の文字を出す
@@ -452,6 +474,8 @@ const PINCH_WHEEL_ZOOM_RATE = 0.01;
 const PINCH_WHEEL_MAX_PIXELS = 20;
 const WHEEL_LINE_PIXELS = 16;
 
+/** 新しい街を見始める拡大率。最初に引く道路や塗る区画が、指の先より大きく見える所まで寄る。 */
+const START_ZOOM = 8;
 // 開始地点の買ってあるチャンク（-1〜1）の真ん中から見始める
 const START_CENTER = { x: CHUNK_SIDE / 2, y: CHUNK_SIDE / 2 };
 // 何も建てていない街をシェアするときに写す範囲
@@ -774,10 +798,6 @@ function applyTheme(): void {
   if (shown.id !== "none") {
     button.append(themeDot(shown));
   }
-}
-/** 駅の出入口のマス。 */
-function stationDoors(): Tile[] {
-  return railStats?.stations.filter((s) => s.hasDoor).map((s) => s.door) ?? [];
 }
 /** 公共交通の主題図を選んでいるあいだだけ、徒歩圏の円、路線、駅と、駅の下の世帯の数を作り直して渡す。 */
 function rebuildTransit(): void {
@@ -1343,7 +1363,7 @@ let probe: {
   results: ServiceProbe;
   sites: number[][];
   carless: number;
-  /** 駅だけ。向きごとの `[出入口の x, y, 徒歩圏の世帯, 車を持てない世帯]`。 */
+  /** 駅だけ。向きごとの `[徒歩圏の世帯, 車を持てない世帯, 出入口の x, y]`。出入口が 2 つなら続く。 */
   doors: (number[] | null)[];
 } | null = null;
 let probeSent = "";
@@ -1808,7 +1828,12 @@ function updatePreview(): void {
     // 次のマスの答えが届くまでは、前の答えを出したままにして、印をちらつかせない
     const p = cursor === null ? null : busShown;
     const next = p === null ? null : { at: { x: p.atX, y: p.atY }, ok: p.reason === null };
-    geometry = busPreview(busNetwork, busDraft, next, stationDoors());
+    geometry = busPreview(
+      busNetwork,
+      busDraft,
+      next,
+      railStations.map((s) => s.doors),
+    );
     if (p !== null) {
       tag = { refused: p.reason, chips: p.cost > 0 ? [costChip(p.cost, money)] : [] };
     }
@@ -1960,14 +1985,13 @@ function updatePreview(): void {
       );
     }
     // 駅は、中核が乗る駅を探す物差し（家の正面から駅の出入口まで）と同じ出入口から円を描く。出入口は中核の答えから受ける
-    let stationDoor: number[] | null = null;
+    let station: { households: number; carless: number; doors: Tile[] } | null = null;
     if (tool.service === "Station") {
       const fresh = probe?.service === tool.service && probe.x === at.x && probe.y === at.y;
-      stationDoor = fresh && probe !== null ? (probe.doors[choice.rotation] ?? null) : null;
-      if (stationDoor !== null) {
-        geometry.circle(
-          (stationDoor[0] ?? 0) + 0.5,
-          (stationDoor[1] ?? 0) + 0.5,
+      station = fresh ? parseStationProbe(probe?.doors[choice.rotation]) : null;
+      if (station !== null) {
+        geometry.reach(
+          station.doors.map(tileCenter),
           STATION_WALK_RADIUS,
           [base[0], base[1], base[2], PARKING_RANGE_FILL_ALPHA],
           [base[0], base[1], base[2], 1],
@@ -1994,22 +2018,25 @@ function updatePreview(): void {
       geometry.rect(t, t, BULLDOZE_REACH_FILL_COLOR);
       geometry.outline(t.x, t.y, t.x + 1, t.y + 1, PREVIEW_BAD_EDGE_COLOR, AREA_EDGE_PX);
     }
+    if (station !== null) {
+      stationDoorMarks(geometry, min, max, station.doors);
+    }
     // test:wasm が読む
     mapCanvas.dataset.serviceBlocked = String(site?.blocked.length ?? "");
     mapCanvas.dataset.serviceDemolishes = String(site?.buildings.length ?? "");
     const chips: Chip[] = [costChip(info.cost, money)];
     let cost = `費用 ${info.cost.toLocaleString("ja-JP")}${ghost === null ? "・R で回す" : ""}`;
     if (tool.service === "Station") {
-      const near =
-        stationDoor === null
-          ? ""
-          : `・${householdsText({ households: stationDoor[2] ?? 0, carless: stationDoor[3] ?? 0 })}`;
-      if (stationDoor !== null) {
-        chips.push({ icon: "i-people", text: (stationDoor[2] ?? 0).toLocaleString("ja-JP") });
+      const near = station === null ? "" : `・${householdsText(station)}`;
+      if (station !== null) {
+        chips.push({ icon: "i-people", text: station.households.toLocaleString("ja-JP") });
       }
       cost = `徒歩圏 ${STATION_WALK_RADIUS} マス${near}・${cost}`;
       // test:wasm が読む
-      mapCanvas.dataset.stationCatchment = stationDoor === null ? "" : stationDoor.join(",");
+      mapCanvas.dataset.stationCatchment =
+        station === null ? "" : `${station.households},${station.carless}`;
+      mapCanvas.dataset.stationDoors =
+        station === null ? "" : station.doors.map((d) => `${d.x},${d.y}`).join(" ");
     }
     if (isPark(tool.service)) {
       cost = `${parkRangeNote(tool.service)}・${cost}`;
@@ -3116,12 +3143,16 @@ const devWalks = DEV_TOOLS
     })
   : null;
 
+/** これより背の低い画面では、2 段目が地図のほとんどを覆うので、どの道具でも選んだら閉じる（px）。 */
+const SHORT_HEIGHT = 560;
 // 施設の札は、どの 2 段目にあっても、選んだら 2 段目を閉じ、置く所を見せる
 for (const { toggle, menu } of toolGroups) {
   menu.addEventListener("click", (event) => {
     if (
       event.target instanceof Element &&
-      event.target.closest('button[data-tool^="service-"]') !== null
+      event.target.closest(
+        window.innerHeight < SHORT_HEIGHT ? "button[data-tool]" : 'button[data-tool^="service-"]',
+      ) !== null
     ) {
       // キーボードで選んだときは、見えなくなる札のかわりに、入口のボタンへフォーカスを移す。
       // 通知センターもこの札を押すので、フォーカスが札にあったかも見る
@@ -3349,7 +3380,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
       frameStart = false;
       const end = highwayEnd(message.segments, message.nodes);
       if (end !== null) {
-        const at = startView(end, START_CENTER, viewport(), camera.zoom);
+        camera.zoom = START_ZOOM;
+        const at = startView(end, START_CENTER, viewport(), START_ZOOM);
         camera.x = at.x;
         camera.y = at.y;
       }

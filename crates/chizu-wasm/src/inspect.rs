@@ -251,9 +251,9 @@ fn station_info(world: &World, id: StationId) -> Option<Found> {
     let rail = world.rail();
     rail.station(id)?;
     let (boarded, alighted) = rail.ride_tally().station_last_day(id, world.tick());
-    let catchment = world
-        .station_door(id)
-        .and_then(|door| world.catchments(&[door]).pop())
+    let doors = world.station_doors(id);
+    let catchment = (!doors.is_empty())
+        .then(|| world.catchments(&[doors])[0])
         .map(|c| (c.households, c.carless, c.workers));
     let walks = rail
         .ride_tally()
