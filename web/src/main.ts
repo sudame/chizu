@@ -2161,11 +2161,12 @@ const showCard = setupInspectCard(
     showInspected(inspectShown.view, inspectShown.data);
   },
   (name) => {
-    // 狭い画面では、欄が置く所を覆うので閉じる
-    if (narrowScreen.matches) {
-      closeInspector();
-    }
+    const byKeyboard = document.activeElement?.matches(":focus-visible") === true;
     pickToolByName(name);
+    if (byKeyboard) {
+      // 道具を持つと欄が閉じるので、中にあったフォーカスを道具の帯へ移す
+      element<HTMLElement>('button[data-menu="service"]').focus();
+    }
   },
 );
 const fireHousePicture = toolPictureOf("service-FireHouse").outerHTML;
