@@ -421,6 +421,38 @@ mod tests {
         }
     }
 
+    /// 公園を押すと、いま遊びに来ている人の数と、その人たちの家が分かる。
+    #[test]
+    fn a_park_shows_its_visitors_and_their_homes() {
+        use chizu_core::{Command, ServiceKind, TilePos};
+        let mut sim = town(true);
+        let home = busiest_home(sim.world());
+        let front = sim.world().buildings().get(home).unwrap().front;
+        let kind = ServiceKind::SmallPark;
+        let (at, rotation) = (-24..=24)
+            .flat_map(|x| (-24..=24).map(move |y| TilePos::new(front.x + x, front.y + y)))
+            .flat_map(|at| [0, 1, 2, 3].map(|r| (at, r)))
+            .find(|(at, r)| sim.world().check_service(kind, *at, *r).is_ok())
+            .expect("公園を置く場所がない");
+        sim.submit(Command::PlaceBuilding { kind, at, rotation })
+            .unwrap();
+        sim.advance(1);
+        let park = sim.world().facilities().last().unwrap().area.min;
+        for _ in 0..2 * chizu_core::clock::TICKS_PER_DAY {
+            let Some(n) = sim.world().park_visitors().get(&park).copied() else {
+                sim.advance(1);
+                continue;
+            };
+            let d = detail(sim.world(), Target::Facility(park));
+            assert_eq!(d.customers, n);
+            let coming: u64 = d.links.iter().map(|l| l.count).sum();
+            assert!(coming >= n, "{coming} {n}");
+            assert!(d.links.iter().all(|l| l.role == Role::Errand));
+            return;
+        }
+        panic!("公園に誰も来ない");
+    }
+
     #[test]
     fn the_numbers_add_up_to_the_announced_length() {
         let sim = town(true);
