@@ -117,7 +117,7 @@ export type CommandMessage =
   | { kind: "SetTaxRate"; zone: Exclude<ZoneName, "Clear" | "ResidentialLow">; permille: number }
   /** 共同の駐車場の料金（借りた枠 1 つあたりの 1 日の額）。上限は chizu-core の MAX_PARKING_FEE で、中核が検証する。 */
   | { kind: "SetParkingFee"; fee: number }
-  /** 鉄道の運賃（1 回の乗車の額）。上限は chizu-core の MAX_FARE で、中核が検証する。 */
+  /** 鉄道とバスの街の運賃（1 回の乗車の額）。自分の運賃を決めた路線には効かない。上限は chizu-core の MAX_FARE で、中核が検証する。 */
   | { kind: "SetFare"; fare: number }
   /** 共同の駐車場 1 つの料金。own が偽なら街の料金に従わせ、fee は見ない。x と y は敷地のどのマスでもよい。 */
   | { kind: "SetLotFee"; x: number; y: number; own: boolean; fee: number }
@@ -162,6 +162,8 @@ export type CommandMessage =
   /** バスの停留所を、停まるすべての路線から抜く。 */
   | { kind: "RemoveBusStop"; stopIndex: number; stopGeneration: number }
   | { kind: "RemoveLine"; lineIndex: number; lineGeneration: number }
+  /** 路線 1 つの運賃。own が偽なら街の運賃に従わせ、fare は見ない。 */
+  | { kind: "SetLineFare"; lineIndex: number; lineGeneration: number; own: boolean; fare: number }
   /** 路線を走らせる列車の本数（0〜16）。行き詰まりを防ぐ上限を超える分は、中核が上限に抑える。 */
   | { kind: "SetLineTrains"; lineIndex: number; lineGeneration: number; trains: number }
   /**
@@ -520,8 +522,18 @@ export type WorkerToMain =
    * id は画面が振ったコマンドの番号、seq は記録の通し番号。
    * 記録する前に受け付けなかったコマンドには seq がない。
    * reason は、断った理由か、塗り残しの理由か、施設を置いて消えた建物の数の文。
+   * railGaps は、路線を引けなかったときの線路の途切れた所で、[手前の x, y, 先の x, y] ずつ、
+   * railTurns は、列車が向きを変えないと通れない所で、[x, y] ずつ並べる。
    */
-  | { kind: "outcome"; id: number; seq?: number; outcome: Outcome; reason?: string }
+  | {
+      kind: "outcome";
+      id: number;
+      seq?: number;
+      outcome: Outcome;
+      reason?: string;
+      railGaps?: number[];
+      railTurns?: number[];
+    }
   /**
    * 収支の見込みと税率。chizu-wasm の finance で、Worker が一定の間隔で送る。
    * 並びは税率の上限、区画の種類ごとの税率、税収、道路の維持費、発電所と浄水場の維持費、共同の駐車場の維持費。
@@ -578,6 +590,10 @@ function isChunkData(value: unknown): value is ChunkData {
     v.tiles.byteLength === CHUNK_AREA
   );
 }
+
+const isTiles = (v: unknown, stride: number): boolean =>
+  v === undefined ||
+  (Array.isArray(v) && v.length % stride === 0 && v.every((x) => Number.isInteger(x)));
 
 export function isWorkerToMain(value: unknown): value is WorkerToMain {
   if (typeof value !== "object" || value === null || !("kind" in value)) {
@@ -691,7 +707,9 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
         Number.isInteger(v.id) &&
         (v.seq === undefined || Number.isInteger(v.seq)) &&
         typeof v.outcome === "string" &&
-        (v.reason === undefined || typeof v.reason === "string")
+        (v.reason === undefined || typeof v.reason === "string") &&
+        isTiles(v.railGaps, 4) &&
+        isTiles(v.railTurns, 2)
       );
     case "feedback":
       return typeof v.state === "string" && v.commands instanceof ArrayBuffer;

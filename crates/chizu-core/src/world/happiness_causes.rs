@@ -11,9 +11,9 @@ use crate::citizens::{HAPPINESS_MAX, WORKING_AGES};
 use crate::command::ZoneKind;
 use crate::environment::{ENV_MAX, GREEN_BONUS, NOISE_PENALTY, Reading};
 use crate::happiness::{
-    PARKING_CARLESS, SAVINGS_BONUS_MAX, SAVINGS_FOR_FULL_BONUS, SERVICELESS_CAP, WEALTH_EMPLOYED,
-    WEALTH_JOBLESS, WEALTH_NOT_WORKING_AGE, WEIGHTS, commute_score, commute_time,
-    harsh_environment, parking_far_penalty, parking_fee_penalty, wealth_score,
+    CRAMPED_PENALTY, PARKING_CARLESS, SAVINGS_BONUS_MAX, SAVINGS_FOR_FULL_BONUS, SERVICELESS_CAP,
+    WEALTH_EMPLOYED, WEALTH_JOBLESS, WEALTH_NOT_WORKING_AGE, WEIGHTS, commute_score, commute_time,
+    cramped, harsh_environment, parking_far_penalty, parking_fee_penalty, wealth_score,
 };
 use crate::id::HouseholdId;
 use crate::public_service::{PublicLevels, PublicService, shortfall};
@@ -59,10 +59,12 @@ pub enum HappinessCause {
     LittleFire = 16,
     /// 求められている警察が、家に十分届いていない。
     LittlePolice = 17,
+    /// 子どものいる世帯が、集合住宅を手狭に感じている。
+    CrampedHome = 18,
 }
 
 /// [`HappinessCause`] の数。
-pub const CAUSES: usize = 18;
+pub const CAUSES: usize = 19;
 
 /// [`HappinessCause::part`] の、公共サービスの番号。
 const PUBLIC_PART: usize = WEIGHTS.len();
@@ -91,6 +93,7 @@ impl HappinessCause {
         Self::LittleEducation,
         Self::LittleFire,
         Self::LittlePolice,
+        Self::CrampedHome,
     ];
 
     /// 画面と chizu-cli に出す名前。
@@ -114,6 +117,7 @@ impl HappinessCause {
             Self::LittleEducation => "littleEducation",
             Self::LittleFire => "littleFire",
             Self::LittlePolice => "littlePolice",
+            Self::CrampedHome => "crampedHome",
         }
     }
 
@@ -123,7 +127,11 @@ impl HappinessCause {
             Self::LongCommute => 0,
             Self::NoPower | Self::NoWater => 1,
             Self::Carless | Self::FarParking | Self::ParkingFee => 2,
-            Self::Jobless | Self::NotWorkingAge | Self::LowSavings | Self::Tax => 3,
+            Self::Jobless
+            | Self::NotWorkingAge
+            | Self::LowSavings
+            | Self::Tax
+            | Self::CrampedHome => 3,
             Self::LittleGreen | Self::Noise | Self::Pollution => 4,
             Self::LittleHealthcare
             | Self::LittleGarbage
@@ -323,6 +331,7 @@ impl World {
             };
             let savings = p.household_money(h).unwrap_or(Money::ZERO);
             let shared = self.household_losses(h, home, savings);
+            let small = cramped(p, h, home);
             for id in p.members(h).unwrap_or_default() {
                 let row = p.citizen(*id).expect("いる住民の行がない");
                 let work = row.workplace.and_then(|b| self.buildings.get(b));
@@ -337,6 +346,11 @@ impl World {
                     set(&mut l, HappinessCause::LongCommute, down);
                 }
                 wealth_losses(&mut l, row.age, work.is_some(), savings, tax);
+                if small {
+                    let left = wealth_score(row.age, work.is_some(), savings, tax);
+                    let down = i64::from(CRAMPED_PENALTY.min(left));
+                    set(&mut l, HappinessCause::CrampedHome, down);
+                }
                 for ((sum, effect), v) in sums.iter_mut().zip(&mut out.effects).zip(weigh(&l)) {
                     *sum += v;
                     effect.citizens += u64::from(v != 0);
@@ -506,6 +520,14 @@ mod tests {
         assert_eq!(causes.of(HappinessCause::Jobless).citizens, jobless);
         assert_eq!(causes.of(HappinessCause::NoPower).citizens, dark);
         assert!(causes.of(HappinessCause::Tax).centi > 0);
+        // この街の住宅はみな集合住宅なので、子どものいる世帯の全員が手狭に感じる
+        let families = p.citizen_ids().filter(|id| {
+            let h = p.citizen(*id).unwrap().household;
+            p.home(h).flatten().is_some() && crate::happiness::has_children(p, h)
+        });
+        let cramped = causes.of(HappinessCause::CrampedHome);
+        assert!(cramped.citizens > 0 && cramped.centi > 0);
+        assert_eq!(cramped.citizens, families.count() as u64);
         assert_eq!(causes.housed.cast_signed(), housed);
         // 平均は、点の下がった人だけで取る
         assert!(

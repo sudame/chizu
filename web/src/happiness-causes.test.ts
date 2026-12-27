@@ -54,6 +54,12 @@ describe("幸福度が下がる理由", () => {
     expect(partCauses("services", now, null)).toEqual([]);
   });
 
+  test("手狭な家は暮らし向きの理由に出し、低密度の住宅の道具で直す", () => {
+    const now = causes({ crampedHome: [2, 400] });
+    expect(partCauses("wealth", now, null).map((r) => r.name)).toEqual(["crampedHome"]);
+    expect(causeFix("crampedHome", -2)).toEqual({ kind: "tool", tool: "zone-ResidentialLow" });
+  });
+
   test("街全体では、下げている理由だけを点をまたいで大きい順に出す", () => {
     const now = causes({ jobless: [1, 30], tax: [-9, 900], noise: [4, 80], noWater: [6, 50] });
     expect(worstCauses(now, null, 2).map((r) => r.name)).toEqual(["noWater", "noise"]);
@@ -134,6 +140,9 @@ test("手立ては、幸福度を下げている理由にだけ出す", () => {
   expect(causeFix("littleHealthcare", -3)).toEqual({ kind: "tool", tool: "service-Clinic" });
   expect(causeFix("tax", -3)).toEqual({ kind: "finance" });
   expect(causeFix("tax", 3)).toBeNull();
+  // 切れている施設があれば、建てる前につなぐ
+  expect(causeFix("noPower", -3, false, [1])).toEqual({ kind: "connect", facility: 1 });
+  expect(causeFix("noWater", -3, false, [1])).toEqual({ kind: "tool", tool: "service-WaterPump" });
   expect(causeFix("carless", -3)).toEqual({ kind: "tool", tool: "service-ParkingLot" });
   expect(causeFix("carless", -3, true)).toEqual({ kind: "finance" });
   expect(causeFix("notWorkingAge", -3)).toBeNull();

@@ -105,14 +105,17 @@ pub mod choice;
 pub mod crossing;
 pub mod crowd;
 mod door;
+pub mod fare;
 pub mod journey;
 pub mod line;
 pub mod rider;
+mod route_block;
 pub mod train;
 
 pub use bus::{BUS_CAPACITY, Bus, BusLine, BusState, Buses};
 pub use crossing::{CROSSING_WARN_TICKS, CrossingTally};
 pub use door::{StationDoors, station_doors};
+pub use fare::{Fares, LineFinance, journey_fare};
 pub use journey::{StationFlow, StationFlows};
 pub use line::{CapLimit, LineCapacity, RailLine, ShortSpan, Step, StepKind, TurnLimit, ZoneShare};
 pub use rider::{
@@ -120,6 +123,7 @@ pub use rider::{
     INITIAL_FARE, MAX_FARE, QueueKey, RAIL_GIVE_UP, RidePlan, RideTally, Rider, StationWalks,
     TRAIN_CAPACITY, Transfer, fare_weight_permille, money_seconds,
 };
+pub use route_block::RouteBlock;
 pub use train::{Block, RailTally, TRAIN_BLOCK_LEN_MM, Train, TrainState};
 
 /// 線路の網のノード。
@@ -226,8 +230,8 @@ pub struct Rail {
     left_behind: BTreeSet<QueueKey>,
     /// 列車ごとの、前に止まった所（止まる要素の順の番号）と着いた tick。区間の時間を測るのに使う。
     last_stop: BTreeMap<TrainId, (usize, u64)>,
-    /// 運賃。1 回の乗車ごとに街で 1 つの額である。
-    fare: u16,
+    /// 1 回の乗車の運賃。
+    fares: Fares,
     /// この前に取り出してから集めた運賃。`World` が tick ごとに所持金へ移すので、書き出さない。
     #[serde(skip)]
     fare_due: i64,
@@ -327,7 +331,7 @@ impl Rail {
             aboard: BTreeMap::new(),
             left_behind: BTreeSet::new(),
             last_stop: BTreeMap::new(),
-            fare: INITIAL_FARE,
+            fares: Fares::new(INITIAL_FARE),
             fare_due: 0,
             exits: Vec::new(),
             ride_tally: RideTally::default(),
@@ -350,6 +354,7 @@ impl Rail {
             && self.lines_are_consistent()
             && self.buses_are_consistent()
             && self.riders_are_consistent()
+            && self.fares_are_consistent()
     }
 
     fn net_is_consistent(&self) -> bool {
@@ -480,7 +485,7 @@ impl Rail {
 
     /// 状態ハッシュに鉄道の欄を書かなくてよいか。線路も駅も一度も置いておらず、運賃が初期値のときである。
     pub fn is_blank(&self) -> bool {
-        self.is_unused() && self.fare == INITIAL_FARE
+        self.is_unused() && self.fares.city() == INITIAL_FARE
     }
 
     pub fn node(&self, id: RailNodeId) -> Option<&RailNode> {
@@ -919,10 +924,15 @@ impl StateHash for Rail {
         h.write(&self.aboard);
         h.write(&self.left_behind);
         h.write(&self.last_stop);
-        h.write(&self.fare);
+        h.write(&self.fares.city());
         // バスの路線を引いたことのない街のハッシュは変えない。
         if !self.bus.is_unused() {
             h.write(&self.bus);
+        }
+        // 自分の運賃を決めた路線のない街も同じである。
+        if !self.fares.overrides().is_empty() {
+            h.write(&1_u8);
+            h.write(self.fares.overrides());
         }
     }
 }

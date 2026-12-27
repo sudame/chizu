@@ -24,7 +24,9 @@ pub mod undo;
 pub mod walk_path;
 
 use chizu_core::network::{DIAGONAL_TILE_MM, TILE_MM, road_cost_per_tile};
-use chizu_core::{ApplyOutcome, ChunkCoord, Command, RoadKind, ServiceKind, TilePos, TileRect};
+use chizu_core::{
+    ApplyOutcome, ChunkCoord, Command, RoadKind, RouteBlock, ServiceKind, TilePos, TileRect,
+};
 use command_input::Field;
 use js_sys::Reflect;
 use rayon::prelude::*;
@@ -149,7 +151,9 @@ impl Simulation {
         self.0.redo().map(str::to_owned)
     }
 
-    /// 適用したコマンドの結果を `{ seq, outcome, reason? }` の配列で取り出す。
+    /// 適用したコマンドの結果を `{ seq, outcome, reason?, railGaps?, railTurns? }` の配列で取り出す。
+    /// 路線を引けなかったときは、線路が途切れた所を `railGaps` に `[手前の x, y, 先の x, y]` ずつ、
+    /// 向きを変えないと通れない所を `railTurns` に `[x, y]` ずつ入れる。
     pub fn take_reports(&mut self) -> js_sys::Array {
         let set = |o: &js_sys::Object, k: &str, v: JsValue| {
             Reflect::set(o, &JsValue::from_str(k), &v).expect("オブジェクトに書けない");
@@ -170,6 +174,23 @@ impl Simulation {
                 set(&o, "outcome", JsValue::from_str(outcome));
                 if let Some(note) = r.note {
                     set(&o, "reason", JsValue::from_str(&note));
+                }
+                let numbers = |tiles: &mut dyn Iterator<Item = TilePos>| {
+                    tiles
+                        .flat_map(|t| [t.x, t.y])
+                        .map(|v| JsValue::from_f64(v as f64))
+                        .collect::<js_sys::Array>()
+                        .into()
+                };
+                match r.route_block {
+                    Some(RouteBlock::Gaps(gaps)) => {
+                        let mut ends = gaps.into_iter().flat_map(|(a, b)| [a, b]);
+                        set(&o, "railGaps", numbers(&mut ends));
+                    }
+                    Some(RouteBlock::Turns(turns)) => {
+                        set(&o, "railTurns", numbers(&mut turns.into_iter()));
+                    }
+                    None => {}
                 }
                 JsValue::from(o)
             })

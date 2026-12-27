@@ -174,6 +174,9 @@ describe("isWorkerToMain", () => {
     expect(isWorkerToMain({ kind: "parked", data: new Float64Array(3) })).toBe(false);
     expect(isWorkerToMain({ kind: "parked", data: [10, 20, 3, 1] })).toBe(false);
     expect(isWorkerToMain({ kind: "outcome", outcome: "Applied" })).toBe(false);
+    const denied = { kind: "outcome", id: 1, outcome: "Denied" };
+    expect(isWorkerToMain({ ...denied, railGaps: [1, 2, 3, 4], railTurns: [5, 6] })).toBe(true);
+    expect(isWorkerToMain({ ...denied, railGaps: [1, 2] })).toBe(false);
     expect(isWorkerToMain({ kind: "outcome", id: 1, seq: "1", outcome: "Applied" })).toBe(false);
     expect(isWorkerToMain({ type: "wasm_bindgen_worker_ready" })).toBe(false);
   });
