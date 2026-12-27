@@ -3,10 +3,12 @@
 
 import { resetUtilityTrends } from "../city-panel.ts";
 import { compactMoney } from "../finance.ts";
+import { CityFileError, cityFileName, decodeCityFile, encodeCityFile } from "./file.ts";
 import {
   describeSave,
   describeSavedAt,
   isSaveFromWorker,
+  type SaveContent,
   type SavedView,
   type SaveFromWorker,
   type SaveRecord,
@@ -22,6 +24,9 @@ import { SaveStore } from "./store.ts";
 
 const MANUAL_SLOTS = SLOTS.filter((s) => s.startsWith("manual-"));
 const AUTO_SAVE_LOCK = "chizu-auto-save";
+/** ページを読み直したら、預けた街を開くという、このタブだけの印。 */
+const HANDOVER_KEY = "chizu-open-handover";
+const FILE_NAME = "ファイルの街";
 
 // 自動保存の枠に書けるタブを 1 つに限る。取れたら、ページを閉じるまで持ち続ける
 function holdAutoSaveLock(): Promise<boolean> {
@@ -88,8 +93,8 @@ export function setupSaves(
   // 保存データを読めないときは false にして、保存を使わずに遊ぶ
   let storage = true;
   let autoSave = true;
-  // 読み込みを頼んだ枠。読み込んだあと、作り直した状態ハッシュと比べる
-  let loading: SaveRecord | null = null;
+  // 読み込みを頼んだ街。読み込んだあと、作り直した状態ハッシュと比べる
+  let loading: { name: string; fromFile: boolean; content: SaveContent } | null = null;
 
   const startDialog = make("dialog", "", { id: "save-start" });
   const startList = make("div", "", { class: "save-cards" });
@@ -101,12 +106,36 @@ export function setupSaves(
   newPicture.append(icon("i-plus"));
   const newName = make("span", "新しく始める", { class: "save-name" });
   newButton.append(newPicture, newName);
-  startList.append(newButton);
+  const startFileButton = fileCard("start-file", "ファイルから開く", "i-file-open");
+  startList.append(newButton, startFileButton);
   const startTitle = make("h2", "街を選ぶ", { id: "save-start-title", class: "dialog-title" });
   startDialog.setAttribute("aria-labelledby", startTitle.id);
   startDialog.append(startTitle, startList, progress, startMessage);
   // Esc で閉じると始め方が決まらないので、閉じさせない
   startDialog.addEventListener("cancel", (event) => event.preventDefault());
+
+  // 端末によっては、知らない拡張子のファイルを選べなくするので、種類は絞らない
+  const fileInput = make("input", "", { type: "file", id: "save-file-input" });
+  fileInput.hidden = true;
+  document.body.append(fileInput);
+  startFileButton.addEventListener("click", () => fileInput.click());
+
+  const downloadButton = fileCard("save-download", "ファイルに保存", "i-file-save");
+  const openFileButton = fileCard("save-open-file", "ファイルから開く", "i-file-open");
+  downloadButton.addEventListener("click", () => {
+    saveResult.textContent = "ファイルにしている";
+    send({ kind: "save:request", target: "file" });
+  });
+  openFileButton.addEventListener("click", () => {
+    // 自動保存を持たないタブでは、いまの街を残せないので、もう一度押すまで開かない
+    if (!autoSave && openFileButton.dataset.armed === undefined) {
+      openFileButton.dataset.armed = "";
+      saveResult.textContent = "もう一度押すと、いまの街を残さずに、ファイルの街を選ぶ";
+      return;
+    }
+    delete openFileButton.dataset.armed;
+    fileInput.click();
+  });
 
   const saveButton = make("button", "保存", { type: "button", id: "save-open" });
   const saveDialog = make("dialog", "", { id: "save-dialog" });
@@ -176,6 +205,15 @@ export function setupSaves(
   document.body.append(startDialog, saveDialog);
 
   const BROKEN = "壊れている";
+
+  /** ファイルに書く札と、ファイルから開く札。枠の札と並べ、絵の所に大きな印を置く。 */
+  function fileCard(id: string, name: string, mark: string): HTMLButtonElement {
+    const button = make("button", "", { type: "button", class: "save-card save-file", id });
+    const picture = make("span", "", { class: "save-picture" });
+    picture.append(icon(mark));
+    button.append(picture, make("span", name, { class: "save-name" }));
+    return button;
+  }
 
   /** 枠の街の絵。絵を持たない古い保存データは街の印、空きは破線の枠にする。 */
   function cityPicture(slot: SlotId): HTMLElement {
@@ -259,7 +297,7 @@ export function setupSaves(
     if (trouble !== null) {
       button.dataset.unreadable = "true";
     } else if (record !== undefined) {
-      button.addEventListener("click", () => load(record));
+      button.addEventListener("click", () => load(record, SLOT_NAMES[record.slot], false));
     }
     return button;
   }
@@ -274,10 +312,16 @@ export function setupSaves(
     const [newest] = readable < 0 ? [] : cards.splice(readable, 1);
     newest?.classList.add("primary");
     newest?.setAttribute("autofocus", "");
-    startList.replaceChildren(...(newest === undefined ? [] : [newest]), ...cards, newButton);
+    startList.replaceChildren(
+      ...(newest === undefined ? [] : [newest]),
+      ...cards,
+      newButton,
+      startFileButton,
+    );
   }
 
   function renderSaveList(): void {
+    openFileButton.disabled = !storage;
     saveList.replaceChildren(
       ...MANUAL_SLOTS.map((slot) => {
         const button = slotCard(
@@ -298,10 +342,14 @@ export function setupSaves(
           }
           delete button.dataset.armed;
           saveResult.textContent = "保存している";
-          send({ kind: "save:request", slot });
+          send({ kind: "save:request", target: slot });
         });
+        // 保存データを読み書きできないときも、ファイルには残せる
+        button.disabled = !storage;
         return button;
       }),
+      downloadButton,
+      openFileButton,
     );
   }
 
@@ -311,41 +359,131 @@ export function setupSaves(
     }
   };
 
-  function load(record: SaveRecord): void {
-    loading = record;
+  function load(content: SaveContent, name: string, fromFile: boolean): void {
+    loading = { name, fromFile, content };
     setStartBusy(true);
-    startMessage.textContent = `${SLOT_NAMES[record.slot]}を読み込んでいる`;
+    startMessage.textContent = `${name}を読み込んでいる`;
     progress.hidden = false;
     progress.value = 0;
     // 枠の記録と街の状態は IndexedDB に残すので、複製を送る
     send({
       kind: "save:start",
       save: {
-        meta: record.meta,
-        commands: record.commands.slice(0),
-        state: record.state?.slice(0) ?? null,
+        meta: content.meta,
+        commands: content.commands.slice(0),
+        state: content.state?.slice(0) ?? null,
       },
       autoSave: storage && autoSave,
     });
   }
 
-  // 自動保存があれば、新しい街の自動保存で消えないように「自動保存（前の街）」へ退避してから始める
-  async function startNew(): Promise<void> {
-    loading = null;
-    setStartBusy(true);
+  /** 次の自動保存で消えないように、前の街の自動保存を「自動保存（前の街）」へ退避する。 */
+  async function retireAutoSave(): Promise<void> {
     const previous = records.get("auto");
     if (storage && autoSave && previous !== undefined) {
       const moved: SaveRecord = { ...previous, slot: "auto-previous" };
-      try {
-        await (await storePromise).put(moved);
-        records.set(moved.slot, moved);
-      } catch (error) {
-        startMessage.textContent = `前の自動保存を退避できなかったので、始めなかった：${String(error)}`;
-        setStartBusy(false);
-        return;
-      }
+      await (await storePromise).put(moved);
+      records.set(moved.slot, moved);
+    }
+  }
+
+  async function startNew(): Promise<void> {
+    loading = null;
+    setStartBusy(true);
+    try {
+      await retireAutoSave();
+    } catch (error) {
+      startMessage.textContent = `前の自動保存を退避できなかったので、始めなかった：${String(error)}`;
+      setStartBusy(false);
+      return;
     }
     send({ kind: "save:start", save: null, autoSave: storage && autoSave });
+  }
+
+  // 開いた街がすぐに自動保存へ残るようにする。前の街の自動保存は、開けたと分かってから退避する
+  async function keepOpenedFile(): Promise<void> {
+    if (!storage || !autoSave) {
+      return;
+    }
+    try {
+      // 何も建てていない街は残さない。退避してある本物の街を消してしまうためである
+      if ((records.get("auto")?.meta.commandCount ?? 0) > 0) {
+        await retireAutoSave();
+      }
+    } catch (error) {
+      autoSave = false;
+      showNotice(
+        `前の自動保存を退避できなかったので、このタブでは自動保存しない：${String(error)}`,
+        "sticky",
+      );
+      return;
+    }
+    send({ kind: "save:request", target: "auto" });
+  }
+
+  // 遊んでいる途中では、Worker は街を差し替えられない。いまの街を自動保存に残し、ファイルの街を預けてから、
+  // ページを読み直して開く
+  let onAutoSaved: ((saved: boolean) => void) | null = null;
+  async function reopenWith(content: SaveContent): Promise<void> {
+    if (autoSave) {
+      const saved = new Promise<boolean>((resolve) => {
+        onAutoSaved = resolve;
+      });
+      send({ kind: "save:request", target: "auto" });
+      if (!(await saved)) {
+        throw new CityFileError("いまの街を自動保存に残せなかった");
+      }
+    }
+    await (await storePromise).putHandover(content);
+    sessionStorage.setItem(HANDOVER_KEY, "1");
+    location.reload();
+  }
+
+  async function openFile(file: File): Promise<void> {
+    const inGame = !startDialog.open;
+    const message = inGame ? saveResult : startMessage;
+    const setBusy = (busy: boolean) => {
+      if (inGame) {
+        openFileButton.disabled = busy;
+      } else {
+        setStartBusy(busy);
+      }
+    };
+    message.textContent = `${FILE_NAME}を読み込んでいる`;
+    setBusy(true);
+    try {
+      const content = await decodeCityFile(file);
+      const trouble = unreadableReason(content, formatVersion);
+      if (trouble !== null) {
+        throw new CityFileError(trouble);
+      }
+      if (inGame) {
+        await reopenWith(content);
+      } else {
+        load(content, FILE_NAME, true);
+      }
+    } catch (error) {
+      const reason = error instanceof CityFileError ? error.message : String(error);
+      message.textContent = `ファイルを開けなかった：${reason}`;
+      setBusy(false);
+    }
+  }
+  fileInput.addEventListener("change", () => {
+    const file = fileInput.files?.[0];
+    if (file !== undefined) {
+      void openFile(file);
+    }
+    // 同じファイルを選び直しても、change が届くようにする
+    fileInput.value = "";
+  });
+
+  /** 読み直す前に預けた街。預けていなければ null。 */
+  async function takeHandover(): Promise<SaveContent | null> {
+    if (sessionStorage.getItem(HANDOVER_KEY) === null) {
+      return null;
+    }
+    sessionStorage.removeItem(HANDOVER_KEY);
+    return (await storePromise).takeHandover();
   }
   newButton.addEventListener("click", () => void startNew());
 
@@ -366,6 +504,13 @@ export function setupSaves(
         startDialog.showModal();
         return;
       }
+      const handover = await takeHandover();
+      if (handover !== null) {
+        renderStartList();
+        startDialog.showModal();
+        load(handover, FILE_NAME, true);
+        return;
+      }
       if (records.size === 0 && broken.size === 0) {
         await startNew();
         return;
@@ -380,13 +525,26 @@ export function setupSaves(
     }
   }
 
-  async function store(message: Extract<SaveFromWorker, { kind: "save:data" }>): Promise<void> {
-    if (!storage || (message.slot === "auto" && !autoSave)) {
-      return;
+  async function download(content: SaveContent): Promise<void> {
+    try {
+      const url = URL.createObjectURL(await encodeCityFile(content));
+      const link = make("a", "", { href: url, download: cityFileName(content) });
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      saveResult.textContent = "ファイルに保存した";
+    } catch (error) {
+      saveResult.textContent = `ファイルに保存できなかった：${String(error)}`;
+    }
+  }
+
+  /** 保存データを行き先に書く。書けたかを返す。 */
+  async function store(message: Extract<SaveFromWorker, { kind: "save:data" }>): Promise<boolean> {
+    const { target } = message;
+    if (target !== "file" && (!storage || (target === "auto" && !autoSave))) {
+      return false;
     }
     const { view, picture, population } = currentLook();
-    const record: SaveRecord = {
-      slot: message.slot,
+    const content: SaveContent = {
       savedAt: Date.now(),
       meta: message.meta,
       commands: message.commands,
@@ -395,13 +553,18 @@ export function setupSaves(
       population,
       ...(picture === null ? {} : { picture }),
     };
+    if (target === "file") {
+      await download(content);
+      return true;
+    }
+    const record: SaveRecord = { ...content, slot: target };
     try {
       await (await storePromise).put(record);
     } catch (error) {
-      const text = `${SLOT_NAMES[message.slot]}に保存できなかった：${String(error)}`;
+      const text = `${SLOT_NAMES[target]}に保存できなかった：${String(error)}`;
       showNotice(text, "sticky");
       saveResult.textContent = text;
-      return;
+      return false;
     }
     records.set(record.slot, record);
     broken.delete(record.slot);
@@ -415,6 +578,7 @@ export function setupSaves(
       saveResult.textContent = `${SLOT_NAMES[record.slot]}に保存した`;
       renderSaveList();
     }
+    return true;
   }
 
   worker.addEventListener("message", (event: MessageEvent<unknown>) => {
@@ -449,9 +613,12 @@ export function setupSaves(
         resetUtilityTrends();
         onNewCity(
           message.loaded === null,
-          message.loaded === null ? null : savedView(loading?.view),
+          message.loaded === null ? null : savedView(loading?.content.view),
         );
-        saveButton.disabled = !storage;
+        saveButton.disabled = false;
+        if (loading?.fromFile) {
+          void keepOpenedFile();
+        }
         const loaded = message.loaded;
         if (loaded !== null && loading !== null) {
           // test:wasm が読む
@@ -461,17 +628,22 @@ export function setupSaves(
           saveButton.dataset.loadedMoney = loaded.meta.money;
           if (loaded.rulesChanged) {
             showNotice(
-              `${SLOT_NAMES[loading.slot]}を読み込んだが、シミュレーションの規則が変わったので、保存したときと違う街になった`,
+              `${loading.name}を読み込んだが、シミュレーションの規則が変わったので、保存したときと違う街になった`,
               "sticky",
             );
           } else {
-            showNotice(`${SLOT_NAMES[loading.slot]}を読み込んだ`);
+            showNotice(`${loading.name}を読み込んだ`);
           }
         }
         break;
       }
       case "save:data":
-        void store(message);
+        void store(message).then((saved) => {
+          if (message.target === "auto") {
+            onAutoSaved?.(saved);
+            onAutoSaved = null;
+          }
+        });
         break;
     }
   });

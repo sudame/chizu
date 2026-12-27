@@ -1,4 +1,6 @@
-import type { Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { gunzipSync, gzipSync } from "node:zlib";
+import type { FileChooser, Page } from "@playwright/test";
 import { drawSlowly, openHudDetails, pickSpeed, pickTool } from "../scripts/ui.ts";
 import { UNTIL_HOMES, WITHOUT_UTILITIES } from "./cities.ts";
 import { buildCity, TICKS_PER_DAY } from "./city.ts";
@@ -207,4 +209,122 @@ test("見ていた所を覚えていない保存データは、街全体が収�
   await expect.poll(async () => (await game.camera()).zoom).toBeLessThan(4);
   expect((await game.screenOf(2, 30)).x).toBeGreaterThan(0);
   expect((await game.screenOf(121, 30)).x).toBeLessThan(390);
+});
+
+/** 保存の画面から街をファイルに保存し、そのファイルの場所を返す。 */
+async function downloadCity(page: Page, game: Game): Promise<string> {
+  await openHudDetails(page);
+  await game.saveOpen.click();
+  const downloading = page.waitForEvent("download");
+  await page.locator("#save-download").click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toMatch(/^chizu-day\d+-\d{8}-\d{6}\.chizu$/);
+  return download.path();
+}
+
+/** 札を押して出るファイルの窓で、ファイルを選ぶ。 */
+async function chooseFile(
+  page: Page,
+  button: "#start-file" | "#save-open-file",
+  file: Parameters<FileChooser["setFiles"]>[0],
+): Promise<void> {
+  const choosing = page.waitForEvent("filechooser");
+  await page.locator(button).click();
+  await (await choosing).setFiles(file);
+}
+
+test("ファイルに保存した街を、保存のないブラウザで開くと、同じ街になる", async ({
+  page,
+  game,
+  browser,
+}) => {
+  const save = buildCity(WITHOUT_UTILITIES, UNTIL_HOMES);
+  await game.load(save);
+  await game.pause();
+  const money = (await page.locator("#hud").getAttribute("data-money")) ?? "";
+  const tick = await game.tick();
+  const file = await downloadCity(page, game);
+
+  const elsewhere = await browser.newContext();
+  const other = await elsewhere.newPage();
+  await drawSlowly(other);
+  await other.goto(page.url());
+  await expect(other.locator("#hud")).toHaveAttribute("data-tick", /./);
+  await openHudDetails(other);
+  const saveOpen = other.locator("#save-open");
+  await saveOpen.click();
+  await chooseFile(other, "#save-open-file", file);
+  await expect(saveOpen).toHaveAttribute("data-loaded-money", money);
+  await expect(saveOpen).toHaveAttribute("data-from-state", "true");
+  await expect(saveOpen).toHaveAttribute("data-rules-changed", "false");
+  await expect
+    .poll(async () => Number(await other.locator("#hud").getAttribute("data-tick")))
+    .toBeGreaterThanOrEqual(tick);
+  // 開いた街はすぐ自動保存に入るので、読み直しても続きから始められる
+  await expect(saveOpen).toHaveAttribute("data-last-slot", "auto");
+  await other.reload();
+  await expect(slot(other, "auto")).toBeEnabled();
+  await expect(slot(other, "auto-previous")).toHaveCount(0);
+  await elsewhere.close();
+});
+
+test("遊んでいる途中でファイルを開くと、いまの街を「自動保存（前の街）」に残す", async ({
+  page,
+  game,
+}) => {
+  await game.open(WITHOUT_UTILITIES, 4, UNTIL_HOMES);
+  const hud = page.locator("#hud");
+  const before = (await hud.getAttribute("data-money")) ?? "";
+  const file = await downloadCity(page, game);
+  await page.keyboard.press("Escape");
+  await pickTool(page, "road-Small");
+  await game.clickTile(34, 20);
+  const { outcome } = await game.outcomeOf(() => game.clickTile(34, 32));
+  expect(outcome).toBe("Applied");
+  await page.keyboard.press("Escape");
+  await expect(hud).not.toHaveAttribute("data-money", before);
+  const money = (await hud.getAttribute("data-money")) ?? "";
+  await openHudDetails(page);
+  await game.saveOpen.click();
+  await chooseFile(page, "#save-open-file", file);
+  await expect(game.saveOpen).toHaveAttribute("data-loaded-money", before);
+  await expect(game.saveOpen).toHaveAttribute("data-last-slot", "auto");
+  await game.openSlot("auto-previous");
+  await expect(game.saveOpen).toHaveAttribute("data-loaded-money", money);
+});
+
+test("始めの画面からもファイルの街を開ける", async ({ page, game }) => {
+  const save = buildCity(WITHOUT_UTILITIES, UNTIL_HOMES);
+  await game.load(save);
+  await game.pause();
+  const file = await downloadCity(page, game);
+  await page.reload();
+  await chooseFile(page, "#start-file", file);
+  await expect(game.saveOpen).toHaveAttribute("data-from-state", "true");
+  await expect(startDialog(page)).not.toHaveAttribute("open");
+});
+
+test("街の状態の版が古いファイルは、記録から作り直して開く", async ({ page, game }) => {
+  await game.load(buildCity(WITHOUT_UTILITIES, UNTIL_HOMES));
+  await game.pause();
+  const plain = gunzipSync(readFileSync(await downloadCity(page, game)));
+  // 見出しは 16 バイト目から始まり、その長さは 12 バイト目にある。街の状態は、いちばん後ろにある
+  const header = JSON.parse(plain.subarray(16, 16 + plain.readUInt32LE(12)).toString("utf8"));
+  const version = plain.length - header.stateBytes + 8;
+  plain.writeUInt32LE(plain.readUInt32LE(version) - 1, version);
+  const old = { name: "old.chizu", mimeType: "", buffer: gzipSync(plain) };
+  await page.reload();
+  await chooseFile(page, "#start-file", old);
+  await expect(game.saveOpen).toHaveAttribute("data-from-state", "false");
+  await expect(game.saveOpen).toHaveAttribute("data-loaded-hash", header.meta.stateHash);
+});
+
+test("街のファイルでないファイルは、理由を示して断り、いまの街を続ける", async ({ page, game }) => {
+  await game.start();
+  await openHudDetails(page);
+  await game.saveOpen.click();
+  const memo = { name: "memo.txt", mimeType: "text/plain", buffer: Buffer.from("メモ") };
+  await chooseFile(page, "#save-open-file", memo);
+  await expect(page.locator("#save-dialog")).toContainText("街のファイルではない");
+  await expect(page.locator("#save-open-file")).toBeEnabled();
 });

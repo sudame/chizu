@@ -104,7 +104,7 @@ describe("保存データ", () => {
       );
     }
     expect(isSaveToWorker({ kind: "save:start", save, autoSave: true })).toBe(false);
-    const data = { kind: "save:data", slot: "auto", ...save };
+    const data = { kind: "save:data", target: "auto", ...save };
     expect(isSaveFromWorker({ ...data, state: new ArrayBuffer(8) })).toBe(true);
     expect(isSaveFromWorker(data)).toBe(false);
   });
