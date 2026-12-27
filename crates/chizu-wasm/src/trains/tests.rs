@@ -44,7 +44,7 @@ fn shuttle(trains: u8) -> Sim {
 fn no_trains_no_cars() {
     let sim = shuttle(0);
     let mut cars = Vec::new();
-    collect_cars(sim.world(), &mut cars);
+    collect_cars(sim.world(), &RailCourse::of(sim.world()), &mut cars);
     assert!(cars.is_empty());
 }
 
@@ -55,7 +55,7 @@ fn a_train_has_four_cars_spaced_by_the_car_length() {
     let trains = sim.world().rail().train_count();
     assert!(trains >= 1);
     let mut cars = Vec::new();
-    let base = collect_cars(sim.world(), &mut cars);
+    let base = collect_cars(sim.world(), &RailCourse::of(sim.world()), &mut cars);
     assert_eq!(cars.len(), trains * CARS_PER_TRAIN);
     let origin = (
         f64::from(base.cx) * CHUNK_SIDE as f64,
@@ -92,7 +92,7 @@ fn trains_keep_to_the_left_of_their_direction_on_the_track() {
     for _ in 0..4_000 {
         sim.advance(1);
         let mut cars = Vec::new();
-        let base = collect_cars(sim.world(), &mut cars);
+        let base = collect_cars(sim.world(), &RailCourse::of(sim.world()), &mut cars);
         let Some(head) = cars.first() else { continue };
         let y = f64::from(head.y) + f64::from(base.cy) * CHUNK_SIDE as f64;
         let heading = f64::from(head.heading) / 65536.0;
@@ -108,9 +108,9 @@ fn trains_keep_to_the_left_of_their_direction_on_the_track() {
             }
             continue;
         }
-        // 駅を出たばかりで、先頭の車両がまだ駅の線路にかかっている列車も見ない。
-        let n = line.path.len() as u32;
-        if line.pocket((t.pos + n - 1) % n).is_some() && t.offset < 20_000 {
+        // 駅の外のわたり線（駅の線路の端のノードから 4.5 マスまで）で、線路を移るあいだも見ない。
+        let x = f64::from(head.x) + f64::from(base.cx) * CHUNK_SIDE as f64;
+        if !(18.0..48.0).contains(&x) {
             continue;
         }
         // 線路の中心線は y = 8 のマスの真ん中（8.5）で、東へ進むなら北（8.3）、西へ進むなら南（8.7）を通る
@@ -209,7 +209,7 @@ fn the_kind_carries_the_line_color_and_the_load_level() {
     let mut sim = shuttle(1);
     sim.advance(100);
     let mut cars = Vec::new();
-    collect_cars(sim.world(), &mut cars);
+    collect_cars(sim.world(), &RailCourse::of(sim.world()), &mut cars);
     let kind = cars[0].kind;
     // 乗っている人はいないので、混み具合は 0。路線の色は kind の 2〜4 ビット目で、画面の 8 色の剰余と同じ
     assert_eq!(kind & 3, KIND_TRAIN);
@@ -303,4 +303,33 @@ fn road_probe_matches_what_building_the_road_does() {
             })
             .is_empty()
     );
+}
+
+/// 折り返して前と後ろが入れ替わっても、編成は同じ所に見える。
+#[test]
+fn a_train_stays_in_place_when_it_turns_back() {
+    let mut sim = shuttle(1);
+    let mut before: Option<(bool, Vec<(f32, f32)>)> = None;
+    let mut turned = 0;
+    for _ in 0..2_000 {
+        sim.advance(1);
+        let mut cars = Vec::new();
+        collect_cars(sim.world(), &RailCourse::of(sim.world()), &mut cars);
+        let Some(head) = cars.first() else { continue };
+        let east = !(16_384..49_152).contains(&head.heading);
+        let mut places: Vec<_> = cars.iter().map(|c| (c.x, c.y)).collect();
+        if let Some((was_east, old)) = &before
+            && *was_east != east
+        {
+            places.reverse();
+            for (a, b) in places.iter().zip(old) {
+                // 折り返しを終えた tick に走り出すので、1 tick の加速（0.8m）だけは動く
+                assert!((a.0 - b.0).hypot(a.1 - b.1) < 0.11, "{a:?} と {b:?}");
+            }
+            places.reverse();
+            turned += 1;
+        }
+        before = Some((east, places));
+    }
+    assert!(turned >= 2, "折り返しを見ていない");
 }

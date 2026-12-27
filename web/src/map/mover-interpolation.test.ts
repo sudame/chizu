@@ -9,6 +9,7 @@ import {
   MoverPaths,
   pathAt,
   TICKS_PER_SECOND,
+  TrainPaths,
   turnHeading,
 } from "./mover-interpolation.ts";
 
@@ -63,7 +64,7 @@ function run(
   tick: number,
   movers: Spec[],
   opts?: Parameters<typeof frame>[2],
-  paths?: MoverPaths,
+  paths?: MoverPaths | TrainPaths,
 ): Map<number, { x: number; y: number; heading: number }> {
   const { frame: f, out } = frame(tick, movers, opts);
   interp.apply(f, now, out, paths);
@@ -94,7 +95,7 @@ function arrive(
   movers: Spec[],
   later: number,
   opts?: Parameters<typeof frame>[2],
-  paths?: MoverPaths,
+  paths?: MoverPaths | TrainPaths,
 ): Map<number, { x: number; y: number; heading: number }> {
   run(i, 0, tick, movers, opts, paths);
   return run(i, later, tick, movers, opts, paths);
@@ -116,6 +117,29 @@ describe("MoverInterpolator", () => {
     expect(at(TICK_MS / 2)?.y).toBeCloseTo(10, 4);
     // 次の tick が来るはずの時刻を過ぎても、今の位置で止まって行き過ぎない
     expect(at(TICK_MS * 3)).toEqual({ x: 10, y: 20 });
+  });
+
+  it("前の tick から動いていない移動体だけを、止まっているとみなす", () => {
+    const i = new MoverInterpolator();
+    const at = (x: number) => [
+      { id: 1, x: 3, y: 4 },
+      { id: 2, x, y: 4 },
+    ];
+    run(i, 0, 10, at(5));
+    // 前の位置が分からないあいだは、止まっているとみなさない
+    expect([i.isStill(0), i.isStill(1)]).toEqual([false, false]);
+    run(i, TICK_MS, 11, at(6));
+    expect([i.isStill(0), i.isStill(1)]).toEqual([true, false]);
+    // 並びが入れ替わっても、同じ移動体を見る
+    run(i, TICK_MS * 2, 12, at(7).reverse());
+    expect([i.isStill(0), i.isStill(1)]).toEqual([false, true]);
+    // 動いていた移動体が止まる。間隔の途中の枠でも変わらない
+    run(i, TICK_MS * 4, 13, at(7));
+    run(i, TICK_MS * 4.5, 13, at(7));
+    expect([i.isStill(0), i.isStill(1)]).toEqual([true, true]);
+    // 補間しないほど tick が飛んだら、前の位置を忘れるので、止まっているとみなさない
+    run(i, TICK_MS * 5, 100, at(7));
+    expect([i.isStill(0), i.isStill(1)]).toEqual([false, false]);
   });
 
   it("速度の値ではなく、tick が届いた時刻の差から区間を測る", () => {
@@ -764,5 +788,77 @@ describe("hasMoverPaths", () => {
 
   it("忘れるものも新しい道筋もないときは送らない", () => {
     expect(hasMoverPaths(new Float64Array([0, 0, 0]))).toBe(false);
+  });
+});
+
+describe("列車の道筋に沿った補間", () => {
+  // y = 0 を東へ 20 マス進み、y = 0 をその場で折り返して戻る往復の道筋（1 周 40 マス）と、同じ進路で形だけが違う道筋
+  const route = (id: number, y: number) => [
+    ...[id, 5, 4],
+    ...[0, y, 0, 0],
+    ...[20, y, 20, 0],
+    ...[20, y, 20, Math.PI],
+    ...[0, y, 40, Math.PI],
+  ];
+  const paths = new TrainPaths();
+  paths.receive(new Float64Array([...route(7, 0), ...route(8, 1)]));
+  const car = (path: number, s: number) => {
+    const back = s > 20;
+    const x = back ? 40 - s : s;
+    return { id: 1, x, y: 0, kind: 3, heading: back ? 32768 : 0, path, frac: s / 40 };
+  };
+
+  it("道筋の上を、道のりに比例して動く", () => {
+    const i = new MoverInterpolator();
+    run(i, 0, 10, [car(7, 4)], {}, paths);
+    const r = arrive(i, 11, [car(7, 6)], TICK_MS / 2, {}, paths).get(1);
+    expect(r?.x).toBeCloseTo(5, 4);
+    expect(r?.heading).toBe(0);
+  });
+
+  it("同じ進路の別の道筋に替わると、道のりを引き継いで横へ滑らかに移る", () => {
+    const i = new MoverInterpolator();
+    run(i, 0, 10, [car(7, 4)], {}, paths);
+    const r = arrive(i, 11, [car(8, 6)], TICK_MS / 2, {}, paths).get(1);
+    expect(r?.x).toBeCloseTo(5, 4);
+    expect(r?.y).toBeCloseTo(0.5, 4);
+  });
+
+  it("折り返して前後が入れ替わるときは、あいだを動かさずに置き換える", () => {
+    const i = new MoverInterpolator();
+    run(i, 0, 10, [car(7, 18)], {}, paths);
+    const r = arrive(i, 11, [car(7, 27)], TICK_MS / 4, {}, paths).get(1);
+    expect(r?.x).toBeCloseTo(13, 4);
+    expect(r?.heading).toBe(32768);
+  });
+
+  it("1 周の終わりから始まりへは、続けて進む", () => {
+    // 1 辺 10 マスの正方形を回る環状の道筋
+    const ring = [
+      ...[9, 6, 5],
+      ...[0, 0, 0, 0],
+      ...[10, 0, 10, 0],
+      ...[10, 10, 20, 0],
+      ...[0, 10, 30, 0],
+      ...[0, 0, 40, 0],
+    ];
+    const rings = new TrainPaths();
+    rings.receive(new Float64Array(ring));
+    const at = (s: number, x: number, y: number, heading: number) => [
+      { id: 1, x, y, kind: 3, heading, path: 9, frac: s / 40 },
+    ];
+    const i = new MoverInterpolator();
+    run(i, 0, 10, at(39, 0, 1, 49152), {}, rings);
+    const r = arrive(i, 11, at(41 - 40, 1, 0, 0), TICK_MS / 4, {}, rings).get(1);
+    // 角の 0.5 マス手前。前後の台車は、角を挟んで (0, 1.25) と (0.25, 0) にある
+    expect(r?.x).toBeCloseTo(0.125, 4);
+    expect(r?.y).toBeCloseTo(0.625, 4);
+  });
+
+  it("届いていない道筋を指す車両は、まっすぐ動かす", () => {
+    const i = new MoverInterpolator();
+    run(i, 0, 10, [car(99, 4)], {}, paths);
+    const r = arrive(i, 11, [car(99, 6)], TICK_MS / 2, {}, paths).get(1);
+    expect(r?.x).toBeCloseTo(5, 4);
   });
 });

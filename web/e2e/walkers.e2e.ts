@@ -22,7 +22,7 @@ test("歩く人を出すと、歩道に描かれ、再現できないことの�
   const empty = await game.colorAt(...SIDEWALK);
   await expect(page.locator("#dev-flag")).toBeHidden();
   await spawnWalkers(page, game);
-  // 歩く人は明るい歩道の上で赤紫の丸に描くので、明るさではなく色の違いで見る
+  // 歩く人は明るい歩道の上で紫の丸に描くので、明るさではなく色の違いで見る
   await expect
     .poll(async () => {
       const color = await game.colorAt(...SIDEWALK);

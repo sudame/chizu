@@ -1,19 +1,20 @@
 // 三重バッファの列車の車両の欄を読み、WebGL2 で描く（docs/map-style.md の「移動体」の列車）。
 // 車両は移動体と同じ語の並びで届く。座標は枠の車両の基準のチャンクの原点からのマスの数で、
-// 補間は移動体と同じ MoverInterpolator に任せる（車両ごとに、前の tick と今の tick のあいだを動かす）。
+// 補間は移動体と同じ MoverInterpolator に任せる（車両ごとに、前の tick と今の tick のあいだを、路線の道筋に沿って動かす）。
 //
 // 段ごとの見せ方：
 // - 引き：編成ごとに 1 つの点（路線の色の丸に白い縁）
 // - 標準：1 両ずつの角丸の長方形（20m × 2.9m）を路線の色で
-// - 寄り：窓の帯と、先頭の運転席の窓
-// - 細部：窓を 1 両 4 つに分け、屋根を少し明るくする
+// - 寄り：白い屋根（混むほど路線の色で埋まる）、両端の運転席の窓と丸い鼻先、両のあいだの幌
+// - 細部：屋根の冷房の箱、前の灯火と尾灯、影
 // 点と 4 両の形は、倍率 3〜5 のあいだで入れ替える（stages.ts の TRAIN_BAND）。
 
 import { CHUNK_SIDE } from "../protocol/messages.ts";
 import { layout, type SnapshotHeader } from "../protocol/snapshot.ts";
 import type { Camera, Viewport } from "./camera.ts";
 import { LINE_COLORS } from "./lines.ts";
-import { MoverInterpolator } from "./mover-interpolation.ts";
+import { MoverInterpolator, type TrainPaths } from "./mover-interpolation.ts";
+import { BRAKE_COLOR, GLASS_COLOR, HEADLIGHT_COLOR } from "./movers.ts";
 import { hexRgb } from "./palette.ts";
 import { stageWeights } from "./stages.ts";
 
@@ -21,7 +22,7 @@ import { stageWeights } from "./stages.ts";
 export const KIND_TRAIN = 3;
 /**
  * 混み具合の段階（0〜3）を置く位置。種類の上位 16 ビットのうち、路線の色の番号（3 ビット）の上の 2 ビットである。
- * chizu-wasm の trains::LOAD_SHIFT と同じ。窓の色が段階とともに車体の色へ寄る（空いた列車は明るく、混んだ列車は濃い窓）。
+ * chizu-wasm の trains::LOAD_SHIFT と同じ。屋根の色が段階とともに路線の色へ寄る（空いた列車は白く、混んだ列車は濃い屋根）。
  */
 export const LOAD_SHIFT = 5;
 
@@ -34,13 +35,15 @@ export const CAR_HALF = [1.18, 0.18] as const;
 const CAR_MIN_PX = [2, 1.2] as const;
 /** 引きの点の半径（ピクセル）。 */
 export const DOT_RADIUS_PX = 3.2;
-/** 窓の帯と、先頭の窓（車両の四角の中の座標で、-1〜1。x の正が進む向き）。 */
-const WINDOW_BAND = [0.8, 0.55] as const;
-const CAB_WINDOW = [0.78, 0.62] as const;
-const WINDOW_MIX = "0.55";
-/** 混み具合の段階 3 で、窓の明るさを車体の色へ寄せる割合。 */
-const LOAD_DARKEN = "0.6";
-const ROOF_LIGHTEN = "0.12";
+/** 屋根の白い面（車両の四角の中の座標で、-1〜1。x の正が進む向き）。両脇に路線の色を残す。 */
+const ROOF = [0.88, 0.48] as const;
+/** 運転席のある端で、屋根の面が終わる所と、窓。 */
+const CAB_ROOF_END = "0.74";
+const CAB_WINDOW = [0.83, 0.93, 0.74] as const;
+/** 混み具合の段階 3 で、屋根の白を路線の色へ寄せる割合。 */
+const LOAD_DARKEN = "0.72";
+/** 両のあいだの幌が、車体の端から出る長さ（マス）。隣の両の幌とちょうど会う。 */
+const GANGWAY = 0.075;
 
 const glslVec3 = ([r, g, b]: readonly number[]) => `vec3(${r}, ${g}, ${b})`;
 
@@ -54,7 +57,8 @@ uniform float u_zoom;
 uniform vec2 u_viewport;
 uniform float u_dot;
 out vec2 v_local;
-out vec2 v_half_px;
+flat out vec2 v_half_px;
+flat out vec2 v_shadow;
 flat out vec3 v_color;
 flat out float v_car;
 flat out float v_load;
@@ -71,6 +75,7 @@ void main() {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     v_local = vec2(0.0);
     v_half_px = vec2(1.0);
+    v_shadow = vec2(0.0);
     v_color = vec3(0.0);
     v_car = 0.0;
     v_load = 0.0;
@@ -82,37 +87,47 @@ void main() {
   vec2 half_px = u_dot > 0.5
     ? vec2(${DOT_RADIUS_PX})
     : max(vec2(${CAR_HALF[0]}, ${CAR_HALF[1]}) * u_zoom, vec2(${CAR_MIN_PX[0]}, ${CAR_MIN_PX[1]}));
-  vec2 local = a_corner * (half_px + 1.0);
+  // 縁のぼかし、影、幌を同じ四角の中で描くので、四角をその分だけ広げる
+  vec2 local = a_corner * (half_px + vec2(max(2.0, ${GANGWAY} * u_zoom), 2.0));
   vec2 p = a_pos * u_zoom + u_offset + along * local.x + across * local.y;
   p /= u_viewport * 0.5;
   gl_Position = vec4(p.x, -p.y, 0.0, 1.0);
   v_local = local;
   v_half_px = half_px;
+  v_shadow = vec2(dot(vec2(1.0), along), dot(vec2(1.0), across));
   v_color = LINE[color % ${LINE_COLORS.length}u];
   v_car = float(car);
   v_load = float(load);
 }`;
 
-// 縁は 1px の暗い線。四角は 1px 広げて描き、縁のなめらかな端を入れる。
-// 寄り（u_detail）で窓の帯と先頭の窓を、細部（u_fine）で窓を 4 つに分けて屋根を明るくする。
+// 縁は 1px の暗い線。寄り（u_detail）で屋根と運転席と幌を、細部（u_fine）で冷房の箱と灯火と影を描き足す。
 const FRAGMENT = `#version 300 es
 precision mediump float;
 in vec2 v_local;
-in vec2 v_half_px;
+flat in vec2 v_half_px;
+flat in vec2 v_shadow;
 flat in vec3 v_color;
 flat in float v_car;
 flat in float v_load;
 uniform float u_alpha;
 uniform float u_detail;
 uniform float u_fine;
+uniform float u_pixel;
 // 頂点のシェーダーと同じ精度にそろえる（そろえないと、つなぐときに断られる）
 uniform highp float u_dot;
+uniform highp float u_zoom;
 out vec4 color;
+const vec3 GLASS = ${glslVec3(GLASS_COLOR)};
+// 角丸の長方形までの符号つきの距離（ピクセル）
+float box(vec2 p, vec2 half_px, float radius) {
+  vec2 q = abs(p) - (half_px - radius);
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+}
 void main() {
   vec3 c = v_color;
   if (u_dot > 0.5) {
     float r = length(v_local);
-    float edge = clamp(v_half_px.x + 0.5 - r, 0.0, 1.0);
+    float edge = clamp(0.5 - (r - v_half_px.x) / u_pixel, 0.0, 1.0);
     if (edge <= 0.0) {
       discard;
     }
@@ -120,31 +135,46 @@ void main() {
     color = vec4(rim, edge * u_alpha);
     return;
   }
-  // 角丸の長方形までの符号つきの距離（ピクセル）
-  float radius = min(v_half_px.y * 0.7, 3.0);
-  vec2 q = abs(v_local) - (v_half_px - radius);
-  float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
-  float edge = clamp(0.5 - dist, 0.0, 1.0);
-  if (edge <= 0.0) {
+  // 編成の前と後ろの端は、運転席のある丸い鼻先にする。ほかの端は角ばらせ、幌で隣の両につなぐ
+  bool front = v_car < 0.5 && v_local.x > 0.0;
+  bool rear = v_car > ${CARS_PER_TRAIN - 1}.0 - 0.5 && v_local.x < 0.0;
+  bool cab = front || rear;
+  float radius = v_half_px.y * mix(0.7, cab ? 1.0 : 0.3, u_detail);
+  float dist = box(v_local, v_half_px, radius);
+  float body = clamp(0.5 - dist / u_pixel, 0.0, 1.0);
+  bool gangway = !cab && u_detail > 0.0 && abs(v_local.y) < 0.6 * v_half_px.y
+    && abs(v_local.x) - v_half_px.x < ${GANGWAY} * u_zoom;
+  float cover = gangway ? max(body, u_detail) : body;
+  float shade = u_fine > 0.0 && cover < 1.0
+    ? 0.25 * u_fine * clamp(0.5 - 0.5 * box(v_local - v_shadow, v_half_px, radius), 0.0, 1.0)
+    : 0.0;
+  float alpha = cover + shade * (1.0 - cover);
+  if (alpha <= 0.0) {
     discard;
   }
-  vec3 body = dist > -1.0 && v_half_px.y >= 2.0 ? c * 0.7 : c;
   vec2 k = v_local / v_half_px;
-  if (dist <= -1.0 && v_half_px.y >= 2.0) {
-    // 窓の帯。細部では 4 つに分ける
-    float band = step(abs(k.x), ${WINDOW_BAND[0]}) * step(abs(k.y), ${WINDOW_BAND[1]});
-    float t = fract((k.x * 0.5 + 0.5) * 4.0);
-    float segments = band * step(0.14, t) * step(t, 0.86);
-    float window = mix(band, segments, u_fine) * u_detail;
-    // 先頭の車両の、進む向きの端の運転席の窓
-    float cab = (v_car < 0.5 ? 1.0 : 0.0) * step(${CAB_WINDOW[0]}, k.x) * step(abs(k.y), ${CAB_WINDOW[1]}) * u_detail;
-    // 窓は、混んだ列車ほど車体の色へ寄せて濃くする（段階 3 で窓の明るさの差が 0.4 倍ほどになる）
-    float windowMix = ${WINDOW_MIX} * (1.0 - ${LOAD_DARKEN} * v_load / 3.0);
-    body = mix(body, mix(c, vec3(1.0), windowMix), max(window, cab));
-    float roof = (1.0 - band) * (1.0 - step(${CAB_WINDOW[0]}, k.x)) * u_fine;
-    body = mix(body, mix(c, vec3(1.0), ${ROOF_LIGHTEN}), roof);
+  float side = abs(k.y);
+  float along = abs(k.x);
+  if (v_half_px.y >= 2.0) {
+    // 屋根は、混んだ列車ほど路線の色で埋まる
+    vec3 roof = mix(vec3(1.0), c, ${LOAD_DARKEN} * v_load / 3.0);
+    vec3 near = c;
+    if (cab && along > ${CAB_WINDOW[0]} && along < ${CAB_WINDOW[1]} && side < ${CAB_WINDOW[2]}) {
+      near = GLASS;
+    } else if (side < ${ROOF[1]} && along < (cab ? ${CAB_ROOF_END} : ${ROOF[0]})) {
+      // 冷房の箱を 1 両に 2 つ
+      bool unit = side < 0.3 && along > 0.26 && along < 0.56;
+      near = unit ? mix(roof, roof * 0.82, u_fine) : roof;
+    }
+    if (cab && side > 0.3 && side < 0.72 && along > 0.94) {
+      near = mix(near, front ? ${glslVec3(HEADLIGHT_COLOR)} : ${glslVec3(BRAKE_COLOR)}, u_fine);
+    }
+    c = mix(c, near, u_detail) * (1.0 - 0.3 * clamp(dist + 1.25, 0.0, 1.0));
   }
-  color = vec4(body, edge * u_alpha);
+  if (gangway) {
+    c = mix(vec3(0.33, 0.36, 0.4), c, body);
+  }
+  color = vec4(mix(vec3(0.235, 0.25, 0.263), c, cover / alpha), alpha * u_alpha);
 }`;
 
 export class TrainLayer {
@@ -153,7 +183,7 @@ export class TrainLayer {
   readonly #vao: WebGLVertexArrayObject;
   readonly #instances: WebGLBuffer;
   readonly #u: Record<
-    "offset" | "zoom" | "viewport" | "alpha" | "dot" | "detail" | "fine",
+    "offset" | "zoom" | "viewport" | "alpha" | "dot" | "detail" | "fine" | "pixel",
     WebGLUniformLocation | null
   >;
   // WebGL に SharedArrayBuffer を直に渡せないブラウザがあるので、枠の中身をここに写してから送る
@@ -180,6 +210,7 @@ export class TrainLayer {
       dot: gl.getUniformLocation(program, "u_dot"),
       detail: gl.getUniformLocation(program, "u_detail"),
       fine: gl.getUniformLocation(program, "u_fine"),
+      pixel: gl.getUniformLocation(program, "u_pixel"),
     };
     this.#vao = gl.createVertexArray();
     gl.bindVertexArray(this.#vao);
@@ -218,6 +249,7 @@ export class TrainLayer {
     header: SnapshotHeader,
     words: Uint32Array,
     now: number,
+    paths?: TrainPaths,
   ): number {
     const count = Math.min(header.trainCarCount, Math.floor(words.length / layout.moverWords));
     this.cars = count;
@@ -241,6 +273,7 @@ export class TrainLayer {
       },
       now,
       this.#floats,
+      paths,
     );
     this.first = {
       x: header.trainBaseCx * CHUNK_SIDE + (this.#floats[layout.mover.x] ?? 0),
@@ -259,6 +292,7 @@ export class TrainLayer {
     );
     gl.uniform1f(this.#u.detail, weights.detail);
     gl.uniform1f(this.#u.fine, weights.fine);
+    gl.uniform1f(this.#u.pixel, viewport.width / gl.drawingBufferWidth);
     gl.enable(gl.BLEND);
     // 色だけを重ね、フレームバッファのアルファは 1 のまま保つ（キャンバスがページの背景と混ざって白く飛ばないように）
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
