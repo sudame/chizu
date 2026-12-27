@@ -124,9 +124,9 @@ test("街の状態のない保存データは、記録を再生して同じ街�
   await expect(game.saveOpen).toHaveAttribute("data-rules-changed", "false");
 });
 
-test("状態ハッシュが食い違っても読み込み、規則が変わったと示す", async ({ page, game }) => {
+test("再生した街のハッシュが違っても読み込み、規則が変わったと示す", async ({ page, game }) => {
   const saved = await saveToSlot1(page, game);
-  await editSlot1(page, { stateHash: "0000000000000000" });
+  await editSlot1(page, { dropState: true, stateHash: "0000000000000000" });
   await game.openSlot("manual-1");
   await expect(game.saveOpen).toHaveAttribute("data-rules-changed", "true");
   await expect(game.saveOpen).toHaveAttribute("data-from-state", "false");
@@ -147,6 +147,28 @@ test("形式の版が違う保存データは、読めないと示す", async ({
   await expect(slot(page, "manual-1")).toBeFocused();
   await expect(slot(page, "manual-1")).toHaveClass(/primary/);
 });
+
+for (const key of ["Control+s", "Meta+s"]) {
+  test(`${key} で保存の画面が開き、ブラウザの保存は出ない`, async ({ page, game }) => {
+    await game.start();
+    await page.evaluate(() => {
+      window.addEventListener("keydown", (event) => {
+        if (event.key === "s") {
+          document.body.dataset.prevented = String(event.defaultPrevented);
+        }
+      });
+    });
+    await page.keyboard.press(key);
+    await expect(page.locator("#save-dialog")).toBeVisible();
+    await expect(page.locator("body")).toHaveAttribute("data-prevented", "true");
+    // 開いているあいだにもう一度押しても、ブラウザに渡さない
+    await page.evaluate(() => delete document.body.dataset.prevented);
+    await page.keyboard.press(key);
+    await expect(page.locator("body")).toHaveAttribute("data-prevented", "true");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#save-dialog")).toBeHidden();
+  });
+}
 
 test("値の壊れた保存データは壊れていると示し、ほかの枠は読み込める", async ({ page, game }) => {
   const save = buildCity([], 1);

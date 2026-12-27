@@ -1,16 +1,17 @@
 import { describe, expect, test } from "vitest";
-import { keyAction, PanKeys } from "./keys.ts";
+import { isSaveKey, keyAction, PanKeys, shortcutText } from "./keys.ts";
 
 const press = (
   code: string,
   key = "",
-  mods: Partial<Record<"ctrlKey" | "metaKey", boolean>> = {},
+  mods: Partial<Record<"ctrlKey" | "metaKey" | "altKey" | "shiftKey", boolean>> = {},
 ) => ({
   code,
   key,
   ctrlKey: false,
   metaKey: false,
   altKey: false,
+  shiftKey: false,
   ...mods,
 });
 
@@ -30,6 +31,23 @@ describe("keyAction", () => {
     expect(keyAction(press("Minus", "-", { metaKey: true }))).toBeNull();
     expect(new PanKeys().press(press("KeyS", "s", { ctrlKey: true }))).toBe(false);
   });
+});
+
+describe("isSaveKey", () => {
+  test("Ctrl か ⌘ と S だけで、Shift や Alt を足したものは含まない", () => {
+    expect(isSaveKey(press("KeyS", "s", { ctrlKey: true }))).toBe(true);
+    expect(isSaveKey(press("KeyS", "s", { metaKey: true }))).toBe(true);
+    // CapsLock が入っている
+    expect(isSaveKey(press("KeyS", "S", { ctrlKey: true }))).toBe(true);
+    expect(isSaveKey(press("KeyS", "s"))).toBe(false);
+    expect(isSaveKey(press("KeyS", "S", { ctrlKey: true, shiftKey: true }))).toBe(false);
+    expect(isSaveKey(press("KeyS", "s", { ctrlKey: true, altKey: true }))).toBe(false);
+  });
+});
+
+test("キーの書き方は、機種に合わせる", () => {
+  expect(shortcutText("S", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")).toBe("⌘ S");
+  expect(shortcutText("S", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).toBe("Ctrl S");
 });
 
 describe("PanKeys", () => {

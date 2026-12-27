@@ -265,6 +265,7 @@ pub struct World {
     /// 収支の 1 日あたりの見込みのうち、24 で割り切れずに次の時間へ持ち越した額。`0..24` である。
     ledger_carry: i64,
     /// 街が借りている額。
+    #[serde(default)]
     loan: u32,
     network: Network,
     population: Population,

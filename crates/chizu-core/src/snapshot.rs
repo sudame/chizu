@@ -9,7 +9,9 @@
 //! ```text
 //! 先頭       b"CHIZUSTA"（8 バイト）
 //! 版         u32（リトルエンディアン）
-//! 検査の値   u64（リトルエンディアン）。中身のバイト列の xxh3（64 ビット）
+//! 検査の値   u64（リトルエンディアン）。このあとのバイト列の xxh3（64 ビット）
+//! 形の長さ   u32（リトルエンディアン）
+//! 形         World の欄の名前と型（[`shape::Shape`]）
 //! 中身       World を postcard で書いたもの
 //! ```
 //!
@@ -20,24 +22,120 @@
 //! postcard は欄を宣言の順に書き、整数は可変長、列は要素数のあとに要素を順に書く。
 //! 状態の表は `BTreeMap` と `Vec` だけなので、同じ街からは同じバイト列になる。
 //!
-//! 状態に欄を足したり、欄の型や順番を変えたりしたら、古いバイト列は同じようには読めなくなる。
-//! そのときは [`SNAPSHOT_VERSION`] を上げる。古い版のバイト列は読み替えずに断り、保存データの側は記録を再生する。
-//! 上げ忘れに気づけるよう、ゴールデンの街を書き出したバイト列のハッシュを `tests/golden/snapshot.hash` に固定してある。
+//! # 前の形の街を開く
+//!
+//! 遊んでいる街を更新のたびに記録から作り直すと、日数に比例して待たせるうえ、計算の規則が変わっていれば
+//! 別の街になる。そのため、状態の形が変わっても、前の形のバイト列をそのまま読めるように保つ。
+//! 添えてある形がいまの型の形と違えば、欄を名前で突き合わせて読む（[`read`]）。形が変わっただけなら版は上げない。
+//!
+//! - 欄を足す：`#[serde(default)]` か `#[serde(default = "...")]` を付け、前からある街での値を決める。
+//! - 欄を消す：`tests/snapshot_compat.rs` の `REMOVED` に足す。
+//! - 並べ替える、整数の幅を広げる、`Option` で包む：何もしなくてよい。
+//! - 欄か変種の名前を変える：[`RENAMED`] に足す。serde の `alias` は使わない。
+//! - 種類の数だけ並ぶ配列を伸ばす：`#[serde(deserialize_with = "crate::snapshot::padded")]` を付ける。
+//! - 型を変える：`deserialize_with` で前の型も受ける。`is_human_readable()` が真のときだけ前の形がありうる。
+//!   偽のときは、いまの型をそのまま読む。
+//! - 前の値のままでは中身の意味が合わない：[`SNAPSHOT_VERSION`] を上げ、`from_snapshot_where` で、
+//!   古い版から読んだ街を `check_refs` の前に直す。
+//!
+//! これまでの形は `tests/snapshot-shapes/` に貯めてあり、`tests/snapshot_compat.rs` が、どの形も読めることを
+//! 確かめる。`tests/old-cities/` の前の版の街は、開いて続きを進められることまで確かめる。
+//! 読み替えられないバイト列は断り、保存データの側が記録を再生する。
 
 use core::fmt;
 
+use std::sync::OnceLock;
+
+use serde::de::{Deserialize, DeserializeOwned, Deserializer};
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::routing::GraphError;
 use crate::world::World;
+
+mod read;
+#[cfg(any(test, feature = "test-util"))]
+pub mod samples;
+mod shape;
+
+use read::{Input, Reader};
+use shape::Shape;
 
 const MAGIC: &[u8; 8] = b"CHIZUSTA";
 
 /// 先頭、版、検査の値を合わせた長さ。
 const HEADER_LEN: usize = 8 + 4 + 8;
 
-/// 書き出す形式の版。
+/// 書き出す形式の版。形を変えただけでは上げない。
 pub const SNAPSHOT_VERSION: u32 = 65;
+
+/// 形を添えずに書いていた版と、その形。
+const SHAPES_BEFORE_65: &[(u32, &[u8])] = &[
+    (61, include_bytes!("snapshot/shapes/61.bin")),
+    (62, include_bytes!("snapshot/shapes/62.bin")),
+    (63, include_bytes!("snapshot/shapes/63.bin")),
+    (64, include_bytes!("snapshot/shapes/64.bin")),
+];
+
+/// 名前を変えた欄と変種。型の名前、前の名前、いまの名前の順に並べる。
+const RENAMED: &[(&str, &str, &str)] = &[
+    // 読み替えのテスト（`tests::New`）で使う。
+    #[cfg(test)]
+    ("New", "before", "after"),
+];
+
+/// いまの [`World`] の形と、それを書き出したもの。
+fn world_shape() -> &'static (Shape, Vec<u8>) {
+    static SHAPE: OnceLock<(Shape, Vec<u8>)> = OnceLock::new();
+    SHAPE.get_or_init(|| {
+        let shape = Shape::of::<World>();
+        let bytes = shape.encode();
+        (shape, bytes)
+    })
+}
+
+/// `shape` の形で書いた街の中身 `body` を読む。
+fn read_world(shape: &[u8], body: &[u8]) -> Result<World, SnapshotError> {
+    let (current, current_bytes) = world_shape();
+    if shape == current_bytes.as_slice() {
+        return read_body(current, false, body);
+    }
+    let old = Shape::decode(shape);
+    let old = old.ok_or_else(|| SnapshotError::Decode("形を読めない".to_owned()))?;
+    read_body(&old, true, body)
+}
+
+/// `by_name` が偽なら、`shape` は `T` の形と同じである。
+fn read_body<T: DeserializeOwned>(
+    shape: &Shape,
+    by_name: bool,
+    body: &[u8],
+) -> Result<T, SnapshotError> {
+    let mut input = Input {
+        bytes: body,
+        shape,
+        by_name,
+    };
+    let value = T::deserialize(Reader::Read(&mut input, shape.root()))
+        .map_err(|e| SnapshotError::Decode(e.0))?;
+    match input.bytes.len() {
+        0 => Ok(value),
+        n => Err(SnapshotError::TrailingBytes(n)),
+    }
+}
+
+/// 要素の種類が増えて伸びた配列を読む。前の形で足りない分は、既定の値で埋める。
+pub(crate) fn padded<'de, D, T, const N: usize>(d: D) -> Result<[T; N], D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+    [T; N]: Deserialize<'de>,
+{
+    if !d.is_human_readable() {
+        return <[T; N]>::deserialize(d);
+    }
+    let mut old = Vec::<T>::deserialize(d)?.into_iter();
+    Ok(std::array::from_fn(|_| old.next().unwrap_or_default()))
+}
 
 /// 街の状態を読み戻せない理由。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,7 +164,7 @@ impl fmt::Display for SnapshotError {
             SnapshotError::BadMagic => write!(f, "街の状態の先頭が違う"),
             SnapshotError::UnsupportedVersion(v) => write!(
                 f,
-                "街の状態の形式の版 {v} は読めない（読めるのは {SNAPSHOT_VERSION}）"
+                "街の状態の形式の版 {v} は読めない（いまの版は {SNAPSHOT_VERSION}）"
             ),
             SnapshotError::Checksum => write!(f, "街の状態が壊れている（検査の値が合わない）"),
             SnapshotError::Decode(e) => write!(f, "街の状態を読めない：{e}"),
@@ -83,12 +181,16 @@ impl fmt::Display for SnapshotError {
 impl World {
     /// 街の状態をバイト列に書き出す。
     pub fn to_snapshot(&self) -> Vec<u8> {
-        let body = postcard::to_allocvec(self).expect("街の状態を書き出せない");
-        let mut out = Vec::with_capacity(HEADER_LEN + body.len());
+        let shape = &world_shape().1;
+        let mut out = Vec::new();
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&SNAPSHOT_VERSION.to_le_bytes());
-        out.extend_from_slice(&xxh3_64(&body).to_le_bytes());
-        out.extend_from_slice(&body);
+        out.extend_from_slice(&[0; 8]);
+        out.extend_from_slice(&(shape.len() as u32).to_le_bytes());
+        out.extend_from_slice(shape);
+        let mut out = postcard::to_extend(self, out).expect("街の状態を書き出せない");
+        let checksum = xxh3_64(&out[HEADER_LEN..]);
+        out[HEADER_LEN - 8..HEADER_LEN].copy_from_slice(&checksum.to_le_bytes());
         out
     }
 
@@ -111,7 +213,8 @@ impl World {
             .split_first_chunk::<4>()
             .ok_or_else(|| SnapshotError::Decode("版が途中で切れている".to_owned()))?;
         let version = u32::from_le_bytes(*version);
-        if version != SNAPSHOT_VERSION {
+        let known = SHAPES_BEFORE_65.iter().find(|(v, _)| *v == version);
+        if version < 65 && known.is_none() || version > SNAPSHOT_VERSION {
             return Err(SnapshotError::UnsupportedVersion(version));
         }
         let (checksum, body) = rest
@@ -120,11 +223,14 @@ impl World {
         if u64::from_le_bytes(*checksum) != xxh3_64(body) {
             return Err(SnapshotError::Checksum);
         }
-        let (mut world, left) = postcard::take_from_bytes::<World>(body)
-            .map_err(|e| SnapshotError::Decode(e.to_string()))?;
-        if !left.is_empty() {
-            return Err(SnapshotError::TrailingBytes(left.len()));
-        }
+        let (shape, body) = match known {
+            Some((_, shape)) => (*shape, body),
+            None => body
+                .split_first_chunk::<4>()
+                .and_then(|(len, rest)| rest.split_at_checked(u32::from_le_bytes(*len) as usize))
+                .ok_or_else(|| SnapshotError::Decode("形が途中で切れている".to_owned()))?,
+        };
+        let mut world = read_world(shape, body)?;
         world.check_refs()?;
         world.restore_derived();
         if !accept(&world) {
@@ -233,7 +339,169 @@ pub(crate) mod big_array {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use serde::{Deserialize, Serialize};
+
+    use super::shape::Node;
     use super::*;
+
+    #[derive(Serialize, Deserialize)]
+    enum OldKind {
+        Gone,
+        Sized { size: u8 },
+        Plain(u16),
+    }
+
+    #[derive(Serialize, Deserialize)]
+    struct Old {
+        gone: BTreeMap<u8, Vec<(OldKind, i64)>>,
+        before: i32,
+        narrow: u16,
+        always: u8,
+        flags: [bool; 2],
+        fare: u16,
+        kinds: Vec<OldKind>,
+        last: bool,
+    }
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    enum NewKind {
+        Added,
+        Plain(u32),
+        Sized {
+            #[serde(default)]
+            extra: Option<u8>,
+            size: u8,
+        },
+    }
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Fares {
+        city: u16,
+        lines: Vec<u16>,
+    }
+
+    /// 前は数だけだった運賃も受ける。
+    fn fares<'de, D: Deserializer<'de>>(d: D) -> Result<Fares, D::Error> {
+        if !d.is_human_readable() {
+            return Fares::deserialize(d);
+        }
+        struct Either;
+        impl<'de> serde::de::Visitor<'de> for Either {
+            type Value = Fares;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("運賃")
+            }
+            fn visit_u64<E: serde::de::Error>(self, city: u64) -> Result<Fares, E> {
+                Ok(Fares {
+                    city: city as u16,
+                    lines: Vec::new(),
+                })
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Fares, A::Error> {
+                Fares::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+            }
+        }
+        d.deserialize_any(Either)
+    }
+
+    fn seven() -> u32 {
+        7
+    }
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct New {
+        last: bool,
+        #[serde(default = "seven")]
+        added: u32,
+        kinds: Vec<NewKind>,
+        narrow: u64,
+        always: Option<u8>,
+        #[serde(deserialize_with = "padded")]
+        flags: [bool; 3],
+        #[serde(deserialize_with = "fares")]
+        fare: Fares,
+        after: i32,
+    }
+
+    #[test]
+    fn a_changed_type_is_read_by_name() {
+        let old = Old {
+            gone: BTreeMap::from([(1, vec![(OldKind::Gone, -5), (OldKind::Plain(300), 1 << 40)])]),
+            before: -70_000,
+            narrow: 40_000,
+            always: 200,
+            flags: [false, true],
+            fare: 12,
+            kinds: vec![OldKind::Plain(500), OldKind::Sized { size: 9 }],
+            last: true,
+        };
+        let body = postcard::to_allocvec(&old).unwrap();
+        let shape = Shape::decode(&Shape::of::<Old>().encode()).unwrap();
+        let new: New = read_body(&shape, true, &body).unwrap();
+        let expected = New {
+            last: true,
+            added: 7,
+            kinds: vec![
+                NewKind::Plain(500),
+                NewKind::Sized {
+                    extra: None,
+                    size: 9,
+                },
+            ],
+            narrow: 40_000,
+            always: Some(200),
+            flags: [false, true, false],
+            fare: Fares {
+                city: 12,
+                lines: Vec::new(),
+            },
+            after: -70_000,
+        };
+        assert_eq!(new, expected);
+
+        // いまの形で書いたものは、並びの順でも名前でも同じに読める。
+        let body = postcard::to_allocvec(&expected).unwrap();
+        let shape = Shape::of::<New>();
+        for by_name in [false, true] {
+            assert_eq!(read_body::<New>(&shape, by_name, &body).unwrap(), expected);
+        }
+    }
+
+    /// 既定の値を決めずに足した欄は、黙って埋めずに断る。
+    #[test]
+    fn a_field_without_a_default_is_refused() {
+        #[derive(Debug, Serialize, Deserialize)]
+        struct Before {
+            a: u8,
+        }
+        #[derive(Debug, Serialize, Deserialize)]
+        struct After {
+            a: u8,
+            b: u8,
+        }
+        let body = postcard::to_allocvec(&Before { a: 1 }).unwrap();
+        let read = read_body::<After>(&Shape::of::<Before>(), true, &body);
+        assert!(matches!(read, Err(SnapshotError::Decode(m)) if m.contains("`b`")));
+    }
+
+    #[test]
+    fn a_broken_body_is_refused() {
+        let shape = Shape::of::<Vec<(u8, i64)>>();
+        let read = |body: &[u8]| read_body::<Vec<(u8, i64)>>(&shape, true, body);
+        assert_eq!(read(&[1, 5, 3]).unwrap(), [(5, -2)]);
+        assert_eq!(read(&[1, 5, 3, 0]), Err(SnapshotError::TrailingBytes(1)));
+        // 細工した形でも、読むのが終わらなくなったり、スタックがあふれたりしない。
+        let decode = |nodes: Vec<Node>| Shape::decode(&postcard::to_allocvec(&nodes).unwrap());
+        assert_eq!(decode(vec![Node::Unit, Node::Array(u32::MAX, 0)]), None);
+        assert_eq!(decode(vec![Node::Option(0)]), None);
+        let deep = std::iter::once(Node::Bool).chain((0..300_000).map(Node::Newtype));
+        assert_eq!(decode(deep.collect()), None);
+        for body in [&[][..], &[1, 5], &[0xff; 11], &[200, 1, 5, 3]] {
+            assert!(matches!(read(body), Err(SnapshotError::Decode(_))));
+        }
+    }
 
     /// 検査の値を通ったまま網の整合が崩れた状態は、panic せず `Network` で断る。
     #[test]

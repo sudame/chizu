@@ -3,7 +3,7 @@
 //! 路線は、バスが通る道を交差点から交差点までの直線に分けて渡す。行きと帰りで同じ道を通るなら、1 つにまとめる。
 //! 道は路線か道路が変わったときだけ求め直す。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chizu_core::rail::bus::BUS_STOP_COST;
 use chizu_core::rail::choice::tile_distance_mm;
@@ -139,12 +139,23 @@ pub fn network(world: &World, routes: &Routes) -> Vec<f64> {
     out
 }
 
-/// 歩いて乗り換えられるバス停と駅の組を、組ごとに `[a の x, y, b の x, y]` で返す。バス停はバスの停まるマス、駅は
-/// 相手に近いほうの出入口のマスである。
+/// 同じ 2 本の路線を乗り換えられる所が、このマス数より近くにもう 1 つあれば、歩いて乗り換える組を地図に出さない。
+const CHANGE_APART_TILES: i64 = 100;
+
+/// 歩いて乗り換えられる 2 か所と、それぞれのマス。
+type Walk = ((StationId, TilePos), (StationId, TilePos));
+
+/// 地図に出す、歩いて乗り換えられるバス停と駅の組を、組ごとに `[a の x, y, b の x, y]` で返す。バス停はバスの停まるマス、
+/// 駅は相手に近いほうの出入口のマスである。すべての組は出さず、[`thinned`] で絞る。
 pub fn changes(world: &mut World) -> Vec<f64> {
-    let pairs = world
-        .rail_planner()
-        .map_or_else(Vec::new, |p| p.change_pairs());
+    let Some(planner) = world.rail_planner() else {
+        return Vec::new();
+    };
+    let pairs = planner.change_pairs();
+    let lines: Vec<BTreeSet<StationId>> = planner
+        .running_lines()
+        .map(|l| l.stops.iter().map(|s| s.station).collect())
+        .collect();
     let spots = |id: StationId| {
         if id.is_bus() {
             world.bus_spot(id).map(|p| p.tile).into_iter().collect()
@@ -152,16 +163,65 @@ pub fn changes(world: &mut World) -> Vec<f64> {
             world.station_doors(id)
         }
     };
-    pairs
+    let walks = pairs
         .into_iter()
         .filter_map(|(a, b)| {
             let (from, to) = (spots(a), spots(b));
             let pairs = from.iter().flat_map(|a| to.iter().map(move |b| [*a, *b]));
-            pairs.min_by_key(|[a, b]| tile_distance_mm(*a, *b))
+            let [from, to] = pairs.min_by_key(|[a, b]| tile_distance_mm(*a, *b))?;
+            Some(((a, from), (b, to)))
         })
-        .flatten()
+        .collect();
+    let spot = |id| spots(id).first().copied();
+    thinned(walks, &lines, spot)
+        .into_iter()
+        .flat_map(|(a, b)| [a.1, b.1])
         .flat_map(|t| [t.x as f64, t.y as f64])
         .collect()
+}
+
+/// 歩いて乗り換えられる組 `walks` のうち、近くにほかの乗り換え方がない路線どうしをつなぐ組だけを、元の順で返す。
+///
+/// 停留所の多い街ですべての組を出すと、点の網で地図が埋まり、どこで路線がつながるかが読めない。路線の組ごとに、
+/// 同じ停留所での乗り換えを先に、歩く組を近い順に見て、[`CHANGE_APART_TILES`] 以内にもう乗り換えられる所があれば外す。
+/// `lines` は路線ごとの止まる所、`spot` は停留所か駅のマスである。
+fn thinned(
+    mut walks: Vec<Walk>,
+    lines: &[BTreeSet<StationId>],
+    spot: impl Fn(StationId) -> Option<TilePos>,
+) -> Vec<Walk> {
+    let order: BTreeMap<_, _> = walks
+        .iter()
+        .enumerate()
+        .map(|(i, (a, b))| ((a.0, b.0), i))
+        .collect();
+    let near = |a: TilePos, b: TilePos| {
+        let (dx, dy) = (a.x - b.x, a.y - b.y);
+        dx * dx + dy * dy < CHANGE_APART_TILES * CHANGE_APART_TILES
+    };
+    let on = |id: StationId| (0..lines.len()).filter(move |i| lines[*i].contains(&id));
+    // 路線の組ごとの、もう乗り換えられる所
+    let mut known: BTreeMap<(usize, usize), Vec<TilePos>> = BTreeMap::new();
+    walks.sort_by_key(|(a, b)| (tile_distance_mm(a.1, b.1), a.0, b.0));
+    walks.retain(|(a, b)| {
+        let mut needed = false;
+        for (i, j) in on(a.0).flat_map(|i| on(b.0).map(move |j| (i.min(j), i.max(j)))) {
+            if i == j {
+                continue;
+            }
+            let places = known.entry((i, j)).or_insert_with(|| {
+                let shared = lines[i].intersection(&lines[j]);
+                shared.filter_map(|id| spot(*id)).collect()
+            });
+            if !places.iter().any(|p| near(*p, a.1)) {
+                places.push(a.1);
+                needed = true;
+            }
+        }
+        needed
+    });
+    walks.sort_by_key(|(a, b)| order[&(a.0, b.0)]);
+    walks
 }
 
 /// 混み具合と乗る人の数を、`[バス停の数, 路線の数]`、バス停ごとの `[添え字, 世代, 待っている人, 乗った人（積み上げ）,
@@ -265,6 +325,41 @@ mod tests {
         sim.submit(c).unwrap();
         let r = sim.take_reports().pop().unwrap();
         assert_eq!(r.outcome, chizu_core::ApplyOutcome::Applied, "{:?}", r.note);
+    }
+
+    /// 歩く組を、近くにほかの乗り換え方がない路線どうしにだけ残す。
+    #[test]
+    fn walks_are_kept_only_where_lines_have_no_other_change_nearby() {
+        let id = |index| StationId {
+            index,
+            generation: 0,
+        };
+        // 0〜2 は北の路線、10〜12 は 10 マス南の路線の停留所。20 は両方が停まれる所
+        let spot = |s: StationId| {
+            Some(match s.index {
+                i @ 0..=2 => at(i64::from(i) * 60, 0),
+                i @ 10..=12 => at(i64::from(i - 10) * 60 + i64::from(i - 10), 10),
+                _ => at(0, 40),
+            })
+        };
+        let walk = |a, b| ((id(a), spot(id(a)).unwrap()), (id(b), spot(id(b)).unwrap()));
+        let all = vec![walk(0, 10), walk(1, 11), walk(2, 12)];
+        let kept = |lines: &[&[u32]]| {
+            let lines: Vec<_> = lines
+                .iter()
+                .map(|l| l.iter().map(|i| id(*i)).collect())
+                .collect();
+            let walks = thinned(all.clone(), &lines, spot).into_iter();
+            walks.map(|(a, _)| a.0.index).collect::<Vec<_>>()
+        };
+        // いちばん近い組と、そこから遠い組を残し、あいだの組は外す
+        assert_eq!(kept(&[&[0, 1, 2], &[10, 11, 12]]), [0, 2]);
+        // 同じ停留所で乗り換えられる所の近くでは出さず、遠い所では出す
+        assert_eq!(kept(&[&[20, 0, 1, 2], &[20, 10, 11, 12]]), [2]);
+        // 間の停留所にだけ別の路線も停まれば、その路線へ乗り換える組を残す
+        assert_eq!(kept(&[&[0, 1, 2], &[10, 11, 12], &[11]]), [0, 1, 2]);
+        // 同じ路線の停留所どうしは出さない
+        assert_eq!(kept(&[&[0, 1, 2, 10, 11, 12]]), [0u32; 0]);
     }
 
     /// 曲がり角のある道に、往復の路線を引いた街。
@@ -391,16 +486,15 @@ mod tests {
         assert_eq!(s.len(), 2 + 2 * STATS_STOP + STATS_LINE + 2);
     }
 
-    /// 別の路線の停留所が近くにできると、歩いて乗り換えられる組が増える。
+    /// 別の路線の停留所が近くにできると、歩いて乗り換えられる組を出す。
     #[test]
     fn stops_of_another_line_nearby_can_be_changed_to() {
         let mut sim = town();
         assert!(sim.change_walks().is_empty());
         let (from, to) = (at(20, 0), at(40, 12));
         submit(&mut sim, Command::CreateBusLine { from, to });
-        let pairs: Vec<Vec<f64>> = sim.change_walks().chunks(4).map(<[f64]>::to_vec).collect();
-        assert!(pairs.contains(&vec![8.0, 0.0, 20.0, 0.0]), "{pairs:?}");
-        assert!(pairs.contains(&vec![40.0, 24.0, 40.0, 12.0]), "{pairs:?}");
+        // もう一方の端（(40, 24) と (40, 12)）も歩けるが、近くで同じ 2 本を乗り換えられるので出さない。
+        assert_eq!(sim.change_walks(), [8.0, 0.0, 20.0, 0.0]);
         // バスを 1 台も走らせない路線には乗り換えられない。
         let line = sim.world().rail().bus_lines().last().unwrap().0;
         submit(&mut sim, Command::SetLineTrains { line, trains: 0 });

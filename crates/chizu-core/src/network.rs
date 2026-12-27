@@ -289,6 +289,7 @@ pub struct Node {
     pub no_crosswalk: u8,
     /// 右折レーンのある腕の向き。`no_crosswalk` と同じ持ち方である。立っている腕の区間は、このノードへ
     /// 向かう向きの [`Segment::turn`] を持つ。
+    #[serde(default)]
     pub turn_lanes: u8,
     /// 「外の世界」につながるノードか。
     pub outside: bool,
@@ -319,6 +320,7 @@ pub struct Segment {
     pub lanes: Vec<LaneId>,
     /// 向き（[`Dir`]）ごとの、終わりの交差点の手前にだけある右折レーン。リンクの全長にある車線ではないので、
     /// `lanes` と [`Network::link_lanes`] には入れない。
+    #[serde(default)]
     pub turn: [Option<LaneId>; 2],
     /// 区間を足したときの網の版（[`Network::version`]）。区間を足した変更を終えると版が上がるので、
     /// 版が `v` だったときにあった区間は、この値が `v` より小さい。

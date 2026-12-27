@@ -1,6 +1,7 @@
 // 街の画像を SNS に送る画面。写す範囲は、実際の画像の札を見比べて選ぶ。
 // スマホでは端末の共有の画面に画像ごと渡し、パソコンでは画像をコピーしてから SNS の投稿の画面を開く。
 
+import { shortcutText } from "./keys.ts";
 import type { ShareScope } from "./share-image.ts";
 
 export const SHARE_ADDRESS = "chizu.sudame.net";
@@ -76,9 +77,7 @@ export function setupShare(deps: ShareDeps): void {
   const touch = matchMedia("(hover: none) and (pointer: coarse)").matches;
   native.hidden = !hasNative;
   find<HTMLElement>("#share-web").hidden = hasNative && touch;
-  find<HTMLElement>("#share-paste-key").textContent = /Mac|iPhone|iPad/.test(navigator.userAgent)
-    ? "⌘ V"
-    : "Ctrl V";
+  find<HTMLElement>("#share-paste-key").textContent = shortcutText("V");
 
   let blobs: Record<ShareScope, Blob> | null = null;
   let doneTimer: ReturnType<typeof setTimeout> | undefined;

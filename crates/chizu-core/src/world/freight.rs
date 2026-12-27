@@ -116,6 +116,7 @@ pub(super) struct Freight {
     /// 出発の時刻の順に並ぶ。同じ時刻の同じ片道の便は、続きの番号で分ける。
     waiting: BTreeSet<(Tick, Haul, u32)>,
     /// 工場と店の、行きの便が走った時間（tick）を均した値。まだ 1 便も着いていない建物は持たない。
+    #[serde(default)]
     times: BTreeMap<BuildingId, u32>,
 }
 

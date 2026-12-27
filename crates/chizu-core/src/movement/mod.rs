@@ -957,6 +957,7 @@ pub struct Finished {
     /// 行き先に着いたか。次の区切りの経路が見つからず消えた移動と、通れなくなって消えた移動は `false`。
     pub reached: bool,
     /// 走る途中で止まったままになり、行き先に着いたことにした車か。
+    #[serde(default)]
     pub rescued: bool,
     pub departed: Tick,
     /// 移動の手段。
