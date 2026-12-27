@@ -566,6 +566,15 @@ impl Rail {
         (now >= until && spaced).then(|| calls[(b.next as usize + 1) % calls.len()].station)
     }
 
+    /// バスごとの、いま向かっているか停まっている停留所と、その次に向かう停留所。
+    pub(crate) fn bus_next_stops(&self) -> impl Iterator<Item = (&Bus, StationId, StationId)> {
+        self.bus.buses.iter().filter_map(|(_, b)| {
+            let calls = self.bus.lines.get(b.line)?.calls();
+            let at = |k: usize| calls[k % calls.len()].station;
+            Some((b, at(b.next as usize), at(b.next as usize + 1)))
+        })
+    }
+
     /// バス `id` が、車線に空きがなくて出られなかった。`until` にまた試す。続けて出られなかった回数を返す。
     pub(crate) fn bus_retries(&mut self, id: TrainId, until: u64) -> u16 {
         let b = self.bus.buses.get_mut(id).expect("バスがない");

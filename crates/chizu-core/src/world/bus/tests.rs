@@ -518,3 +518,27 @@ fn a_busy_street_can_become_a_bus_street_and_back() {
         }
     }
 }
+
+/// 先に探しておいた経路で出ても、出るときに探したときと同じになる。
+#[test]
+fn routes_found_ahead_do_not_change_the_buses() {
+    use crate::movement::Ahead;
+    for kind in [RoadKind::Medium, RoadKind::Bus] {
+        let (mut w, _) = jammed_town(kind, SimSpeed::MAX);
+        let mut plain = w.clone();
+        let mut found = 0;
+        for t in 0..1200 {
+            if t % 2 == 0 {
+                drive_along(&mut w);
+                drive_along(&mut plain);
+            }
+            found += w.bus_legs_before(Tick(w.tick.0 + 20)).len();
+            w.step();
+            plain.router.router.ahead = Ahead::default();
+            plain.router.router.for_buses().ahead = Ahead::default();
+            plain.step();
+        }
+        assert!(found > 0, "先に探すバスがない");
+        assert_eq!(w.state_hash(), plain.state_hash(), "{kind:?}");
+    }
+}

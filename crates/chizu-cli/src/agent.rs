@@ -95,6 +95,7 @@ observe の unlocks: 人口のマイルストーンで使えるようになる�
   what の FacilityLevel は、発電所と浄水場をその level に上げられることを、Policy は、政策 policy を入れられることを、Landmark は、名所 kind を建てられることを表す。いまの段階は land.milestone にある。
 observe の policies: 街の政策（SetPolicy）ごとの、policy、on（入れているか）、unlocked（入れられるか）、milestone（要る人口の段階）、
   costPerDay（入れたときの、いまの街での 1 日の費用。切っていても出す）。入れている政策の費用の合計は financesPerDay.policies にある。
+observe の financesPerDay.schooledTaxes: taxes.Residential のうち、学校で増えた分。教育（publicServices.education）が満足に届く家の人は、まったく届かない家の人の 1.5 倍を稼ぐ。
 observe の fires（火事。人口が 8,000 を超えると起き始める）:
   burning 燃えている建物の、at（道路に面したマス）、zone、ticksLeft（燃え終わるまでの tick）、cover（消防の届き方。消し止める割合（%）でもある）。
   saved24h と burnt24h 直近の 1 日に、消し止めた建物と焼け落ちた建物のあったマス。焼け落ちると空き地に戻り、需要があればまた建つ。
@@ -2640,6 +2641,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
     let finances = world.finances();
     let Finances {
         taxes,
+        schooled_taxes,
         parking_fees,
         road_upkeep,
         facility_upkeep,
@@ -2698,6 +2700,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
             "expenses": finances.expenses().0,
             "net": finances.net().0,
             "taxes": by_zone(|z| taxes[z.index()].0),
+            "schooledTaxes": schooled_taxes.0,
             "parkingFees": parking_fees.0,
             "fares": fares.0,
             "roadUpkeep": road_upkeep.0,

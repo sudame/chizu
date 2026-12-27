@@ -23,7 +23,7 @@ use crate::clock::TICKS_PER_DAY;
 use crate::command::ZoneKind;
 use crate::happiness;
 use crate::id::{BuildingId, CitizenId, HouseholdId};
-use crate::jobs::{assign_jobs, workers_by_building};
+use crate::jobs::assign_jobs;
 use crate::movement::map_many;
 use crate::public_service::{PublicService, shortfall};
 use crate::rng::{Pcg32, RngPurpose, mix_words, rng};
@@ -635,13 +635,7 @@ impl World {
             .filter(|(_, n)| n.outside)
             .map(|(id, _)| comps.find(id.index as usize))
             .collect();
-        let mut occupied = BuildingCounts::new(&self.buildings);
-        let p = &self.population;
-        for h in p.household_ids() {
-            if let Some(home) = p.home(h).flatten() {
-                occupied.add(home);
-            }
-        }
+        let occupied = self.population.households_by_building(&self.buildings);
         self.buildings
             .iter()
             .filter(|(_, b)| b.zone.kind() == ZoneKind::Residential)
@@ -868,14 +862,9 @@ impl World {
 
     /// 建物ごとの、住む世帯か働く住民の数。段階を上げるかの判定に使う。
     pub(super) fn occupants(&self) -> BuildingCounts<'_> {
-        let mut out = workers_by_building(&self.population, &self.buildings);
         let p = &self.population;
-        for h in p.household_ids() {
-            if let Some(home) = p.home(h).flatten() {
-                out.add(home);
-            }
-        }
-        out
+        p.workers_by_building(&self.buildings)
+            .plus(p.households_by_building(&self.buildings))
     }
 
     /// 建物ごとの、住む人の幸福度の平均。端数は切り捨てる。住む人のいない建物と、
@@ -891,9 +880,9 @@ impl World {
                 sums.resize(home.slot() + 1, (0, 0));
             }
             for id in p.members(h).unwrap_or_default() {
-                let row = p.citizen(*id).expect("いる住民の行がない");
+                let parts = p.happiness(*id).expect("いる住民の行がない");
                 let (sum, n) = &mut sums[home.slot()];
-                *sum += u64::from(happiness::total(row.happiness));
+                *sum += u64::from(happiness::total(parts));
                 *n += 1;
             }
         }
@@ -2033,7 +2022,7 @@ pub(crate) mod tests {
                     })
                     .collect();
             // 空いている職場の出入口と、空きの数。
-            let workers = crate::jobs::workers_by_building(p, b);
+            let workers = p.workers_by_building(b);
             let open: Vec<(TilePos, u64)> = b
                 .iter()
                 .map(|(id, x)| {

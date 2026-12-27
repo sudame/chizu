@@ -14,7 +14,7 @@ use crate::rail::choice::within;
 use crate::rail::{BusState, LineId, StationId, TrainId};
 use crate::routing::Graph;
 use crate::tile::TilePos;
-use crate::units::{LaneOffset, Money};
+use crate::units::{LaneOffset, Money, Tick};
 
 /// 指した所からこのマス数のうちにバス停か駅の前があれば、新しく置かずにそれを使う。
 const MERGE_TILES: i64 = 4;
@@ -281,6 +281,23 @@ impl World {
                 }
             }
         }
+    }
+
+    /// `until` より前に停留所を出そうなバスの、出発と行き先の位置。経路を先に探すための見込みである。
+    pub(super) fn bus_legs_before(&self, until: Tick) -> Vec<(SidewalkPos, SidewalkPos)> {
+        self.rail
+            .bus_next_stops()
+            .filter(|(b, _, _)| match b.state {
+                BusState::Stopped { until: at, .. } => at < until.0,
+                BusState::Driving => self
+                    .trips
+                    .arrives_before(b.trip, Tick(until.0.saturating_sub(BUS_DWELL_TICKS))),
+            })
+            .filter_map(|(b, here, next)| {
+                let here = self.trips.curb_at(b.trip).or_else(|| self.bus_spot(here));
+                Some((here?, self.bus_spot(next)?))
+            })
+            .collect()
     }
 
     /// 停まっているバスを、次の停留所へ走らせる。要らなくなったバスと、出られなくなったバスは消す。

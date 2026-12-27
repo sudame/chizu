@@ -24,7 +24,8 @@ import {
   parseFinance,
   setupFinance,
 } from "./finance.ts";
-import { fireNotices, parseFires } from "./fires.ts";
+import { setupFireMarks } from "./fire-marks.ts";
+import { type Fires, fireNotices, parseFires } from "./fires.ts";
 import { highwayEnd, setupFirstSteps, startView } from "./first-steps.ts";
 import {
   carlessByFee,
@@ -39,7 +40,7 @@ import {
   trackLotShortage,
 } from "./growth-notice.ts";
 import { setupHudPanel, trackHeight } from "./hud-panel.ts";
-import { inspectCard, setupInspectCard } from "./inspect-card.ts";
+import { burningCard, inspectCard, setupInspectCard } from "./inspect-card.ts";
 import { type InspectDetail, parseInspectDetail } from "./inspect-detail.ts";
 import { parseRoadDetail, type RoadDetail, roadCard } from "./inspect-road.ts";
 import { parseStationDetail, type StationSide, stationCard } from "./inspect-station.ts";
@@ -124,7 +125,7 @@ import {
 } from "./map/palette.ts";
 import { ParkedCache, parseIndoorParked, parseParked } from "./map/parked.ts";
 import { Fingers } from "./map/pinch.ts";
-import { pressableAt, type TileBox } from "./map/pressable.ts";
+import { buildingAt, pressableAt, type TileBox } from "./map/pressable.ts";
 import {
   type CrossingMeshes,
   closedCrossingMeshes,
@@ -442,6 +443,12 @@ const START_BOX = {
 const camera = new Camera(START_CENTER.x, START_CENTER.y, 4);
 // 最初の手順の案内と、高速道路の端に付ける青い印
 const firstSteps = setupFirstSteps(element<HTMLElement>("#first-steps"), themeStorage());
+/** 街の火事。燃えている建物を押したときに、検査の欄でも読む。 */
+let fires: Fires = { burning: [], ended: [] };
+const fireMarks = setupFireMarks(
+  element<HTMLElement>("#fire-marks"),
+  (at) => buildingAt(cityBuildings, at) === null,
+);
 const firstMarker = element<HTMLElement>("#first-marker");
 const coach = setupCoach(document.querySelector<SVGSVGElement>("#coach") as SVGSVGElement);
 // 新しく始めた街では、道路網が届いたら、高速道路の端が見える所へ地図を動かす
@@ -1009,6 +1016,9 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
   mapCanvas.dataset.cameraY = String(camera.y);
   mapCanvas.dataset.zoom = String(camera.zoom);
   drawFirstSteps(vp);
+  fireMarks.frame(`${camera.x},${camera.y},${camera.zoom},${vp.width},${vp.height}`, (at) =>
+    camera.worldToScreen(at.x, at.y, vp),
+  );
   updateScale(camera.zoom);
   zoomInButton.disabled = camera.zoom >= MAX_ZOOM;
   zoomOutButton.disabled = camera.zoom <= MIN_ZOOM;
@@ -2172,7 +2182,17 @@ function showInspected(view: InspectView | null, data: number[] = []): void {
   }
   const detail = view === null ? null : parseInspectDetail(data);
   inspectedDetail = detail;
-  showCard(view === null ? "" : inspectCard(view, detail));
+  const area = view?.kind === "building" ? detail?.area : undefined;
+  const fire = fires.burning.find(
+    (b) =>
+      area !== undefined &&
+      b.x > area.minX &&
+      b.x < area.maxX &&
+      b.y > area.minY &&
+      b.y < area.maxY,
+  );
+  const burning = fire === undefined ? "" : burningCard(fire);
+  showCard(view === null ? "" : burning + inspectCard(view, detail));
   const home =
     view?.kind === "building" && (view.zone === "Residential" || view.zone === "ResidentialLow");
   inspectLinks.show(detail, home);
@@ -2867,6 +2887,7 @@ const undoHistory = setupUndo({
 
 /** 取り消しかやり直しで街が移った。引きかけの操作は、なくなった道路や駅を指しうるので捨てる。 */
 function showMoved(move: HistoryMove): void {
+  fireMarks.reset();
   cancelTool();
   // tick が戻ると、前に問い合わせた tick からの間が空かなくなるので、すぐ問い合わせ直せるようにする
   probeAskedTick = Number.NEGATIVE_INFINITY;
@@ -3165,7 +3186,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     markLocked(toolButtons, milestone);
     renderOverview(overview);
     noticeCenter.set("debt", debtNotices(overview.publicFunding));
-    const fires = parseFires(message.fires);
+    fires = parseFires(message.fires);
+    fireMarks.update(fires);
     labels.setFires(fires.burning);
     noticeCenter.set("fire", fireNotices(fires));
     refreshLandOffer();

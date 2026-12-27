@@ -1,6 +1,7 @@
 // 検査の欄の絵。押したものの暮らしぶりを、顔、人の形、棒、絵と数で見せる。文の説明は title と aria-label に置く。
 // 中身は数と、このファイルの決まった文だけから作るので、HTML の文字列で組み立てる。
 
+import { BURN_MINUTES, BURNING_MINUTE_TICKS, type Burning, savedLikely } from "./fires.ts";
 import type { Happiness, InspectDetail, InspectLink, LifeStage } from "./inspect-detail.ts";
 import {
   type BuildingView,
@@ -282,6 +283,17 @@ export function inspectCard(view: InspectView, detail: InspectDetail | null): st
   return view.zone === "Residential" || view.zone === "ResidentialLow"
     ? homeCard(view, detail)
     : workCard(view, detail);
+}
+
+/** 燃えている建物の、残り時間と消し止める割合。ほかの絵の上に置く。 */
+export function burningCard({ ticksLeft, cover }: Burning): string {
+  const tone = savedLikely(cover) ? "good" : "bad";
+  const left = Math.max(0, ticksLeft);
+  return (
+    `<div class="burning ${tone}">` +
+    gauge("fire", Math.ceil(left / BURNING_MINUTE_TICKS), BURN_MINUTES, "燃え終わるまでの分") +
+    `<span class="stat ${tone}" title="消し止める割合" role="img" aria-label="消し止める割合 ${cover}%">${icon("fire-truck")}<b>${cover}<small>%</small></b></span></div>`
+  );
 }
 
 /** 絵を欄に入れる。中身が変わったときだけ、変わった所を書き換える。`onSide` は、駅の乗った人と降りた人を切り替えたとき。 */

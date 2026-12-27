@@ -901,6 +901,9 @@
         gap: 4px;
         align-items: center;
       }
+      #finance .finance-row[hidden] {
+        display: none;
+      }
       .finance-name {
         flex: 1;
         white-space: nowrap;
@@ -2814,6 +2817,146 @@
         }
       }
 
+      /* 火事の印。点の真ん中が建物の真ん中に来る */
+      .fire-mark {
+        position: fixed;
+        top: 0;
+        left: 0;
+        display: grid;
+        place-items: center;
+        width: 40px;
+        height: 40px;
+        margin: -20px 0 0 -20px;
+        pointer-events: none;
+        border-radius: 50%;
+      }
+      .fire-mark .flame {
+        width: 22px;
+        height: 22px;
+        fill: #e8710a;
+      }
+      /* 輪の残りが、燃え終わるまでの時間 */
+      .fire-mark.burning {
+        --c: var(--bad);
+      }
+      .fire-mark.burning[data-safe="true"] {
+        --c: var(--good);
+      }
+      .fire-glow {
+        position: absolute;
+        inset: 0;
+        background: #e8710a;
+        border-radius: 50%;
+        animation: fire-glow 1.2s ease-out infinite;
+      }
+      .fire-ring {
+        position: absolute;
+        inset: 0;
+        background: conic-gradient(var(--c) calc(var(--left) * 1turn), #f1d5c3 0);
+        border-radius: 50%;
+        box-shadow: var(--shadow);
+      }
+      .fire-mark.burning .flame {
+        position: relative;
+        padding: 5px;
+        background: #fff;
+        border-radius: 50%;
+      }
+      /* 消防が間に合うかの印 */
+      .fire-badge {
+        position: absolute;
+        right: -5px;
+        bottom: -5px;
+        display: grid;
+        place-items: center;
+        width: 16px;
+        height: 16px;
+        color: #fff;
+        background: var(--c);
+        border: 2px solid #fff;
+        border-radius: 50%;
+      }
+      .fire-icon {
+        width: 20px;
+        height: 20px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 3;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .fire-badge .fire-icon {
+        width: 12px;
+        height: 12px;
+      }
+      .fire-mark.burnt {
+        width: 24px;
+        height: 24px;
+        margin: -12px 0 0 -12px;
+        background: #3c4043;
+        border: 2px solid #fff;
+        box-sizing: border-box;
+      }
+      .fire-mark.burnt .flame {
+        width: 14px;
+        height: 14px;
+        fill: #bdc1c6;
+      }
+      .fire-mark.saved,
+      .fire-mark.lost {
+        color: #fff;
+        background: var(--good);
+        box-shadow: var(--shadow);
+        animation: fire-ended 4s ease-out both;
+      }
+      .fire-mark.lost {
+        background: #3c4043;
+      }
+      .fire-mark.lost .flame {
+        fill: #bdc1c6;
+      }
+      @keyframes fire-glow {
+        from {
+          opacity: 0.6;
+          transform: scale(1);
+        }
+        to {
+          opacity: 0;
+          transform: scale(1.9);
+        }
+      }
+      @keyframes fire-ended {
+        from {
+          transform: scale(0.4);
+        }
+        8% {
+          transform: scale(1.15);
+        }
+        14%,
+        75% {
+          opacity: 1;
+          transform: scale(1);
+        }
+        to {
+          opacity: 0;
+          transform: scale(1);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .fire-glow {
+          display: none;
+        }
+      }
+      #inspector .burning {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        padding: 6px 8px;
+        color: var(--tone);
+        border: 2px solid var(--tone);
+        border-radius: var(--r-button);
+      }
+
       /* 幅 900px 以下では、下の道具の帯が左下と右下の部品に届くので、部品を帯の上へ上げる */
       /* 狭い画面では、駅の欄を短くして送り、下に地図の線を見せる */
       @media (max-width: 900px) {
@@ -3865,6 +4008,7 @@
         <symbol id="i-save" viewBox="0 0 20 20"><path d="M10 3v9.5M6.5 9.3l3.5 3.400 3.5-3.400M3.5 14v3h13v-3" /></symbol>
         <symbol id="i-image" viewBox="0 0 20 20"><rect x="2.5" y="4" width="15" height="12" rx="1.5" /><circle cx="7" cy="8" r="1.3" /><path d="M3 14.5l4.5-3.5 3 2 3.5-4 3.5 3.5" /></symbol>
         <symbol id="i-next" viewBox="0 0 20 20"><path d="M7.5 4.5L13 10l-5.5 5.5" /></symbol>
+        <symbol id="i-fire-truck" viewBox="0 0 20 20"><path d="M2 14.5V9h9v5.5M11 7h4l3 4v3.5h-1.2M12.8 14.5H7.4M3.6 14.5H2M2.5 6l8-2.5" /><circle cx="5.5" cy="15" r="1.9" /><circle cx="14.8" cy="15" r="1.9" /></symbol>
         <symbol id="i-check" viewBox="0 0 20 20"><path d="M4 10.5l4 4 8-9" /></symbol>
         <symbol id="i-close" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15" /></symbol>
         <!-- X と Bluesky のロゴは Simple Icons（CC0）の形を使う -->
@@ -3875,6 +4019,7 @@
     <canvas id="map" data-tool="none"></canvas>
     <canvas id="labels" aria-hidden="true"></canvas>
     <svg id="inspect-links" aria-hidden="true"></svg>
+    <div id="fire-marks" aria-hidden="true"></div>
     <div id="first-marker" aria-hidden="true" hidden></div>
     <div id="overlay">
       <div id="hudbar" data-map-panel>
