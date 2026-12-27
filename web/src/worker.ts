@@ -1,4 +1,4 @@
-import init, {
+import {
   initThreadPool,
   parallel_sum,
   road_cost_table,
@@ -10,6 +10,7 @@ import init, {
   turn_lane_cost,
 } from "../wasm/chizu_wasm.js";
 import { DEV_TOOLS } from "./dev-tools.ts";
+import { loadWasm } from "./load-wasm.ts";
 import { ChunkSync } from "./map/chunk-sync.ts";
 import { LayerSender, TrafficSender } from "./map/layer-sync.ts";
 import { hasMoverPaths } from "./map/mover-interpolation.ts";
@@ -434,7 +435,7 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 }
 
 const ready = (async () => {
-  const wasm = await init();
+  const wasm = await loadWasm((ratio) => reply({ kind: "download", ratio }));
   await withTimeout(initThreadPool(navigator.hardwareConcurrency), THREAD_POOL_TIMEOUT_MS);
   if (JSON.stringify(JSON.parse(snapshot_layout())) !== JSON.stringify(layout)) {
     throw new Error("三重バッファの配置が WASM と画面で食い違う。WASM をビルドし直す");

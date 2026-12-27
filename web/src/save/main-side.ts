@@ -3,6 +3,7 @@
 
 import { resetUtilityTrends } from "../city-panel.ts";
 import { compactMoney } from "../finance.ts";
+import type { LoadingScreen } from "../loading.ts";
 import { CityFileError, cityFileName, decodeCityFile, encodeCityFile } from "./file.ts";
 import {
   describeSave,
@@ -80,6 +81,7 @@ type NoticeKind = "spoken" | "sticky";
 export function setupSaves(
   worker: Worker,
   controls: HTMLElement,
+  loadingScreen: LoadingScreen,
   currentLook: () => SaveLook,
   /** 街が変わったとき。view は保存したときに見ていた所で、新しい街と、覚えていない保存データでは null。 */
   onNewCity: (isNew: boolean, view: SavedView | null) => void,
@@ -110,8 +112,6 @@ export function setupSaves(
   const startDialog = make("dialog", "", { id: "save-start" });
   const startList = make("div", "", { class: "save-cards" });
   const startMessage = make("p", "", { "aria-live": "polite" });
-  const progress = make("progress", "", { id: "save-progress", max: "1", value: "0" });
-  progress.hidden = true;
   const newButton = make("button", "", { type: "button", id: "save-new", class: "save-card" });
   const newPicture = make("span", "", { class: "save-picture", "data-empty": "" });
   newPicture.append(icon("i-plus"));
@@ -121,7 +121,7 @@ export function setupSaves(
   startList.append(newButton, startFileButton);
   const startTitle = make("h2", "街を選ぶ", { id: "save-start-title", class: "dialog-title" });
   startDialog.setAttribute("aria-labelledby", startTitle.id);
-  startDialog.append(startTitle, startList, progress, startMessage);
+  startDialog.append(startTitle, startList, startMessage);
   // Esc で閉じると始め方が決まらないので、閉じさせない
   startDialog.addEventListener("cancel", (event) => event.preventDefault());
 
@@ -381,9 +381,14 @@ export function setupSaves(
   ): void {
     loading = { name, fromFile, content, openedCommands };
     setStartBusy(true);
-    startMessage.textContent = `${name}を読み込んでいる`;
-    progress.hidden = false;
-    progress.value = 0;
+    startMessage.textContent = "";
+    // 進み具合は読み込み画面のバーで見せる。選ぶのを待っていたなら、バーは始めから伸ばす
+    if (startDialog.open) {
+      loadingScreen.advance((p) => p.restart());
+      // 隠れているうちに縮めきる。同じ枠で見せると、バーが逆に縮む動きが見える
+      void startDialog.offsetWidth;
+      startDialog.close();
+    }
     // 枠の記録と街の状態は IndexedDB に残すので、複製を送る
     send({
       kind: "save:start",
@@ -522,8 +527,8 @@ export function setupSaves(
       }
       const handover = await takeHandover();
       if (handover !== null) {
+        // 開けなかったときに、選ぶ画面を出せるようにしておく
         renderStartList();
-        startDialog.showModal();
         load(handover, FILE_NAME, true, handover.commands);
         return;
       }
@@ -616,18 +621,18 @@ export function setupSaves(
     switch (message.kind) {
       case "save:hello":
         formatVersion = message.formatVersion;
+        loadingScreen.advance((p) => p.started());
         void hello();
         break;
       case "save:progress":
-        progress.max = Math.max(message.target, 1);
-        progress.value = message.tick;
+        loadingScreen.advance((p) => p.restore(message.tick / Math.max(message.target, 1)));
         // test:wasm が読む
-        progress.dataset.reports = String(Number(progress.dataset.reports ?? 0) + 1);
-        startMessage.textContent = `読み込んでいる（${Math.floor((100 * message.tick) / Math.max(message.target, 1))}%）`;
+        saveButton.dataset.restoreReports = String(
+          Number(saveButton.dataset.restoreReports ?? 0) + 1,
+        );
         break;
       case "save:load-error":
         startMessage.textContent = `読み込めなかった：${message.message}`;
-        progress.hidden = true;
         setStartBusy(false);
         // 保存が 1 つもなければ、選ぶ画面を開かずに始めている。開いて、やり直せるようにする
         if (!startDialog.open) {
@@ -636,6 +641,7 @@ export function setupSaves(
         break;
       case "save:started": {
         startDialog.close();
+        loadingScreen.advance((p) => p.city());
         // 別の街になるので、余りの減り方の控えは捨てる
         resetUtilityTrends();
         onNewCity(

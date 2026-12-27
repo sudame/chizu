@@ -3,23 +3,29 @@
 //! 割り当て方は [`assign_jobs`] の 1 つに閉じ込める。職のない住民は ID の順に、家から出入口の
 //! 直線距離が近い順に [`JOB_CANDIDATES`] 件の空きのある職場を候補にし、近いほど選ばれやすく 1 件を選ぶ。
 //! 道のりは測らない。すでに勤めている住民の一部も、職場の更新のたびに、近い職場へ乗り換えるかを見直す。
+//! 空きがない街でも職場が近くなっていくよう、2 人の職場の入れ替えもする。
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::building::{Building, Buildings};
 use crate::citizens::{Activity, Population, WORKING_AGES};
+use crate::command::ZoneKind;
 use crate::id::{BuildingId, CitizenId};
 use crate::movement::map_many;
 use crate::network::TILE_MM;
 use crate::rng::{Pcg32, RngPurpose, rng};
 use crate::tile::TilePos;
 use crate::units::Tick;
+use crate::world::people::{DEPARTURE_SPREAD, Shift};
 
 /// 職場を選ぶ候補の数。家から近い順にこの数だけ取り、近いほど重くする。
 pub const JOB_CANDIDATES: usize = 24;
 
 /// すでに勤めている住民が、職場の更新のたびに乗り換えを見直す割合（%）。
 pub const RECONSIDER_PERCENT: u32 = 5;
+
+/// 2 人の職場を入れ替えるのに要る、1 人ずつの通う距離の縮み（%）。小さな得のために職場を変え続けないようにする。
+const SWAP_GAIN_PERCENT: u64 = 20;
 
 /// 空きを探す格子の 1 辺のマス数。
 const CELL: i64 = 16;
@@ -234,6 +240,86 @@ fn pick(near: &[Candidate], r: &mut Pcg32) -> Option<Candidate> {
     None
 }
 
+/// 職場を入れ替える相手を探す住民。`home` は家の、`at` は職場 `work` の出入口である。
+struct Swapper {
+    id: CitizenId,
+    home: TilePos,
+    work: BuildingId,
+    zone: ZoneKind,
+    at: TilePos,
+}
+
+impl Swapper {
+    /// 職場が `at` にあるときの、家からの直線距離（マスの 1/256）。
+    fn far(&self, at: TilePos) -> u64 {
+        (tile_distance_sq(self.home, at) << 16).isqrt()
+    }
+
+    /// 区画 `zone` の職場へ移っても、働く時間帯がほぼ同じか。昼の勤めと夕方や夜の組のあいだで移ると、
+    /// 働いたすぐあとにまた出勤するか、その日の出勤を飛ばす。
+    fn keeps_hours(&self, zone: ZoneKind, seed: u64) -> bool {
+        let leave = |z| Shift::of_worker(z, seed, self.id).leave_home;
+        zone == self.zone || leave(zone).abs_diff(leave(self.zone)) <= DEPARTURE_SPREAD
+    }
+}
+
+/// 職場を入れ替える住民と、その新しい職場を返す。
+///
+/// 職場がほとんど埋まった街では、空きへ乗り換えるだけでは、遠くへ通う住民がいつまでも遠くへ通い続ける。
+/// 1 人が近い職場へ移り、空いた所に別の人が入る、という転職の連なりを、2 人の入れ替えで表す。
+/// 2 人とも [`SWAP_GAIN_PERCENT`]% より多く近くなり、働く時間帯がほぼ変わらないときだけ入れ替える。
+/// `people` の順に、この中の誰かが働く職場のうち家に近い [`JOB_CANDIDATES`] 件から、2 人の距離の和がいちばん縮む相手を選ぶ。
+/// 同じだけ縮むなら、近い職場の、先に並ぶ人にする。1 人は 1 回だけ入れ替わる。
+fn swap_jobs(people: &[Swapper], seed: u64) -> Vec<(CitizenId, BuildingId)> {
+    let mut staff: BTreeMap<BuildingId, Vec<usize>> = BTreeMap::new();
+    let mut open: BTreeMap<BuildingId, (TilePos, u64)> = BTreeMap::new();
+    for (i, p) in people.iter().enumerate() {
+        staff.entry(p.work).or_default().push(i);
+        open.entry(p.work).or_insert((p.at, 0)).1 += 1;
+    }
+    let jobs = OpenJobs::new(&open);
+    let near = map_many(people, |p| jobs.nearest(p.home, JOB_CANDIDATES));
+    let now: Vec<u64> = people.iter().map(|p| p.far(p.at)).collect();
+    let enough = |old: u64, new: u64| new * 100 < old * (100 - SWAP_GAIN_PERCENT);
+    let mut done = vec![false; people.len()];
+    let mut out = Vec::new();
+    for (i, a) in people.iter().enumerate() {
+        if done[i] {
+            continue;
+        }
+        let mut best: Option<(u64, usize)> = None;
+        for (_, work, _) in &near[i] {
+            let staff = &staff[work];
+            // 同じ職場の人は、出入口も区画も同じである。
+            let there = &people[staff[0]];
+            let new = a.far(there.at);
+            if !enough(now[i], new) || !a.keeps_hours(there.zone, seed) {
+                continue;
+            }
+            for &j in staff {
+                let b = &people[j];
+                if done[j] {
+                    continue;
+                }
+                let b_new = b.far(a.at);
+                if !enough(now[j], b_new) || !b.keeps_hours(a.zone, seed) {
+                    continue;
+                }
+                let gain = now[i] + now[j] - new - b_new;
+                if best.is_none_or(|(g, _)| gain > g) {
+                    best = Some((gain, j));
+                }
+            }
+        }
+        if let Some((_, j)) = best {
+            (done[i], done[j]) = (true, true);
+            out.push((a.id, people[j].work));
+            out.push((people[j].id, a.work));
+        }
+    }
+    out
+}
+
 /// 職場を変える住民と、その新しい職場を、住民の ID の順に返す。
 ///
 /// 職場の上限は、区画の種類ごとの税率のもとで雇える数（[`crate::building::Building::workplaces_at`]）である。
@@ -244,6 +330,7 @@ fn pick(near: &[Candidate], r: &mut Pcg32) -> Option<Candidate> {
 ///   種と住民の ID と `tick` から作った乱数で 1 件選ぶ。同じ距離なら建物の ID が小さいほうを近いとする。
 /// - 家で出発を待っている住民のうち、ID と `tick` で決まる [`RECONSIDER_PERCENT`]% は、同じ選び方で候補を選び、
 ///   今の職場までの距離の半分以下なら乗り換える。外した職場の空きは、次の更新から使える。
+///   乗り換えなかった人どうしは、職場を入れ替えると 2 人とも近くなるなら入れ替える（[`swap_jobs`]）。
 pub fn assign_jobs(
     population: &Population,
     buildings: &Buildings,
@@ -336,6 +423,26 @@ pub fn assign_jobs(
             }
             true
         },
+    );
+    let staying: Vec<Swapper> = movers
+        .iter()
+        .filter(|(id, ..)| !changes.contains_key(id))
+        .filter_map(|&(id, home, at, _)| {
+            let work = population.workplace(id)?;
+            let zone = buildings.get(work)?.zone.kind();
+            Some(Swapper {
+                id,
+                home,
+                work,
+                zone,
+                at,
+            })
+        })
+        .collect();
+    changes.extend(
+        swap_jobs(&staying, seed)
+            .into_iter()
+            .map(|(id, w)| (id, Some(w))),
     );
     changes.into_iter().collect()
 }
@@ -474,6 +581,75 @@ mod tests {
             .map(|c| c.1.index)
             .collect();
         assert_eq!(got, [3, 1, 2]);
+    }
+
+    /// 横一列の街で、家 `home` から職場 `work`（位置は `at`）へ通う住民。
+    fn swapper(index: u32, home: i64, work: u32, at: i64) -> Swapper {
+        Swapper {
+            id: CitizenId {
+                index,
+                generation: 0,
+            },
+            home: TilePos::new(home, 0),
+            work: id(work),
+            zone: ZoneKind::Office,
+            at: TilePos::new(at, 0),
+        }
+    }
+
+    fn swapped(people: &[Swapper]) -> Vec<(u32, u32)> {
+        let swaps = swap_jobs(people, 1);
+        swaps.iter().map(|(c, w)| (c.index, w.index)).collect()
+    }
+
+    /// 互いの家のそばへ通う 2 人は職場を入れ替え、人数は職場ごとに変わらない。1 人は 1 回だけ入れ替わる。
+    #[test]
+    fn crossed_commuters_swap_jobs_once() {
+        let two = [swapper(0, 0, 7, 100), swapper(1, 95, 8, 5)];
+        assert_eq!(swapped(&two), [(0, 8), (1, 7)]);
+        let three = [
+            swapper(0, 0, 7, 100),
+            swapper(1, 80, 8, 5),
+            swapper(2, 95, 8, 5),
+        ];
+        // いちばん縮む相手を選び、残った 1 人は入れ替わらない。
+        assert_eq!(swapped(&three), [(0, 8), (2, 7)]);
+    }
+
+    /// どちらかが遠くなるときと、縮みが小さいときは入れ替えない。
+    #[test]
+    fn jobs_are_not_swapped_for_a_loss_or_a_small_gain() {
+        // 1 人めは近くなるが、2 人めは遠くなる。
+        assert!(swapped(&[swapper(0, 0, 7, 100), swapper(1, 0, 8, 5)]).is_empty());
+        // 2 人とも近くなるが、1 人は 1 割しか縮まない。
+        assert!(swapped(&[swapper(0, 0, 7, 100), swapper(1, 190, 8, 90)]).is_empty());
+        // 同じ職場どうしと、1 人だけのとき。
+        assert!(swapped(&[swapper(0, 0, 7, 50), swapper(1, 90, 7, 50)]).is_empty());
+        assert!(swapped(&[swapper(0, 0, 7, 50)]).is_empty());
+        assert!(swapped(&[]).is_empty());
+    }
+
+    /// 昼の勤めと、工場の夕方や夜の組のあいだでは入れ替えない。昼の勤めどうしなら入れ替える。
+    #[test]
+    fn jobs_are_swapped_only_within_the_same_hours() {
+        let (mut day, mut odd) = (0, 0);
+        for k in 0..200 {
+            let office = swapper(k, 0, 7, 100);
+            let factory = Swapper {
+                zone: ZoneKind::Industrial,
+                ..swapper(1_000 + k, 95, 8, 5)
+            };
+            // 工場へ移る人が夕方か夜の組になるか、工場から移る人がいま夕方か夜の組なら、入れ替えない。
+            let morning = |c: &Swapper| {
+                let zones = [ZoneKind::Office, ZoneKind::Industrial];
+                let [a, b] = zones.map(|z| Shift::of_worker(z, 1, c.id).leave_home);
+                a.abs_diff(b) <= DEPARTURE_SPREAD
+            };
+            let expected = morning(&office) && morning(&factory);
+            assert_eq!(!swapped(&[office, factory]).is_empty(), expected);
+            *(if expected { &mut day } else { &mut odd }) += 1;
+        }
+        assert!(day > 20 && odd > 20, "{day} {odd}");
     }
 
     /// 近い候補ほど選ばれやすく、遠い候補も選ばれる。同じ乱数なら同じ結果になる。

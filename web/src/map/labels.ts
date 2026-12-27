@@ -23,6 +23,7 @@ import {
   type Seed,
 } from "./names.ts";
 import { FACILITY_STYLES } from "./palette.ts";
+import { SERVICE_SMALL_PARK } from "./parks.ts";
 
 /** 画面のピクセルの長方形。x0 ≤ x1、y0 ≤ y1。 */
 export type Rect = { x0: number; y0: number; x1: number; y1: number };
@@ -680,6 +681,8 @@ export function facilityCandidates(
   const reach = symbolLook(camera.zoom).radius + SYMBOL_BORDER;
   const out: Candidate[] = [];
   for (const f of facilities) {
+    // 小さな公園は住宅地のあちこちに置くので、寄るまでは記号だけにする。名前まで出すと、地区や道路の名前が埋もれる
+    if (f.kind === SERVICE_SMALL_PARK && stage < STAGE_NEAR) continue;
     const owner = facilityOwner(f);
     const style = { ...ls.style, color: FACILITY_LABEL_COLORS[f.kind] ?? ls.style.color };
     const label = facilityText(f, stage);
