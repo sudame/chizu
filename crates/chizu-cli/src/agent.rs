@@ -52,7 +52,7 @@ pub const USAGE: &str = r#"使い方:
                                              いまの tick でコマンドを順に適用し、記録に足す
   chizu-cli agent advance <dir> <tick 数>    時間を進める（1 tick はゲーム内の 12 秒、1 日は 7200 tick）
   chizu-cli agent observe <dir>              街の様子を JSON で出す（前の observe からの増減つき）
-  chizu-cli agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail|noise|pollution|park|health|garbage|education|fire|police|walkers]
+  chizu-cli agent map <dir> <x0> <y0> <x1> <y1> [--scale N] [--layer traffic|parking|rail|noise|pollution|park|land|health|garbage|education|fire|police|walkers]
                                              範囲の地図を、1 マス 1 文字のマス目のテキストで出す
   chizu-cli agent export <dir>               セッションの再現手順を、Issue にそのまま貼れる markdown で出す
 
@@ -359,6 +359,11 @@ observe の environment（環境。騒音、汚染、公園）:
   上げるには、工業や発電所を住宅から離す、車の多い道路から住宅を離すか車を減らす、住宅の近くに公園を置く。
   どこがうるさいかは map の --layer noise、--layer pollution、公園の届く範囲は --layer park で見る。
 
+observe の environment.land（地価。0〜100）: 住宅、商業、オフィスの建物のある所の average、min、max。
+  25 ＋ にぎわい × 0.5 ＋ 緑 × 0.3 − 騒音 × 0.15 − 汚染 × 0.5 である。にぎわいは、店、オフィス、路線の通る駅、バス停の近くほど高く、32 マス先でなくなる。
+  地価の高い所の住宅、店、オフィスほどよく稼ぎ、税収が増える（稼ぎは 70 ＋ 地価 %）。工業の稼ぎは地価によらないので、安い所に置いてよい。
+  上げるには、オフィスを工業から離して店や駅のそばに塗る、住宅やオフィスの中に公園を置く。どこが高いかは map の --layer land で見る。
+
 observe の demandFactors（demand の内訳）:
   区画の種類ごとに、demand を足し引きしている要因を [{factor, value}] で並べる。value を足し合わせると demand になる。値が 0 の要因も省かない。
   Residential  base いつもある需要、vacantJobs 空いている職場（多いほど正）、happiness 幸福度、tax 税率（基準より高いと負、低いと正）、
@@ -538,7 +543,7 @@ observe の removedCrosswalks:
   乗りきれず人が残った駅か、待っている人が 100 人以上の駅は、E の代わりに ! を出し、駅の出入口から駅まで歩く範囲（64 マス）の中の、
   ほかに何も載らない空きマスは : にする（画面の「公共交通」の主題図と同じ物差し）。凡例の下に、路線ごとの本数、走っている本数、
   いちばん混んだ列車の乗車率、待っている人、止まっているか走れないかを 1 行ずつ付ける。
-  --layer noise、pollution、park を付けると、騒音、汚染、公園の緑の強さを、- + # X の 4 段階で、建物や空きマスの文字の代わりに出す。
+  --layer noise、pollution、park、land を付けると、騒音、汚染、公園の緑の強さ、地価を、- + # X の 4 段階で、建物や空きマスの文字の代わりに出す。
   --layer health、garbage、education、fire、police を付けると、住民のいる家を医療、ゴミ処理、教育、消防、警察の届き方の質（0〜100）で出す（! は 0、- は 40 未満、+ は 80 未満、# は 80 以上）。
   --layer walkers を付けると、渡るのを待っている歩く人の溜まり場を、待っている人数の段階（- + # X。人数は凡例に出る）にする
   （画面の「歩く人」のレイヤーと同じ数え方。画面は人数の多い所ほど大きい丸で塗るが、map は待っているマスだけを文字にする）。
@@ -2076,7 +2081,7 @@ fn environment(world: &World) -> Value {
             v
         })
         .collect();
-    json!({"average": average, "worstHomes": worst})
+    json!({"average": average, "worstHomes": worst, "land": land_value_json(world)})
 }
 
 fn migration(m: MigrationOutlook, totals: MigrationTotals) -> Value {
@@ -2467,6 +2472,35 @@ fn facility_levels(world: &World) -> Vec<Value> {
 fn ages_json(world: &World) -> Value {
     let [children, adults, elders] = world.age_groups();
     json!({ "children": children, "adults": adults, "elders": elders })
+}
+
+/// 区画の種類ごとの、建物のある所の地価の平均、最小、最大。稼ぎに効かない工業は入れない。
+fn land_value_json(world: &World) -> Value {
+    let kinds = [
+        ZoneKind::Residential,
+        ZoneKind::Commercial,
+        ZoneKind::Office,
+    ];
+    let of = |kind: ZoneKind| {
+        let values: Vec<u64> = world
+            .buildings()
+            .iter()
+            .filter(|(_, b)| b.zone.kind() == kind)
+            .map(|(_, b)| u64::from(world.environment().at(b.front).land_value()))
+            .collect();
+        let sum: u64 = values.iter().sum();
+        let average = sum.checked_div(values.len() as u64);
+        json!({
+            "average": average,
+            "min": values.iter().min(),
+            "max": values.iter().max(),
+        })
+    };
+    let map: serde_json::Map<String, Value> = kinds
+        .into_iter()
+        .map(|k| (format!("{k:?}"), of(k)))
+        .collect();
+    Value::Object(map)
 }
 
 /// 燃えている建物と、直近の 1 日に終わった火事。
@@ -3655,6 +3689,9 @@ const WATCHED: &[&str] = &[
     "/publicServices/police/quality",
     "/publicServices/police/served",
     "/publicServices/police/capacity",
+    "/environment/land/Residential/average",
+    "/environment/land/Commercial/average",
+    "/environment/land/Office/average",
     "/environment/average/noise",
     "/environment/average/pollution",
     "/environment/average/green",

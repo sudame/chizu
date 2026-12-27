@@ -1,12 +1,12 @@
 //! 街全体の状態。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::building::Buildings;
 use crate::car_place::{CarPlaces, LotFees};
-use crate::environment::{Environment, REFRESH_TICKS};
+use crate::environment::{BUS_STOP_BUSTLE, Environment, REFRESH_TICKS, STATION_BUSTLE};
 use crate::service::Facility;
 
 use crate::chunk::{Chunk, Layer, TileUse};
@@ -18,7 +18,7 @@ use crate::movement::{Mover, SidewalkPos, Trips};
 use crate::network::{Line, Network, TILE_MM, road_cost};
 use crate::policy::{Policies, Policy};
 use crate::public_service::PublicState;
-use crate::rail::{LineId, Rail, rail_cost};
+use crate::rail::{LineId, Rail, StationId, rail_cost};
 use crate::rng::{RngPurpose, mix_words};
 use crate::routing::{AstarRouter, BAND_TICKS, Delays, GraphError};
 use crate::schedule::bucket_at;
@@ -1295,12 +1295,41 @@ impl World {
             });
     }
 
-    /// 騒音、汚染、公園の緑を求め直す。
+    /// 列車かバスの走る路線が通る駅とバス停の、場所と出すにぎわい。
+    fn hubs(&self) -> Vec<(TilePos, u32)> {
+        let trains = self
+            .rail
+            .lines()
+            .filter(|(_, l)| !l.stopped && l.allowed() > 0)
+            .flat_map(|(_, l)| &l.stations);
+        let buses = self
+            .rail
+            .bus_lines()
+            .filter(|(_, l)| l.buses > 0)
+            .flat_map(|(_, l)| &l.stops);
+        let trains: BTreeSet<StationId> = trains.copied().collect();
+        let buses: BTreeSet<StationId> = buses.copied().collect();
+        let stations = self
+            .rail
+            .stations()
+            .filter(|(id, _)| trains.contains(id))
+            .map(|(_, s)| (s.front, STATION_BUSTLE));
+        let stops = self
+            .rail
+            .bus_stops()
+            .filter(|(id, _)| buses.contains(id))
+            .map(|(_, at)| (at.tile, BUS_STOP_BUSTLE));
+        stations.chain(stops).collect()
+    }
+
+    /// 騒音、汚染、公園の緑、にぎわいを求め直す。
     pub(crate) fn refresh_environment(&mut self) {
+        let hubs = self.hubs();
         self.environment.refresh(
             &self.buildings,
             &self.facilities,
             self.policies,
+            &hubs,
             self.chunks.keys().copied(),
         );
     }

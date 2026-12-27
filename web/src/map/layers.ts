@@ -112,6 +112,9 @@ export const GREEN_LAYER: LayerCode = 7;
 /** 歩く人の溜まり場のレイヤーの番号。chizu-wasm の layers::LAYERS の番号である。 */
 export const WALKER_LAYER: LayerCode = 8;
 
+/** 地価のレイヤーの番号。chizu-wasm の layers::LAYERS の番号である。 */
+export const LAND_LAYER: LayerCode = 14;
+
 /** 騒音、汚染、緑の面の濃さ。下の地図の道路と建物が読めるように透かす。 */
 const ENVIRONMENT_ALPHA = 0.62;
 
@@ -122,7 +125,7 @@ const levels = (names: readonly string[], colors: readonly string[], alpha = ENV
   names.map((label, i) => ({ label, color: hex(colors[i] ?? "#000000", alpha) }));
 
 /**
- * 騒音、汚染、緑の段階の色と凡例の名前。値は chizu-wasm の layers::ENVIRONMENT_LEVELS の段階で、
+ * 騒音、汚染、緑、地価の段階の色と凡例の名前。値は chizu-wasm の layers::ENVIRONMENT_LEVELS の段階で、
  * 段が上がるほど暗くし、明るさの順でも読めるようにする。
  */
 export const NOISE_LEVELS = levels(
@@ -136,6 +139,11 @@ export const POLLUTION_LEVELS = levels(
 export const GREEN_LEVELS = levels(
   ["少し届く", "届く", "よく届く", "とてもよく届く"],
   ["#ceead6", "#81c995", "#34a853", "#0d652d"],
+);
+
+export const LAND_LEVELS = levels(
+  ["安い", "ふつう", "高い", "とても高い"],
+  ["#fde7a9", "#f6b84b", "#d9731a", "#8c3a06"],
 );
 
 /**
@@ -171,7 +179,7 @@ const PUBLIC_STYLES: readonly ValueStyle[] = [
   { kind: "through" },
 ];
 
-/** マスの面で塗るデータレイヤー（電気、水道、公共サービス、駐車場、騒音、汚染、公園、歩く人）。 */
+/** マスの面で塗るデータレイヤー（電気、水道、公共サービス、駐車場、騒音、汚染、公園、地価、歩く人）。 */
 export const DATA_LAYERS: readonly DataLayer[] = [
   { code: 1, label: "電気", styles: SUPPLY_STYLES },
   { code: 2, label: "水道", styles: SUPPLY_STYLES },
@@ -180,6 +188,7 @@ export const DATA_LAYERS: readonly DataLayer[] = [
   { code: NOISE_LAYER, label: "騒音", styles: fills(NOISE_LEVELS) },
   { code: POLLUTION_LAYER, label: "汚染", styles: fills(POLLUTION_LEVELS) },
   { code: GREEN_LAYER, label: "公園", styles: fills(GREEN_LEVELS) },
+  { code: LAND_LAYER, label: "地価", styles: fills(LAND_LEVELS) },
   { code: WALKER_LAYER, label: "歩く人", styles: fills(WALKER_LEVELS) },
 ];
 

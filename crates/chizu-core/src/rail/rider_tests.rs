@@ -342,6 +342,17 @@ fn the_walk_to_each_station_is_measured_against_the_estimate() {
 
 /// 列車を走らせない路線は、手段の候補にならない。鉄道のない街と同じく、誰も駅へ向かわない。
 #[test]
+fn only_a_station_with_running_trains_raises_the_land() {
+    let land_at_the_station = |trains| {
+        let (mut w, _, west, _) = rail_town(5, trains);
+        w.refresh_environment();
+        let front = w.rail().station(west).unwrap().front;
+        w.environment().at(front).land_value()
+    };
+    assert!(land_at_the_station(4) >= land_at_the_station(0) + 15);
+}
+
+#[test]
 fn a_line_without_trains_is_not_a_choice() {
     let (mut w, _, _, _) = rail_town(5, 0);
     run(&mut w, 2 * crate::TICKS_PER_DAY);

@@ -128,6 +128,8 @@ pub enum MapLayer {
     Pollution,
     /// 建物や空きマスを、公園の緑の強さの段階で出す。
     Park,
+    /// 建物や空きマスを、地価の段階で出す。
+    Land,
     /// 住宅を、医療の届き方の質の段階で出す。
     Health,
     /// 住宅へのゴミ処理の届き方を出す。
@@ -151,6 +153,7 @@ impl MapLayer {
             "noise" => Ok(MapLayer::Noise),
             "pollution" => Ok(MapLayer::Pollution),
             "park" => Ok(MapLayer::Park),
+            "land" => Ok(MapLayer::Land),
             "health" => Ok(MapLayer::Health),
             "garbage" => Ok(MapLayer::Garbage),
             "education" => Ok(MapLayer::Education),
@@ -158,7 +161,7 @@ impl MapLayer {
             "police" => Ok(MapLayer::Police),
             "walkers" => Ok(MapLayer::Walkers),
             _ => Err(format!(
-                "--layer {name:?} は知らない層。traffic、parking、rail、noise、pollution、park、health、garbage、education、fire、police、walkers のどれかを使う"
+                "--layer {name:?} は知らない層。traffic、parking、rail、noise、pollution、park、land、health、garbage、education、fire、police、walkers のどれかを使う"
             )),
         }
     }
@@ -629,6 +632,7 @@ pub fn render(
         MapLayer::Noise => Some(|r| r.noise),
         MapLayer::Pollution => Some(|r| r.pollution),
         MapLayer::Park => Some(|r| r.green),
+        MapLayer::Land => Some(|r| r.land_value()),
         MapLayer::Terrain
         | MapLayer::Traffic
         | MapLayer::Parking
@@ -641,10 +645,9 @@ pub fn render(
         | MapLayer::Walkers => None,
     };
     if let Some(pick) = pick {
+        let blank = pick(&Reading::default());
         for chunk in world.chunks().filter(|c| c.owned()) {
-            let Some(readings) = world.environment().chunk_readings(chunk.coord()) else {
-                continue;
-            };
+            let readings = world.environment().chunk_readings(chunk.coord());
             let origin = chunk.coord().origin();
             let last = CHUNK_SIDE as i64 - 1;
             let area = TileRect {
@@ -653,7 +656,11 @@ pub fn render(
             };
             grid.each_tile_in(area, |cell, t| {
                 let (lx, ly) = t.local();
-                cell.environment = cell.environment.max(pick(&readings[local_index(lx, ly)]));
+                let value = match &readings {
+                    Some(readings) => pick(&readings[local_index(lx, ly)]),
+                    None => blank,
+                };
+                cell.environment = cell.environment.max(value);
             });
         }
     }
@@ -670,6 +677,7 @@ pub fn render(
         | MapLayer::Noise
         | MapLayer::Pollution
         | MapLayer::Park
+        | MapLayer::Land
         | MapLayer::Walkers => None,
     };
     if let Some(service) = service {
@@ -901,12 +909,13 @@ fn text(grid: &Grid, layer: MapLayer) -> String {
             out.push('\n');
             out.push_str(PUBLIC_LEGEND_LINE);
         }
-        MapLayer::Noise | MapLayer::Pollution | MapLayer::Park => {
+        MapLayer::Noise | MapLayer::Pollution | MapLayer::Park | MapLayer::Land => {
             out.push_str(LEGEND);
             out.push('\n');
             out.push_str(&environment_legend(match layer {
                 MapLayer::Noise => "騒音",
                 MapLayer::Pollution => "汚染",
+                MapLayer::Land => "地価",
                 _ => "公園の緑",
             }));
         }
@@ -1387,6 +1396,14 @@ mod tests {
         check(&world, '#');
         let glyphs = [0, 1, 39, 40, 79, 80].map(quality_glyph);
         assert_eq!(glyphs, ['!', '-', '-', '+', '+', '#']);
+    }
+
+    #[test]
+    fn land_layer_covers_untouched_land() {
+        let w = World::new(1);
+        let rect = TileRect::from_corners(TilePos::new(5, 5), TilePos::new(8, 5));
+        assert_eq!(glyphs_of(&w, rect, MapLayer::Land), ['-'; 4]);
+        assert!(!glyphs_of(&w, rect, MapLayer::Noise).contains(&'-'));
     }
 
     #[test]

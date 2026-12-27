@@ -1,9 +1,12 @@
-//! 街の環境：騒音、汚染、公園の緑。
+//! 街の環境：騒音、汚染、公園の緑、にぎわいと、それで決まる地価。
 //!
 //! 値は [`CELL_SIDE`] マス四方の区切りごとに 0〜[`ENV_MAX`] で持ち、買った土地のチャンクにだけ置く。
 //! - 騒音：工業の建物、発電所、ゴミの施設、車の多い道路から出て、[`NOISE_RADIUS`] マス先まで弱まりながら届く。
 //! - 汚染：工業の建物、発電所、ゴミの施設から出て、[`POLLUTION_RADIUS`] マス先まで弱まりながら届く。
 //! - 緑：公園（[`ServiceKind::park`]）から届く。
+//! - にぎわい：店、オフィス、路線の通る駅とバス停から出て、[`BUSTLE_RADIUS`] マス先まで弱まりながら届く。
+//!
+//! 地価（[`Reading::land_value`]）は 4 つの値から決まり、その場所の稼ぎ（[`Reading::earnings_percent`]）に効く。
 //!
 //! 街の政策（[`Policy`]）は、出どころの強さに割合をかけて効く。
 //!
@@ -57,6 +60,29 @@ pub const NOISE_PENALTY: i32 = 35;
 
 /// 汚染が上限のときに環境の点数から引く値。
 pub const POLLUTION_PENALTY: i32 = 50;
+
+/// にぎわいの届く範囲（マス）。
+pub const BUSTLE_RADIUS: usize = 32;
+
+/// 段階 1 の店とオフィスの 1 マスが出すにぎわい。
+const SHOP_BUSTLE: u32 = POINT * 3 / 10;
+const OFFICE_BUSTLE: u32 = POINT * 2 / 10;
+
+/// 路線の通る駅とバス停が出すにぎわい。
+pub(crate) const STATION_BUSTLE: u32 = 40 * POINT;
+pub(crate) const BUS_STOP_BUSTLE: u32 = 10 * POINT;
+
+/// 何もない所の地価。
+const BASE_LAND_VALUE: i32 = 25;
+
+/// にぎわい、緑、騒音、汚染が上限のときに、地価に足す値と地価から引く値。
+const BUSTLE_LAND: i32 = 50;
+const GREEN_LAND: i32 = 30;
+const NOISE_LAND: i32 = 15;
+const POLLUTION_LAND: i32 = 50;
+
+/// 地価が 0 の所の稼ぎの割合（%）。
+const LEAST_EARNINGS_PERCENT: u8 = 70;
 
 /// 値を求め直す間隔（tick）。ゲーム内の 1 時間である。
 pub const REFRESH_TICKS: u64 = 4 * BAND_TICKS;
@@ -112,15 +138,31 @@ pub struct Park {
     pub radius: u32,
 }
 
-/// ある所の騒音、汚染、緑。どれも 0〜[`ENV_MAX`]。
+/// ある所の騒音、汚染、緑、にぎわい。どれも 0〜[`ENV_MAX`]。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Reading {
     pub noise: u8,
     pub pollution: u8,
     pub green: u8,
+    /// 店、オフィス、駅の近さ。
+    pub bustle: u8,
 }
 
 impl Reading {
+    /// 地価（0〜[`ENV_MAX`]）。何もない所は [`BASE_LAND_VALUE`] で、にぎわいと緑が上げ、騒音と汚染が下げる。
+    pub fn land_value(self) -> u8 {
+        let share = |v: u8, full: i32| i32::from(v) * full / i32::from(ENV_MAX);
+        let v = BASE_LAND_VALUE + share(self.bustle, BUSTLE_LAND) + share(self.green, GREEN_LAND)
+            - share(self.noise, NOISE_LAND)
+            - share(self.pollution, POLLUTION_LAND);
+        v.clamp(0, i32::from(ENV_MAX)) as u8
+    }
+
+    /// この場所の住宅、店、オフィスの稼ぎが、地価 30 の所の何 % か。
+    pub fn earnings_percent(self) -> u8 {
+        LEAST_EARNINGS_PERCENT + self.land_value()
+    }
+
     /// 環境の点数（0〜[`HAPPINESS_MAX`]）。何もない所は [`CLEAN_SCORE`] で、緑が上げ、騒音と汚染が下げる。
     pub fn score(self) -> u8 {
         let share = |v: u8, full: i32| i32::from(v) * full / i32::from(ENV_MAX);
@@ -140,6 +182,8 @@ struct EnvChunk {
     pollution: [u8; CELL_AREA],
     #[serde(with = "crate::snapshot::big_array")]
     green: [u8; CELL_AREA],
+    #[serde(with = "crate::snapshot::big_array")]
+    bustle: [u8; CELL_AREA],
 }
 
 impl EnvChunk {
@@ -148,6 +192,7 @@ impl EnvChunk {
             noise: self.noise[i],
             pollution: self.pollution[i],
             green: self.green[i],
+            bustle: self.bustle[i],
         }
     }
 }
@@ -173,6 +218,7 @@ impl StateHash for Environment {
             h.write_bytes(&e.noise);
             h.write_bytes(&e.pollution);
             h.write_bytes(&e.green);
+            h.write_bytes(&e.bustle);
         }
         h.write(&self.version);
     }
@@ -210,7 +256,13 @@ fn emit(sources: &mut Sources, cell: (i64, i64), strength: u32) {
 
 /// 出どころ `sources` から、チャンク `at` の区切りごとに届く強さ。`radius` の単位は区切りである。
 fn spread(sources: &Sources, at: ChunkCoord, radius: usize) -> [u8; CELL_AREA] {
-    const { assert!(POLLUTION_RADIUS <= CHUNK_SIDE && NOISE_RADIUS <= CHUNK_SIDE) };
+    const {
+        assert!(
+            POLLUTION_RADIUS <= CHUNK_SIDE
+                && NOISE_RADIUS <= CHUNK_SIDE
+                && BUSTLE_RADIUS <= CHUNK_SIDE
+        )
+    };
     let mut weights = vec![0; (radius + 1) * (radius + 1)];
     for dy in 0..=radius {
         for dx in 0..=radius {
@@ -306,12 +358,13 @@ impl Environment {
         }
     }
 
-    /// 建物、施設、交通量と、入れている政策から、`chunks` の値を求め直す。
+    /// 建物、施設、交通量と、入れている政策から、`chunks` の値を求め直す。`hubs` は、駅とバス停の場所と、出すにぎわいである。
     pub(crate) fn refresh(
         &mut self,
         buildings: &Buildings,
         facilities: &[Facility],
         policies: Policies,
+        hubs: &[(TilePos, u32)],
         chunks: impl Iterator<Item = ChunkCoord>,
     ) {
         let (mut noise, mut pollution) = (Sources::new(), Sources::new());
@@ -334,6 +387,24 @@ impl Environment {
                 emit(&mut noise, cell_of(t), n * share / 100);
                 emit(&mut pollution, cell_of(t), p * share / 100);
             }
+        }
+        let mut bustle = Sources::new();
+        for (_, b) in buildings.iter() {
+            let strength = match b.zone.kind() {
+                ZoneKind::Commercial => SHOP_BUSTLE,
+                ZoneKind::Office => OFFICE_BUSTLE,
+                ZoneKind::Residential | ZoneKind::Industrial => continue,
+            };
+            for t in crate::zone::tiles_of(b.area) {
+                emit(
+                    &mut bustle,
+                    cell_of(t),
+                    strength * (3 + u32::from(b.level)) / 4,
+                );
+            }
+        }
+        for (at, strength) in hubs {
+            emit(&mut bustle, cell_of(*at), *strength);
         }
         let quiet = policies.percent(Policy::QuietRoads);
         for (cell, v) in &self.traffic {
@@ -365,6 +436,7 @@ impl Environment {
                     noise: spread(&noise, *c, NOISE_RADIUS / CELL_SIDE),
                     pollution: spread(&pollution, *c, POLLUTION_RADIUS / CELL_SIDE),
                     green: [0; CELL_AREA],
+                    bustle: spread(&bustle, *c, BUSTLE_RADIUS / CELL_SIDE),
                 };
                 (*c, e)
             })
@@ -378,7 +450,7 @@ impl Environment {
         }
         // 値を持つチャンクかで買った土地かを見分けるので（[`Self::at`]）、値が 0 のチャンクも残す。
         let blank = self.chunks.values().all(|e| {
-            [&e.noise, &e.pollution, &e.green]
+            [&e.noise, &e.pollution, &e.green, &e.bustle]
                 .iter()
                 .all(|v| v.iter().all(|x| *x == 0))
         });
@@ -489,12 +561,48 @@ fn blend(t: TilePos, cell: impl Fn((i64, i64)) -> Reading) -> Reading {
         noise: mix(|r| r.noise),
         pollution: mix(|r| r.pollution),
         green: mix(|r| r.green),
+        bustle: mix(|r| r.bustle),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 地価は駅の近くほど高く、公園で上がり、発電所のそばで下がる。
+    #[test]
+    fn land_value_follows_the_neighborhood() {
+        let read = |f: &[Facility], hubs: &[(TilePos, u32)], x| {
+            let mut e = Environment::default();
+            e.refresh(
+                &Buildings::with_seed(1),
+                f,
+                Policies::default(),
+                hubs,
+                chunks(),
+            );
+            e.at(TilePos::new(x, 4)).land_value()
+        };
+        let base = BASE_LAND_VALUE as u8;
+        let station = [(TilePos::new(8, 4), STATION_BUSTLE)];
+        let (near, far) = (read(&[], &station, 9), read(&[], &station, 28));
+        assert!(near > far && far > base, "{near} {far}");
+        assert_eq!(read(&[], &station, 50), base);
+        assert!(read(&[facility(ServiceKind::LargePark, 1, 1)], &[], 9) > base);
+        assert!(read(&[facility(ServiceKind::PowerPlant, 1, 1)], &[], 9) < base);
+    }
+
+    #[test]
+    fn earnings_follow_the_land_value() {
+        let at = |bustle, pollution| Reading {
+            bustle,
+            pollution,
+            ..Reading::default()
+        };
+        assert_eq!(at(0, 0).earnings_percent(), 95);
+        assert_eq!(at(100, 0).earnings_percent(), 145);
+        assert_eq!(at(0, 100).earnings_percent(), 70);
+    }
     use crate::network::LaneMode;
     use crate::tile::TileRect;
 
@@ -550,7 +658,7 @@ mod tests {
                 policies.set(p, true);
             }
             let mut e = Environment::default();
-            e.refresh(&Buildings::with_seed(1), f, policies, chunks());
+            e.refresh(&Buildings::with_seed(1), f, policies, &[], chunks());
             e.at(TilePos::new(9, 4))
         };
         let (dirty, green) = (read(&plant, None), read(&park, None));
@@ -582,6 +690,7 @@ mod tests {
             &Buildings::with_seed(1),
             facilities,
             Policies::default(),
+            &[],
             chunks(),
         );
         e
@@ -594,6 +703,7 @@ mod tests {
                 noise,
                 pollution,
                 green,
+                bustle: 0,
             }
             .score()
         };
@@ -651,6 +761,7 @@ mod tests {
             &Buildings::with_seed(1),
             &[facility(ServiceKind::BotanicalGarden, 54, 1)],
             Policies::default(),
+            &[],
             (0..=2).map(|cx| ChunkCoord::new(cx, 0)),
         );
         let (_, depth) = ServiceKind::BotanicalGarden.size();
@@ -671,6 +782,7 @@ mod tests {
                 &Buildings::with_seed(1),
                 &plant,
                 Policies::default(),
+                &[],
                 owned.iter().copied(),
             );
             e
@@ -734,7 +846,13 @@ mod tests {
         }
         let cars = e.cars_per_day(TilePos::new(20, 2));
         assert!((1_880..=1_920).contains(&cars), "{cars}");
-        e.refresh(&Buildings::with_seed(1), &[], Policies::default(), chunks());
+        e.refresh(
+            &Buildings::with_seed(1),
+            &[],
+            Policies::default(),
+            &[],
+            chunks(),
+        );
         let beside = e.at(TilePos::new(20, 5)).noise;
         assert!((60..=95).contains(&beside), "{beside}");
         assert_eq!(e.at(TilePos::new(20, 20)).noise, 0);
@@ -742,7 +860,7 @@ mod tests {
         // 静かな舗装は、道路の騒音を減らす
         let mut quiet = Policies::default();
         quiet.set(Policy::QuietRoads, true);
-        e.refresh(&Buildings::with_seed(1), &[], quiet, chunks());
+        e.refresh(&Buildings::with_seed(1), &[], quiet, &[], chunks());
         let calmer = e.at(TilePos::new(20, 5)).noise;
         assert!(
             (beside / 3..=beside / 2).contains(&calmer),
@@ -752,7 +870,13 @@ mod tests {
             e.count_traffic(&net, [].into_iter(), |_| true);
         }
         assert!(e.traffic.is_empty());
-        e.refresh(&Buildings::with_seed(1), &[], Policies::default(), chunks());
+        e.refresh(
+            &Buildings::with_seed(1),
+            &[],
+            Policies::default(),
+            &[],
+            chunks(),
+        );
         assert!(e.chunks.is_empty());
         // 買っていない土地の交通は数えない
         e.count_traffic(&net, [(s, 20)].into_iter(), |_| false);
