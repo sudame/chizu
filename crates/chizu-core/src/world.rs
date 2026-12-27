@@ -267,6 +267,9 @@ pub struct World {
     /// 街が借りている額。
     #[serde(default)]
     loan: u32,
+    /// 街の目標の進み具合。
+    #[serde(default)]
+    goals: goals::Goals,
     network: Network,
     population: Population,
     /// 世帯ごとの、車を置く枠。
@@ -317,6 +320,7 @@ pub mod economy;
 mod errand;
 pub mod fire;
 pub mod freight;
+pub mod goals;
 pub mod growth;
 pub mod happiness_causes;
 pub mod life;
@@ -443,6 +447,7 @@ impl World {
             unlimited_land: false,
             ledger_carry: 0,
             loan: 0,
+            goals: goals::Goals::default(),
             network,
             population: Population::default(),
             car_places: CarPlaces::default(),
@@ -1519,6 +1524,7 @@ impl World {
             unlimited_land: self.unlimited_land,
             ledger_carry: 0,
             loan: 0,
+            goals: self.goals,
             network: self.network.clone(),
             population: Population::default(),
             car_places: CarPlaces::default(),
@@ -1611,6 +1617,11 @@ impl StateHash for World {
         if self.loan > 0 {
             h.write(&7_u8);
             h.write(&self.loan);
+        }
+        // 目標に向けて何も進んでいない街も同じである。
+        if !self.goals.is_untouched() {
+            h.write(&8_u8);
+            h.write(&self.goals);
         }
     }
 }

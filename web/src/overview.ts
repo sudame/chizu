@@ -43,6 +43,8 @@ export type Overview = {
   bought: number;
   /** 子ども、働く年齢、それより上の住民の数。 */
   ages: [number, number, number];
+  /** 土地の枠のうち、街の目標を達成して増えた数。slots と nextSlots に入っている。 */
+  goalSlots: number;
 };
 
 export function parseOverview(values: number[]): Overview {
@@ -67,6 +69,7 @@ export function parseOverview(values: number[]): Overview {
     chunkPrice: at(23),
     bought: at(24),
     ages: [at(29), at(30), at(31)],
+    goalSlots: at(32),
   };
 }
 
@@ -154,14 +157,15 @@ export type MilestoneNotice = {
 };
 
 /** 段階が決まると決まる数。 */
-type Reached = Pick<Overview, "milestone" | "slots" | "rewards">;
+type Reached = Pick<Overview, "milestone" | "slots" | "goalSlots" | "rewards">;
 
 export function milestoneNoticeText(
   before: Reached,
   now: Reached,
   goal: number | null,
 ): MilestoneNotice {
-  const gain = Math.max(0, now.slots - before.slots);
+  // 同じときに達成した目標の枠は、目標の知らせに出す
+  const gain = Math.max(0, now.slots - now.goalSlots - (before.slots - before.goalSlots));
   const reward = Math.max(0, now.rewards - before.rewards);
   return {
     headline: `人口が段階 ${n(now.milestone)} に届いた`,
@@ -190,6 +194,7 @@ export class MilestoneTracker {
     this.seen = {
       milestone: o.milestone,
       slots: o.slots,
+      goalSlots: o.goalSlots,
       rewards: o.rewards,
       goal: o.nextPopulation,
     };
@@ -207,9 +212,22 @@ export const NOTICE_MS = 6000;
 const tracker = new MilestoneTracker();
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
-function showNotice(notice: MilestoneNotice): void {
+/** 出すのを待っている知らせ。続けて届いても、1 つずつ順に出す。 */
+const waiting: MilestoneNotice[] = [];
+
+/** 節目に届いた知らせを出す。ほかの知らせが出ていれば、消えてから出す。 */
+export function announce(notices: readonly MilestoneNotice[]): void {
+  waiting.push(...notices);
   const el = document.querySelector<HTMLElement>("#milestone-notice");
-  if (el === null) {
+  if (el?.hidden) {
+    showNext(el);
+  }
+}
+
+function showNext(el: HTMLElement): void {
+  const notice = waiting.shift();
+  if (notice === undefined) {
+    el.hidden = true;
     return;
   }
   el.replaceChildren();
@@ -242,7 +260,7 @@ function showNotice(notice: MilestoneNotice): void {
       buy?.click();
       // 押したボタンは消えるので、フォーカスを道具のボタンへ移す
       buy?.focus();
-      el.hidden = true;
+      showNext(el);
     });
     el.append(land);
   }
@@ -261,7 +279,7 @@ function showNotice(notice: MilestoneNotice): void {
     if (el.contains(document.activeElement)) {
       noticeTimer = setTimeout(fade, NOTICE_MS);
     } else {
-      el.hidden = true;
+      showNext(el);
     }
   };
   clearTimeout(noticeTimer);
@@ -547,6 +565,6 @@ export function renderOverview(o: Overview): void {
   }
   const notice = tracker.observe(o);
   if (notice !== null) {
-    showNotice(notice);
+    announce([notice]);
   }
 }

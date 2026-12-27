@@ -1260,11 +1260,34 @@
         font-size: 12px;
         color: var(--ink-sub);
       }
+      #overview-goals-title {
+        display: flex;
+        gap: 4px;
+        align-items: center;
+        margin: 0;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      #goal-detail {
+        margin: 0;
+        font-size: 12px;
+        color: var(--ink-sub);
+      }
+      #overview-goals {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 2px;
+      }
       #overview-parts {
         display: grid;
         grid-template-columns: repeat(6, 1fr);
         gap: 2px;
       }
+      #overview-goals [data-goal-figure] {
+        font-variant-numeric: tabular-nums;
+        color: var(--ink-sub);
+      }
+      #overview-goals button,
       #overview-parts button {
         display: grid;
         gap: 4px;
@@ -1278,9 +1301,11 @@
         border: 0;
         border-radius: var(--r-button);
       }
+      #overview-goals button:hover,
       #overview-parts button:hover {
         background: var(--hover);
       }
+      #overview-goals button[aria-expanded="true"],
       #overview-parts button[aria-pressed="true"] {
         background: var(--accent-bg);
       }
@@ -1290,6 +1315,7 @@
         width: 44px;
         height: 8px;
       }
+      #overview-goals .meter,
       #overview-parts .meter {
         width: calc(100% - 8px);
         height: 6px;
@@ -5674,6 +5700,14 @@
             <button type="button" data-part="public" data-level="none" aria-pressed="false"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-health" /></svg></span><span class="meter"></span><span>公共</span></button>
           </fieldset>
           <ul id="overview-causes" class="effects"></ul>
+          <h3 id="overview-goals-title"><svg class="icon small" aria-hidden="true"><use href="#i-flag" /></svg>街の目標</h3>
+          <fieldset id="overview-goals" aria-labelledby="overview-goals-title">
+            <button type="button" data-goal="commute" aria-expanded="false" aria-controls="goal-detail"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-car" /></svg></span><span class="meter"></span><span>通勤</span><span data-goal-figure></span></button>
+            <button type="button" data-goal="environment" aria-expanded="false" aria-controls="goal-detail"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-leaf" /></svg></span><span class="meter"></span><span>環境</span><span data-goal-figure></span></button>
+            <button type="button" data-goal="public" aria-expanded="false" aria-controls="goal-detail"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-health" /></svg></span><span class="meter"></span><span>公共</span><span data-goal-figure></span></button>
+            <button type="button" data-goal="transit" aria-expanded="false" aria-controls="goal-detail"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-train" /></svg></span><span class="meter"></span><span>乗客</span><span data-goal-figure></span></button>
+          </fieldset>
+          <p id="goal-detail" hidden></p>
         </div>
         <div id="hud-extra">
           <div id="controls">

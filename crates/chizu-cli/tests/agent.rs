@@ -2791,6 +2791,23 @@ fn act_sets_the_fee_of_one_lot() {
 
 /// act でお金を借りると所持金が増え、observe に借りた額と利子が出て、上限を超える額は断られる。
 #[test]
+fn observe_shows_the_goals() {
+    let dir = session("agent-goals");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "8"]);
+    let seen = json(&cli(&["agent", "observe", d]));
+    let goals = &seen["land"]["goals"];
+    for field in ["commute", "environment", "public", "transit"] {
+        assert_eq!(goals[field]["grade"], 0, "{field}");
+        let next = &goals[field]["next"];
+        assert_eq!(next["grade"], 1);
+        assert_eq!(next["heldHours"], 0);
+        assert!(next["population"].as_u64().unwrap() > 0);
+        assert!(next["reward"].as_i64().unwrap() > 0);
+    }
+}
+
+#[test]
 fn act_borrows_and_observe_shows_the_loan() {
     let dir = session("agent-loan");
     let d = dir.to_str().unwrap();

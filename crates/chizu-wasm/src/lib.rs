@@ -533,6 +533,11 @@ impl Simulation {
         self.0.overview()
     }
 
+    /// 分野ごとの街の目標の様子。並びは `sim::Sim::goals` にある。
+    pub fn goals(&self) -> Vec<f64> {
+        self.0.goals()
+    }
+
     /// `[家のある住民の数, 長い通勤の時間の平均, 理由ごとの [幸福度を下げている点, 住民の数]...]`。並びは `sim::Sim::happiness_causes` にある。
     pub fn happiness_causes(&self) -> Vec<f64> {
         self.0.happiness_causes()

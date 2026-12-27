@@ -1,6 +1,7 @@
 // メインスレッドと Worker のあいだでやりとりするメッセージ。
 
 import { isFires } from "../fires.ts";
+import { GOALS_LENGTH } from "../goals.ts";
 import { HAPPINESS_CAUSES_LENGTH, validCityStats } from "./city-stats.ts";
 
 export type RoadKindName = "Small" | "Medium" | "Large" | "Bus";
@@ -71,7 +72,7 @@ export const FINANCE_LENGTH = 47;
 export const CARLESS_FIXED = 6;
 
 /** chizu-wasm の overview の数の個数。 */
-export const OVERVIEW_LENGTH = 32;
+export const OVERVIEW_LENGTH = 33;
 /** 区画の種類。Residential は高密度の住宅、Clear は区画を消す。 */
 export type ZoneName =
   | "Residential"
@@ -521,12 +522,14 @@ export type WorkerToMain =
    * parkingShortage は chizu-wasm の parking_shortage で、駐車場が足りない建物ごとに [x, y, 区画の種類, 満車で車をやめた数] が並ぶ。
    * carless は chizu-wasm の carless で、車を持てない世帯の数、理由ごとの数、世帯の多い区切りの並びである（CARLESS_FIXED が固定の個数）。
    * fires は chizu-wasm の fires で、燃えている建物の数、燃えている建物の [x, y, 残りの tick, 消し止める割合]、直近の 1 日に終わった火事の [tick, x, y, 消し止めたか] が並ぶ。
+   * goals は chizu-wasm の goals で、並びは goals.ts で読む。
    * land は chizu-wasm の owned_chunks で、買った土地のチャンクの [cx, cy] が並ぶ。
    * lotShortage は chizu-wasm の lot_shortage で、住宅・商業・工業・オフィスの順に、需要が正なのに空き区画がなければ 1、そうでなければ 0 の 4 個。tick は overview を作った時点の Worker の tick で、空き区画がない状態の続いた長さを数える。
    */
   | {
       kind: "overview";
       overview: number[];
+      goals: number[];
       stalls: number[];
       isolated: number[];
       lotShortage: number[];
@@ -705,6 +708,9 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
         Array.isArray(v.overview) &&
         v.overview.length === OVERVIEW_LENGTH &&
         v.overview.every((x) => typeof x === "number") &&
+        Array.isArray(v.goals) &&
+        v.goals.length === GOALS_LENGTH &&
+        v.goals.every((x) => typeof x === "number") &&
         Array.isArray(v.stalls) &&
         v.stalls.length % 3 === 0 &&
         v.stalls.every((x) => typeof x === "number") &&

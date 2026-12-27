@@ -24,7 +24,9 @@ describe("landOffer", () => {
       return offer.text;
     };
     expect(text(0)).toBe("もう買ってある土地");
-    expect(text(1, { ...overview, bought: 6 })).toContain("人口が 250 人に届くと増える");
+    expect(text(1, { ...overview, bought: 6 })).toContain(
+      "人口が 250 人に届くか、街の目標を達成すると増える",
+    );
     expect(text(1, overview, 74_999)).toContain("所持金が足りない");
     const far = landOffer((cx) => cx <= 0, { cx: 2, cy: 0 }, overview, 500_000);
     expect(far).toEqual({ state: "denied", text: "買えない：買った土地に接していない" });

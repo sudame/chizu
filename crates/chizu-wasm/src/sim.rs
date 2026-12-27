@@ -25,11 +25,14 @@ use crate::snapshot::{Header, Mover, TripleBuffer};
 use crate::undo::{History, Moved, Step};
 
 /// [`Sim::overview`] が返す数のうち、固定の並びの個数。そのあとに止まっている道路網の並びが続く。画面の側の `OVERVIEW_LENGTH` と合わせる。
-pub const OVERVIEW_LENGTH: usize = 32;
+pub const OVERVIEW_LENGTH: usize = 33;
+
+/// [`Sim::goals`] が分野 1 つに並べる数の個数。画面の側の `GOAL_LENGTH` と合わせる。
+const GOAL_LENGTH: usize = 10;
 
 /// [`Sim::overview`] のうち、駐車場の点数の平均の位置。次が環境の点数で、そのあとに土地の値段、買ったチャンクの数、公共サービスの点数が続く。
 #[cfg(test)]
-const PARKING_AT: usize = OVERVIEW_LENGTH - 11;
+const PARKING_AT: usize = OVERVIEW_LENGTH - 12;
 
 /// [`Sim::carless`] が返す数のうち、固定の並びの個数。そのあとに世帯の多い区切りの並びが続く。画面の側の `CARLESS_FIXED` と合わせる。
 pub const CARLESS_FIXED: usize = 6;
@@ -1624,12 +1627,13 @@ impl Sim {
     /// 最後に、駐車場の点数の平均、環境の点数の平均、次に買うチャンクの値段、買ったチャンクの数、公共サービスの点数の平均、
     /// いまの段階までに受け取った祝い金の合計、次の段階までの祝い金の合計、
     /// 公共サービスの施設が動く割合（%。借金がかさむと下がる）、
-    /// 子ども、働く年齢、それより上の住民の数を置く
+    /// 子ども、働く年齢、それより上の住民の数、土地の枠のうち街の目標で増えた数を置く
     /// （あとから足した要素なので、ほかの要素の位置を変えないよう末尾にした）。
     /// 建物の表が変わらなくても動く値なので、街の数字（[`Sim::city_stats`]）とは別に返す。
     pub fn overview(&self) -> Vec<f64> {
         let (happiness, parts) = self.world.happiness_summary();
         let step = self.world.milestone();
+        let goal_slots = self.world.goal_slots();
         let mut out = vec![
             self.world.housed_citizens() as f64,
             f64::from(happiness),
@@ -1638,8 +1642,8 @@ impl Sim {
             f64::from(parts.wealth),
             f64::from(step),
             milestone_population(step + 1) as f64,
-            f64::from(chunk_slots(step)),
-            f64::from(chunk_slots(step + 1)),
+            f64::from(chunk_slots(step) + goal_slots),
+            f64::from(chunk_slots(step + 1) + goal_slots),
         ];
         let (blocks, stalls) = self.world.growth_report();
         for b in blocks {
@@ -1652,6 +1656,7 @@ impl Sim {
         out.extend([step, step + 1].map(|k| milestone_rewards(k) as f64));
         out.push(f64::from(self.world.public_funding()));
         out.extend(self.world.age_groups().map(|n| n as f64));
+        out.push(f64::from(goal_slots));
         // 最初の [`OVERVIEW_LENGTH`] 個のあとに、新築が止まっている道路網ごとの `[x, y, 足りない資源]` を並べる。
         // `x, y` は網の中で止まっている間口のうち座標が最小のマス、足りない資源は電気が 1、水道が 2 の和である。
         // 網は中核が決めた順に並ぶ。
@@ -1660,6 +1665,36 @@ impl Sim {
             out.extend([n.at.x as f64, n.at.y as f64, f64::from(lacks)]);
         }
         out
+    }
+
+    /// 街の目標の様子。中核の `GoalField::ALL` の並びの分野ごとに [`GOAL_LENGTH`] 個ずつ、
+    /// `[達成した段, いまの値, 受け取った祝い金の合計, 増えた土地の枠, 次に目指す段, 要る人口, 要る値, 祝い金, 増える土地の枠, 満たし続けている時間]` を並べる。
+    /// すべて達成した分野は、次に目指す段から先を 0 にする。
+    pub fn goals(&self) -> Vec<f64> {
+        self.world
+            .goals()
+            .iter()
+            .flat_map(|g| {
+                let next = g.next.map_or([0.0; GOAL_LENGTH - 4], |n| {
+                    [
+                        f64::from(n.grade),
+                        n.goal.population as f64,
+                        n.goal.value as f64,
+                        n.reward.0 as f64,
+                        f64::from(n.slots),
+                        f64::from(n.held),
+                    ]
+                });
+                [
+                    f64::from(g.grade),
+                    g.value as f64,
+                    g.received.0 as f64,
+                    f64::from(g.slots),
+                ]
+                .into_iter()
+                .chain(next)
+            })
+            .collect()
     }
 
     /// 幸福度が満点から下がっている理由。先頭は家のある住民の数と、通勤の長い住民の通勤の時間の平均（時計の分。
@@ -2165,7 +2200,7 @@ mod tests {
         let o = sim.overview();
         assert!(o.len() >= OVERVIEW_LENGTH && (o.len() - OVERVIEW_LENGTH) % 3 == 0);
         assert!(o[0] >= 0.0, "{o:?}");
-        let ages: f64 = o[OVERVIEW_LENGTH - 3..OVERVIEW_LENGTH].iter().sum();
+        let ages: f64 = o[OVERVIEW_LENGTH - 4..OVERVIEW_LENGTH - 1].iter().sum();
         assert_eq!(ages, sim.world().population().citizen_count() as f64);
     }
 
@@ -2348,7 +2383,7 @@ mod tests {
         assert_eq!(
             o[PARKING_AT..OVERVIEW_LENGTH],
             [
-                50.0, 50.0, 50_000.0, 0.0, 100.0, 0.0, 10_000.0, 100.0, 0.0, 0.0, 0.0
+                50.0, 50.0, 50_000.0, 0.0, 100.0, 0.0, 10_000.0, 100.0, 0.0, 0.0, 0.0, 0.0
             ]
         );
         assert!(o[OVERVIEW_LENGTH..].is_empty());
@@ -3001,6 +3036,30 @@ mod tests {
             actual == expected,
             "{STATS_LAYOUT_FILE} が Rust 側の並びと食い違う。\
              CHIZU_UPDATE_LAYOUT=1 cargo test -p chizu-wasm で書き直す"
+        );
+    }
+
+    #[test]
+    fn goals_list_every_field() {
+        let sim = Sim::new(7);
+        let goals = sim.goals();
+        assert_eq!(goals.len(), GOAL_LENGTH * sim.world.goals().len());
+        let first = sim.world.goals()[0];
+        let next = first.next.unwrap();
+        assert_eq!(
+            goals[..GOAL_LENGTH],
+            [
+                0.0,
+                first.value as f64,
+                0.0,
+                0.0,
+                1.0,
+                next.goal.population as f64,
+                next.goal.value as f64,
+                next.reward.0 as f64,
+                f64::from(next.slots),
+                0.0
+            ]
         );
     }
 
