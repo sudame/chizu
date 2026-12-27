@@ -467,8 +467,8 @@ observe の rail（線路と駅）:
     待っている人を着いた順に乗せる。駅に止まる時間は、着いたときの乗り降りの人数 ÷ 20（切り上げ）tick と 20 tick の
     長いほうで、乗り降りが 400 人を超えると延びる。
     待ち行列の先頭で 600 tick より長く待った人は、歩いて行き先へ向かう。
-  stations の waiting 待っている人（乗り換えを待つ人も含む）、boarded と alighted 始まりからの乗った数と降りた数
-    （乗り換えも 1 回ずつ数える）、last24h 直近 24 時間に乗った数と降りた数、transfers 始まりからこの駅で乗り換えた数、transferWaiting この駅で乗り換えを待つ人、
+  stations の waiting 待っている人（乗り換えを待つ人も含む）、missed そのうち直前の列車が満員で乗り損ねた人、boarded と alighted 始まりからの乗った数と降りた数
+    （乗り換えも 1 回ずつ数える）、last24h 直近 24 時間に乗った数と降りた数と、1 本でも乗り損ねた人の数、transfers 始まりからこの駅で乗り換えた数、transferWaiting この駅で乗り換えを待つ人、
     households と carless 駅の徒歩圏（出入口のマスから 64 マス以内に、家の正面のマスがある）の世帯の数と、そのうち
     車を持てない世帯の数（出入口がない駅は null）、sharedHouseholds そのうち、ほかの駅の徒歩圏にも入る世帯の数、
     workers 同じ徒歩圏に職場のある住民の数（職場の建物の正面のマスで数える。働き口の空きは含まない）。households が 0 の職場側の
@@ -2942,9 +2942,14 @@ fn rail(world: &World) -> Value {
                 "ends": ends,
                 "facesRoad": s.entrance.is_some(),
                 "waiting": waiting_at.get(&id).copied().unwrap_or(0),
+                "missed": rail.missed_at(id),
                 "boarded": boarded,
                 "alighted": alighted,
-                "last24h": {"boarded": last_day.0, "alighted": last_day.1},
+                "last24h": {
+                    "boarded": last_day.0,
+                    "alighted": last_day.1,
+                    "missed": rides.missed_last_day(id, world.tick()),
+                },
                 "transfers": rides.station_transfers.get(&id).copied().unwrap_or(0),
                 "transferWaiting": transfer_waiting_at.get(&id).copied().unwrap_or(0),
                 "door": door.map(tile),

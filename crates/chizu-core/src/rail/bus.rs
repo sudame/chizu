@@ -628,11 +628,7 @@ impl Rail {
         let line = self.bus.lines.get_mut(b.line).expect("路線がない");
         line.crowd.measure(b.next as usize, now, people, running);
         line.departed.insert(b.next, now);
-        if left > 0 {
-            self.left_behind.insert(key);
-        } else {
-            self.left_behind.remove(&key);
-        }
+        self.note_left_behind(key, now);
         let b = self.bus.buses.get_mut(id).expect("バスがない");
         b.next = (b.next + 1) % u32::try_from(calls.len()).expect("止まる所が多すぎる");
         b.state = BusState::Driving;

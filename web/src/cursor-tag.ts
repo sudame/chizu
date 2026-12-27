@@ -67,13 +67,26 @@ export function lossChips(losses: readonly (readonly [icon: string, count: numbe
 
 /** 札とカーソルのすき間（px）。 */
 const OFFSET = 18;
+/** 指に隠れないよう、指から離すすき間（px）。 */
+const FINGER_OFFSET = 44;
 
-/** 札の左上の位置。右下に置き、画面からはみ出す側は、カーソルの反対側へ回す。 */
+/**
+ * 札の左上の位置。右下に置き、画面からはみ出す側は、カーソルの反対側へ回す。
+ * 指で触っているときは、指と手に隠れない真上に置き、上に入らなければ下に置く。
+ */
 export function tagPlace(
   at: { x: number; y: number },
   size: { width: number; height: number },
   view: { width: number; height: number },
+  finger = false,
 ): { x: number; y: number } {
+  if (finger) {
+    const above = at.y - FINGER_OFFSET - size.height;
+    return {
+      x: Math.max(0, Math.min(view.width - size.width, at.x - size.width / 2)),
+      y: above >= 0 ? above : at.y + FINGER_OFFSET,
+    };
+  }
   const x = at.x + OFFSET + size.width > view.width ? at.x - OFFSET - size.width : at.x + OFFSET;
   const y = at.y + OFFSET + size.height > view.height ? at.y - OFFSET - size.height : at.y + OFFSET;
   return { x: Math.max(0, x), y: Math.max(0, y) };
@@ -99,6 +112,7 @@ const FORGET_PX = 12;
 export function setupCursorTag(el: HTMLElement) {
   let tag = EMPTY_TAG;
   let at: { x: number; y: number } | null = null;
+  let finger = false;
   let shown = "";
   let denied: string | null = null;
   let deniedAt: { x: number; y: number } | null = null;
@@ -112,6 +126,7 @@ export function setupCursorTag(el: HTMLElement) {
       at,
       { width: el.offsetWidth, height: el.offsetHeight },
       { width: window.innerWidth, height: window.innerHeight },
+      finger,
     );
     el.style.translate = `${p.x}px ${p.y}px`;
   };
@@ -153,9 +168,10 @@ export function setupCursorTag(el: HTMLElement) {
       tag = next;
       render();
     },
-    /** カーソルに付いて動く。地図の外なら null。 */
-    move(to: { x: number; y: number } | null): void {
+    /** カーソルか指に付いて動く。地図の外なら null。 */
+    move(to: { x: number; y: number } | null, byFinger = false): void {
       at = to;
+      finger = byFinger;
       // 断られた所から離れたら、次に指す所の話ではないので消す
       if (to !== null && deniedAt !== null) {
         if (Math.hypot(to.x - deniedAt.x, to.y - deniedAt.y) > FORGET_PX) {
