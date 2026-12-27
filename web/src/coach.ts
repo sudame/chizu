@@ -229,13 +229,29 @@ const FADE = 0.9;
 /** 手本の場所を選び直す間隔（ミリ秒）。 */
 const REFRESH_MS = 1000;
 
-/** 時刻 now での、動かす割合、手を押し込む割合、濃さ。 */
-export function coachPhase(now: number): { move: number; press: number; alpha: number } {
+/** 1 回押すのにかける時間の割合。 */
+const CLICK = 0.15;
+
+/**
+ * 時刻 now での、動かす割合、手を押し込む割合、濃さ。
+ * ふだんは押したまま動かす。`clicks` なら、始点と終点で 1 回ずつ押し、そのあいだは離して動かす。
+ */
+export function coachPhase(
+  now: number,
+  clicks = false,
+): { move: number; press: number; alpha: number } {
   const t = (now % PERIOD_MS) / PERIOD_MS;
   const linear = Math.min(1, Math.max(0, (t - PRESS) / (MOVE - PRESS)));
+  const click = (from: number) => Math.max(0, 1 - Math.abs(t - from - CLICK / 2) / (CLICK / 2));
   return {
     move: linear * linear * (3 - 2 * linear),
-    press: t < PRESS ? t / PRESS : t < MOVE ? 1 : Math.max(0, 1 - (t - MOVE) / 0.1),
+    press: clicks
+      ? click(0) + click(MOVE)
+      : t < PRESS
+        ? t / PRESS
+        : t < MOVE
+          ? 1
+          : Math.max(0, 1 - (t - MOVE) / 0.1),
     alpha: t < FADE ? 1 : 1 - (t - FADE) / (1 - FADE),
   };
 }
@@ -271,6 +287,8 @@ export function setupCoach(root: SVGSVGElement): Coach {
   hand.append(ring, palm);
   root.append(shape, mark, hand);
   const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+  // マウスでは、道路を引きずっても引けず、始点と終点を押す
+  const touch = window.matchMedia("(pointer: coarse)");
   let marked: ServiceName | null = null;
   let cached: { key: string; at: number; demo: Demo | null } | null = null;
   /** 空いている所を探すのは重いので、手順が変わったときと、しばらくたったときだけ作り直す。 */
@@ -301,7 +319,9 @@ export function setupCoach(root: SVGSVGElement): Coach {
         return;
       }
       // 動きを控える設定では、終わりの形を止めて見せる
-      const phase = still.matches ? { move: 1, press: 0, alpha: 1 } : coachPhase(now);
+      const phase = still.matches
+        ? { move: 1, press: 0, alpha: 1 }
+        : coachPhase(now, demo?.kind === "road" && !touch.matches);
       ring.setAttribute("r", String(6 + 14 * phase.press));
       ring.setAttribute("opacity", String(phase.press * (1 - phase.press * 0.6)));
       palm.setAttribute("transform", `scale(${1 - 0.12 * phase.press})`);

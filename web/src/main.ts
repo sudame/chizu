@@ -452,6 +452,8 @@ const PINCH_WHEEL_ZOOM_RATE = 0.01;
 const PINCH_WHEEL_MAX_PIXELS = 20;
 const WHEEL_LINE_PIXELS = 16;
 
+/** 新しい街を見始める拡大率。最初に引く道路や塗る区画が、指の先より大きく見える所まで寄る。 */
+const START_ZOOM = 8;
 // 開始地点の買ってあるチャンク（-1〜1）の真ん中から見始める
 const START_CENTER = { x: CHUNK_SIDE / 2, y: CHUNK_SIDE / 2 };
 // 何も建てていない街をシェアするときに写す範囲
@@ -3349,7 +3351,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
       frameStart = false;
       const end = highwayEnd(message.segments, message.nodes);
       if (end !== null) {
-        const at = startView(end, START_CENTER, viewport(), camera.zoom);
+        camera.zoom = START_ZOOM;
+        const at = startView(end, START_CENTER, viewport(), START_ZOOM);
         camera.x = at.x;
         camera.y = at.y;
       }

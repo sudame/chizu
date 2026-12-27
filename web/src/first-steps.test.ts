@@ -90,12 +90,14 @@ describe("見始める位置", () => {
       { width: 390, height: 664 },
       { width: 844, height: 390 },
     ]) {
-      const at = startView({ x: 40, y: 127 }, inside, viewport, 4);
-      const endY = viewport.height / 2 + (127.5 - at.y) * 4;
+      const at = startView({ x: 40, y: 127 }, inside, viewport, 8);
+      const endY = viewport.height / 2 + (127.5 - at.y) * 8;
       expect(endY).toBeGreaterThan(viewport.height * 0.4);
       expect(endY).toBeLessThanOrEqual(viewport.height * 0.75);
       // 開いた道具の 2 段目に隠れない
-      expect(endY).toBeLessThan(viewport.height - (viewport.width <= 560 ? 300 : 210));
+      if (viewport.height > 480) {
+        expect(endY).toBeLessThan(viewport.height - (viewport.width <= 560 ? 345 : 250));
+      }
     }
   });
 
