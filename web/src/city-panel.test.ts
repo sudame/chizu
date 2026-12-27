@@ -225,7 +225,7 @@ describe("街の数字", () => {
   test("施設が足りないときは足りない量と足すものを、網につながっていないときはその数を出す", () => {
     const stats = parseCityStats([5, 0, 0, 0, 0, 0, 0, 0, 0, 3000, 1, 1, 0, 1, 1200, 0]);
     expect(utilityShortage(stats, 1234)).toEqual({
-      headline: "電気か水道が届いていない建物が 1,234 棟ある",
+      headline: "電気か水道が届かない建物 1,234 棟",
       reasons: [
         "電気が 1,200 足りない。発電所を足す",
         "浄水場につながっていない道路網が 1 つある。浄水場を置くか、道路でつなぐ",
@@ -267,7 +267,7 @@ describe("街の数字", () => {
     expect(utilityLowHeadroom(stats(3600, 3000, 0))).toBeNull();
     expect(utilityLowHeadroom(stats(0, 0, 100))).toBeNull();
     expect(utilityLowHeadroom(stats(3600, 3000, 3000))).toEqual({
-      headline: "電気か水道の余りが少なくなっている",
+      headline: "電気か水道の余りが少ない",
       reasons: ["水道の余りがなくなり、街の成長が止まっている。浄水場を足す"],
     });
     expect(utilityLowHeadroom(stats(3600, 3600, 3300))?.reasons).toHaveLength(2);

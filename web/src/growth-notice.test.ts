@@ -122,7 +122,7 @@ describe("growth notice", () => {
         ]),
       ),
     );
-    expect(n?.headline).toContain("電気と水道の余裕がなく");
+    expect(n?.headline).toContain("電気と水道が足りず");
     expect(n?.headline).toContain("住宅 4・商業 2");
     expect(n?.action).toBe("発電所と浄水場を置くか、発電所と浄水場のある道路網につなぐ");
   });
@@ -137,7 +137,7 @@ describe("growth notice", () => {
         ]),
       ),
     );
-    expect(n?.headline).toContain("電気の余裕がなく");
+    expect(n?.headline).toContain("電気が足りず");
     expect(n?.headline).not.toContain("水道");
     expect(n?.action).toContain("発電所");
   });
@@ -161,7 +161,7 @@ describe("つながっていない施設の知らせ", () => {
   test("施設の種類ごとの数を見出しに出す", () => {
     expect(isolatedNotice([])).toBeNull();
     const n = isolatedNotice(isolated);
-    expect(n?.headline).toBe("施設はあるが、街の道路網につながっていない（発電所 2・浄水場 1）");
+    expect(n?.headline).toBe("街の道路につながっていない施設（発電所 2・浄水場 1）");
     expect(n?.action).toContain("道路でつなぐ");
   });
 
@@ -177,9 +177,9 @@ describe("つながっていない施設の知らせ", () => {
   test("区画の知らせと施設の知らせは、別の知らせとして並び、移る先も別々", () => {
     const list = growthNotices(growing, parseStalls([40, 12, 3]), isolated);
     expect(list.map((n) => n.id)).toEqual(["stall", "cut"]);
-    expect(list[0]?.headline).toContain("電気の余裕がなく");
+    expect(list[0]?.headline).toContain("電気が足りず");
     expect(list[0]?.jump?.targets).toHaveLength(1);
-    expect(list[1]?.headline).toContain("施設はあるが、街の道路網につながっていない");
+    expect(list[1]?.headline).toContain("街の道路につながっていない施設");
     expect(list[1]?.jump?.targets).toHaveLength(3);
   });
 
@@ -224,19 +224,15 @@ describe("空き区画がない知らせ", () => {
 
   test("見出しに区画の種類を挙げる", () => {
     expect(lotNotice([])).toBeNull();
-    expect(lotNotice([COMMERCIAL])?.headline).toBe(
-      "商業の需要があるのに、空いている商業の区画がない",
-    );
-    expect(lotNotice([1, 3])?.headline).toBe(
-      "商業・オフィスの需要があるのに、空いている区画がない",
-    );
+    expect(lotNotice([COMMERCIAL])?.headline).toBe("商業の空いた区画がない");
+    expect(lotNotice([1, 3])?.headline).toBe("商業・オフィスの空いた区画がない");
   });
 
   test("空き区画の知らせは移る先を持たず、区画の種類が key になる", () => {
     const none = parseGrowthBlocks([]);
     const [only] = growthNotices(none, [], [], [COMMERCIAL]);
     expect(only?.id).toBe("lot");
-    expect(only?.headline).toContain("商業の需要があるのに");
+    expect(only?.headline).toContain("商業の空いた区画がない");
     expect(only?.jump).toBeNull();
     expect(only?.key).not.toBe(growthNotices(none, [], [], [COMMERCIAL, 3])[0]?.key);
     const both = growthNotices(none, [], [{ x: 1, y: 2, kind: 1 }], [COMMERCIAL]);
@@ -252,9 +248,7 @@ describe("空き区画がない知らせ", () => {
       expect(shortages).toHaveLength(3);
       expect(shortages[0]).toEqual({ x: 12, y: 30, zone: 1, full: 5 });
       expect(parkingNotice([])).toBeNull();
-      expect(parkingNotice(shortages)?.headline).toBe(
-        "駐車場が足りない建物がある（住宅 1 棟・商業 2 棟）",
-      );
+      expect(parkingNotice(shortages)?.headline).toBe("駐車場が足りない（住宅 1 棟・商業 2 棟）");
     });
 
     test("建物へ移れ、件数が揺れても key は変わらず、種類が増えると変わる", () => {
@@ -307,7 +301,7 @@ describe("車を持てない世帯の知らせ", () => {
   test("車を持てない世帯があるときだけ出し、世帯の数と理由を添える", () => {
     expect(carlessNotice(parseCarless([0, 0, 0, 0, 0, 0]))).toBeNull();
     const notice = carlessNotice(parseCarless(flat));
-    expect(notice?.headline).toBe("車を持てない世帯がある（120 世帯）");
+    expect(notice?.headline).toBe("車を持てない 120 世帯");
     expect(notice?.action).toContain("範囲に駐車場がない 80・満車 30・料金が高い 10");
     // 待っている世帯だけのときは、理由の文を出さない
     expect(carlessNotice(parseCarless([3, 0, 0, 0, 3, 0]))?.action).not.toContain("・");
