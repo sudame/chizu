@@ -342,6 +342,71 @@ impl StateHash for LotId {
     }
 }
 
+/// 住民の移動の出発と行き先。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Place {
+    Building(BuildingId),
+    /// 公園。占める範囲の最小の角で指す。公園への行き帰りは、いつも歩く。
+    Park(TilePos),
+}
+
+impl Place {
+    /// 建物なら、その ID。
+    pub fn building(self) -> Option<BuildingId> {
+        match self {
+            Place::Building(b) => Some(b),
+            Place::Park(_) => None,
+        }
+    }
+
+    /// 公園なら、その角のマス。
+    pub fn park(self) -> Option<TilePos> {
+        match self {
+            Place::Building(_) => None,
+            Place::Park(c) => Some(c),
+        }
+    }
+}
+
+impl From<BuildingId> for Place {
+    fn from(b: BuildingId) -> Self {
+        Place::Building(b)
+    }
+}
+
+impl StateHash for Place {
+    fn write_state(&self, h: &mut StateHasher) {
+        match self {
+            Place::Building(b) => h.write(b),
+            Place::Park(c) => {
+                // 建物の ID の添え字に使わない値を印にして、建物と分ける。
+                h.write(&u32::MAX);
+                h.write(&c.x);
+                h.write(&c.y);
+            }
+        }
+    }
+}
+
+/// 角のマスが `corner` の公園。
+pub fn park_facility(facilities: &[Facility], corner: TilePos) -> Option<&Facility> {
+    facilities
+        .iter()
+        .find(|f| f.kind.park().is_some() && f.area.min == corner)
+}
+
+/// `place` の出入口の、歩道の上の位置。
+pub(super) fn place_spot(
+    net: &Network,
+    (buildings, facilities): (&Buildings, &[Facility]),
+    place: Place,
+) -> Option<SidewalkPos> {
+    match place {
+        Place::Building(b) => building_spot(net, buildings.get(b)?),
+        Place::Park(c) => facility_spot(net, park_facility(facilities, c)?),
+    }
+}
+
 /// 共同の駐車場 1 つの台数。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharedLot {
@@ -1226,8 +1291,9 @@ impl Trips {
             }
         };
         let legs = |r: &super::CommuteRequest| -> Option<[Option<(LaneMode, Ends)>; 2]> {
-            let door = building_spot(net, buildings.get(r.from)?)?;
-            let dest = building_spot(net, buildings.get(r.to)?)?;
+            let sites = (buildings, facilities);
+            let door = place_spot(net, sites, r.from)?;
+            let dest = place_spot(net, sites, r.to)?;
             let ends = |mode, a: SidewalkPos, b: SidewalkPos| {
                 Some((mode, a.resolve_on(net, mode).zip(b.resolve_on(net, mode))?))
             };
@@ -1235,7 +1301,8 @@ impl Trips {
             let Some(lot) = self.expected_lot(r, buildings) else {
                 return Some(walk);
             };
-            let to = (r.to, buildings.get(r.to)?);
+            let to = r.to.building()?;
+            let to = (to, buildings.get(to)?);
             let Some(park) =
                 self.parking
                     .first_choice((buildings, facilities), to, r.own_lot(), r.home)

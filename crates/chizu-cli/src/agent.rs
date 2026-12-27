@@ -152,7 +152,7 @@ observe の growth（新築が電気か水道の余裕で止まっている間�
   画面の知らせを押したときに映る場所と同じ。止まっている網がなければ空の配列。at を map で見れば、どの網かが分かる。
 
 observe の人と車の欄（原因が交通にあるかを見分けるためのもの）:
-  citizenPlaces  住民のいまの居場所ごとの人数。atHome 家、atWork 職場か学校、atErrand 店、用事先、仕事の相手の所、会う人の家など、通勤でない用の行き先、
+  citizenPlaces  住民のいまの居場所ごとの人数。atHome 家、atWork 職場か学校、atErrand 店、公園、用事先、仕事の相手の所、会う人の家など、通勤でない用の行き先、
                  walking 歩いて移動中（車を降りて歩く区切りと、駅まで歩く区切り、駅から歩く区切りを含む）、driving 車で移動中、
                  riding 駅で待っているか列車に乗っている、homeless 家のない世帯の住民。
   traffic.cars   車の台数。total は moving、stopped、waitingAtCurb の和で、この 3 つは重ならない。queued だけは別の物差しで、
@@ -358,6 +358,9 @@ observe の environment（環境。騒音、汚染、公園）:
   average は家のある世帯ごとの平均、worstHomes は score の低い住宅の上位 10 件（at 建物が占めるマスの最小の座標、households 世帯の数）。
   上げるには、工業や発電所を住宅から離す、車の多い道路から住宅を離すか車を減らす、住宅の近くに公園を置く。
   どこがうるさいかは map の --layer noise、--layer pollution、公園の届く範囲は --layer park で見る。
+
+observe の environment.parkVisitors（いま公園にいる住民。昼に多く、夜は 0 になる）: now 街全体の人数、busiest いちばん混んだ公園の人数、
+parksInUse 1 人でもいる公園の数。住民は近くの公園へ歩いて行く。小さい公園は 32 マス、大きい公園は 64 マス、植物園は 96 マス以内に住む人が来る。
 
 observe の environment.land（地価。0〜100）: 住宅、商業、オフィスの建物のある所の average、min、max。
   25 ＋ にぎわい × 0.5 ＋ 緑 × 0.3 − 騒音 × 0.15 − 汚染 × 0.5 である。にぎわいは、店、オフィス、路線の通る駅、バス停の近くほど高く、32 マス先でなくなる。
@@ -2082,7 +2085,17 @@ fn environment(world: &World) -> Value {
             v
         })
         .collect();
-    json!({"average": average, "worstHomes": worst, "land": land_value_json(world)})
+    let visitors = world.park_visitors();
+    json!({
+        "average": average,
+        "worstHomes": worst,
+        "land": land_value_json(world),
+        "parkVisitors": {
+            "now": visitors.values().sum::<u64>(),
+            "busiest": visitors.values().max().unwrap_or(&0),
+            "parksInUse": visitors.len(),
+        },
+    })
 }
 
 fn migration(m: MigrationOutlook, totals: MigrationTotals) -> Value {

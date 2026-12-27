@@ -148,7 +148,7 @@ impl World {
         }
         if !out_now.is_empty() {
             let errands = self.errands();
-            found.extend(errands.filter_map(|(c, to)| Some((*out_now.get(&c)?, to))));
+            found.extend(errands.filter_map(|(c, to)| Some((*out_now.get(&c)?, to.building()?))));
         }
         found.extend(self.truck_trips().filter_map(|(trip, haul)| match haul.to {
             Depot::Building(b) => Some((trip, b)),
