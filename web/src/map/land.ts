@@ -68,7 +68,7 @@ export function landOffer(
   if (left <= 0) {
     return {
       state: "denied",
-      text: `買えない：買える土地の枠がない。人口が ${n(overview.nextPopulation)} 人に届くか、街の目標を達成すると増える`,
+      text: `買えない：買える土地の枠がない。人口が ${n(overview.nextPopulation)} 人に届くと増える`,
     };
   }
   const price = `値段 ${n(overview.chunkPrice)}・買える土地の残り ${n(left)}`;

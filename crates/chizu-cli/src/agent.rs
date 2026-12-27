@@ -95,7 +95,7 @@ observe の facilityLevels: 発電所と浄水場の 1 つずつの、kind、at�
 observe の land.nextMilestone: 次の人口のマイルストーンの population（届く人口）と reward（届いたときに 1 度だけ所持金に入る祝い金）。
 observe の land.goals: 街の目標の、分野（commute 通勤の点、environment 環境の点、public 公共サービスの点、transit 直近 24 時間に鉄道とバスに乗った回数）ごとの、
   grade（達成した段。5 まで）、value（いまの値）、next（次に目指す段の grade、population（要る人口）、value（要る値）、reward（1 度だけ受け取る祝い金）、
-  slots（増える土地の枠）、heldHours（満たし続けている時間。24 で達成）。すべて達成していれば null）。
+  heldHours（満たし続けている時間。24 で達成）。すべて達成していれば null）。
 observe の unlocks: 人口のマイルストーンで使えるようになるものの一覧。milestone（段階）、population（その段階の人口）、what、unlocked。
   what の FacilityLevel は、発電所と浄水場をその level に上げられることを、Policy は、政策 policy を入れられることを、Landmark は、名所 kind を建てられることを表す。いまの段階は land.milestone にある。
 observe の policies: 街の政策（SetPolicy）ごとの、policy、on（入れているか）、unlocked（入れられるか）、milestone（要る人口の段階）、
@@ -2266,7 +2266,6 @@ fn goals_json(world: &World) -> Value {
                     "population": n.goal.population,
                     "value": n.goal.value,
                     "reward": n.reward.0,
-                    "slots": n.slots,
                     "heldHours": n.held,
                 })
             });

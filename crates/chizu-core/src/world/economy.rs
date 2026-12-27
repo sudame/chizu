@@ -465,12 +465,12 @@ impl World {
         self.milestone
     }
 
-    /// いまの段階と、達成した街の目標で買えるチャンクの数の合計。最初から買ってあるチャンクは数えない。
+    /// いまの段階で買えるチャンクの数の合計。最初から買ってあるチャンクは数えない。
     pub fn chunk_slots(&self) -> u32 {
         if self.unlimited_land {
             u32::MAX
         } else {
-            chunk_slots(self.milestone) + self.goal_slots()
+            chunk_slots(self.milestone)
         }
     }
 

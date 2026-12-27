@@ -40,7 +40,7 @@ import { setupFireMarks } from "./fire-marks.ts";
 import { type Fires, fireNotices, parseFires } from "./fires.ts";
 import { highwayEnd, setupFirstSteps, startView } from "./first-steps.ts";
 import { setupGhostBar } from "./ghost-bar.ts";
-import { renderGoals, setupGoals } from "./goals.ts";
+import { forgetGoals, renderGoals, setupGoals } from "./goals.ts";
 import {
   carlessByFee,
   growthNotices,
@@ -313,6 +313,7 @@ import { setupNoticeCenter } from "./notice-center.ts";
 import { BUY_POWER_FIX, CONNECT_TOOL } from "./notice-look.ts";
 import {
   announce,
+  forgetMilestones,
   type Overview,
   parseOverview,
   renderHappinessCauses,
@@ -4422,6 +4423,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     undoHistory.update(message);
     if (message.moved !== null) {
       lineMoney.forgetPresses();
+      forgetMilestones();
+      forgetGoals();
       showMoved(message.moved);
     }
     return;

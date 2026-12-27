@@ -2789,7 +2789,6 @@ fn act_sets_the_fee_of_one_lot() {
     assert_eq!(fees(), (5.into(), serde_json::Value::Null));
 }
 
-/// act でお金を借りると所持金が増え、observe に借りた額と利子が出て、上限を超える額は断られる。
 #[test]
 fn observe_shows_the_goals() {
     let dir = session("agent-goals");
@@ -2807,6 +2806,7 @@ fn observe_shows_the_goals() {
     }
 }
 
+/// act でお金を借りると所持金が増え、observe に借りた額と利子が出て、上限を超える額は断られる。
 #[test]
 fn act_borrows_and_observe_shows_the_loan() {
     let dir = session("agent-loan");

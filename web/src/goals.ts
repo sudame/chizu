@@ -3,7 +3,7 @@
 import type { MilestoneNotice } from "./overview.ts";
 
 /** chizu-wasm の goals が分野 1 つに並べる数の個数。`crates/chizu-wasm/src/sim.rs` の `GOAL_LENGTH` と合わせる。 */
-export const GOAL_LENGTH = 10;
+export const GOAL_LENGTH = 8;
 
 /** 分野。並びは中核の `GoalField::ALL` と同じである。what は目標の値の呼び名、unit は値の単位。 */
 const FIELDS = [
@@ -33,7 +33,6 @@ export type GoalNext = {
   population: number;
   target: number;
   reward: number;
-  slots: number;
   /** 続けて満たしている時間。 */
   held: number;
 };
@@ -42,9 +41,8 @@ export type Goal = (typeof FIELDS)[number] & {
   /** 達成した段。0 ならまだない。 */
   grade: number;
   value: number;
-  /** 達成した段までに受け取った祝い金と、増えた土地の枠。 */
+  /** 達成した段までに受け取った祝い金。 */
   received: number;
-  slots: number;
   /** 次に目指す段。すべて達成していれば null。 */
   next: GoalNext | null;
 };
@@ -52,23 +50,21 @@ export type Goal = (typeof FIELDS)[number] & {
 export function parseGoals(values: readonly number[]): Goal[] {
   return FIELDS.map((field, i) => {
     const at = (k: number) => values[i * GOAL_LENGTH + k] ?? 0;
-    const grade = at(4);
+    const grade = at(3);
     return {
       ...field,
       grade: at(0),
       value: at(1),
       received: at(2),
-      slots: at(3),
       next:
         grade === 0
           ? null
           : {
               grade,
-              population: at(5),
-              target: at(6),
-              reward: at(7),
-              slots: at(8),
-              held: at(9),
+              population: at(4),
+              target: at(5),
+              reward: at(6),
+              held: at(7),
             },
     };
   });
@@ -81,7 +77,7 @@ export function goalText(g: Goal, population: number): string {
   if (g.next === null) {
     return `${g.label}の目標はすべて達成した。いまの${g.what}は ${n(g.value)}${g.unit}`;
   }
-  const { population: need, target, reward, slots, held } = g.next;
+  const { population: need, target, reward, held } = g.next;
   const parts = [
     `${g.label}の目標 ${g.next.grade} / ${GOAL_GRADES}：人口 ${n(need)} 人以上で、${g.what}を ${n(target)}${g.unit === "" ? " " : g.unit}以上に 1 日保つ`,
     `いまは ${n(g.value)}${g.unit}`,
@@ -91,9 +87,12 @@ export function goalText(g: Goal, population: number): string {
   } else if (held > 0) {
     parts.push(`あと ${n(HOLD_HOURS - held)} 時間保つと達成`);
   }
-  parts.push(`達成すると、祝い金 ${n(reward)} を受け取り、買える土地の枠が ${n(slots)} 増える`);
+  parts.push(`達成すると、祝い金 ${n(reward)} を受け取る`);
   return parts.join("。");
 }
+
+/** 狭い欄に収める数。1 万からは、千の位までを万で書く。 */
+const short = (v: number) => (v < 10_000 ? n(v) : `${Math.floor(v / 1000) / 10}万`);
 
 /** 絵の下に出す短い数。人口が足りないうちは、値ではなく要る人口を出す。 */
 export function goalFigure(g: Goal, population: number): string {
@@ -101,11 +100,11 @@ export function goalFigure(g: Goal, population: number): string {
     return "達成";
   }
   if (population < g.next.population) {
-    return `人口${n(g.next.population)}`;
+    return `人口${short(g.next.population)}`;
   }
   return g.next.held > 0
     ? `あと${HOLD_HOURS - g.next.held}時間`
-    : `${n(g.value)}/${n(g.next.target)}`;
+    : `${short(g.value)}/${short(g.next.target)}`;
 }
 
 /** 次の段までの進み具合（0〜1）。人口が足りないうちは人口で、満たしていれば続けた時間で見る。 */
@@ -123,6 +122,11 @@ export function goalProgress(g: Goal, population: number): number {
 export class GoalTracker {
   private seen: Goal[] | null = null;
 
+  /** 次に見た値を基準にし直す。 */
+  reset(): void {
+    this.seen = null;
+  }
+
   observe(goals: Goal[]): MilestoneNotice[] {
     const prev = this.seen;
     this.seen = goals;
@@ -132,14 +136,13 @@ export class GoalTracker {
         return [];
       }
       const reward = g.received - before.received;
-      const slots = g.slots - before.slots;
       return [
         {
           headline: `街の目標「${g.label}」の ${g.grade} 段目を達成した`,
-          detail: `祝い金 ${n(reward)} を受け取った。買える土地の枠が ${n(slots)} 増えた`,
+          detail: `祝い金 ${n(reward)} を受け取った`,
           goal: null,
           reward,
-          slots,
+          slots: 0,
           gifts: [
             {
               icons: [`i-${g.icon}`],
@@ -197,6 +200,11 @@ export function setupGoals(): void {
 }
 
 const tracker = new GoalTracker();
+
+/** 取り消しとやり直しで街が差し替わったら、次に見た段を基準にする。 */
+export function forgetGoals(): void {
+  tracker.reset();
+}
 
 /** Worker から届いた目標の様子を出し、達成したばかりの目標の知らせを返す。 */
 export function renderGoals(values: readonly number[], population: number): MilestoneNotice[] {

@@ -211,6 +211,7 @@ impl StationWalks {
 }
 
 /// 乗る人の読み取り用の数。直近 24 時間と書いたもののほかは始まりからの積み上げである。状態ハッシュには入れない。
+/// ただし、路線ごとの直近 24 時間に乗った回数は、街の目標（[`crate::world::goals`]）の判定に使う。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RideTally {
     /// 乗った回数。乗り換えも 1 回に数える。

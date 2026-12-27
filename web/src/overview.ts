@@ -43,8 +43,6 @@ export type Overview = {
   bought: number;
   /** 子ども、働く年齢、それより上の住民の数。 */
   ages: [number, number, number];
-  /** 土地の枠のうち、街の目標を達成して増えた数。slots と nextSlots に入っている。 */
-  goalSlots: number;
 };
 
 export function parseOverview(values: number[]): Overview {
@@ -69,7 +67,6 @@ export function parseOverview(values: number[]): Overview {
     chunkPrice: at(23),
     bought: at(24),
     ages: [at(29), at(30), at(31)],
-    goalSlots: at(32),
   };
 }
 
@@ -157,15 +154,14 @@ export type MilestoneNotice = {
 };
 
 /** 段階が決まると決まる数。 */
-type Reached = Pick<Overview, "milestone" | "slots" | "goalSlots" | "rewards">;
+type Reached = Pick<Overview, "milestone" | "slots" | "rewards">;
 
 export function milestoneNoticeText(
   before: Reached,
   now: Reached,
   goal: number | null,
 ): MilestoneNotice {
-  // 同じときに達成した目標の枠は、目標の知らせに出す
-  const gain = Math.max(0, now.slots - now.goalSlots - (before.slots - before.goalSlots));
+  const gain = Math.max(0, now.slots - before.slots);
   const reward = Math.max(0, now.rewards - before.rewards);
   return {
     headline: `人口が段階 ${n(now.milestone)} に届いた`,
@@ -189,12 +185,16 @@ export function milestoneNoticeText(
 export class MilestoneTracker {
   private seen: (Reached & { goal: number }) | null = null;
 
+  /** 次に見た値を基準にし直す。 */
+  reset(): void {
+    this.seen = null;
+  }
+
   observe(o: Overview): MilestoneNotice | null {
     const prev = this.seen;
     this.seen = {
       milestone: o.milestone,
       slots: o.slots,
-      goalSlots: o.goalSlots,
       rewards: o.rewards,
       goal: o.nextPopulation,
     };
@@ -284,6 +284,12 @@ function showNext(el: HTMLElement): void {
   };
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(fade, NOTICE_MS);
+}
+
+/** 取り消しとやり直しで街が差し替わったら、待っている知らせを捨て、次に見た段階を基準にする。 */
+export function forgetMilestones(): void {
+  waiting.length = 0;
+  tracker.reset();
 }
 
 const causeTracker = new HappinessCauseTracker();
