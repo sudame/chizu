@@ -37,9 +37,10 @@ export const THEME_COLORS = {
   enoughRoad: hex("#1a73e8"),
   shortRoad: hex("#f29900"),
   unconnectedRoad: hex("#9aa0a6"),
-  // 駐車場の主題図。車を持てない世帯の家は赤の面に斜線、共同の駐車場は埋まり具合を青の濃さの 4 段で示す
-  carlessHome: hex("#f28b82"),
-  carlessHatch: hex("#d93025"),
+  // 駐車場の主題図。車を持てない世帯の家は多さを赤の濃さの 3 段、共同の駐車場は埋まり具合を青の濃さの 4 段で示す
+  carlessFew: hex("#f9d2ce"),
+  carlessSome: hex("#ee8277"),
+  carlessMany: hex("#c5221f"),
   lotFree: hex("#a8c7fa"),
   lotBusy: hex("#669df6"),
   lotNearlyFull: hex("#1a73e8"),
@@ -80,14 +81,23 @@ export const TRAFFIC_LEVELS: readonly { label: string; color: Color }[] = [
 /** 交通のレイヤーの番号。chizu-wasm の layers::LAYERS の 3 番めである。交通は線で描くので、ここの面では塗らない。 */
 export const TRAFFIC_LAYER: LayerCode = 3;
 
-/** 駐車場の値の塗り方。値は chizu-wasm の layers::PARKING_CARLESS_HOME などと同じ並び。 */
+/** 駐車場の値の塗り方。値は chizu-wasm の layers::PARKING_CARLESS_FEW などと同じ並び。 */
 const PARKING_STYLES: readonly ValueStyle[] = [
   { kind: "none" },
-  { kind: "hatch", color: THEME_COLORS.carlessHome, accent: THEME_COLORS.carlessHatch },
+  { kind: "fill", color: THEME_COLORS.carlessFew },
+  { kind: "fill", color: THEME_COLORS.carlessSome },
+  { kind: "fill", color: THEME_COLORS.carlessMany },
   { kind: "fill", color: THEME_COLORS.lotFree },
   { kind: "fill", color: THEME_COLORS.lotBusy },
   { kind: "fill", color: THEME_COLORS.lotNearlyFull },
   { kind: "fill", color: THEME_COLORS.lotFull },
+];
+
+/** 車を持てない世帯の多さの段階と凡例の名前。値は chizu-wasm の layers::PARKING_CARLESS_FEW などと同じ並びである。 */
+export const CARLESS_LEVELS: readonly { label: string; color: Color }[] = [
+  { label: "少ない", color: THEME_COLORS.carlessFew },
+  { label: "多い", color: THEME_COLORS.carlessSome },
+  { label: "とても多い", color: THEME_COLORS.carlessMany },
 ];
 
 /**

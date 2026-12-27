@@ -135,16 +135,24 @@ pub const PUBLIC_FACILITY: u8 = 5;
 pub const PUBLIC_LEVELS: [u8; 2] = [40, 80];
 
 // 駐車場のレイヤーの値。0 は何も塗らない
-/// 車を持てない世帯のいる家。
-pub const PARKING_CARLESS_HOME: u8 = 1;
+/// 車を持てない世帯のいる家で、敷地の広さのわりに少ない（[`PARKING_CARLESS_TILES`] の 1 つ目より広いマスに 1 世帯）。
+pub const PARKING_CARLESS_FEW: u8 = 1;
+/// 1 つ目以上、2 つ目に満たない混みぐあいの家。
+pub const PARKING_CARLESS_SOME: u8 = 2;
+/// 2 つ目以上の混みぐあいの家。
+pub const PARKING_CARLESS_MANY: u8 = 3;
 /// 共同の駐車場で、借りられた枠と外来の車が台数の半分に満たない。
-pub const PARKING_LOT_FREE: u8 = 2;
+pub const PARKING_LOT_FREE: u8 = 4;
 /// 共同の駐車場で、台数の半分以上、8 割に満たない。
-pub const PARKING_LOT_BUSY: u8 = 3;
+pub const PARKING_LOT_BUSY: u8 = 5;
 /// 共同の駐車場で、台数の 8 割以上、空きが残っている。
-pub const PARKING_LOT_NEARLY_FULL: u8 = 4;
+pub const PARKING_LOT_NEARLY_FULL: u8 = 6;
 /// 満車の共同の駐車場。
-pub const PARKING_LOT_FULL: u8 = 5;
+pub const PARKING_LOT_FULL: u8 = 7;
+
+/// 車を持てない世帯の段階の境目。敷地の何マスに 1 世帯いるかで決める。
+/// 世帯の数でなく敷地の広さあたりにするのは、建物の大きさによらず、色の濃い所がそのまま困っている世帯の多い所になるようにである。
+pub const PARKING_CARLESS_TILES: [u32; 2] = [4, 2];
 
 /// 駐車場のレイヤーを作り直す間隔（tick）。世帯の枠は移住を見る間隔（60 tick）ごとに動くので、それに合わせる。
 pub const PARKING_REFRESH_TICKS: u64 = 60;
@@ -382,7 +390,20 @@ pub fn parking_lot_value(spaces: u32, taken: u32) -> u8 {
     }
 }
 
-/// 車を持てない世帯のいる家のマスと、共同の駐車場の埋まり具合を塗る。
+/// 車を持てない世帯が `households` 世帯いる、敷地が `tiles` マスの家の値。
+pub fn parking_home_value(households: u32, tiles: u32) -> u8 {
+    let dense = PARKING_CARLESS_TILES
+        .iter()
+        .filter(|per| households * **per >= tiles)
+        .count();
+    [
+        PARKING_CARLESS_FEW,
+        PARKING_CARLESS_SOME,
+        PARKING_CARLESS_MANY,
+    ][dense]
+}
+
+/// 車を持てない世帯のいる家のマスを世帯の多さで、共同の駐車場を埋まり具合で塗る。
 fn parking_values(world: &World) -> LayerGrid {
     let mut grid = LayerGrid::default();
     for f in world.facilities().iter().filter(|f| f.kind.is_parking()) {
@@ -393,17 +414,17 @@ fn parking_values(world: &World) -> LayerGrid {
             grid.set(t, value);
         }
     }
-    let homes: BTreeSet<_> = world
-        .carless_households()
-        .into_iter()
-        .map(|c| c.home)
-        .collect();
-    for id in homes {
+    let mut homes = BTreeMap::new();
+    for c in world.carless_households() {
+        *homes.entry(c.home).or_insert(0) += 1;
+    }
+    for (id, households) in homes {
         let Some(b) = world.buildings().get(id) else {
             continue;
         };
+        let value = parking_home_value(households, tiles_of(b.area).count() as u32);
         for t in tiles_of(b.area) {
-            grid.set(t, PARKING_CARLESS_HOME);
+            grid.set(t, value);
         }
     }
     grid
@@ -952,6 +973,32 @@ mod tests {
         assert_eq!(road_value(Balance::default()), SUPPLY_ROAD_NONE);
     }
 
+    /// 車を持てない世帯のいる家と、その世帯の多さの値。
+    fn carless_homes(world: &World) -> BTreeMap<chizu_core::BuildingId, u8> {
+        let mut count = BTreeMap::new();
+        for c in world.carless_households() {
+            *count.entry(c.home).or_insert(0) += 1;
+        }
+        count
+            .into_iter()
+            .map(|(id, n)| {
+                let area = world.buildings().get(id).unwrap().area;
+                (id, parking_home_value(n, tiles_of(area).count() as u32))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn parking_home_values_step_with_the_households_per_tile() {
+        // 敷地 12 マスなら、3 世帯から 2 段目、6 世帯から 3 段目になる
+        assert_eq!(parking_home_value(1, 12), PARKING_CARLESS_FEW);
+        assert_eq!(parking_home_value(2, 12), PARKING_CARLESS_FEW);
+        assert_eq!(parking_home_value(3, 12), PARKING_CARLESS_SOME);
+        assert_eq!(parking_home_value(5, 12), PARKING_CARLESS_SOME);
+        assert_eq!(parking_home_value(6, 12), PARKING_CARLESS_MANY);
+        assert_eq!(parking_home_value(40, 12), PARKING_CARLESS_MANY);
+    }
+
     /// 駐車場のレイヤーは、車を持てない世帯のいる家と、共同の駐車場の埋まり具合を塗る。
     #[test]
     fn parking_layer_marks_carless_homes_and_the_fill_of_shared_lots() {
@@ -963,16 +1010,12 @@ mod tests {
         let mut cache = LayerCache::default();
         // 駐車場がないうちは、世帯のいる家がすべて塗られ、塗られない建物はない
         let world = sim.world();
-        let homes: Vec<_> = world
-            .carless_households()
-            .into_iter()
-            .map(|c| c.home)
-            .collect();
+        let homes = carless_homes(world);
         assert!(!homes.is_empty());
-        for id in &homes {
+        for (id, value) in &homes {
             let b = world.buildings().get(*id).unwrap();
             for t in tiles_of(b.area) {
-                assert_eq!(value_at(&mut cache, &sim, layer, t), PARKING_CARLESS_HOME);
+                assert_eq!(value_at(&mut cache, &sim, layer, t), *value);
             }
         }
         // 駐車場を置くと、その敷地が埋まり具合で塗られ、借りた分だけ車を持てない家が減る
@@ -991,18 +1034,9 @@ mod tests {
         }
         assert!(sim.world().carless_households().len() + 12 >= before);
         // 借りた世帯だけの家は塗られず、車を持てない世帯が残る家は塗られる
-        let still: std::collections::BTreeSet<_> = sim
-            .world()
-            .carless_households()
-            .into_iter()
-            .map(|c| c.home)
-            .collect();
+        let still = carless_homes(sim.world());
         for (id, b) in sim.world().buildings().iter() {
-            let want = if still.contains(&id) {
-                PARKING_CARLESS_HOME
-            } else {
-                0
-            };
+            let want = still.get(&id).copied().unwrap_or(0);
             let t = b.area.min;
             assert_eq!(value_at(&mut cache, &sim, layer, t), want, "{t:?}");
         }
