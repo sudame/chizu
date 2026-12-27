@@ -46,6 +46,7 @@ import { parseRoadDetail, type RoadDetail, roadCard } from "./inspect-road.ts";
 import { parseStationDetail, type StationSide, stationCard } from "./inspect-station.ts";
 import { applyInspectReply, type InspectView, setupInspector } from "./inspector.ts";
 import { keyAction, PanKeys } from "./keys.ts";
+import { setupLandMarks } from "./land-marks.ts";
 import { renderLegend } from "./legend.ts";
 import { renderLines } from "./line-panel.ts";
 import { setupLoading } from "./loading.ts";
@@ -81,7 +82,7 @@ import { ChunkStore } from "./map/chunk-sync.ts";
 import { DetailCache, roofBody } from "./map/detail.ts";
 import { InspectLinks } from "./map/inspect-links.ts";
 import { LabelLayer } from "./map/label-layer.ts";
-import { landOffer } from "./map/land.ts";
+import { type Land, landBeside, landOffer, parseLand } from "./map/land.ts";
 import { BUS_STREET_CODE } from "./map/lanes.ts";
 import { TRAFFIC_LEVELS } from "./map/layers.ts";
 import {
@@ -287,7 +288,13 @@ import { setupScaleBar } from "./scale-bar.ts";
 import { SHARE_ADDRESS, type ShareImages, setupShare } from "./share.ts";
 import { cityBox, cityShot, composeImage, type Shot, viewFrame, viewShot } from "./share-image.ts";
 import { BAR_SPEEDS, describeSpeed, isCoarseSpeed, nearestSpeed } from "./speed.ts";
-import { drawToolPictures, markLocked, markUnaffordable, toolPictureOf } from "./tool-pictures.ts";
+import {
+  drawToolPictures,
+  markIdle,
+  markLocked,
+  markUnaffordable,
+  toolPictureOf,
+} from "./tool-pictures.ts";
 import { movedText, setupUndo } from "./undo.ts";
 import { canUpgradeAt } from "./unlocks.ts";
 
@@ -451,6 +458,7 @@ const fireMarks = setupFireMarks(
   element<HTMLElement>("#fire-marks"),
   (at) => buildingAt(cityBuildings, at) === null,
 );
+const landMarks = setupLandMarks(element<HTMLElement>("#land-marks"));
 const firstMarker = element<HTMLElement>("#first-marker");
 const coach = setupCoach(document.querySelector<SVGSVGElement>("#coach") as SVGSVGElement);
 // 新しく始めた街では、道路網が届いたら、高速道路の端が見える所へ地図を動かす
@@ -1032,9 +1040,10 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
   mapCanvas.dataset.cameraY = String(camera.y);
   mapCanvas.dataset.zoom = String(camera.zoom);
   drawFirstSteps(vp);
-  fireMarks.frame(`${camera.x},${camera.y},${camera.zoom},${vp.width},${vp.height}`, (at) =>
-    camera.worldToScreen(at.x, at.y, vp),
-  );
+  const cameraKey = `${camera.x},${camera.y},${camera.zoom},${vp.width},${vp.height}`;
+  const toScreen = (at: Tile) => camera.worldToScreen(at.x, at.y, vp);
+  fireMarks.frame(cameraKey, toScreen);
+  landMarks.frame(cameraKey, CHUNK_SIDE * camera.zoom, toScreen);
   updateScale(camera.zoom);
   zoomInButton.disabled = camera.zoom >= MAX_ZOOM;
   zoomOutButton.disabled = camera.zoom <= MIN_ZOOM;
@@ -1498,6 +1507,65 @@ function busStopAt(): Tile | null {
   return segmentAt(roadSegments, cursorPoint, reach)?.near ?? cursor;
 }
 
+/** 買った土地のチャンク。まだ届いていなければ空。 */
+let ownedLand: Land = [];
+const isOwned = (cx: number, cy: number) =>
+  ownedLand.length === 0 ? null : ownedLand.some((c) => c.cx === cx && c.cy === cy);
+const LAND_WAIT_COLOR = hex("#9aa0a6");
+const chunkMin = (c: { cx: number; cy: number }): Tile => ({
+  x: c.cx * CHUNK_SIDE,
+  y: c.cy * CHUNK_SIDE,
+});
+const hasLandSlot = () => overview === null || overview.bought < overview.slots;
+const canBuyLand = () => hasLandSlot() && money >= (overview?.chunkPrice ?? 0);
+
+/** 土地の道具を持っていれば、買える土地に値札を付ける。持っていなければ外す。土地の並びを返す。 */
+function showLandMarks(): { cx: number; cy: number }[] {
+  const land = tool.kind === "buy" ? landBeside(ownedLand) : [];
+  const half = CHUNK_SIDE / 2;
+  const marks = land.map((c) => ({ x: chunkMin(c).x + half, y: chunkMin(c).y + half }));
+  landMarks.update(overview === null ? [] : marks, {
+    price: overview?.chunkPrice ?? 0,
+    short: money < (overview?.chunkPrice ?? 0),
+    waitsFor: hasLandSlot() ? null : (overview?.nextPopulation ?? 0),
+  });
+  return land;
+}
+
+/** 買える土地が 1 つも画面の中にないとき、買った土地とそのまわりが収まる所まで引く。 */
+function frameLand(): void {
+  const inset = { left: 16, right: 72, top: 96, bottom: 136 };
+  const vp = viewport();
+  const seen = landBeside(ownedLand).some((c) => {
+    const p = camera.worldToScreen(
+      chunkMin(c).x + CHUNK_SIDE / 2,
+      chunkMin(c).y + CHUNK_SIDE / 2,
+      vp,
+    );
+    return (
+      p.x > inset.left &&
+      p.x < vp.width - inset.right &&
+      p.y > inset.top &&
+      p.y < vp.height - inset.bottom
+    );
+  });
+  if (seen || ownedLand.length === 0) {
+    return;
+  }
+  const xs = ownedLand.map((c) => c.cx);
+  const ys = ownedLand.map((c) => c.cy);
+  camera.fit(
+    {
+      minX: (Math.min(...xs) - 1) * CHUNK_SIDE,
+      minY: (Math.min(...ys) - 1) * CHUNK_SIDE,
+      maxX: (Math.max(...xs) + 2) * CHUNK_SIDE,
+      maxY: (Math.max(...ys) + 2) * CHUNK_SIDE,
+    },
+    vp,
+    inset,
+  );
+}
+
 function updatePreview(): void {
   let geometry: Geometry | null = null;
   let info = "";
@@ -1506,6 +1574,16 @@ function updatePreview(): void {
   if (holdsBusStreet()) {
     geometry = new Geometry(cursor ?? { x: 0, y: 0 });
     drawBusStreets(geometry);
+  }
+  const land = showLandMarks();
+  if (land.length > 0) {
+    geometry = new Geometry(chunkMin(land[0] ?? { cx: 0, cy: 0 }));
+    for (const c of land) {
+      const min = chunkMin(c);
+      const max = { x: min.x + CHUNK_SIDE, y: min.y + CHUNK_SIDE };
+      const color = canBuyLand() ? HINT_EDGE_COLOR : LAND_WAIT_COLOR;
+      geometry.outline(min.x, min.y, max.x, max.y, color, BUY_EDGE_PX, DASH_PX);
+    }
   }
   if (tool.kind === "upgrade") {
     const line = upgradeLine();
@@ -1913,12 +1991,12 @@ function updatePreview(): void {
   } else if (tool.kind === "buy" && cursor !== null) {
     const c = buyChunkCommand(cursor);
     if (c.kind === "BuyChunk") {
-      const min = { x: c.cx * CHUNK_SIDE, y: c.cy * CHUNK_SIDE };
-      const offer = landOffer((cx, cy) => store.get(cx, cy)?.owned ?? null, c, overview, money);
+      const min = chunkMin(c);
+      const offer = landOffer(isOwned, c, overview, money);
       // 買ってある土地は、断る印も買う印も付けない
       if (offer.state !== "owned") {
         const ok = offer.state === "ok";
-        geometry = new Geometry(min);
+        geometry ??= new Geometry(min);
         geometry.rect(
           min,
           { x: min.x + CHUNK_SIDE - 1, y: min.y + CHUNK_SIDE - 1 },
@@ -2167,7 +2245,16 @@ const showCard = setupInspectCard(
     stationSide = side;
     showInspected(inspectShown.view, inspectShown.data);
   },
+  (name) => {
+    const byKeyboard = document.activeElement?.matches(":focus-visible") === true;
+    pickToolByName(name);
+    if (byKeyboard) {
+      // 道具を持つと欄が閉じるので、中にあったフォーカスを道具の帯へ移す
+      menuToggleOf(name)?.focus();
+    }
+  },
 );
+const fireHousePicture = toolPictureOf("service-FireHouse").outerHTML;
 /** 行き先を見渡すときに空ける、画面の端の幅。広い画面では、左の欄に隠れない所に収める。 */
 function fitInset() {
   const box = inspectorPanel.getBoundingClientRect();
@@ -2207,7 +2294,7 @@ function showInspected(view: InspectView | null, data: number[] = []): void {
       b.y > area.minY &&
       b.y < area.maxY,
   );
-  const burning = fire === undefined ? "" : burningCard(fire);
+  const burning = fire === undefined ? "" : burningCard(fire, fireHousePicture);
   showCard(view === null ? "" : burning + inspectCard(view, detail));
   const home =
     view?.kind === "building" && (view.zone === "Residential" || view.zone === "ResidentialLow");
@@ -2329,6 +2416,11 @@ function selectTool(next: Tool, button: HTMLButtonElement): void {
   cursor = null;
   if (holdsBusStreet()) {
     askDayWaiting();
+  }
+  if (next.kind === "buy") {
+    frameLand();
+    // 地図が動くと、前に指していた所は別の土地になる
+    hover = null;
   }
   bulldozeSent = "";
   bulldozeShown = null;
@@ -2807,9 +2899,37 @@ for (const { toggle, menu } of toolGroups) {
     }
   });
 }
+/** 使える所がない道具を選んだときに、代わりに持つ道具。 */
+const TOOL_NEEDS: Readonly<Record<string, string>> = { line: "service-Station" };
+/** 駅のない街の路線のように、使える所がない道具の札を薄くする。駅、信号、横断歩道が届いたときに呼ぶ。 */
+function refreshIdleTools(): void {
+  markIdle(
+    toolButtons,
+    {
+      line: railStations.length === 0,
+      "signal-on": junctions.every((j) => j.lit),
+      "signal-off": !junctions.some((j) => j.lit),
+      "crosswalk-off": crosswalks.every((arm) => arm.removed),
+      "crosswalk-on": !crosswalks.some((arm) => arm.removed),
+    },
+    TOOL_NEEDS,
+  );
+}
+
 for (const button of toolButtons) {
   button.addEventListener("click", () => {
     const name = button.dataset.tool ?? "none";
+    const need = TOOL_NEEDS[name];
+    if (need !== undefined && button.hasAttribute("data-idle")) {
+      const byKeyboard = button.matches(":focus-visible");
+      pickToolByName(need);
+      if (byKeyboard) {
+        // 2 段目が閉じるので、中にあったフォーカスを、代わりの道具の入口へ移す
+        menuToggleOf(need)?.focus();
+      }
+      showToolMessage(button.title);
+      return;
+    }
     const road = name.startsWith("road-") ? (name.slice(5) as RoadKindName) : null;
     const upgrade = name.startsWith("upgrade-") ? (name.slice(8) as RoadKindName) : null;
     const zone = name.startsWith("zone-") ? (name.slice(5) as ZoneName) : null;
@@ -2988,6 +3108,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     crosswalks = crosswalkArms(message.segments, message.nodes);
     roadNodes = message.nodes;
     junctions = signalJunctions(roadNodes, signalLights);
+    refreshIdleTools();
     firstSteps.roads(message.segments, message.nodes);
     if (frameStart) {
       frameStart = false;
@@ -3018,6 +3139,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     rail = railMeshes(tracks, stations, parseCrossovers(message.crossovers));
     renderer?.roads.setRail(rail);
     railStations = stations;
+    refreshIdleTools();
     if (tool.kind === "none" && cursor !== null) {
       updatePreview();
     }
@@ -3118,6 +3240,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     const next = signalJunctions(roadNodes, signalLights);
     const changed = next.some((j, i) => j.lit !== junctions[i]?.lit);
     junctions = next;
+    if (changed) {
+      refreshIdleTools();
+    }
     if (tool.kind === "signal" && changed) {
       updatePreview();
     }
@@ -3211,6 +3336,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     noticeCenter.set("debt", debtNotices(overview.publicFunding));
     fires = parseFires(message.fires);
     fireMarks.update(fires);
+    ownedLand = parseLand(message.land);
     labels.setFires(fires.burning);
     noticeCenter.set("fire", fireNotices(fires));
     refreshLandOffer();

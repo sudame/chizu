@@ -585,10 +585,11 @@ impl World {
                 && b.level < b.zone.max_level()
                 && tick.since(b.leveled_at) >= level_up_ticks(wanted)
                 && b.next_level_happiness().is_none_or(|need| {
-                    happiness
-                        .get_or_insert_with(|| self.happiness_by_home(|id| waiting[id.slot()]))
-                        .get(id.slot())
-                        .is_some_and(|h| *h >= Some(need))
+                    super::people::always_full()
+                        || happiness
+                            .get_or_insert_with(|| self.happiness_by_home(|id| waiting[id.slot()]))
+                            .get(id.slot())
+                            .is_some_and(|h| *h >= Some(need))
                 })
                 && level_room.open(&self.network, b.entrance, growth_step, GrowthTurn::LevelUp)
                 && level_room.take(&self.network, b.entrance, b.tile_count())

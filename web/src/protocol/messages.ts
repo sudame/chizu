@@ -463,6 +463,7 @@ export type WorkerToMain =
    * parkingShortage は chizu-wasm の parking_shortage で、駐車場が足りない建物ごとに [x, y, 区画の種類, 満車で車をやめた数] が並ぶ。
    * carless は chizu-wasm の carless で、車を持てない世帯の数、理由ごとの数、世帯の多い区切りの並びである（CARLESS_FIXED が固定の個数）。
    * fires は chizu-wasm の fires で、燃えている建物の数、燃えている建物の [x, y, 残りの tick, 消し止める割合]、直近の 1 日に終わった火事の [tick, x, y, 消し止めたか] が並ぶ。
+   * land は chizu-wasm の owned_chunks で、買った土地のチャンクの [cx, cy] が並ぶ。
    * lotShortage は chizu-wasm の lot_shortage で、住宅・商業・工業・オフィスの順に、需要が正なのに空き区画がなければ 1、そうでなければ 0 の 4 個。tick は overview を作った時点の Worker の tick で、空き区画がない状態の続いた長さを数える。
    */
   | {
@@ -474,6 +475,7 @@ export type WorkerToMain =
       parkingShortage: number[];
       carless: number[];
       fires: number[];
+      land: number[];
       tick: number;
     }
   /**
@@ -644,6 +646,9 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
         (v.carless.length - CARLESS_FIXED) % 3 === 0 &&
         v.carless.every((x) => typeof x === "number") &&
         isFires(v.fires) &&
+        Array.isArray(v.land) &&
+        v.land.length % 2 === 0 &&
+        v.land.every((x) => typeof x === "number") &&
         typeof v.tick === "number"
       );
     case "outcome":

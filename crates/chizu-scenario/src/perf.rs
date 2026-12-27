@@ -133,10 +133,10 @@ pub fn city_ticks(city: &World, speed: SimSpeed, ticks: u64, now: &dyn Fn() -> u
 
 /// 住民が `citizens` 人に届くまで、最高速で育てた街。
 ///
-/// 街は [`serviced_grid_city`] で、空き家をすぐに埋めて育てる。ふつうの転入では、10 万人に届くまでに
-/// ずっと長く回すことになるためである。届いたらふつうの転入と転出に戻し、
+/// 街は [`serviced_grid_city`] で、空き家をすぐに埋め、住宅の段階を幸福度を問わずに上げて育てる。
+/// ふつうに育てると、この街の幸福度では 6 万人あたりで増えなくなるためである。届いたらふつうの転入と転出に戻し、
 /// 越してきたばかりの人の暮らしが落ち着くまで 1 日回す。
-fn grown_city(citizens: usize) -> World {
+pub fn grown_city(citizens: usize) -> World {
     /// 育てるのをあきらめる日数。
     const MAX_DAYS: u64 = 15;
     let mut w = serviced_grid_city(SEED);
@@ -232,7 +232,7 @@ impl ChoiceStats {
 
 /// 人口 10 万の規模の格子に、駅 200 と路線 64 本を置き、`requests` 件の移動を鉄道の候補の見積もりに通す。
 /// 設計 3.10 の 7 の `rail_choice_100k` である。1 件は、出発と行き先の出入口を両方の向きの歩道に直し、駅の
-/// 空間索引を 2 回引き（徒歩圏の駅ごとに駅まで歩く表を引く）、9 つの駅の組の表を引く。出入口は、住民の移動と
+/// 空間索引を 2 回引き（徒歩圏の駅ごとに駅まで歩く表を引く）、近い駅の組ごとに駅の組の表を引く。出入口は、住民の移動と
 /// 同じく建物の入口のリンクから直す。
 pub fn rail_choice(requests: u32, now: &dyn Fn() -> u64) -> ChoiceStats {
     let net = city_grid_100k();
