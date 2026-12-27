@@ -3997,6 +3997,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   }
   if (message.kind === "download") {
     loadingScreen.advance((p) => p.download(message.ratio));
+    if (message.ratio === 1) {
+      loadingScreen.explain(null);
+    }
     return;
   }
   if (message.kind === "chunks") {
