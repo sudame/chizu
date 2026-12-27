@@ -23,7 +23,7 @@ test("はじめは流さず、曲も読み込まない。選ぶとその曲だ�
   await page.locator('[data-bgm="after-last-train"]').click();
   await expect(button).toHaveAttribute("data-state", "playing");
   await expect(page.locator("[data-playing]")).toHaveAttribute("data-bgm", "after-last-train");
-  expect(requested).toEqual(["/bgm/after-last-train.mp3"]);
+  expect(requested).toEqual(["/bgm/after-last-train.ogg"]);
 
   // 開き直すと、画面を操作したときに流れ始める
   requested.length = 0;
@@ -51,7 +51,7 @@ test("Mixを選ぶと、最初の曲から流す", async ({ page, game }) => {
 });
 
 test("曲を読めないと、失敗を見せる", async ({ page, game }) => {
-  await page.route("**/bgm/*.mp3", (route) => route.abort());
+  await page.route("**/bgm/*", (route) => route.abort());
   await game.start();
   await page.locator("#bgm-open").click();
   await page.locator('[data-bgm="first-road"]').click();

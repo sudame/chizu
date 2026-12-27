@@ -4,7 +4,7 @@
 import type { Popovers } from "../popover.ts";
 import { createBgmPlayer } from "./player.ts";
 import { type BgmChoice, loadBgm, saveBgm } from "./settings.ts";
-import { TRACKS, type Track, trackUrl } from "./tracks.ts";
+import { TRACKS, type Track, type TrackFormat, trackUrl } from "./tracks.ts";
 
 /** 曲のサンプリング周波数。そろえておくと、変換が要らず、展開した曲も小さい。 */
 const SAMPLE_RATE = 44_100;
@@ -26,8 +26,12 @@ function storage(): Storage | null {
   }
 }
 
-async function fetchTrack(track: Track, signal: AbortSignal): Promise<ArrayBuffer> {
-  const response = await fetch(trackUrl(track), { signal });
+async function fetchTrack(
+  track: Track,
+  format: TrackFormat,
+  signal: AbortSignal,
+): Promise<ArrayBuffer> {
+  const response = await fetch(trackUrl(track, format), { signal });
   if (!response.ok) {
     throw new Error(`曲を読み込めない（${response.status}）`);
   }

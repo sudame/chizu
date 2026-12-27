@@ -2,7 +2,16 @@
 // 展開した曲は 1 曲で 40 MB 近くあるので、手元に置くのは、流している曲と、次に流す曲だけにする。
 
 import type { BgmChoice } from "./settings.ts";
-import { handoffSeconds, loopSeconds, TRACKS, type Track, type TrackId } from "./tracks.ts";
+import {
+  FADE_SECONDS,
+  fadeLevel,
+  handoff,
+  loopSeconds,
+  TRACKS,
+  type Track,
+  type TrackFormat,
+  type TrackId,
+} from "./tracks.ts";
 
 /**
  * `waiting` は、ブラウザが音を許すのを待っている。ページを開いてから一度も操作していないと、音を出せない。
@@ -12,7 +21,7 @@ export type BgmState = { choice: BgmChoice; status: BgmStatus; playing: TrackId 
 
 export type BgmDeps = {
   createContext: () => AudioContext;
-  fetchTrack: (track: Track, signal: AbortSignal) => Promise<ArrayBuffer>;
+  fetchTrack: (track: Track, format: TrackFormat, signal: AbortSignal) => Promise<ArrayBuffer>;
   onChange: (state: BgmState) => void;
 };
 
@@ -31,14 +40,14 @@ export type BgmPlayer = {
   tick(): void;
 };
 
-/** 繰り返しで戻る先（秒）。曲の頭のすぐあとで、消え際の音量がまだ下がっていない所にする。 */
-const LOOP_START = 0.1;
+/** mp3 を繰り返すときに戻る先（秒）。曲の頭のすぐあとで、消え際の音量がまだ下がっていない所にする。 */
+const MP3_LOOP_START = 0.1;
 /** 別のものを選んだときに、前の曲を消す長さ（秒）。 */
 const SWITCH_FADE = 0.6;
-/** 順番に流すときに、次の曲に重なった前の曲を消す長さ（秒）。 */
-const HANDOFF_FADE = 1.5;
-/** 順番に流すときに、次の曲を読み込み始める、入れ替えまでの残り（秒）。 */
+/** 順番に流すときに、次の曲を読み込み始める、消し始めるまでの残り（秒）。 */
 const PRELOAD_SECONDS = 30;
+/** 次の曲をどれも読めなかったときに、やり直すまでの長さ（秒）。 */
+const RETRY_SECONDS = 5;
 /** 音を出す予定は、少し先に入れる（秒）。 */
 const SCHEDULE_AHEAD = 0.05;
 
@@ -48,7 +57,14 @@ type Voice = {
   gain: GainNode;
   /** 流れ始める時刻（AudioContext の時計）。 */
   start: number;
+  /** 次の曲へ替わるために消し始める時刻。まだ決めていなければ null。 */
+  fadeAt: number | null;
+  /** 消すのをやめたときの音量。ふだんは 1。 */
+  level: number;
 };
+
+/** 消していく音量の曲線。 */
+const FADE_CURVE = Float32Array.from({ length: 65 }, (_, i) => fadeLevel((i / 64) * FADE_SECONDS));
 
 const nextOf = (track: Track): Track =>
   TRACKS[(TRACKS.indexOf(track) + 1) % TRACKS.length] as Track;
@@ -62,6 +78,10 @@ export function createBgmPlayer(deps: BgmDeps): BgmPlayer {
   let current: Voice | null = null;
   /** 順番に流すときの、始まる時刻を決めた次の曲。 */
   let upcoming: Voice | null = null;
+  /** 次の曲を読めなかったときに、やり直す時刻。 */
+  let retryAt = 0;
+  /** ogg を展開できないブラウザでは、一度失敗したら、あとは mp3 を使う。 */
+  let format: TrackFormat = "ogg";
   /** 読み込み中のもの。選び直したら取り消す。 */
   let loading: AbortController | null = null;
 
@@ -94,34 +114,45 @@ export function createBgmPlayer(deps: BgmDeps): BgmPlayer {
     if (voice === null) {
       return;
     }
-    voice.gain.gain.setValueAtTime(1, at);
+    voice.gain.gain.setValueAtTime(voice.level, at);
     voice.gain.gain.linearRampToValueAtTime(0, at + fade);
     voice.source.stop(at + fade);
   };
 
-  const startVoice = (track: Track, buffer: AudioBuffer, at: number, loop: boolean): Voice => {
+  const startVoice = (track: Track, buffer: AudioBuffer, at: number): Voice => {
     const { ctx, out } = ready();
     const source = ctx.createBufferSource();
     source.buffer = buffer;
-    if (loop) {
-      source.loop = true;
-      source.loopStart = LOOP_START;
-      source.loopEnd = LOOP_START + loopSeconds(track);
+    source.loop = true;
+    // 1 周より長ければ、消え際の付いた mp3 である
+    const loop = loopSeconds(track);
+    if (buffer.duration > loop + 1) {
+      source.loopStart = MP3_LOOP_START;
+      source.loopEnd = MP3_LOOP_START + loop;
     }
     const gain = ctx.createGain();
     source.connect(gain);
     gain.connect(out);
     source.addEventListener("ended", () => gain.disconnect());
     source.start(at);
-    return { track, source, gain, start: at };
+    return { track, source, gain, start: at, fadeAt: null, level: 1 };
   };
 
   const load = async (track: Track, signal: AbortSignal): Promise<AudioBuffer> => {
-    const bytes = await deps.fetchTrack(track, signal);
+    const used = format;
+    const bytes = await deps.fetchTrack(track, used, signal);
     signal.throwIfAborted();
-    const buffer = await ready().ctx.decodeAudioData(bytes);
-    signal.throwIfAborted();
-    return buffer;
+    try {
+      const buffer = await ready().ctx.decodeAudioData(bytes);
+      signal.throwIfAborted();
+      return buffer;
+    } catch (error) {
+      if (signal.aborted || used === "mp3") {
+        throw error;
+      }
+      format = "mp3";
+      return load(track, signal);
+    }
   };
 
   /** 始めから読み込んで流す。前の曲は、読み込めるまで流しておく。順番に流すときは、読めない曲を飛ばす。 */
@@ -140,7 +171,7 @@ export function createBgmPlayer(deps: BgmDeps): BgmPlayer {
         const buffer = await load(track, mine.signal);
         const at = ctx.currentTime + SCHEDULE_AHEAD;
         stopVoice(current, at, SWITCH_FADE);
-        current = startVoice(track, buffer, at, choice !== "mix");
+        current = startVoice(track, buffer, at);
         loading = null;
         update({ status: "playing", playing: track.id });
         return;
@@ -159,22 +190,27 @@ export function createBgmPlayer(deps: BgmDeps): BgmPlayer {
   /** 次の曲が始まる時刻を過ぎていたら、いまの曲を入れ替える。 */
   const promote = (now: number) => {
     if (upcoming !== null && now >= upcoming.start) {
+      if (current !== null) {
+        current.source.stop((current.fadeAt ?? now) + FADE_SECONDS);
+      }
       current = upcoming;
       upcoming = null;
       update({ playing: current.track.id });
     }
   };
 
-  /** 決めてあった次の曲をやめる。前の曲を消す予定も取り消し、いまの曲の音量に戻す。 */
+  /** 決めてあった次の曲をやめる。いまの曲を消し始めていたら、そこまでの音量で止める。 */
   const dropUpcoming = (now: number) => {
     if (upcoming === null) {
       return;
     }
     upcoming.source.stop();
     upcoming = null;
-    if (current !== null) {
-      current.gain.gain.cancelScheduledValues(now);
-      current.gain.gain.setValueAtTime(1, now);
+    if (current !== null && current.fadeAt !== null) {
+      current.level = fadeLevel(now - current.fadeAt);
+      current.fadeAt = null;
+      current.gain.gain.cancelScheduledValues(0);
+      current.gain.gain.setValueAtTime(current.level, now);
     }
   };
 
@@ -182,20 +218,19 @@ export function createBgmPlayer(deps: BgmDeps): BgmPlayer {
   const prepareNext = async (from: Voice): Promise<void> => {
     const mine = new AbortController();
     loading = mine;
-    // いまの曲しか読めないときは、いまの曲をもう一度流す
     let track = from.track;
-    for (let i = 0; i < TRACKS.length; i++) {
+    // どの曲も読めなければ、いまの曲を繰り返したまま、間をおいてやり直す
+    for (let i = 1; i < TRACKS.length; i++) {
       track = nextOf(track);
       try {
         const buffer = await load(track, mine.signal);
-        const { ctx } = ready();
-        // 読み込みが間に合わなければ、読み込めしだい始める
-        const at = Math.max(
-          from.start + handoffSeconds(from.track),
-          ctx.currentTime + SCHEDULE_AHEAD,
+        const { fade, next } = handoff(
+          from.track,
+          ready().ctx.currentTime + SCHEDULE_AHEAD - from.start,
         );
-        upcoming = startVoice(track, buffer, at, false);
-        stopVoice(from, at, HANDOFF_FADE);
+        upcoming = startVoice(track, buffer, from.start + next);
+        from.fadeAt = from.start + fade;
+        from.gain.gain.setValueCurveAtTime(FADE_CURVE, from.fadeAt, FADE_SECONDS);
         loading = null;
         return;
       } catch {
@@ -204,9 +239,8 @@ export function createBgmPlayer(deps: BgmDeps): BgmPlayer {
         }
       }
     }
-    // いまの曲は終わりまで流し、選び直せばやり直せるようにする
     loading = null;
-    update({ status: "error", playing: null });
+    retryAt = ready().ctx.currentTime + RETRY_SECONDS;
   };
 
   const syncRunning = () => {
@@ -215,8 +249,8 @@ export function createBgmPlayer(deps: BgmDeps): BgmPlayer {
     }
     if (hidden || state.choice === "off") {
       void context.suspend();
-    } else if (context.state !== "running") {
-      // 許されなければ、次の操作でもう一度試す
+    } else {
+      // 止めている途中は state がまだ running のことがあるので、見ずに呼ぶ。許されなければ、次の操作でもう一度試す
       context.resume().catch(() => {});
     }
   };
@@ -241,8 +275,12 @@ export function createBgmPlayer(deps: BgmDeps): BgmPlayer {
         // 消え終わったら、音の出口も止める
         current?.source.addEventListener("ended", syncRunning);
       }
+      const silent = current === null;
       current = null;
       update({ choice, status: "off", playing: null });
+      if (silent) {
+        syncRunning();
+      }
     },
     restore(choice) {
       if (choice !== "off") {
@@ -279,7 +317,8 @@ export function createBgmPlayer(deps: BgmDeps): BgmPlayer {
         state.status === "playing" &&
         upcoming === null &&
         loading === null &&
-        now >= current.start + handoffSeconds(current.track) - PRELOAD_SECONDS
+        now >= retryAt &&
+        now >= current.start + loopSeconds(current.track) - PRELOAD_SECONDS
       ) {
         void prepareNext(current);
       }

@@ -1,7 +1,9 @@
 // BGM の曲の一覧。曲は web/public/bgm/ にある。
 //
-// どの曲も、頭から切れのよい小節数だけ進んだところで頭に戻り、そこから 7 秒かけて消える形で書き出されている。
-// 戻ったあとの波形は曲の頭と同じなので、テンポと小節数から求めた長さで繰り返せば、継ぎ目なく流し続けられる。
+// 同じ曲を 2 つの形式で置く。
+// - ogg は 1 周ちょうどの長さで、そのまま繰り返せば継ぎ目なくつながる。軽いので、ふだんはこちらを使う。
+// - mp3 は 1 周のあと頭に戻り、7 秒かけて消える。ogg を展開できないブラウザでだけ使う。
+//   戻ったあとの波形は曲の頭と同じなので、テンポと小節数から求めた 1 周の長さで繰り返せば、こちらもつながる。
 
 export type TrackId =
   | "empty-land"
@@ -75,18 +77,31 @@ export function loopSeconds(track: Track): number {
   return track.bars * 4 * beatSeconds(track);
 }
 
-/** 頭に戻ってから、曲に入っている消え際が十分に小さくなる（およそ −12 dB）までの長さ（秒）。 */
-const TAIL_QUIET_SECONDS = 4.5;
+/** 順番に流すときに、1 周した曲を消す長さ（秒）。 */
+export const FADE_SECONDS = 7;
+/** 消し始めてから、十分に小さくなる（およそ −12 dB）までの長さ（秒）。 */
+const FADE_QUIET_SECONDS = 4.5;
 
-/**
- * 順番に流すときに、曲の始まりから次の曲を始めるまでの長さ（秒）。
- * 前の曲が消えていく途中の、拍の頭にそろえる。拍が途切れず、違う調の音もぶつかって聞こえない。
- */
-export function handoffSeconds(track: Track): number {
-  const beat = beatSeconds(track);
-  return loopSeconds(track) + Math.ceil(TAIL_QUIET_SECONDS / beat) * beat;
+/** 消し始めてから seconds 秒たったときの音量（1〜0）。 */
+export function fadeLevel(seconds: number): number {
+  const t = Math.min(Math.max(seconds / FADE_SECONDS, 0), 1);
+  return (1 + Math.cos(Math.PI * t)) / 2;
 }
 
-export function trackUrl(track: Track): string {
-  return `/bgm/${track.id}.mp3`;
+/**
+ * 順番に流すときの、曲の始まりから数えた、消し始める時刻と次の曲を始める時刻（秒）。
+ * ふだんは 1 周したところで消し始める。earliest がそれより遅ければ、その次の拍の頭まで待つ。
+ * 次の曲は、前の曲が消えていく途中の拍の頭で始める。拍が途切れず、違う調の音もぶつかって聞こえない。
+ */
+export function handoff(track: Track, earliest = 0): { fade: number; next: number } {
+  const beat = beatSeconds(track);
+  const loop = loopSeconds(track);
+  const fade = loop + Math.max(0, Math.ceil((earliest - loop) / beat)) * beat;
+  return { fade, next: fade + Math.ceil(FADE_QUIET_SECONDS / beat) * beat };
+}
+
+export type TrackFormat = "ogg" | "mp3";
+
+export function trackUrl(track: Track, format: TrackFormat): string {
+  return `/bgm/${track.id}.${format}`;
 }

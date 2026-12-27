@@ -4323,6 +4323,17 @@
           gap: 4px;
         }
       }
+      /* さらに低いときは、右上のボタンを詰めて、レイヤーのボタンに届かないようにする */
+      @media (max-width: 1040px) and (max-height: 350px) {
+        #corner {
+          top: 6px;
+          gap: 2px;
+        }
+        #corner > * {
+          width: 26px;
+          height: 26px;
+        }
+      }
       /* 左上の欄と並ばない幅では、路線のパネルを道具の帯の上いっぱいに開き、上に地図を残す */
       @media (max-width: 760px) {
         #lines-panel {

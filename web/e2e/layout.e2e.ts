@@ -278,6 +278,27 @@ for (const { name, open, shown } of STATES.filter((s) =>
   });
 }
 
+test("背の低い横向きのスマホでも、右上のボタンがレイヤーのボタンを覆わない", async ({
+  page,
+  game,
+}) => {
+  await game.start();
+  // 本番のビルドでは、同じ所に GitHub へのリンクがいつも出る
+  await page.locator("#feedback-open").evaluate((el) => {
+    (el as HTMLElement).hidden = false;
+  });
+  for (const [width, height] of [
+    [844, 340],
+    [740, 360],
+    [667, 335],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await afterFrames(page);
+    const { covered } = await measure(page);
+    expect.soft(covered, `${width}×${height} で覆われたボタン`).toEqual([]);
+  }
+});
+
 // 知らせや警告が出ると凡例は譲るので、出ていないときの重なりを見る
 test("スマホで項目の多い凡例を浮かべても、部品が重ならない", async ({ page, game }) => {
   await page.setViewportSize({ width: 390, height: 844 });

@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
 import { type BgmState, createBgmPlayer } from "./player.ts";
-import { handoffSeconds, loopSeconds, TRACKS, type Track } from "./tracks.ts";
+import { handoff, loopSeconds, TRACKS, type Track } from "./tracks.ts";
+
+const handoffSeconds = (track: Track) => handoff(track).next;
 
 type FakeSource = {
   track: string;
@@ -12,7 +14,7 @@ type FakeSource = {
 };
 
 /** 時計を手で進める AudioContext の代わり。曲の中身は、曲の id で見分ける。 */
-function setup(broken: (track: Track) => boolean = () => false) {
+function setup(broken: (track: Track) => boolean = () => false, ogg = true) {
   const sources: FakeSource[] = [];
   const fetched: string[] = [];
   const states: BgmState[] = [];
@@ -20,6 +22,7 @@ function setup(broken: (track: Track) => boolean = () => false) {
     value: 1,
     setValueAtTime() {},
     linearRampToValueAtTime() {},
+    setValueCurveAtTime() {},
     setTargetAtTime() {},
     cancelScheduledValues() {},
   });
@@ -34,17 +37,24 @@ function setup(broken: (track: Track) => boolean = () => false) {
       context.state = "suspended";
     },
     createGain: () => ({ gain: param(), connect() {}, disconnect() {} }),
-    decodeAudioData: async (bytes: ArrayBuffer) => new TextDecoder().decode(bytes),
+    decodeAudioData: async (bytes: ArrayBuffer) => {
+      const [id, format] = new TextDecoder().decode(bytes).split(".");
+      if (format === "ogg" && !ogg) {
+        throw new Error("展開できない");
+      }
+      const loop = loopSeconds(TRACKS.find((x) => x.id === id) as Track);
+      return { track: id, duration: format === "ogg" ? loop : loop + 7 };
+    },
     createBufferSource: () => {
       const source = {
-        buffer: "",
+        buffer: { track: "" },
         startAt: Number.NaN,
         stopAt: Number.POSITIVE_INFINITY,
         loop: false,
         loopStart: 0,
         loopEnd: 0,
         get track() {
-          return source.buffer;
+          return source.buffer.track;
         },
         connect() {},
         addEventListener() {},
@@ -61,12 +71,12 @@ function setup(broken: (track: Track) => boolean = () => false) {
   };
   const player = createBgmPlayer({
     createContext: () => context as unknown as AudioContext,
-    fetchTrack: async (track) => {
+    fetchTrack: async (track, format) => {
       fetched.push(track.id);
       if (broken(track)) {
         throw new Error("読めない");
       }
-      return new TextEncoder().encode(track.id).buffer as ArrayBuffer;
+      return new TextEncoder().encode(`${track.id}.${format}`).buffer as ArrayBuffer;
     },
     onChange: (state) => states.push(state),
   });
@@ -89,7 +99,7 @@ function setup(broken: (track: Track) => boolean = () => false) {
 
 const [first, second, third] = TRACKS as readonly [Track, Track, Track];
 
-test("1 曲を選ぶと、その曲だけを読み込み、頭に戻る所で繰り返す", async () => {
+test("1 曲を選ぶと、その曲だけを読み込み、丸ごと繰り返す", async () => {
   const t = setup();
   t.player.select("after-last-train");
   await t.settle();
@@ -99,10 +109,21 @@ test("1 曲を選ぶと、その曲だけを読み込み、頭に戻る所で繰
     status: "playing",
     playing: "after-last-train",
   });
+  expect(t.sources).toMatchObject([{ loop: true, loopStart: 0, loopEnd: 0 }]);
+});
+
+test("ogg を展開できないブラウザでは、mp3 の 1 周ぶんを繰り返す", async () => {
+  const t = setup(() => false, false);
+  t.player.select("first-road");
+  await t.settle();
   const [source] = t.sources;
-  const track = TRACKS.find((x) => x.id === "after-last-train") as Track;
   expect(source?.loop).toBe(true);
-  expect((source?.loopEnd ?? 0) - (source?.loopStart ?? 0)).toBeCloseTo(loopSeconds(track), 9);
+  expect((source?.loopEnd ?? 0) - (source?.loopStart ?? 0)).toBeCloseTo(loopSeconds(second), 9);
+  // 次からは、はじめから mp3 を読む
+  t.fetched.length = 0;
+  t.player.select("skyscraper");
+  await t.settle();
+  expect(t.fetched).toEqual(["skyscraper"]);
 });
 
 test("順番に流すと、次の曲を前もって読み込み、決めた時刻に始める", async () => {
@@ -171,6 +192,35 @@ test("読み込んでいる途中でやめると、流れない", async () => {
   await t.settle();
   expect(t.sources).toEqual([]);
   expect(t.last()).toEqual({ choice: "off", status: "off", playing: null });
+});
+
+test("読み込んでいる途中でやめても、音の出口を止める", async () => {
+  const t = setup();
+  t.player.select("first-road");
+  expect(t.context.state).toBe("running");
+  t.player.select("off");
+  expect(t.context.state).toBe("suspended");
+});
+
+test("次の曲を読めなくても、いまの曲が流れているあいだはやり直す", async () => {
+  let broken = false;
+  const t = setup(() => broken);
+  t.player.select("mix");
+  await t.settle();
+  const end = handoffSeconds(first);
+  broken = true;
+  await t.advanceTo(end - 25);
+  await t.settle();
+  expect(t.last()?.status).toBe("playing");
+  const tried = t.fetched.length;
+  await t.advanceTo(end - 24);
+  expect(t.fetched).toHaveLength(tried);
+  broken = false;
+  // 1 周を過ぎてから読めたら、いまの曲の拍に合わせて替わる
+  const late = loopSeconds(first) + 20;
+  await t.advanceTo(late);
+  expect(t.sources[1]?.track).toBe(second.id);
+  expect(t.sources[1]?.startAt).toBeGreaterThan(late);
 });
 
 test("読めなければ失敗を知らせ、同じ曲を選び直すとやり直す", async () => {
