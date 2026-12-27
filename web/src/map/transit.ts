@@ -11,7 +11,7 @@ import {
 } from "./bus.ts";
 import { laneLayout, lineColorCode, MAX_LANES, type RailLineInfo } from "./lines.ts";
 import { type Color, hex } from "./palette.ts";
-import { parseDoors, type RailStation } from "./rail.ts";
+import { parseDoors } from "./rail.ts";
 import {
   type CoursePiece,
   coursePieces,
@@ -20,6 +20,7 @@ import {
   ribbon,
 } from "./rail-course.ts";
 import { Geometry, type Tile } from "./roads.ts";
+import type { RailStation } from "./station.ts";
 import { STATION_WALK_RADIUS } from "./tools.ts";
 
 /** chizu-wasm の rail_stats の見出しの数と、駅 1 つ、路線 1 本の数の個数。 */

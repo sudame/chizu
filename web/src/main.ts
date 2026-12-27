@@ -183,9 +183,7 @@ import {
   RAIL_MID_COLOR,
   type RailCrossing,
   type RailMeshes,
-  type RailStation,
   railMeshes,
-  stationDoorMarks,
 } from "./map/rail.ts";
 import { type NodeCuts, nodeCuts } from "./map/rail-course.ts";
 import { type Ramps, railHeightMarks, rampReach, rampsFit } from "./map/rail-preview.ts";
@@ -228,6 +226,7 @@ import {
   zoneDepthFrom,
 } from "./map/snap.ts";
 import { showsFine } from "./map/stages.ts";
+import { type RailStation, stationDoorMarks } from "./map/station.ts";
 import { stationCrowds } from "./map/station-crowd.ts";
 import {
   type Junction,

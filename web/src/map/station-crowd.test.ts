@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { PlatformRecord } from "./platform-crowd.ts";
-import type { RailStation } from "./rail.ts";
+import type { RailStation } from "./station.ts";
 import { groupCrowd, sameCrowds, stationCrowds, TRAIN_CAPACITY } from "./station-crowd.ts";
 
 const station = (x: number): RailStation => ({

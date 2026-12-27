@@ -3,7 +3,6 @@ import { hex } from "./palette.ts";
 import {
   closedCrossingMeshes,
   crossingMeshes,
-  doorMarkAt,
   parseCrossings,
   parseCrossovers,
   parseStations,
@@ -12,10 +11,8 @@ import {
   RAIL_FAR_COLOR,
   RAIL_MID_COLOR,
   railMeshes,
-  stationDoorMarks,
-  stationFrame,
 } from "./rail.ts";
-import { Geometry, roadDrawOrder, VERTEX_FLOATS } from "./roads.ts";
+import { roadDrawOrder, VERTEX_FLOATS } from "./roads.ts";
 
 describe("線路と駅の数の並び", () => {
   test("線路は両端のマスと駅の線路かと、円弧に譲る長さを読む", () => {
@@ -43,78 +40,6 @@ describe("色の表", () => {
     expect(RAIL_FAR_COLOR).toEqual(hex("#80868b"));
     expect(RAIL_MID_COLOR).toEqual(hex("#5f6368"));
     expect(RAIL_BED_COLOR).toEqual(hex("#d8d3c7"));
-  });
-});
-
-describe("駅の出入口", () => {
-  const [min, max] = [
-    { x: 3, y: 7 },
-    { x: 12, y: 9 },
-  ];
-
-  test("印は、出入口の前の敷地の縁に置き、駅の中を指す", () => {
-    expect(doorMarkAt(min, max, { x: 5, y: 10 })).toEqual({
-      at: { x: 5.5, y: 10 },
-      into: { x: -0, y: -1 },
-    });
-    expect(doorMarkAt(min, max, { x: 5, y: 6 }).at).toEqual({ x: 5.5, y: 7 });
-    // 出入口のマスが敷地の角の外にずれていても、縁のマスの真ん中に置く
-    expect(doorMarkAt(min, max, { x: 2, y: 10 }).at).toEqual({ x: 3.5, y: 10 });
-    expect(doorMarkAt(min, max, { x: 13, y: 8 })).toEqual({
-      at: { x: 13, y: 8.5 },
-      into: { x: -1, y: -0 },
-    });
-  });
-
-  test("両側に出入口がある駅だけ、線路をまたぐ通路を描く", () => {
-    const over = (doors: { x: number; y: number }[]) =>
-      railMeshes([], [{ min, max, toward: { x: 0, y: 1 }, doors }]).stationOver.vertexCount;
-    const [front, back] = [
-      { x: 5, y: 10 },
-      { x: 5, y: 6 },
-    ];
-    const mark = over([front]);
-    expect(mark).toBeGreaterThan(0);
-    expect(over([])).toBe(0);
-    expect(over([front, back])).toBeGreaterThan(2 * mark);
-    expect(over([back])).toBeGreaterThan(mark);
-  });
-
-  test("置く前は、裏に道路がなくても、真向かいに薄い印を出す", () => {
-    const words = (doors: { x: number; y: number }[]) => {
-      const g = new Geometry({ x: 0, y: 0 });
-      stationDoorMarks(g, min, max, doors);
-      return [...g.build()];
-    };
-    const closed = words([{ x: 5, y: 10 }]);
-    const open = words([
-      { x: 5, y: 10 },
-      { x: 5, y: 6 },
-    ]);
-    expect(closed).toHaveLength(open.length);
-    // 位置は同じで、色だけが違う
-    const spots = (w: number[]) => w.filter((_, i) => i % VERTEX_FLOATS < 2);
-    expect(spots(closed)).toEqual(spots(open));
-    expect(closed).not.toEqual(open);
-  });
-});
-
-describe("駅の敷地の座標", () => {
-  const south = { min: { x: 3, y: 7 }, max: { x: 12, y: 9 }, toward: { x: 0, y: 1 }, doors: [] };
-  const north = { min: { x: 3, y: 7 }, max: { x: 12, y: 9 }, toward: { x: 0, y: -1 }, doors: [] };
-  const east = { min: { x: 3, y: 7 }, max: { x: 5, y: 16 }, toward: { x: 1, y: 0 }, doors: [] };
-
-  test("間口の長さは道路に沿う辺の長さである", () => {
-    expect(stationFrame(south).frontage).toBe(10);
-    expect(stationFrame(east).frontage).toBe(10);
-  });
-
-  test("道路の側へ進むと、敷地の道路に面した辺に着く", () => {
-    // 敷地は y 7〜9 なので、南の道路に面した辺は y = 10、真ん中は y = 8.5
-    expect(stationFrame(south).point(0, 1.5).y).toBe(10);
-    expect(stationFrame(south).point(0, 0).y).toBe(8.5);
-    expect(stationFrame(north).point(0, 1.5).y).toBe(7);
-    expect(stationFrame(east).point(0, 1.5).x).toBe(6);
   });
 });
 
@@ -178,9 +103,10 @@ describe("線路と駅の頂点", () => {
     expect(m.rails.vertexCount).toBe((tracks.length + 1) * 4 * 6);
   });
 
-  test("駅はホームの面 2 つと駅舎、白線 2 本を作る", () => {
+  test("駅はホームと、屋根と駅舎、白線 2 本を作る", () => {
     const m = railMeshes(tracks, stations);
     expect(m.station.vertexCount).toBeGreaterThan(0);
+    expect(m.stationOver.vertexCount).toBeGreaterThan(0);
     expect(m.stationFine.vertexCount).toBe(2 * 6);
   });
 });

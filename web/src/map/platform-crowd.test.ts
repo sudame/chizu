@@ -10,7 +10,7 @@ import {
   parsePlatforms,
   standingAt,
 } from "./platform-crowd.ts";
-import type { RailStation } from "./rail.ts";
+import type { RailStation } from "./station.ts";
 
 // 道路が下にある駅。線路の中心線は y = 21.5 である
 const STATION: RailStation = {
