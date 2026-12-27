@@ -99,7 +99,7 @@ test("開発中の断りが、道具の 2 段目と地図のボタンに重な�
       if (menu !== null) {
         await button.click();
       }
-      for (const width of [1280, 1024, 901, 900, 390, 320]) {
+      for (const width of [1280, 1201, 1041, 1024, 901, 900, 390, 320]) {
         await page.setViewportSize({ width, height: 720 });
         if (menu !== null) {
           await expect(page.locator(`#menu-${menu}`)).toBeVisible();

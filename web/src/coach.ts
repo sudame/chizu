@@ -32,7 +32,7 @@ function lessonOf(step: CoachStep): Lesson | null {
   }
   if (step.id === "utilities" && step.service !== null) {
     const tool = `service-${step.service}`;
-    return { menu: "service", tool, accepts: new RegExp(`^${tool}$`) };
+    return { menu: "utility", tool, accepts: new RegExp(`^${tool}$`) };
   }
   if (step.id === "zones") {
     return step.homes

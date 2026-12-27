@@ -4,7 +4,7 @@ import type { Page } from "@playwright/test";
 import { chooseLayer } from "../scripts/ui.ts";
 import { afterFrames, expect, test } from "./fixtures.ts";
 
-const WIDTHS = [1280, 1000, 900, 860, 780, 640, 500, 390, 360];
+const WIDTHS = [1280, 1201, 1041, 1000, 900, 860, 780, 640, 500, 390, 360];
 
 const press = (selector: string) => (page: Page) => page.locator(selector).click();
 const details = press("#hud-toggle");
@@ -57,11 +57,25 @@ const STATES: { name: string; open: ((page: Page) => Promise<void>)[]; shown: st
   { name: "道路の 2 段目", open: [press('button[data-menu="road"]')], shown: ["#menu-road"] },
   { name: "区画の 2 段目", open: [press('button[data-menu="zone"]')], shown: ["#menu-zone"] },
   {
-    name: "施設の 2 段目",
+    name: "電気と水道の 2 段目",
+    open: [press('button[data-menu="utility"]')],
+    shown: ["#menu-utility"],
+  },
+  {
+    name: "サービスの 2 段目",
     open: [press('button[data-menu="service"]')],
     shown: ["#menu-service"],
   },
-  // 横断歩道を外す、戻す道具も入るので、2 段目のうちでいちばん幅が広い
+  {
+    name: "公園と名所の 2 段目",
+    open: [press('button[data-menu="park"]')],
+    shown: ["#menu-park"],
+  },
+  {
+    name: "公共交通の 2 段目",
+    open: [press('button[data-menu="rail"]')],
+    shown: ["#menu-rail"],
+  },
   { name: "信号の 2 段目", open: [press('button[data-menu="signal"]')], shown: ["#menu-signal"] },
   { name: "長い見積もりと凡例", open: [longStatus], shown: ["#tool-status", "#theme-legend"] },
   { name: "路線の一覧と凡例", open: [linesPanel], shown: ["#lines-panel"] },

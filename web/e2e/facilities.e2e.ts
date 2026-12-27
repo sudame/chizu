@@ -161,7 +161,7 @@ test("名所の札は、人口が足りないあいだ、費用の代わりに�
 
 test("稼ぎを増やす名所の札には、何が何倍になるかの印が付く", async ({ page, game }) => {
   await game.open([], 8);
-  await page.locator('button[data-menu="service"]').click();
+  await page.locator('button[data-menu="park"]').click();
   const mark = page.locator('[data-tool="service-University"] .tool-effect');
   await expect(mark).toHaveText("×3");
   await expect(mark.locator("use")).toHaveAttribute("href", "#i-office");
