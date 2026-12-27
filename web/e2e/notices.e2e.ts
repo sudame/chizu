@@ -112,23 +112,17 @@ test("道路を失って孤立した浄水場を知らせ、押すとそこへ�
     .toBeLessThan(8);
 });
 
-test("発電所と浄水場が道路から切れているときは、建てる代わりに、つなぐ手だけを勧める", async ({
-  page,
-  game,
-}) => {
+test("発電所と浄水場が道路から切れているときは、つなぐ手を先に勧める", async ({ page, game }) => {
   const cutOff: Command[] = [
     { type: "BuildRoad", from: [52, 12], to: [62, 12], kind: "Small" },
     { type: "PlaceBuilding", kind: "WaterPump", at: [53, 13], rotation: 0 },
     { type: "PlaceBuilding", kind: "PowerPlant", at: [57, 13], rotation: 0 },
   ];
   await game.open([...WITHOUT_UTILITIES, ...cutOff], 1, UNTIL_HOMES);
-  await expect(notice(page, "cut")).toBeAttached();
-  await expect(notice(page, "stall")).toHaveCount(0);
-  await expect(notice(page, "utility")).toHaveCount(0);
+  await expect(page.locator("#notice-list li").first()).toHaveAttribute("data-notice", "cut");
   await page.locator("#notice-bell").click();
-  await notice(page, "cut")
-    .getByRole("button", { name: /道具を持つ/ })
-    .click();
+  // 届いていない建物の知らせからも、建てる前に、切れた施設へ移って道路でつなげる
+  await notice(page, "utility").locator(".notice-actions button").first().click();
   await expect(game.map).toHaveAttribute("data-tool", "road-Small");
   await expect.poll(async () => (await game.camera()).y).toBeLessThan(20);
 });

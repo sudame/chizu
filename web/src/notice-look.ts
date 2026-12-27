@@ -43,12 +43,12 @@ export function noticeLook({
   id,
   key,
   details,
-  without = [],
-}: Pick<Notice, "id" | "key" | "details" | "without">) {
+  connect,
+}: Pick<Notice, "id" | "key" | "details" | "connect">) {
   const look = (level: NoticeLook["level"], icons: string[], tools: string[]): NoticeLook => ({
     level,
     icons,
-    tools: tools.filter((t) => !without.includes(t)),
+    tools: connect === undefined ? tools : [CONNECT_TOOL, ...tools],
   });
   switch (id) {
     case "utility": {
@@ -87,43 +87,34 @@ export function noticeLook({
       // 道路につなげば、切れている施設の分の電気や水道が届く
       const kinds = key.split(",");
       const { icons } = supply(kinds.includes("1"), kinds.includes("2"));
-      return look("bad", ["i-road", ...icons], ["road-Small"]);
+      return look("bad", ["i-road", ...icons], [CONNECT_TOOL]);
     }
     default:
       return RAIL[id] ?? look("low", ["i-bell"], []);
   }
 }
 
+/** 道路から切れた施設をつなぐのに持つ道具。 */
+export const CONNECT_TOOL = "road-Small";
+
 /**
- * 道路から切れた施設があるときは、つなぐ知らせを先頭に出し、足りない資源の施設を建てる手をほかの知らせから外す。
- * 切れた施設をつなげば足りるのに、新しい施設を建てさせないためである。外して手がなくなる知らせは、
- * 切れたことの結果なので、つなぐ知らせの詳しい文に見出しを移してまとめる。
+ * 道路から切れた施設の知らせを先頭に出し、その施設の資源が足りない知らせには、つなぐ手 connect を添える。
+ * 切れた施設をつなげば済むのに、先に新しい施設を建てさせないためである。つないでも足りないことがあるので、
+ * 建てる手も残す。cut は、つなげば主な道路網の不足が減る施設である。
  */
-export function foldCut(notices: readonly Notice[]): Notice[] {
-  const cut = notices.find((n) => n.id === "cut");
-  if (cut === undefined) {
-    return [...notices];
-  }
-  const kinds = cut.key.split(",");
-  const without = [
-    ...(kinds.includes("1") ? ["service-PowerPlant", BUY_POWER_FIX] : []),
-    ...(kinds.includes("2") ? ["service-WaterPump"] : []),
-  ];
-  const folded: string[] = [];
-  const rest = notices.flatMap((n): Notice[] => {
-    if (n.id === "cut") {
-      return [];
-    }
+export function offerConnect(
+  notices: readonly Notice[],
+  cut: readonly (Target & { kind: number })[],
+): Notice[] {
+  const isCut = (n: Notice) => n.id === "cut";
+  return [...notices.filter(isCut), ...notices.filter((n) => !isCut(n))].map((n) => {
     if (n.id !== "utility" && n.id !== "stall") {
-      return [n];
+      return n;
     }
-    if (noticeLook(n).tools.every((t) => without.includes(t))) {
-      folded.push(n.headline);
-      return [];
-    }
-    return [{ ...n, without }];
+    const { icons } = noticeLook(n);
+    const at = cut.find((f) => icons.includes(f.kind === 1 ? "i-bolt" : "i-drop"));
+    return at === undefined ? n : { ...n, connect: { x: at.x, y: at.y } };
   });
-  return [{ ...cut, details: [...cut.details, ...folded] }, ...rest];
 }
 
 /** 直す道具で移る先。前に移った先がその道具で直せるなら留まり、なければ直せる最初の所にする。 */

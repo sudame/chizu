@@ -1,6 +1,7 @@
 import {
   type CityStats,
   demandBar,
+  mainRunsLow,
   parseCityStats,
   renderCityStats,
   setupDemandFactors,
@@ -274,9 +275,8 @@ import {
 } from "./map/transit.ts";
 import { paintableRuns, snapZoneToRoad, type ZoneGround } from "./map/zone-snap.ts";
 import { setupNoticeCenter } from "./notice-center.ts";
-import { BUY_POWER_FIX } from "./notice-look.ts";
+import { BUY_POWER_FIX, CONNECT_TOOL } from "./notice-look.ts";
 import {
-  CONNECT_TOOL,
   type Overview,
   parseOverview,
   renderHappinessCauses,
@@ -709,8 +709,8 @@ function showPolicy(policy: PolicyName, byKeyboard: boolean): void {
     row?.querySelector("button")?.focus({ preventScroll: true });
   }
 }
-/** 街の道路網から切れている施設。 */
-let isolated: Isolated[] = [];
+/** 街の道路網から切れていて、つなげば主な道路網の不足が減る施設。 */
+let worthConnecting: Isolated[] = [];
 /** マスの真ん中へカメラを動かす。拡大率は変えない。 */
 function centerOn(x: number, y: number): void {
   stopGlide();
@@ -725,7 +725,8 @@ setupHappinessParts((fix) => {
   }
   if (fix.kind === "tool" || fix.kind === "connect") {
     const name = fix.kind === "tool" ? fix.tool : CONNECT_TOOL;
-    const at = fix.kind === "connect" ? isolated.find((f) => f.kind === fix.facility) : undefined;
+    const at =
+      fix.kind === "connect" ? worthConnecting.find((f) => f.kind === fix.facility) : undefined;
     if (at !== undefined) {
       centerOn(at.x, at.y);
     }
@@ -3840,8 +3841,11 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     refreshProbe(message.tick);
     const carless = parseCarless(message.carless);
     setCarlessByFee(carlessByFee(carless));
-    isolated = parseIsolated(message.isolated);
-    setCutFacilities(isolated.map((f) => f.kind));
+    const isolated = parseIsolated(message.isolated);
+    const stats = cityStats;
+    worthConnecting = isolated.filter((f) => stats !== null && mainRunsLow(stats, f.kind));
+    setCutFacilities(worthConnecting.map((f) => f.kind));
+    noticeCenter.setCut(worthConnecting);
     noticeCenter.set(
       "growth",
       growthNotices(

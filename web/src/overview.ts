@@ -9,6 +9,7 @@ import {
   type HappinessPartName,
   signedPoints,
 } from "./happiness-causes.ts";
+import { CONNECT_TOOL } from "./notice-look.ts";
 import { toolName, toolPictureOf } from "./tool-pictures.ts";
 import { type Gift, unlockGifts, unlocksBetween } from "./unlocks.ts";
 
@@ -300,9 +301,6 @@ function causeRow(c: CauseRow, widest: number): HTMLLIElement {
 /** 理由の手立てを押したときにすること。 */
 let applyFix: (fix: CauseFix) => void = () => {};
 
-/** 切れた施設をつなぐのに持つ道具。 */
-export const CONNECT_TOOL = "road-Small";
-
 let feeTooHigh = false;
 /** 車を持てない理由が料金かどうかを受け取る。手立ての絵が変わる。 */
 export function setCarlessByFee(byFee: boolean): void {
@@ -310,7 +308,7 @@ export function setCarlessByFee(byFee: boolean): void {
 }
 
 let cutKinds: readonly number[] = [];
-/** 道路から切れている施設の種類の値を受け取る。電気と水道の手立ての絵が変わる。 */
+/** 道路から切れていて、つなげば不足が減る施設の種類の値を受け取る。電気と水道の手立ての絵が変わる。 */
 export function setCutFacilities(kinds: readonly number[]): void {
   cutKinds = [...new Set(kinds)].sort();
 }
