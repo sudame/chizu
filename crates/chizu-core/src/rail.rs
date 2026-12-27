@@ -108,6 +108,7 @@ mod door;
 pub mod journey;
 pub mod line;
 pub mod rider;
+mod route_block;
 pub mod train;
 
 pub use bus::{BUS_CAPACITY, Bus, BusLine, BusState, Buses};
@@ -120,6 +121,7 @@ pub use rider::{
     INITIAL_FARE, MAX_FARE, QueueKey, RAIL_GIVE_UP, RidePlan, RideTally, Rider, StationWalks,
     TRAIN_CAPACITY, Transfer, fare_weight_permille, money_seconds,
 };
+pub use route_block::RouteBlock;
 pub use train::{Block, RailTally, TRAIN_BLOCK_LEN_MM, Train, TrainState};
 
 /// 線路の網のノード。

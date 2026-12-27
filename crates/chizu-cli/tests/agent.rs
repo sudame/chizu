@@ -919,6 +919,30 @@ fn act_creates_a_bus_line_and_observe_and_map_show_it() {
     );
 }
 
+/// 線路が途切れていて路線を引けないと、途切れた所の両端を返す。
+#[test]
+fn act_reports_where_the_rail_is_broken() {
+    let dir = session("agent-rail-gap");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "0"]);
+    let cmds = write(
+        &dir.join("g.json"),
+        r#"[{"type":"BuildRoad","from":[0,10],"to":[70,10],"kind":"Small"},
+            {"type":"PlaceBuilding","kind":"Station","at":[12,9],"rotation":2},
+            {"type":"PlaceBuilding","kind":"Station","at":[62,9],"rotation":2},
+            {"type":"BuildRail","from":[12,8],"to":[40,8]},
+            {"type":"CreateLine","from":{"index":0,"generation":0},"to":{"index":1,"generation":0}}]"#,
+    );
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    let denied = &acted["results"][4];
+    assert_eq!(denied["reason"], "RailNoRoute", "{acted}");
+    assert_eq!(
+        denied["railGaps"],
+        serde_json::json!([{"from": [40, 8], "to": [53, 8]}]),
+        "{acted}"
+    );
+}
+
 /// ほかの路線を走れなくする路線は断る。上限が 0 の路線は observe の capReason に理由が出て、
 /// 線路を取り壊して走れなくなった路線は act の haltedLines に出る。
 #[test]
