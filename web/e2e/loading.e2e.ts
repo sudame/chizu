@@ -28,10 +28,13 @@ test("WASM が届くまで読み込み画面が全体を覆い、地図が描け
     return top?.closest("#loading") !== null;
   });
   expect(covered).toBe(true);
+  await page.keyboard.press("Space");
 
   release();
   await expect(loading).toHaveCount(0);
   await game.waitAllDrawn();
+  // 覆われているあいだに押したキーでは、街が止まらない
+  await expect(page.locator("#hud")).not.toHaveAttribute("data-paused", "true");
 });
 
 test("WASM を取れないと失敗の印を出し、ボタンで読み直せる", async ({ page, game, previewUrl }) => {

@@ -7,6 +7,8 @@ import { type LoadingProgress, loadingProgress } from "./loading-progress.ts";
 const FADE_MS = 400;
 
 export interface LoadingScreen {
+  /** まだ画面を覆っているか。 */
+  covering: () => boolean;
   /** 進んだ所を伝え、バーを伸ばす。 */
   advance: (step: (progress: LoadingProgress) => void) => void;
   /** 地図が見えたので、読み込み画面を消す。2 回目からは何もしない。 */
@@ -28,6 +30,7 @@ export function setupLoading(root: HTMLElement): LoadingScreen {
   let open = true;
   let failed = false;
   return {
+    covering: () => open,
     advance,
     finish: () => {
       if (!open) {

@@ -3392,6 +3392,10 @@ function setNoSnap(on: boolean): void {
   }
 }
 window.addEventListener("keydown", (event) => {
+  // 覆いの裏の街を、見えないまま止めたり動かしたりさせない
+  if (loadingScreen.covering()) {
+    return;
+  }
   setNoSnap(event.altKey);
   // 文字を打っているあいだは、道具のキーとして扱わない
   const target = event.target;

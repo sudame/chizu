@@ -384,8 +384,10 @@ export function setupSaves(
     startMessage.textContent = "";
     // 進み具合は読み込み画面のバーで見せる。選ぶのを待っていたなら、バーは始めから伸ばす
     if (startDialog.open) {
-      startDialog.close();
       loadingScreen.advance((p) => p.restart());
+      // 隠れているうちに縮めきる。同じ枠で見せると、バーが逆に縮む動きが見える
+      void startDialog.offsetWidth;
+      startDialog.close();
     }
     // 枠の記録と街の状態は IndexedDB に残すので、複製を送る
     send({
