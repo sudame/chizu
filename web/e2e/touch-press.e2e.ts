@@ -60,12 +60,12 @@ test("見る道具で道路のそばを押すと、道路の欄が開く", async
   await expect(page.locator("#inspector")).toBeVisible();
 });
 
-/** 押しやすい大きさ（px）に足りないボタン。開発用のものは除く。 */
+/** 36px に足りないボタン。 */
 const smallButtons = (page: Page, area: string) =>
   page.locator(`${area} :is(button, summary):visible`).evaluateAll((all) =>
     all.flatMap((el) => {
       const { width, height } = el.getBoundingClientRect();
-      return Math.min(width, height) < 28
+      return Math.min(width, height) < 36
         ? [`${el.ariaLabel ?? el.textContent} ${width}×${height}`]
         : [];
     }),
@@ -85,7 +85,9 @@ test("指では、欄の中の閉じるボタンと上げ下げのボタンも�
   await page.locator("#inspector-close").tap();
   await expect(page.locator("#inspector")).toBeHidden();
   await openHudDetails(page);
+  await expect(page.locator("#hud-details #save-open")).toBeVisible();
   expect(await smallButtons(page, "#hud-details")).toEqual([]);
   await page.locator("#layers-open").tap();
+  await expect(page.locator("#legend summary")).toBeVisible();
   expect(await smallButtons(page, "#layer-panel")).toEqual([]);
 });
