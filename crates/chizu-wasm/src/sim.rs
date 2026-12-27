@@ -106,6 +106,8 @@ pub struct Sim {
     /// 公開のたびに集め直す列車の車両と、その基準のチャンク。範囲によらず全部書く。
     cars: Vec<Mover>,
     cars_base: ChunkCoord,
+    /// ホームごとの、列車から降りた人の数。描画のためだけに数え、状態には入れない。
+    alighting: crate::alighting::Alighting,
     /// その前の回に集めた移動体。集め直すたびに `movers` と入れ替える。
     movers_before: Vec<Mover>,
     /// 移動体を描くために覚えておく、車ごとの覚え書きと道筋。描画のためだけに覚え、状態には入れない。
@@ -182,6 +184,7 @@ impl Sim {
             movers_base: ChunkCoord::default(),
             cars: Vec::new(),
             cars_base: ChunkCoord::default(),
+            alighting: crate::alighting::Alighting::default(),
             movers_before: Vec::new(),
             mover_memory: crate::movers::Memory::default(),
             movers_key: None,
@@ -209,6 +212,11 @@ impl Sim {
 
     pub fn log(&self) -> &CommandLog {
         &self.log
+    }
+
+    #[cfg(test)]
+    pub(crate) fn alighting(&self) -> &crate::alighting::Alighting {
+        &self.alighting
     }
 
     pub fn snapshot(&self) -> &TripleBuffer {
@@ -504,7 +512,9 @@ impl Sim {
             return;
         }
         for _ in 0..ticks {
+            self.alighting.before_step(&self.world);
             self.world.step();
+            self.alighting.after_step(&self.world);
         }
         let speed = self.world.speed().ticks_per_second();
         self.history.advanced(ticks, speed, self.world.tick());
@@ -1692,7 +1702,7 @@ impl Sim {
             train_base_cy: self.cars_base.cy,
         };
         let closed = crate::trains::closed_crossings(&self.world);
-        let platforms = crate::platforms::collect(&self.world);
+        let platforms = crate::platforms::collect(&self.world, &self.alighting);
         self.snapshot
             .publish(&header, &self.movers, &self.cars, &closed, &platforms);
     }

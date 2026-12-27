@@ -18,7 +18,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// 配置の版。配置を変えたら上げる。
-pub const LAYOUT_VERSION: u32 = 7;
+pub const LAYOUT_VERSION: u32 = 8;
 
 pub const SLOT_COUNT: u32 = 3;
 /// 枠の前に置く制御の語の数。
@@ -110,10 +110,10 @@ pub const MAX_CLOSED_CROSSINGS: usize = 1_024;
 /// 閉じている踏切の並びが始まる、枠の中での語の位置。
 pub const CROSSINGS_AT: usize = CARS_AT + MAX_TRAIN_CARS * MOVER_WORDS;
 
-/// 人が待っているホームの語の数。中の語の位置は [`platform`] にある。
-pub const PLATFORM_WORDS: usize = 5;
+/// 駅のホームの語の数。中の語の位置は [`platform`] にある。
+pub const PLATFORM_WORDS: usize = 6;
 
-/// 人が待っているホームの、1 つの中での語の位置。
+/// 駅のホームの、1 つの中での語の位置。
 pub mod platform {
     /// 駅の敷地の min のマス（`i32` のビット列）。
     pub const X: usize = 0;
@@ -123,12 +123,14 @@ pub mod platform {
     /// 待っている人の数と、そのうち直前の列車に乗り損ねた人の数。
     pub const WAITING: usize = 3;
     pub const MISSED: usize = 4;
+    /// 数え始めてから列車を降りた人の合計（`u32`。あふれたら 0 に戻る）。画面は前の枠との差だけ人を降ろす。
+    pub const ALIGHTED: usize = 5;
 }
 
-/// 1 枠に入る、人が待っているホームの上限。超えた分は捨てる。
+/// 1 枠に入る、駅のホームの上限。超えた分は捨てる。
 pub const MAX_PLATFORMS: usize = 1_024;
 
-/// 人が待っているホームの並びが始まる、枠の中での語の位置。
+/// 駅のホームの並びが始まる、枠の中での語の位置。
 pub const PLATFORMS_AT: usize = CROSSINGS_AT + MAX_CLOSED_CROSSINGS * CROSSING_WORDS;
 
 pub const SLOT_WORDS: usize = PLATFORMS_AT + MAX_PLATFORMS * PLATFORM_WORDS;
@@ -173,7 +175,7 @@ pub struct Mover {
     pub frac: f32,
 }
 
-/// 人が待っている駅のホーム。
+/// 人が待っているか、人が降りた駅のホーム。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Platform {
     /// 駅の敷地の min のマス。
@@ -184,6 +186,8 @@ pub struct Platform {
     pub waiting: u32,
     /// そのうち、直前の列車に乗り損ねた人の数。
     pub missed: u32,
+    /// 数え始めてから、このホームに着いた列車を降りた人の合計。
+    pub alighted: u32,
 }
 
 /// 書き手の側の三重バッファ。
@@ -216,7 +220,7 @@ impl TripleBuffer {
 
     /// 書き込み中の枠に書き、最新の枠として渡す。`movers` と `cars` が上限を超えた分は捨てる。
     /// `cars` は列車の車両で、移動体と同じ形で書く。`closed` はいま閉じている踏切のマスである。
-    /// `platforms` は人が待っているホームである。踏切の開け閉めと、列車に乗る人は、列車の位置と同じ tick で決まるので、
+    /// `platforms` は人が待っているか、人が降りたホームである。踏切の開け閉めと、列車に乗る人は、列車の位置と同じ tick で決まるので、
     /// 車両と同じ枠に書き、画面で食い違わないようにする。
     pub fn publish(
         &mut self,
@@ -286,6 +290,7 @@ impl TripleBuffer {
             put(at + platform::FRONT, u32::from(p.front));
             put(at + platform::WAITING, p.waiting);
             put(at + platform::MISSED, p.missed);
+            put(at + platform::ALIGHTED, p.alighted);
         }
 
         let previous = self.words[LATEST].swap(self.writing | FRESH, Ordering::AcqRel);
@@ -354,7 +359,8 @@ pub fn layout_json() -> String {
     "y": {},
     "front": {},
     "waiting": {},
-    "missed": {}
+    "missed": {},
+    "alighted": {}
   }},
   "maxPlatforms": {MAX_PLATFORMS},
   "platformsStart": {PLATFORMS_AT},
@@ -392,6 +398,7 @@ pub fn layout_json() -> String {
         platform::FRONT,
         platform::WAITING,
         platform::MISSED,
+        platform::ALIGHTED,
     )
 }
 
@@ -638,6 +645,7 @@ mod tests {
             front: true,
             waiting: 420,
             missed: 31,
+            alighted: 7,
         };
         buf.publish(&header(0), &[], &[], &[[1, 2]], &[p; 2]);
         let mut r = Reader {
@@ -649,7 +657,7 @@ mod tests {
         let words: Vec<i32> = (at..at + PLATFORM_WORDS)
             .map(|i| r.word(&buf, i) as i32)
             .collect();
-        assert_eq!(words, [-5, 80_000, 1, 420, 31]);
+        assert_eq!(words, [-5, 80_000, 1, 420, 31, 7]);
         // 上限を超えた分は捨てる
         buf.publish(&header(1), &[], &[], &[], &vec![p; MAX_PLATFORMS + 3]);
         r.acquire(&buf);

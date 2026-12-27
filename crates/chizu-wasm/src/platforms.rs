@@ -1,13 +1,14 @@
-//! 駅のホームで列車を待つ人の数。
+//! 駅のホームで列車を待つ人と、列車から降りた人の数。
 //!
-//! 画面は、この数だけホームに人を立たせる（`web/src/map/platform-crowd.ts`）。どこに立つかは画面が決める。
+//! 画面は、待つ人の数だけホームに人を立たせ、降りた人の数が増えたぶんだけ列車から人を降ろす（`web/src/map/platform-crowd.ts`）。どこに立つかは画面が決める。
 //! 列車が着いた tick に人が減るので、列車の車両と同じ枠に書く。中核の状態は変えない。
 
 use std::collections::BTreeMap;
 
+use chizu_core::World;
 use chizu_core::rail::rider::QueueKey;
-use chizu_core::{Dir, StationId, World};
 
+use crate::alighting::{Alighting, PlatformKey, is_front};
 use crate::snapshot::Platform;
 
 /// 待ち行列 `key` の人が待つホームが、駅舎のある道路の側か。バス停の行列なら `None`。
@@ -17,21 +18,14 @@ fn at_front(world: &World, key: &QueueKey) -> Option<bool> {
     let rail = world.rail();
     let (station, line, dir) = *key;
     let step = rail.line(line)?.boarding_step(station, dir)?;
-    let track = rail.track_line(step.track)?;
-    let (a, b) = match step.dir {
-        Dir::Forward => (track.start, track.end()),
-        Dir::Backward => (track.end(), track.start),
-    };
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
-    let (tx, ty) = rail.station(station)?.toward_road;
-    // y は下向きなので、進む向き (dx, dy) の左は (dy, -dx) である
-    Some(dy * tx - dx * ty > 0)
+    is_front(world, station, step.track, step.dir)
 }
 
-/// 人が待っているホームを、駅の ID の順に返す。
-pub fn collect(world: &World) -> Vec<Platform> {
+/// 人が待っているか、数え始めてから人が降りたホームを、駅の ID の順に返す。
+pub fn collect(world: &World, alighting: &Alighting) -> Vec<Platform> {
     let rail = world.rail();
-    let mut found: BTreeMap<(StationId, bool), (usize, usize)> = BTreeMap::new();
+    let mut found: BTreeMap<PlatformKey, (usize, usize)> =
+        alighting.totals().keys().map(|k| (*k, (0, 0))).collect();
     for (key, queue) in rail.queues() {
         if queue.is_empty() {
             continue;
@@ -53,6 +47,7 @@ pub fn collect(world: &World) -> Vec<Platform> {
                 front,
                 waiting: count(waiting),
                 missed: count(missed),
+                alighted: alighting.totals().get(&(id, front)).copied().unwrap_or(0),
             })
         })
         .collect()
@@ -98,6 +93,6 @@ mod tests {
 
     #[test]
     fn a_station_without_riders_has_no_platform() {
-        assert!(collect(shuttle(1).world()).is_empty());
+        assert!(collect(shuttle(1).world(), &Alighting::default()).is_empty());
     }
 }

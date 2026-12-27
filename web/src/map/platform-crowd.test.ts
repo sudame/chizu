@@ -3,6 +3,7 @@ import { layout } from "../protocol/snapshot.ts";
 import { KIND_MISSED, KIND_WALK, STILL_BIT } from "./movers.ts";
 import { PARKED_CAR_WORDS, type ParkedCars } from "./parked.ts";
 import {
+  alightingPath,
   MAX_DRAWN_BACK,
   MAX_DRAWN_FRONT,
   PlatformCrowd,
@@ -28,6 +29,7 @@ const record = (over: Partial<PlatformRecord> = {}): PlatformRecord => ({
   front: true,
   waiting: 0,
   missed: 0,
+  alighted: 0,
   ...over,
 });
 
@@ -212,6 +214,130 @@ describe("PlatformCrowd", () => {
   });
 });
 
+describe("alightingPath", () => {
+  const path = (front: boolean, ways: Parameters<typeof alightingPath>[3], id = 1) =>
+    alightingPath(-4.35, id, front, ways);
+  const last = (p: { s: number; d: number }[]) => p[p.length - 1] ?? { s: 0, d: 0 };
+
+  it("列車の下の扉から始まり、このホームの側の駅舎へ入る", () => {
+    const p = path(true, { front: 2, back: undefined, passage: null });
+    expect(Math.abs(p[0]?.d ?? 1)).toBeLessThan(0.3);
+    expect(Math.abs((p[0]?.s ?? 0) + 4.35)).toBeLessThan(0.2);
+    expect(Math.abs(last(p).s - 2)).toBeLessThan(0.3);
+    expect(last(p).d).toBeGreaterThan(0.96);
+  });
+
+  it("出入口が両側にあれば、駅舎と跨線橋に分かれる", () => {
+    const ways = { front: 2, back: -3, passage: -3 };
+    for (const front of [true, false]) {
+      const ends = Array.from({ length: 100 }, (_, id) => last(path(front, ways, id)));
+      const over = ends.filter((e) => Math.abs(e.d) < 0.96);
+      expect(over.length).toBeGreaterThan(25);
+      expect(over.length).toBeLessThan(75);
+      expect(over.every((e) => e.s === -3)).toBe(true);
+      expect(ends.every((e) => e.d > 0 === front)).toBe(true);
+    }
+  });
+
+  it("線路を渡らない。渡る先にだけ出入口があれば、跨線橋へ向かう", () => {
+    const p = path(true, { front: undefined, back: 1, passage: 1 });
+    expect(last(p).s).toBe(1);
+    expect(p.every((q) => q.d > 0)).toBe(true);
+    const q = path(false, { front: 1, back: undefined, passage: null });
+    expect(q.every((r) => r.d < 0)).toBe(true);
+    expect(last(q).d).toBeLessThan(-1.4);
+  });
+});
+
+describe("降りる人", () => {
+  /** 0 秒で駅が見えていて、0.1 秒の枠で `r` になり、そのまま `ms` まで進めたときの、枠ごとの人。 */
+  const run = (
+    r: Partial<PlatformRecord>,
+    ms: number,
+    speed = 1,
+    first: Partial<PlatformRecord> = {},
+  ) => {
+    const c = crowd();
+    c.update([record(first)], at(0), 20, VIEW, TRAIN);
+    const frames: ReturnType<typeof people>[] = [];
+    for (let now = 100; now <= ms; now += 50) {
+      const p = c.update([record({ ...first, ...r })], { ...at(now), speed }, 20, VIEW, TRAIN);
+      frames.push(p === null ? (frames[frames.length - 1] ?? []) : people(p));
+    }
+    return { c, frames };
+  };
+
+  it("降りた人数だけ、列車の下から出てホームを歩き、いなくなる", () => {
+    const { c, frames } = run({ alighted: 40 }, 12_000);
+    expect(frames[0]).toHaveLength(40);
+    expect(frames[0]?.every((p) => Math.abs(p.y - 21.74) < 0.01)).toBe(true);
+    const midway = frames[30] ?? [];
+    expect(midway.some((p) => p.y > 22.15 && !p.still)).toBe(true);
+    expect(frames[frames.length - 1]).toHaveLength(0);
+    const builds = c.builds;
+    c.update([record({ alighted: 40 })], at(12_100), 20, VIEW, TRAIN);
+    expect(c.builds).toBe(builds);
+  });
+
+  it("乗る人は、降りる人を待ってから歩き出す", () => {
+    const steps = (alighted: number) =>
+      run({ waiting: 0, alighted }, 400, 1, { waiting: 30 }).frames[4]?.slice(0, 30) ?? [];
+    const moved = (list: ReturnType<typeof people>) => list.filter((p) => !p.still).length;
+    expect(moved(steps(0))).toBeGreaterThan(0);
+    expect(moved(steps(100))).toBe(0);
+  });
+
+  it("同じ枠でホームに増えた人は、乗り換える人として列車から来る", () => {
+    const { frames } = run({ waiting: 10, alighted: 10 }, 6_000);
+    // 降りる前は描かず、降りた人は列車の扉から来る
+    expect(frames[0]).toHaveLength(0);
+    const first = frames.find((f) => f.length > 0) ?? [];
+    expect(first.every((p) => p.y < 21.95)).toBe(true);
+    const end = frames[frames.length - 1] ?? [];
+    expect(end).toHaveLength(10);
+    expect(end.every((p) => p.still && p.y > 22)).toBe(true);
+  });
+
+  it("向かいのホームから乗り換える人は、少し遅れて跨線橋の下から来る", () => {
+    // 跨線橋は x = 12.5 にある
+    const doors = [
+      { x: 12, y: 23 },
+      { x: 12, y: 19 },
+    ];
+    const c = new PlatformCrowd();
+    c.setStations([{ ...STATION, doors }]);
+    const back = (waiting: number) => record({ front: false, waiting });
+    c.update([back(0), record()], at(0), 20, VIEW, TRAIN);
+    const step = (now: number) =>
+      c.update([back(6), record({ alighted: 6 })], at(now), 20, VIEW, TRAIN);
+    const onBack = (p: ParkedCars | null) => people(p).filter((q) => q.y < 21.4);
+    expect(onBack(step(100))).toHaveLength(0);
+    let first: ReturnType<typeof people> = [];
+    let last: ReturnType<typeof people> = [];
+    for (let now = 200; now < 15_000; now += 50) {
+      const p = step(now);
+      last = p === null ? last : onBack(p);
+      if (first.length === 0 && last.length > 0) {
+        first = last;
+        expect(now).toBeGreaterThan(2_000);
+      }
+    }
+    expect(first.every((p) => Math.abs(p.x - 12.5) < 0.3)).toBe(true);
+    expect(last).toHaveLength(6);
+    expect(last.every((p) => p.still)).toBe(true);
+  });
+
+  it("画面に入る前に降りた人、数え直した数、速すぎる時間、列車のないホームでは出さない", () => {
+    const c = crowd();
+    const first = c.update([record({ alighted: 50 })], at(0), 20, VIEW, TRAIN);
+    expect(first?.count).toBe(0);
+    c.update([record({ alighted: 3 })], at(100), 20, VIEW, TRAIN);
+    expect(c.update([record({ alighted: 3 })], at(200), 20, VIEW, TRAIN)).toBeNull();
+    expect(c.update([record({ alighted: 9 })], at(300), 20, VIEW, () => [])).toBeNull();
+    expect(run({ alighted: 40 }, 100, 288).frames[0]).toHaveLength(0);
+  });
+});
+
 describe("parsePlatforms", () => {
   it("枠の語を読む", () => {
     const words = new Int32Array(layout.platformWords);
@@ -221,6 +347,9 @@ describe("parsePlatforms", () => {
     words[w.front] = 1;
     words[w.waiting] = 42;
     words[w.missed] = 3;
-    expect(parsePlatforms(words)).toEqual([{ x: -5, y: 8, front: true, waiting: 42, missed: 3 }]);
+    words[w.alighted] = 9;
+    expect(parsePlatforms(words)).toEqual([
+      { x: -5, y: 8, front: true, waiting: 42, missed: 3, alighted: 9 },
+    ]);
   });
 });
