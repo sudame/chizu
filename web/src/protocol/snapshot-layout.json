@@ -1,5 +1,5 @@
 {
-  "version": 7,
+  "version": 8,
   "slotCount": 3,
   "controlWords": 4,
   "control": {
@@ -50,16 +50,17 @@
   "maxClosedCrossings": 1024,
   "crossingWords": 2,
   "crossingsStart": 192788,
-  "platformWords": 5,
+  "platformWords": 6,
   "platform": {
     "x": 0,
     "y": 1,
     "front": 2,
     "waiting": 3,
-    "missed": 4
+    "missed": 4,
+    "alighted": 5
   },
   "maxPlatforms": 1024,
   "platformsStart": 194836,
-  "slotWords": 199956,
-  "totalWords": 599872
+  "slotWords": 200980,
+  "totalWords": 602944
 }
