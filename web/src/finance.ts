@@ -251,6 +251,12 @@ export function policyRow(state: PolicyState): { button: string; enabled: boolea
   return { button: state.on ? "入" : "切", enabled: true, note: formatSigned(-state.cost) };
 }
 
+/** 足りない電気を街の外から買う政策を、いま入れれば効くか。買える電気がなければ、費用は 0 になる。 */
+export function canBuyPower(finance: Finance | null): boolean {
+  const state = finance?.policies[POLICIES.findIndex((p) => p.policy === "BuyPower")];
+  return state !== undefined && !state.on && state.needs === 0 && state.cost > 0;
+}
+
 export type FinanceRow = { label: string; value: string };
 
 /** 税収、駐車場の料金の収入、運賃の収入、維持費、差し引きの行。税率と料金と運賃の欄は含めない。 */

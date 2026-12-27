@@ -2,6 +2,8 @@ import { describe, expect, test } from "vitest";
 import {
   BAR_GAP_PX,
   BAR_MAX_PX,
+  BUY_POWER_REASON,
+  type CityStats,
   DEMAND_FULL_SCALE,
   demandBar,
   demandBars,
@@ -17,6 +19,7 @@ import {
   utilityLowHeadroom,
   utilityMeters,
   utilityNotice,
+  utilityNotices,
   utilityShortage,
 } from "./city-panel.ts";
 import { CITY_STATS_LENGTH, FACTOR_KIND, validCityStats } from "./protocol/city-stats.ts";
@@ -237,6 +240,16 @@ describe("街の数字", () => {
     expect(utilityLowHeadroom(tight, true)?.reasons).toEqual([
       "水道の余りがなくなり、街の成長が止まっている。浄水場を足すか、改良する",
     ]);
+  });
+
+  test("電気が足りず、街の外から買えるときだけ、買う政策を勧める", () => {
+    const short = parseCityStats([5, 0, 0, 0, 0, 0, 0, 0, 0, 3000, 1, 0, 0, 0, 1200, 0]);
+    const details = (stats: CityStats, buys: boolean) =>
+      utilityNotices(stats, 1, true, buys).flatMap((n) => n.details);
+    expect(details(short, true)).toContain(BUY_POWER_REASON);
+    expect(details(short, false)).not.toContain(BUY_POWER_REASON);
+    const tight = parseCityStats([5, 0, 0, 0, 0, 0, 0, 3600, 3000, 3000]);
+    expect(details(tight, true)).not.toContain(BUY_POWER_REASON);
   });
 
   test("理由がないうちは、数が正でも知らせない", () => {

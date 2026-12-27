@@ -1,5 +1,5 @@
 import { pickNext, pickStall } from "./growth-notice.ts";
-import { fixTarget, type NoticeLook, noticeLook } from "./notice-look.ts";
+import { BUY_POWER_FIX, fixTarget, type NoticeLook, noticeLook } from "./notice-look.ts";
 import { toolName, toolPictureOf } from "./tool-pictures.ts";
 
 // 通知センター。警告の知らせを、画面の隅の鐘の印と数の印、押すと開く一覧にまとめる。
@@ -318,7 +318,10 @@ export function setupNoticeCenter(
       button.type = "button";
       button.className = "notice-fix";
       button.dataset.fix = tool;
-      button.title = `${toolName(tool)}の道具を持つ`;
+      button.title =
+        tool === BUY_POWER_FIX
+          ? "収支の欄を開き、電気を街の外から買う政策を見せる"
+          : `${toolName(tool)}の道具を持つ`;
       button.setAttribute("aria-label", button.title);
       button.append(toolPictureOf(tool));
       return button;

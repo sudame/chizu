@@ -541,28 +541,37 @@ export function setupDemandFactors(): void {
   });
 }
 
-/** 電気と水道の知らせ。通知センターに渡す。件数は揺れるので、key は足りないか余りが少ないかだけで決める。 */
 /** 知らせの状態。どの理由が出ているか（電気か水道か、足りないか、孤立した網か、余りが少ないか）で決め、数は入れない。 */
 export function utilityKey(reasons: string[], short: boolean): string {
   return `${short ? "short" : "low"}:${reasons.map((r) => r.replace(/[\d,]+/g, "#")).join("|")}`;
 }
 
+/** 電気を街の外から買う政策を勧める文。知らせの絵のボタン（notice-look.ts）も、この文で決める。 */
+export const BUY_POWER_REASON = "電気は、政策を入れれば街の外からすぐに買える";
+
+/**
+ * 電気と水道の知らせ。通知センターに渡す。件数は揺れるので、key は足りないか余りが少ないかだけで決める。
+ * `canBuyPower` は、足りない電気を街の外から買う政策を、いま入れれば効くか。
+ */
 export function utilityNotices(
   stats: CityStats,
   unsupplied: number,
   canUpgrade: boolean,
+  canBuyPower: boolean,
 ): Notice[] {
   const shortage = utilityShortage(stats, unsupplied, canUpgrade);
   const shown = utilityNotice(stats, shortage, canUpgrade);
   if (shown === null) {
     return [];
   }
+  const buys = canBuyPower && shortage !== null && stats.powerGap > 0;
+  const reasons = [...shown.reasons, ...(buys ? [BUY_POWER_REASON] : [])];
   return [
     {
       id: "utility",
-      key: utilityKey(shown.reasons, shortage !== null),
+      key: utilityKey(reasons, shortage !== null),
       headline: shown.headline,
-      details: shown.reasons,
+      details: reasons,
       jump: null,
     },
   ];

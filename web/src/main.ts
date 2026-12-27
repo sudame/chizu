@@ -13,6 +13,7 @@ import { closeEscapePanels, closeWithEscape, escapeStep, handlesEscape } from ".
 import { setupFeedback } from "./feedback.ts";
 import {
   balanceNote,
+  canBuyPower,
   compactMoney,
   debtNotices,
   deficitNote,
@@ -236,6 +237,7 @@ import {
 } from "./map/transit.ts";
 import { snapZoneToRoad, type ZoneGround } from "./map/zone-snap.ts";
 import { setupNoticeCenter } from "./notice-center.ts";
+import { BUY_POWER_FIX } from "./notice-look.ts";
 import {
   type Overview,
   parseOverview,
@@ -257,6 +259,7 @@ import {
   isWorkerToMain,
   type MainToWorker,
   type Outcome,
+  type PolicyName,
   type RoadKindName,
   SEGMENT_STRIDE,
   type ServiceName,
@@ -591,6 +594,18 @@ watchOverview(element<HTMLElement>("#hud-details"), (active) =>
 const pickToolByName = (name: string) => {
   document.querySelector<HTMLElement>(`#toolstack button[data-tool="${name}"]`)?.click();
 };
+/** 収支の欄を開き、政策の行を見える所まで送って光らせる。 */
+function showPolicy(policy: PolicyName): void {
+  const panel = element<HTMLElement>("#finance");
+  if (panel.hidden) {
+    financeToggle.click();
+  }
+  const row = panel.querySelector<HTMLElement>(`[data-policy="${policy}"]`);
+  row?.scrollIntoView({ block: "center" });
+  row?.classList.add("pointed");
+  row?.addEventListener("animationend", () => row.classList.remove("pointed"), { once: true });
+  row?.querySelector("button")?.focus({ preventScroll: true });
+}
 setupHappinessParts((fix) => {
   const byKeyboard = document.activeElement?.matches(":focus-visible") === true;
   if (narrowScreen.matches) {
@@ -643,7 +658,11 @@ const noticeCenter = setupNoticeCenter(
   (name) => {
     // 一覧は狭い画面で置く所を覆うので、道具を持ったら閉じる
     noticePopover.close();
-    pickToolByName(name);
+    if (name === BUY_POWER_FIX) {
+      showPolicy("BuyPower");
+    } else {
+      pickToolByName(name);
+    }
   },
 );
 const toolGroups = [...document.querySelectorAll<HTMLButtonElement>("button[data-menu]")].map(
@@ -3049,7 +3068,10 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     const stats = parseCityStats(message.stats);
     unsupplied = unsuppliedCount(message.buildings);
     renderCityStats(stats, unsupplied, message.tick);
-    noticeCenter.set("utility", utilityNotices(stats, unsupplied, canUpgradeAt(milestone)));
+    noticeCenter.set(
+      "utility",
+      utilityNotices(stats, unsupplied, canUpgradeAt(milestone), canBuyPower(finance)),
+    );
     demand = [...stats.demand];
     updateDemandTheme();
     // test:wasm が読む
@@ -3084,7 +3106,10 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     const stats = parseCityStats(message.stats);
     refreshProbe(message.tick);
     renderCityStats(stats, unsupplied, message.tick);
-    noticeCenter.set("utility", utilityNotices(stats, unsupplied, canUpgradeAt(milestone)));
+    noticeCenter.set(
+      "utility",
+      utilityNotices(stats, unsupplied, canUpgradeAt(milestone), canBuyPower(finance)),
+    );
     demand = [...stats.demand];
     updateDemandTheme();
     return;
