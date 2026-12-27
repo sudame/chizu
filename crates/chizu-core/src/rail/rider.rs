@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use super::bus::{BUS_CAPACITY, capacity};
 use super::choice::StopInfo;
-use super::line::{RailLine, StepKind};
+use super::line::{RailLine, Step, StepKind};
 use super::train::{DWELL_TICKS, Train};
 use super::{LineId, Rail, RiderId, StationId, TrainId};
 use crate::day_window::DayWindow;
@@ -233,9 +233,19 @@ pub struct RideTally {
     pub line_transfers: BTreeMap<LineId, u64>,
     /// 駅ごとの、歩いて着いた人と、実際に歩いた時間と見積もり。
     pub station_walks: BTreeMap<StationId, StationWalks>,
+    /// 直前の列車かバスに乗りきれずに人が残った待ち行列ごとの、その列車が出た tick。このとき並んでいた人が、
+    /// 乗り損ねた人である（[`Rail::missed_in`]）。
+    left_at: BTreeMap<QueueKey, u64>,
+    /// 駅ごとの、直近 24 時間に 1 本でも乗り損ねた人の数。同じ人が続けて乗り損ねても 1 人と数える。
+    pub station_missed: BTreeMap<StationId, DayWindow>,
 }
 
 impl RideTally {
+    /// 駅 `id` の、tick `now` までの 24 時間に乗り損ねた人の数。
+    pub fn missed_last_day(&self, id: StationId, now: Tick) -> u64 {
+        self.station_missed.get(&id).map_or(0, |d| d.sum(now.0))
+    }
+
     /// 駅 `id` の、tick `now` までの 24 時間に乗った回数と降りた回数。
     pub fn station_last_day(&self, id: StationId, now: Tick) -> (u64, u64) {
         self.station_day
@@ -276,6 +286,14 @@ impl RailLine {
         } else {
             h
         }
+    }
+
+    /// 駅 `station` で向き `dir` に乗る人が待つホームに、列車が着く要素。
+    pub fn boarding_step(&self, station: StationId, dir: u8) -> Option<&Step> {
+        (0..self.len())
+            .filter(|i| self.step(*i).is_stop() && self.step(*i).station == Some(station))
+            .find(|i| self.board_dir_at_arrival(*i) == dir)
+            .map(|i| self.step(i))
     }
 
     /// 止まる要素の番号を、進路の順に並べたもの。
@@ -373,6 +391,41 @@ impl Rail {
     /// 直前に乗りきれずに人が残った（駅、路線、向き）。
     pub fn left_behind(&self) -> &BTreeSet<QueueKey> {
         &self.left_behind
+    }
+
+    /// 待ち行列 `key` で待っている人のうち、直前の列車かバスに乗り損ねた人の数。並びの先頭からこの数の人である。
+    pub fn missed_in(&self, key: &QueueKey) -> usize {
+        let left = self.ride_tally.left_at.get(key);
+        left.map_or(0, |at| self.queued_by(key, *at))
+    }
+
+    /// 駅 `id` で待っている人のうち、直前の列車かバスに乗り損ねた人の数。
+    pub fn missed_at(&self, id: StationId) -> usize {
+        let keys = self.ride_tally.left_at.keys().filter(|k| k.0 == id);
+        keys.map(|k| self.missed_in(k)).sum()
+    }
+
+    /// 待ち行列 `key` に、tick `at` までに並んだ人の数。
+    fn queued_by(&self, key: &QueueKey, at: u64) -> usize {
+        self.queues.get(key).map_or(0, |q| {
+            q.partition_point(|r| self.riders.get(*r).is_some_and(|x| x.since <= at))
+        })
+    }
+
+    /// 待ち行列 `key` の列車かバスが `now` に出た。乗りきれずに残った人がいるかを覚え、新しく乗り損ねた人を数える。
+    pub(super) fn note_left_behind(&mut self, key: QueueKey, now: u64) {
+        let left = self.queues.get(&key).map_or(0, VecDeque::len);
+        if left == 0 {
+            self.left_behind.remove(&key);
+            self.ride_tally.left_at.remove(&key);
+            return;
+        }
+        // 前の列車にも乗り損ねた人は、もう数えてある
+        let again = self.missed_in(&key);
+        self.left_behind.insert(key);
+        self.ride_tally.left_at.insert(key, now);
+        let day = self.ride_tally.station_missed.entry(key.0).or_default();
+        day.add(now, (left - again) as u64);
     }
 
     /// 駅 `id` で待っている人の数。路線と向きによらない合計である。
@@ -774,11 +827,7 @@ impl Rail {
                 l.crowd.measure(*k, now, people, running);
             }
         }
-        if self.queues.contains_key(&key) {
-            self.left_behind.insert(key);
-        } else {
-            self.left_behind.remove(&key);
-        }
+        self.note_left_behind(key, now);
     }
 
     /// 待ち行列の先頭で [`RAIL_GIVE_UP`] tick より長く待った人を、歩きに切り替える。
@@ -867,6 +916,10 @@ impl Rail {
         let mut left = std::mem::take(&mut self.left_behind);
         left.retain(|(_, l, _)| self.has_line(*l));
         self.left_behind = left;
+        let queues = &self.queues;
+        self.ride_tally
+            .left_at
+            .retain(|k, _| queues.contains_key(k));
         let trains = &self.trains;
         self.last_stop.retain(|t, _| trains.get(*t).is_some());
     }

@@ -125,6 +125,7 @@ import {
 } from "./map/palette.ts";
 import { ParkedCache, parseIndoorParked, parseParked } from "./map/parked.ts";
 import { Fingers } from "./map/pinch.ts";
+import { PlatformCrowd, parsePlatforms } from "./map/platform-crowd.ts";
 import { buildingAt, pressableAt, type TileBox } from "./map/pressable.ts";
 import {
   type CrossingMeshes,
@@ -178,6 +179,7 @@ import {
   zoneDepthFrom,
 } from "./map/snap.ts";
 import { showsFine } from "./map/stages.ts";
+import { stationCrowds } from "./map/station-crowd.ts";
 import {
   type Junction,
   nearestTarget,
@@ -570,6 +572,10 @@ let knownBusLines = new Set<string>();
 const detail = new DetailCache();
 // 駐車場に停まっている車の並び（寄りの段から、見えている範囲のぶんだけ作る）
 const parkedCars = new ParkedCache();
+const platformCrowd = new PlatformCrowd();
+/** 駅の輪と札を数え直す間隔（ミリ秒）。数字を読めるよう、ホームの人より間を空ける。 */
+const STATION_CROWD_MS = 500;
+let stationCrowdAt = Number.NEGATIVE_INFINITY;
 // 主題図。選んだものはブラウザに覚えさせ、次に開いたときも同じものにする
 let chosenTheme: ThemeId = loadTheme(themeStorage());
 // いま出している主題図。施設の道具を持っているあいだは、選んだものの代わりに、その施設の主題図を出す
@@ -816,6 +822,7 @@ mapCanvas.addEventListener("webglcontextrestored", () => {
   closedKey = null;
   detail.invalidate();
   parkedCars.invalidate();
+  platformCrowd.setStations(railStations);
   applyTheme();
   updatePreview();
 });
@@ -916,6 +923,8 @@ function drawShot(shot: Shot, reader: SnapshotReader, header: SnapshotHeader | n
   if (header !== null) {
     const now = performance.now();
     renderer.movers.draw(cam, vp, header, reader.movers(header.moverCount), now, moverPaths);
+    rebuildCrowd(reader, header, vp, cam);
+    renderer.movers.drawCrowd(cam, vp);
     renderer.trains.draw(cam, vp, header, reader.cars(header.trainCarCount), now, trainPaths);
   }
   return composeImage(mapCanvas, labels.image(cam, vp, dpr), SHARE_ADDRESS);
@@ -969,6 +978,9 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
   }
   rebuildDetail(vp, camera);
   rebuildParked(vp, camera);
+  if (header !== null) {
+    rebuildCrowd(reader, header, vp, camera);
+  }
   updateThemeLegend();
   const drawn = renderer?.draw(camera, vp, range) ?? 0;
   labels.frame(camera, vp, performance.now());
@@ -984,6 +996,7 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
           performance.now(),
           moverPaths,
         ) ?? 0);
+  mapCanvas.dataset.drawnCrowd = String(renderer?.movers.drawCrowd(camera, vp) ?? 0);
   const trainStart = performance.now();
   const trains =
     header === null
@@ -1073,6 +1086,37 @@ function rebuildParked(vp: Viewport, camera: Camera): void {
   mapCanvas.dataset.parkedMs = (performance.now() - started).toFixed(2);
   mapCanvas.dataset.parkedBuilds = String(parkedCars.builds);
   mapCanvas.dataset.parkedCars = String(cars.count);
+}
+
+/** ホームで待つ人を、いまの枠の人数にそろえる。駅の記号の輪と札は、間を空けて直す。 */
+function rebuildCrowd(
+  reader: SnapshotReader,
+  header: SnapshotHeader,
+  vp: Viewport,
+  camera: Camera,
+): void {
+  const now = performance.now();
+  const records = parsePlatforms(reader.platforms(header.platformCount));
+  const min = camera.screenToWorld(0, 0, vp);
+  const max = camera.screenToWorld(vp.width, vp.height, vp);
+  const people = platformCrowd.update(
+    records,
+    { tick: header.tick, speed: header.speed, paused: header.paused, now },
+    camera.zoom,
+    { minX: min.x, minY: min.y, maxX: max.x, maxY: max.y },
+  );
+  if (people !== null) {
+    renderer?.movers.setCrowd(people);
+  }
+  if (now - stationCrowdAt >= STATION_CROWD_MS) {
+    stationCrowdAt = now;
+    const crowds = stationCrowds(railStations, records);
+    labels.setCrowds(crowds);
+    // test:wasm が読む
+    mapCanvas.dataset.stationCrowds = [...crowds.values()]
+      .map((c) => `${c.fill}/${c.missed}`)
+      .join(",");
+  }
 }
 
 /** 寄りか細部の段に入っていて、画面が前に作った範囲を出たか、形が変わっていれば、描き足すものの頂点を作り直す。 */
@@ -3006,6 +3050,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     rail = railMeshes(tracks, stations, parseCrossovers(message.crossovers));
     renderer?.roads.setRail(rail);
     railStations = stations;
+    platformCrowd.setStations(stations);
+    stationCrowdAt = Number.NEGATIVE_INFINITY;
     if (tool.kind === "none" && cursor !== null) {
       updatePreview();
     }

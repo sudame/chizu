@@ -6,6 +6,7 @@ import { TILE_WATER } from "../protocol/messages.ts";
 import {
   drawBurning,
   drawSymbol,
+  facilityOwner,
   layoutSymbols,
   type PlacedSymbol,
   SYMBOL_BORDER,
@@ -41,6 +42,13 @@ import {
 import type { Lot } from "./lots.ts";
 import { chunkOf } from "./names.ts";
 import type { Tile } from "./roads.ts";
+import {
+  drawStationCrowd,
+  groupCrowd,
+  pillBox,
+  type StationCrowd,
+  sameCrowds,
+} from "./station-crowd.ts";
 import type { TransitText } from "./transit.ts";
 
 /** 施設の種類の番号のうち駅（ServiceKind::Station）。 */
@@ -107,6 +115,8 @@ export class LabelLayer {
   #symbols: PlacedSymbol[] = [];
   /** 公共交通の主題図で、駅の丸の下に書く文字（徒歩圏の世帯の数）。主題図を選んでいなければ空。 */
   #transit: TransitText[] = [];
+  /** 駅の真ん中の座標で引く、駅の混み具合。 */
+  #crowds: ReadonlyMap<string, StationCrowd> = new Map();
   /** 燃えている建物の真ん中。 */
   #fires: readonly Tile[] = [];
   #roadsDirty = false;
@@ -264,6 +274,27 @@ export class LabelLayer {
     this.canvas.dataset.fires = String(fires.length);
   }
 
+  /** 駅の混み具合を差し替える。見え方が変わったときだけ描き直す。 */
+  setCrowds(crowds: ReadonlyMap<string, StationCrowd>): void {
+    if (sameCrowds(this.#crowds, crowds)) {
+      return;
+    }
+    this.#crowds = crowds;
+    this.#viewKey = "";
+  }
+
+  /** 駅の記号に付ける混み具合。1 つずつの記号はその駅だけ、まとまりの記号はまとまりの駅を合わせる。 */
+  #crowdOf(s: PlacedSymbol): StationCrowd | null {
+    if (s.kind !== STATION_KIND || this.#crowds.size === 0) {
+      return null;
+    }
+    if (s.phase === "member") {
+      return groupCrowd(this.#crowds, [s]);
+    }
+    const group = this.#facilityLabels.find((f) => facilityOwner(f) === s.owner);
+    return group === undefined ? null : groupCrowd(this.#crowds, group.members);
+  }
+
   /** 変わったデータから、名前と駐車場の表を作り直す。作り直したものがあれば true。 */
   #rebuild(): boolean {
     let changed = false;
@@ -308,6 +339,7 @@ export class LabelLayer {
     copy.#parkingShown = this.#parkingShown;
     copy.#transit = this.#transit;
     copy.#fires = this.#fires;
+    copy.#crowds = this.#crowds;
     // 段の境目の近くでは、前の段によって出るラベルが変わる
     copy.#stage = this.#stage;
     // 1 枠目で置き、出し入れの途中を飛ばして 2 枠目で濃く描く
@@ -377,7 +409,11 @@ export class LabelLayer {
     const look = symbolLook(camera.zoom);
     const symbolObstacles: Obstacle[] = this.#symbols
       .filter((s) => s.alpha > OBSTACLE_ALPHA)
-      .map((s) => ({ ...symbolBox(s, look.radius), owner: s.key }));
+      .flatMap((s) => {
+        const missed = this.#crowdOf(s)?.missed ?? 0;
+        const pill = missed > 0 ? [pillBox(s.sx, s.sy, look.radius, missed)] : [];
+        return [{ ...symbolBox(s, look.radius), owner: s.key }, ...pill];
+      });
     const placed = placeLabels(candidates, shown, [...this.#readObstacles(), ...symbolObstacles]);
     this.#fader.update(placed);
     // test:wasm が読む
@@ -490,6 +526,11 @@ export class LabelLayer {
         continue;
       }
       drawSymbol(ctx, s, look);
+      const crowd = this.#crowdOf(s);
+      if (crowd !== null) {
+        ctx.globalAlpha = s.alpha;
+        drawStationCrowd(ctx, s.sx, s.sy, look.radius, crowd, FONT_FAMILY);
+      }
     }
     ctx.globalAlpha = 1;
     ctx.setTransform(1, 0, 0, 1, 0, 0);

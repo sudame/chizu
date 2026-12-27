@@ -22,6 +22,9 @@ export const CAR_COLORS: readonly Rgb[] = [
 
 export const WALKER_COLOR: Rgb = hexRgb("#703ab5");
 
+/** 満員の列車に乗り損ねて、ホームに残っている人。困りごとなので赤にする。 */
+export const MISSED_COLOR: Rgb = hexRgb("#d93025");
+
 /** 人の形が見える細部の段での、服の色。引いたときの丸は、見分けやすいよう WALKER_COLOR だけにする。 */
 export const CLOTHES_COLORS: readonly Rgb[] = [
   "#8a4f7d",

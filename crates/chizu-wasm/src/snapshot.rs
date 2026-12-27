@@ -18,7 +18,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// 配置の版。配置を変えたら上げる。
-pub const LAYOUT_VERSION: u32 = 6;
+pub const LAYOUT_VERSION: u32 = 7;
 
 pub const SLOT_COUNT: u32 = 3;
 /// 枠の前に置く制御の語の数。
@@ -59,11 +59,13 @@ pub mod header {
     pub const TRAIN_BASE_CY: usize = 14;
     /// いま閉じている踏切の数。踏切のマスは車両のあとに、マスの順に置く。
     pub const CLOSED_CROSSING_COUNT: usize = 15;
+    /// 人が待っている駅のホームの数。ホームは閉じている踏切のあとに置く。
+    pub const PLATFORM_COUNT: usize = 16;
 }
 
 /// 枠の先頭の数値に充てる語の数。移動体の配列の始まりが、枠の先頭から 16 バイトの倍数の位置に来るよう、
 /// 4 の倍数にする。バッファそのものの先頭の位置は 4 バイト境界にしか乗せていない。
-pub const SLOT_HEADER_WORDS: usize = 16;
+pub const SLOT_HEADER_WORDS: usize = 20;
 
 /// 移動体 1 体の語の数（32 バイト）。中の語の位置は [`mover`] にある。
 pub const MOVER_WORDS: usize = 8;
@@ -108,7 +110,28 @@ pub const MAX_CLOSED_CROSSINGS: usize = 1_024;
 /// 閉じている踏切の並びが始まる、枠の中での語の位置。
 pub const CROSSINGS_AT: usize = CARS_AT + MAX_TRAIN_CARS * MOVER_WORDS;
 
-pub const SLOT_WORDS: usize = CROSSINGS_AT + MAX_CLOSED_CROSSINGS * CROSSING_WORDS;
+/// 人が待っているホームの語の数。中の語の位置は [`platform`] にある。
+pub const PLATFORM_WORDS: usize = 5;
+
+/// 人が待っているホームの、1 つの中での語の位置。
+pub mod platform {
+    /// 駅の敷地の min のマス（`i32` のビット列）。
+    pub const X: usize = 0;
+    pub const Y: usize = 1;
+    /// 駅舎のある道路の側のホームなら 1、奥のホームなら 0。
+    pub const FRONT: usize = 2;
+    /// 待っている人の数と、そのうち直前の列車に乗り損ねた人の数。
+    pub const WAITING: usize = 3;
+    pub const MISSED: usize = 4;
+}
+
+/// 1 枠に入る、人が待っているホームの上限。超えた分は捨てる。
+pub const MAX_PLATFORMS: usize = 1_024;
+
+/// 人が待っているホームの並びが始まる、枠の中での語の位置。
+pub const PLATFORMS_AT: usize = CROSSINGS_AT + MAX_CLOSED_CROSSINGS * CROSSING_WORDS;
+
+pub const SLOT_WORDS: usize = PLATFORMS_AT + MAX_PLATFORMS * PLATFORM_WORDS;
 pub const TOTAL_WORDS: usize = CONTROL_WORDS + SLOT_COUNT as usize * SLOT_WORDS;
 
 const _: () = assert!(SLOT_HEADER_WORDS.is_multiple_of(4));
@@ -150,6 +173,19 @@ pub struct Mover {
     pub frac: f32,
 }
 
+/// 人が待っている駅のホーム。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Platform {
+    /// 駅の敷地の min のマス。
+    pub x: i32,
+    pub y: i32,
+    /// 駅舎のある道路の側のホームか。
+    pub front: bool,
+    pub waiting: u32,
+    /// そのうち、直前の列車に乗り損ねた人の数。
+    pub missed: u32,
+}
+
 /// 書き手の側の三重バッファ。
 pub struct TripleBuffer {
     words: Box<[AtomicU32]>,
@@ -180,17 +216,20 @@ impl TripleBuffer {
 
     /// 書き込み中の枠に書き、最新の枠として渡す。`movers` と `cars` が上限を超えた分は捨てる。
     /// `cars` は列車の車両で、移動体と同じ形で書く。`closed` はいま閉じている踏切のマスである。
-    /// 踏切の開け閉めは列車の位置と同じ tick で決まるので、車両と同じ枠に書き、画面で食い違わないようにする。
+    /// `platforms` は人が待っているホームである。踏切の開け閉めと、列車に乗る人は、列車の位置と同じ tick で決まるので、
+    /// 車両と同じ枠に書き、画面で食い違わないようにする。
     pub fn publish(
         &mut self,
         header: &Header,
         movers: &[Mover],
         cars: &[Mover],
         closed: &[[i32; 2]],
+        platforms: &[Platform],
     ) {
         let movers = &movers[..movers.len().min(MAX_MOVERS)];
         let cars = &cars[..cars.len().min(MAX_TRAIN_CARS)];
         let closed = &closed[..closed.len().min(MAX_CLOSED_CROSSINGS)];
+        let platforms = &platforms[..platforms.len().min(MAX_PLATFORMS)];
         let base = CONTROL_WORDS + self.writing as usize * SLOT_WORDS;
         let slot = &self.words[base..base + SLOT_WORDS];
         let put = |i: usize, v: u32| slot[i].store(v, Ordering::Relaxed);
@@ -214,6 +253,8 @@ impl TripleBuffer {
         put(header::TRAIN_BASE_CY, header.train_base_cy as u32);
         // 上限で切ってあるので u32 に収まる。
         put(header::CLOSED_CROSSING_COUNT, closed.len() as u32);
+        // 上限で切ってあるので u32 に収まる。
+        put(header::PLATFORM_COUNT, platforms.len() as u32);
 
         let write = |at: usize, m: &Mover| {
             put(at + mover::X, m.x.to_bits());
@@ -237,6 +278,14 @@ impl TripleBuffer {
         for (i, [x, y]) in closed.iter().enumerate() {
             put(CROSSINGS_AT + i * CROSSING_WORDS, *x as u32);
             put(CROSSINGS_AT + i * CROSSING_WORDS + 1, *y as u32);
+        }
+        for (i, p) in platforms.iter().enumerate() {
+            let at = PLATFORMS_AT + i * PLATFORM_WORDS;
+            put(at + platform::X, p.x as u32);
+            put(at + platform::Y, p.y as u32);
+            put(at + platform::FRONT, u32::from(p.front));
+            put(at + platform::WAITING, p.waiting);
+            put(at + platform::MISSED, p.missed);
         }
 
         let previous = self.words[LATEST].swap(self.writing | FRESH, Ordering::AcqRel);
@@ -279,7 +328,8 @@ pub fn layout_json() -> String {
     "trainCarCount": {},
     "trainBaseCx": {},
     "trainBaseCy": {},
-    "closedCrossingCount": {}
+    "closedCrossingCount": {},
+    "platformCount": {}
   }},
   "moverWords": {MOVER_WORDS},
   "mover": {{
@@ -298,6 +348,16 @@ pub fn layout_json() -> String {
   "maxClosedCrossings": {MAX_CLOSED_CROSSINGS},
   "crossingWords": {CROSSING_WORDS},
   "crossingsStart": {CROSSINGS_AT},
+  "platformWords": {PLATFORM_WORDS},
+  "platform": {{
+    "x": {},
+    "y": {},
+    "front": {},
+    "waiting": {},
+    "missed": {}
+  }},
+  "maxPlatforms": {MAX_PLATFORMS},
+  "platformsStart": {PLATFORMS_AT},
   "slotWords": {SLOT_WORDS},
   "totalWords": {TOTAL_WORDS}
 }}
@@ -318,6 +378,7 @@ pub fn layout_json() -> String {
         header::TRAIN_BASE_CX,
         header::TRAIN_BASE_CY,
         header::CLOSED_CROSSING_COUNT,
+        header::PLATFORM_COUNT,
         mover::X,
         mover::Y,
         mover::HEADING_KIND,
@@ -326,6 +387,11 @@ pub fn layout_json() -> String {
         mover::PATH,
         mover::VIA,
         mover::FRAC,
+        platform::X,
+        platform::Y,
+        platform::FRONT,
+        platform::WAITING,
+        platform::MISSED,
     )
 }
 
@@ -378,8 +444,8 @@ mod tests {
     /// 読み手は最初の枠を持ったまま、2 回目に書いた枠を受け取ることになる。
     fn fixture_bytes() -> Vec<u8> {
         let mut buf = TripleBuffer::new();
-        buf.publish(&header(1), &[], &[], &[]);
-        buf.publish(&fixture_header(), &[], &[], &[]);
+        buf.publish(&header(1), &[], &[], &[], &[]);
+        buf.publish(&fixture_header(), &[], &[], &[], &[]);
         let mut words: Vec<u32> = (0..CONTROL_WORDS)
             .map(|i| buf.words[i].load(Ordering::Relaxed))
             .collect();
@@ -442,7 +508,7 @@ mod tests {
         assert_eq!(r.acquire(&buf), INITIAL_READER);
 
         for tick in 1..=10_u64 {
-            buf.publish(&header(tick), &[], &[], &[]);
+            buf.publish(&header(tick), &[], &[], &[], &[]);
             if tick % 3 == 0 {
                 continue;
             }
@@ -470,7 +536,7 @@ mod tests {
             via: 5,
             frac: 0.25,
         };
-        buf.publish(&header(0), &[m], &[], &[]);
+        buf.publish(&header(0), &[m], &[], &[], &[]);
         let mut r = Reader {
             reading: INITIAL_READER,
         };
@@ -517,7 +583,7 @@ mod tests {
             train_base_cy: 7,
             ..header(0)
         };
-        buf.publish(&header, &[mover], &[car, car], &[]);
+        buf.publish(&header, &[mover], &[car, car], &[], &[]);
         let mut r = Reader {
             reading: INITIAL_READER,
         };
@@ -552,7 +618,7 @@ mod tests {
             via: 0,
             frac: 0.0,
         };
-        buf.publish(&header(0), &[], &vec![car; MAX_TRAIN_CARS + 10], &[]);
+        buf.publish(&header(0), &[], &vec![car; MAX_TRAIN_CARS + 10], &[], &[]);
         let mut r = Reader {
             reading: INITIAL_READER,
         };
@@ -564,9 +630,36 @@ mod tests {
     }
 
     #[test]
+    fn writes_platforms_after_the_crossings() {
+        let mut buf = TripleBuffer::new();
+        let p = Platform {
+            x: -5,
+            y: 80_000,
+            front: true,
+            waiting: 420,
+            missed: 31,
+        };
+        buf.publish(&header(0), &[], &[], &[[1, 2]], &[p; 2]);
+        let mut r = Reader {
+            reading: INITIAL_READER,
+        };
+        r.acquire(&buf);
+        assert_eq!(r.word(&buf, header::PLATFORM_COUNT), 2);
+        let at = PLATFORMS_AT + PLATFORM_WORDS;
+        let words: Vec<i32> = (at..at + PLATFORM_WORDS)
+            .map(|i| r.word(&buf, i) as i32)
+            .collect();
+        assert_eq!(words, [-5, 80_000, 1, 420, 31]);
+        // 上限を超えた分は捨てる
+        buf.publish(&header(1), &[], &[], &[], &vec![p; MAX_PLATFORMS + 3]);
+        r.acquire(&buf);
+        assert_eq!(r.word(&buf, header::PLATFORM_COUNT) as usize, MAX_PLATFORMS);
+    }
+
+    #[test]
     fn writes_closed_crossings_after_the_cars() {
         let mut buf = TripleBuffer::new();
-        buf.publish(&header(0), &[], &[], &[[3, -4], [70_000, 12]]);
+        buf.publish(&header(0), &[], &[], &[[3, -4], [70_000, 12]], &[]);
         let mut r = Reader {
             reading: INITIAL_READER,
         };
@@ -577,7 +670,7 @@ mod tests {
         assert_eq!(r.word(&buf, CROSSINGS_AT + CROSSING_WORDS), 70_000);
         assert_eq!(r.word(&buf, CROSSINGS_AT + CROSSING_WORDS + 1), 12);
         // 次の枠では、閉じている踏切がなくなる
-        buf.publish(&header(1), &[], &[], &[]);
+        buf.publish(&header(1), &[], &[], &[], &[]);
         r.acquire(&buf);
         assert_eq!(r.word(&buf, header::CLOSED_CROSSING_COUNT), 0);
     }
@@ -590,6 +683,7 @@ mod tests {
             &[],
             &[],
             &vec![[1, 2]; MAX_CLOSED_CROSSINGS + 5],
+            &[],
         );
         let mut r = Reader {
             reading: INITIAL_READER,

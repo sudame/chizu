@@ -151,8 +151,9 @@ pub struct StationInfo {
     pub alighted: u64,
     /// 出入口の徒歩圏の世帯の数、そのうち車を持てない世帯の数、職場が徒歩圏にある住民の数。出入口がなければ `None`。
     pub catchment: Option<(u32, u32, u32)>,
-    /// 直前に乗りきれず人が残ったか。
-    pub left_behind: bool,
+    /// 待っている人のうち、直前の列車に乗り損ねた人と、直近 24 時間に乗り損ねた人の数。
+    pub missed: u64,
+    pub missed_day: u64,
     /// 駅に止まる路線の添え字。
     pub lines: Vec<u32>,
     /// 始まりからこの駅まで歩いて着いた人と、その人たちが駅まで歩いた時間の平均と、見積もりの平均とのずれ
@@ -277,7 +278,8 @@ fn station_info(world: &World, id: StationId) -> Option<Found> {
             boarded,
             alighted,
             catchment,
-            left_behind: rail.left_behind().iter().any(|(s, _, _)| *s == id),
+            missed: rail.missed_at(id) as u64,
+            missed_day: rail.ride_tally().missed_last_day(id, world.tick()),
             lines: rail
                 .lines()
                 .filter(|(_, l)| l.stations.contains(&id))
@@ -469,9 +471,9 @@ const STATION_WALK_AT: usize = 8 + STATION_LINES;
 /// 受け持っている住民の数, 受け持てる住民の数, 届く範囲, -1, ...]`。受け持ちの 3 つ（17〜19 番目）は公共サービスの施設だけである。
 /// 台数からの 4 つと料金からの 3 つは共同の駐車場だけ、段からの 6 つは改良できる施設だけで、ほかの施設は -1 である。上げきった施設は段だけを持つ。
 /// 駅：`[3, 待っている人, 乗った人（積み上げ）, 降りた人（積み上げ）, 徒歩圏の世帯（出入口がなければ -1）, そのうち車を持てない世帯,
-/// 乗りきれず人が残ったか（0 か 1）, 止まる路線の数 n（最大 [`STATION_LINES`]）, 路線の添え字 × n, -1, ...,
+/// 待っている人のうち直前の列車に乗り損ねた人, 止まる路線の数 n（最大 [`STATION_LINES`]）, 路線の添え字 × n, -1, ...,
 /// 歩いて着いた人（18 番目）, 駅まで歩いた時間の平均（時計の秒。着いた人がいなければ -1）, 見積もりとのずれ（時計の秒。
-/// 実際 − 見積もりで、負にもなる。着いた人がいなければ 0）]`。
+/// 実際 − 見積もりで、負にもなる。着いた人がいなければ 0）, 徒歩圏で働く人, 直近 24 時間に乗り損ねた人]`。
 /// 道路は `[4, 片側の車線の数（高速道路は 0）, いまの混み具合（0〜3）]`。
 /// どれも最後の 2 つは識別子の a と b で、建物なら ID の添え字と世代、施設なら min のマスの x と y、駅と道路なら ID の添え字と世代である。
 /// 先頭の値が識別子の種類を兼ねる。
@@ -508,7 +510,8 @@ pub fn encode(found: Option<Found>) -> Vec<f64> {
                 out[5] = f64::from(carless);
                 out[STATION_WALK_AT + 3] = f64::from(workers);
             }
-            out[6] = f64::from(u8::from(st.left_behind));
+            out[6] = st.missed as f64;
+            out[STATION_WALK_AT + 4] = st.missed_day as f64;
             let lines = &st.lines[..st.lines.len().min(STATION_LINES)];
             out[7] = lines.len() as f64;
             for (slot, index) in out[8..8 + STATION_LINES].iter_mut().zip(lines) {

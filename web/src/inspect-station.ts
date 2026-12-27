@@ -6,6 +6,7 @@ import { type InspectLink, LINK_LENGTH, parseLinks, type Rect } from "./inspect-
 import { formatDuration, type StationView } from "./inspector.ts";
 import { lineColorCode, lineName } from "./map/lines.ts";
 import type { Tile } from "./map/roads.ts";
+import { TRAIN_CAPACITY } from "./map/station-crowd.ts";
 
 /** 数の個数。chizu-wasm の inspect_station の HEADER、FLOW_HEADER、STOP と同じ。 */
 export const STATION_HEADER = 4;
@@ -156,6 +157,22 @@ function flowCard(d: StationDetail, side: StationSide, nameOf: (min: Tile) => st
   return `<section><h3>直近 24 時間に使った人</h3><div class="flow-tabs">${tabs.join("")}</div><div class="flow-body">${body}</div></section>`;
 }
 
+/** ホームの絵の、人の形 1 つの人数と、並べる数。全部で列車 1 本の定員になる。 */
+const PEOPLE_PER_FIGURE = 10;
+const FIGURES = TRAIN_CAPACITY / PEOPLE_PER_FIGURE;
+
+/** ホームの混み具合の絵。人の形で埋まるほど混んでいて、赤は直前の列車に乗り損ねた人である。 */
+export function crowdPicture({ waiting, missed }: Pick<StationView, "waiting" | "missed">): string {
+  const shown = (count: number) => Math.min(Math.ceil(count / PEOPLE_PER_FIGURE), FIGURES);
+  const [red, filled] = [shown(missed), shown(waiting)];
+  const figures = Array.from({ length: FIGURES }, (_, k) => {
+    const cls = k < red ? "missed" : k < filled ? "waiting" : "";
+    return cls === "" ? "<i></i>" : `<i class="${cls}"></i>`;
+  });
+  const label = `ホームで待っている人 ${n(waiting)} 人、そのうち乗り損ねた人 ${n(missed)} 人。全部埋まると列車 1 本の定員`;
+  return `<div class="platform-crowd" role="img" title="${label}" aria-label="${label}">${figures.join("")}</div>`;
+}
+
 const escapeText = (s: string) =>
   s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
 
@@ -180,8 +197,12 @@ export function stationCard(
           : fact("walk", "駅まで歩く時間（平均）", formatDuration(view.walkSeconds), ""));
   return [
     `<div class="card-head station-head">${facilityMark(view)}<div><b>${escapeText(name)}</b><div class="stops">${lines.length === 0 ? "<small>止まる路線がない</small>" : lines.join("")}</div></div></div>`,
-    fact("people", "いま待っている人", n(view.waiting), " 人", view.leftBehind ? "bad" : ""),
-    view.leftBehind ? `<p class="bad flow-none">満員で、列車に乗れない人がいる</p>` : "",
+    crowdPicture(view),
+    fact("people", "いま待っている人", n(view.waiting), " 人"),
+    view.missed > 0 ? fact("people", "列車に乗り損ねた人", n(view.missed), " 人", "bad") : "",
+    view.missedDay > 0
+      ? fact("clock", "直近 24 時間に乗り損ねた人", n(view.missedDay), " 人", "bad")
+      : "",
     flowCard(d, side, nameOf),
     `<section><h3>駅から歩ける範囲</h3>${around}</section>`,
   ].join("");

@@ -10,6 +10,7 @@ mod inspect_station;
 pub mod layers;
 pub mod lots;
 pub mod movers;
+pub mod platforms;
 pub mod rail_course;
 pub mod save;
 pub mod sim;
