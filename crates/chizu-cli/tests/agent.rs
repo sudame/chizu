@@ -2878,6 +2878,45 @@ fn act_sets_the_fare() {
     assert_eq!(seen["sinceLastObserve"]["changes"]["rail.fare"]["delta"], 7);
 }
 
+/// act で路線ごとの運賃を決め、observe に路線の運賃と収支が出る。null で街の運賃に戻る。
+#[test]
+fn act_sets_the_fare_of_a_line() {
+    let dir = session("agent-line-fare");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "8"]);
+    let act = |name: &str, commands: &str| {
+        let file = write(&dir.join(name), commands);
+        json(&cli(&["agent", "act", d, &file]))
+    };
+    let built = act(
+        "build.json",
+        r#"[{"type":"BuildRoad","from":[0,10],"to":[60,10],"kind":"Small"},
+            {"type":"CreateBusLine","from":[8,10],"to":[50,10]}]"#,
+    );
+    assert_eq!(built["results"][1]["outcome"], "Applied", "{built}");
+    let line = || json(&cli(&["agent", "observe", d]))["bus"]["lines"][0].clone();
+    let before = line();
+    assert_eq!(
+        (&before["fare"], &before["ownFare"]),
+        (&5.into(), &serde_json::Value::Null)
+    );
+    assert_eq!(before["fares24h"], 0);
+    // まだ走っていないので、バス停 2 つの分だけである。
+    assert_eq!(before["upkeepPerDay"], 10);
+    assert_eq!(before["netPerDay"], -10);
+    let set = |fare: &str| {
+        format!(
+            r#"[{{"type":"SetLineFare","line":{},"fare":{fare}}}]"#,
+            before["id"]
+        )
+    };
+    assert_eq!(act("a.json", &set("8"))["results"][0]["outcome"], "Applied");
+    let own = line();
+    assert_eq!((&own["fare"], &own["ownFare"]), (&8.into(), &8.into()));
+    act("b.json", &set("null"));
+    assert_eq!(line()["ownFare"], serde_json::Value::Null);
+}
+
 /// 道路を引いて踏切が増え、線路が割れて路線の cap が下がると、その道路の結果の loweredLines に前と後の cap が出る。
 /// 駅の observe には、直近 3 日に乗った人の数が出る（3 日たつまでは null）。
 #[test]

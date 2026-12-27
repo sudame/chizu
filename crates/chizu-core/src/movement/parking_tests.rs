@@ -1879,7 +1879,8 @@ fn at_2km_the_cheaper_of_car_and_rail_wins() {
     for (seg, rail_wins) in [(100, true), (3_000, false)] {
         for owns_car in [true, false] {
             let live = BTreeMap::from([(line, LineLive::new(2, &[seg, seg]))]);
-            let choice = RideChoice::from_parts(&planner, live, BTreeMap::new(), 5);
+            let choice =
+                RideChoice::from_parts(&planner, live, BTreeMap::new(), crate::rail::Fares::new(5));
             let offer = choice
                 .offer(
                     &WalkEnd::at(s.buildings.get(home).unwrap().front),
@@ -1975,7 +1976,7 @@ fn rail_choice<'a>(
     use crate::rail::choice::{LineLive, RideChoice};
     use std::collections::BTreeMap;
     let live = BTreeMap::from([(line, LineLive::new(1, segs))]);
-    RideChoice::from_parts(planner, live, BTreeMap::new(), 5)
+    RideChoice::from_parts(planner, live, BTreeMap::new(), crate::rail::Fares::new(5))
 }
 
 /// 鉄道の候補 `choice` があるときに、`request` の移動を作る。

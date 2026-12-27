@@ -103,9 +103,16 @@ function causeLabel(name: HappinessCauseName, c: HappinessCauses): string {
 
 /**
  * 理由を和らげる手立て。tool は持つ道具（data-tool の名前）、finance は料金と税率を変える収支の欄、
- * jobs は道具のない手立てで、職場の段階が上がること。すぐに打てる手のない理由は null。
+ * jobs は道具のない手立てで、職場の段階が上がること。connect は、道路から切れた施設（facility は種類の値で、発電所が 1、
+ * 浄水場が 2）を道路でつなぐこと。すぐに打てる手のない理由は null。
  */
-export type CauseFix = { kind: "tool"; tool: string } | { kind: "finance" } | { kind: "jobs" };
+export type CauseFix =
+  | { kind: "tool"; tool: string }
+  | { kind: "finance" }
+  | { kind: "jobs" }
+  | { kind: "connect"; facility: number };
+
+const UTILITY_OF: Partial<Record<HappinessCauseName, number>> = { noPower: 1, noWater: 2 };
 
 const FIXES: Partial<Record<HappinessCauseName, CauseFix>> = {
   noPower: { kind: "tool", tool: "service-PowerPlant" },
@@ -126,15 +133,21 @@ const FIXES: Partial<Record<HappinessCauseName, CauseFix>> = {
 
 /**
  * 幸福度を下げている理由の手立て。上げている理由と、もう下げていない理由には出さない。
+ * cut は道路から切れている施設の種類の値で、電気や水道はそれをつなぐほうを先に勧める。
  * feeTooHigh は、車を持てない世帯の多くが料金のせいで借りられないとき。駐車場を足しても同じ料金なので、収支へ移す。
  */
 export function causeFix(
   name: HappinessCauseName,
   effect: number,
   feeTooHigh = false,
+  cut: readonly number[] = [],
 ): CauseFix | null {
   if (effect > -SHOWN) {
     return null;
+  }
+  const facility = UTILITY_OF[name];
+  if (facility !== undefined && cut.includes(facility)) {
+    return { kind: "connect", facility };
   }
   return name === "carless" && feeTooHigh ? { kind: "finance" } : (FIXES[name] ?? null);
 }

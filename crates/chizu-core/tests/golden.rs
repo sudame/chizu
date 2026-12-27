@@ -1603,7 +1603,7 @@ fn rail_riders_cover_the_riders() {
     let t = world.rail().ride_tally();
     assert!(t.boarded > 20 && t.alighted > 0, "{t:?}");
     assert!(world.traffic().yesterday.unwrap().rode > 0);
-    assert_eq!(world.rail().fare(), 10);
+    assert_eq!(world.rail().fares().city(), 10);
 }
 
 /// 乗り換えの記録で、住民が真ん中の駅で乗り換えて着き、乗り換え先の路線をなくすと、乗り換えを待つ人がいなくなる

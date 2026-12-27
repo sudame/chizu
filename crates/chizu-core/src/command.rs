@@ -487,9 +487,16 @@ pub enum Command {
         line: LineId,
         trains: u8,
     },
-    /// 鉄道の運賃（1 回の乗車の額）を、街で 1 つ決める。`0..=MAX_FARE` の外は受け付けない。
+    /// 鉄道とバスの街の運賃（1 回の乗車の額）を決める。自分の運賃を決めた路線（[`Command::SetLineFare`]）には効かない。
+    /// `0..=MAX_FARE` の外は受け付けない。
     SetFare {
         fare: u16,
+    },
+    /// 路線 `line` の運賃を決める。`None` なら街の運賃（[`Command::SetFare`]）に従わせる。鉄道とバスのどちらの路線も
+    /// 指せる。`0..=MAX_FARE` の外は受け付けない。
+    SetLineFare {
+        line: LineId,
+        fare: Option<u16>,
     },
     /// マス `at` を敷地に含む発電所か浄水場を、同じ敷地のまま段 `level` に上げる。`level` はいまの段の 1 つ上で指す。
     /// 上げた先の段で指すので、同じコマンドが 2 度届いても 2 段は上がらない。
@@ -625,6 +632,7 @@ impl Command {
             | Command::RemoveLine { .. }
             | Command::SetLineTrains { .. }
             | Command::SetFare { .. }
+            | Command::SetLineFare { .. }
             | Command::SetPolicy { .. } => true,
         }
     }
@@ -684,7 +692,11 @@ impl Command {
                     Err(InvalidCommand::TooManyTrains(trains))
                 }
             }
-            Command::SetFare { fare } => {
+            Command::SetLineFare { fare: None, .. } => Ok(()),
+            Command::SetFare { fare }
+            | Command::SetLineFare {
+                fare: Some(fare), ..
+            } => {
                 if fare <= MAX_FARE {
                     Ok(())
                 } else {

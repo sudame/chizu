@@ -8,7 +8,7 @@ import { lineColorCode, MAX_LINE_TRAINS, type RailLineInfo } from "./lines.ts";
 import { WALKER_COLOR } from "./mover-colors.ts";
 import { type Color, hex } from "./palette.ts";
 import { Geometry, type Tile, type Triangle } from "./roads.ts";
-import type { LineStat } from "./transit.ts";
+import { LINE_MONEY, type LineStat, lineMoneyAt } from "./transit.ts";
 
 /** バス停まで歩く範囲（マス）。chizu-core の BUS_WALK_RADIUS と同じ。 */
 export const BUS_WALK_RADIUS = 40;
@@ -21,7 +21,7 @@ const NETWORK_STOP = 6;
 const NETWORK_CALL = 6;
 const NETWORK_LINE = 8;
 const STATS_STOP = 7;
-const STATS_LINE = 9;
+const STATS_LINE = 14;
 
 /** バス停。`at` はバスの停まるマス、`step` は道路の向きである。 */
 export type BusStop = { index: number; generation: number; at: Tile; step: Tile };
@@ -157,6 +157,7 @@ export function parseBusStats(data: ArrayLike<number>): BusStats {
       leftBehindStops: at(i + 5),
       aboard: at(i + 6),
       running: at(i + 7),
+      ...lineMoneyAt(data, i + LINE_MONEY),
       trackPermille: Array.from({ length: count }, (_, t) => at(from + t)),
     };
   });
