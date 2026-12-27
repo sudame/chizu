@@ -348,9 +348,9 @@ export function drawBurning(
   ctx.lineWidth = (2 * SYMBOL_BORDER) / radius;
   ctx.strokeStyle = BURNING_EDGE;
   ctx.stroke(path);
-  // 炎の真ん中の抜けは、縁と同じ色で埋める
+  // 外側の輪郭だけを白で塗り、炎の真ん中の抜けに地図を透かさない
   ctx.fillStyle = BURNING_EDGE;
-  ctx.fill(path, "nonzero");
+  ctx.fill(new Path2D(GLYPH_PATHS.flame.slice(0, GLYPH_PATHS.flame.indexOf("Z") + 1)));
   ctx.fillStyle = BURNING_FILL;
   ctx.fill(path);
   ctx.restore();

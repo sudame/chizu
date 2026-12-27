@@ -108,14 +108,16 @@ impl World {
 
     /// 建物 `id` への消防の届き方（0〜[`QUALITY_MAX`]）。火事を消し止める割合（%）でもある。
     ///
-    /// 住宅は、住民への届き方をそのまま使う。住民のいない建物は枠を取らないので、道のりによる届く割合に、
+    /// 住む世帯のいる住宅は、住民への届き方をそのまま使う。空き家と職場は枠を取らないので、道のりによる届く割合に、
     /// 街の消防が受け持てる住民の割合と、施設が動く割合をかける。
     pub fn fire_cover(&self, id: BuildingId) -> u8 {
         const FIRE: PublicService = PublicService::Fire;
         let Some(b) = self.buildings.get(id) else {
             return 0;
         };
-        if b.zone.kind() == ZoneKind::Residential {
+        let p = &self.population;
+        let lived_in = || p.household_ids().any(|h| p.home(h).flatten() == Some(id));
+        if b.zone.kind() == ZoneKind::Residential && lived_in() {
             return b.public[FIRE.index()];
         }
         let one = |b: BuildingId| u64::from(b == id);
@@ -172,6 +174,8 @@ impl World {
         }
         if !burnt.is_empty() {
             self.raze(&burnt);
+            // コマンドで消えた建物の駐車場は、コマンドの後の片付けが捨てる。
+            self.trips.forget_lots(&self.buildings);
         }
     }
 
@@ -379,9 +383,9 @@ mod tests {
         assert_eq!(back.state_hash(), w.state_hash());
     }
 
-    /// 住民のいない建物の届き方は、道のりと、受け持てる住民の割合で決まる。
+    /// 住民のいない建物（職場と空き家）の届き方は、道のりと、受け持てる住民の割合で決まる。
     #[test]
-    fn a_workplace_is_covered_by_a_fire_house_on_its_road() {
+    fn a_workplace_and_an_empty_home_are_covered_by_a_fire_house_on_their_road() {
         let mut w = town();
         let factory = w
             .buildings
@@ -397,5 +401,9 @@ mod tests {
         };
         assert_eq!(w.apply(&c), ApplyOutcome::Applied);
         assert!(w.fire_cover(factory) > 0);
+        let home = homes(&w)[0];
+        w.vacate(&[home]);
+        w.buildings.get_mut(home).unwrap().public[FIRE] = 0;
+        assert!(w.fire_cover(home) > 0, "空き家に届かない");
     }
 }
