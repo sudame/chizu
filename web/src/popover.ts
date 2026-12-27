@@ -1,5 +1,6 @@
 // ボタンを押すと開く、浮いたパネル（道具の 2 段目、レイヤーの選択、収支）。
 // 開いているのは同時に 1 つだけで、パネルの外を押すか Esc を押すと閉じる（escape.ts）。
+// 地図を触りながら見るパネル（路線）は、外を押しても開いたままにできる。
 
 import { closeWithEscape } from "./escape.ts";
 
@@ -10,13 +11,18 @@ export type Popover = {
 };
 
 export type Popovers = {
-  /** toggle を押すと panel を出し入れするようにつなぐ。 */
-  add(toggle: HTMLElement, panel: HTMLElement): Popover;
+  /** toggle を押すと panel を出し入れするようにつなぐ。`stays` が true を返すあいだは、外を押しても閉じない。 */
+  add(toggle: HTMLElement, panel: HTMLElement, stays?: () => boolean): Popover;
   closeAll(): void;
 };
 
 export function createPopovers(doc: Document = document): Popovers {
-  const entries: { toggle: HTMLElement; panel: HTMLElement; popover: Popover }[] = [];
+  const entries: {
+    toggle: HTMLElement;
+    panel: HTMLElement;
+    popover: Popover;
+    stays: () => boolean;
+  }[] = [];
 
   const closeAll = () => {
     for (const e of entries) {
@@ -30,7 +36,12 @@ export function createPopovers(doc: Document = document): Popovers {
       return;
     }
     for (const e of entries) {
-      if (e.popover.isOpen() && !e.panel.contains(target) && !e.toggle.contains(target)) {
+      if (
+        e.popover.isOpen() &&
+        !e.panel.contains(target) &&
+        !e.toggle.contains(target) &&
+        !e.stays()
+      ) {
         e.popover.close();
       }
     }
@@ -38,7 +49,7 @@ export function createPopovers(doc: Document = document): Popovers {
 
   return {
     closeAll,
-    add(toggle, panel) {
+    add(toggle, panel, stays = () => false) {
       const popover: Popover = {
         open() {
           for (const e of entries) {
@@ -55,7 +66,7 @@ export function createPopovers(doc: Document = document): Popovers {
         },
         isOpen: () => !panel.hidden,
       };
-      entries.push({ toggle, panel, popover });
+      entries.push({ toggle, panel, popover, stays });
       popover.close();
       closeWithEscape({
         isOpen: popover.isOpen,

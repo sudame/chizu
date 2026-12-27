@@ -42,8 +42,8 @@ export class LineMoney {
     this.rows.clear();
   }
 
-  /** 路線 `ref` の行を作る。数が届くまでは隠しておく。 */
-  row(ref: LineRef, name: string): HTMLElement {
+  /** 路線 `ref` の運賃と収支の行と、一覧にいつも出す差し引きを作る。数が届くまでは隠しておく。 */
+  row(ref: LineRef, name: string): { row: HTMLElement; net: HTMLElement } {
     const key = keyOf(ref);
     const pending = this.pending.get(key) ?? new PendingFee();
     this.pending.set(key, pending);
@@ -79,8 +79,8 @@ export class LineMoney {
     const upkeep = element("i");
     upkeep.dataset.sign = "minus";
     bars.append(income, upkeep);
+    el.append(fare, reset, riders, bars);
     const net = element("span", "line-net");
-    el.append(fare, reset, riders, bars, net);
 
     const update = (stat: LineStat, widest: number) => {
       el.hidden = false;
@@ -91,7 +91,6 @@ export class LineMoney {
       count.title = own ? `この路線の運賃 ${shown}` : `街の運賃 ${shown}`;
       minus.disabled = shown <= 0;
       plus.disabled = shown >= MAX_FARE;
-      reset.style.visibility = own ? "" : "hidden";
       const people = stat.dayBoarded.toLocaleString("ja-JP");
       riders.lastChild?.replaceWith(people);
       riders.title = `直近 24 時間に乗った人 ${people}`;
@@ -106,10 +105,10 @@ export class LineMoney {
       // test:wasm も読む
       el.dataset.fare = String(stat.fare);
       el.dataset.own = String(own);
-      el.dataset.net = left < 0 ? "minus" : left > 0 ? "plus" : "zero";
+      net.dataset.net = left < 0 ? "minus" : left > 0 ? "plus" : "zero";
     };
     this.rows.set(key, { update });
-    return el;
+    return { row: el, net };
   }
 
   /** 届いた数を覚え、出ている行を書き直す。 */
