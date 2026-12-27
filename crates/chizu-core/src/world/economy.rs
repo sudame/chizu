@@ -744,8 +744,7 @@ mod tests {
     /// 街の外から電気を買うと、発電所の量まで足りない分が届き、買った量だけ費用がかかる。
     #[test]
     fn bought_power_fills_the_shortage_at_a_price() {
-        let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
-        run_days(&mut w, 3);
+        let mut w = grown_city();
         let demand: u64 = w.buildings().iter().map(|(_, b)| building_demand(b)).sum();
         let own: u64 = w
             .facilities

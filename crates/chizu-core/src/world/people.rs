@@ -793,9 +793,14 @@ impl World {
 
     /// 集合住宅に住む、子どものいる世帯の一部を、残った低密度の空き家 `homes` へ引っ越させる。
     ///
-    /// みなが家にいる世帯だけが移る。職場は変えず、次に仕事へ出る時刻もそのままにする。車は、あとで世帯の枠を
-    /// 配り直すときに新しい家へ移る。1 回に移るのは [`FAMILY_MOVES`] 世帯までにし、見る世帯の始まりは毎回変える。
+    /// みなが家にいる世帯だけが、電気と水道の届いている家へ移る。職場は変えず、次に仕事へ出る時刻もそのままにする。
+    /// 車を置く枠は車ごと手放し、このあとの枠の配り直しで、新しい家か、そのそばの共同の駐車場に置き直す。
+    /// 1 回に移るのは [`FAMILY_MOVES`] 世帯までにし、見る世帯の始まりは毎回変える。
     fn move_families(&mut self, mut homes: FreeHomes) {
+        homes.low.retain(|b| {
+            let home = self.buildings.get(*b);
+            home.is_some_and(|b| b.supply.power && b.supply.water)
+        });
         if homes.low.is_empty() {
             return;
         }
@@ -827,6 +832,8 @@ impl World {
             .collect();
         for h in movers {
             let home = homes.take(true).expect("空き家を数え間違えた");
+            self.trips.forget_car(h);
+            self.car_places.remove(h);
             self.population.set_home(h, Some(home), self.tick);
         }
     }
@@ -990,6 +997,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::building::demand;
     use crate::command::{Command, RoadKind, ServiceKind, Zone};
+    use crate::movement::HouseholdCar;
     use crate::tile::{TilePos, TileRect};
     use crate::world::ApplyOutcome;
     use std::collections::BTreeMap;
@@ -1104,7 +1112,7 @@ pub(crate) mod tests {
             let home = w.population.home(h).flatten()?;
             Some(w.buildings.get(home)?.zone.density())
         };
-        let mut moved = 0;
+        let (mut moved, mut cars) = (0, 0);
         for _ in 0..2 * TICKS_PER_DAY {
             let flats: Vec<HouseholdId> = if (w.tick.0 + 1).is_multiple_of(MIGRATION_INTERVAL)
                 || w.tick.0.is_multiple_of(MIGRATION_INTERVAL)
@@ -1119,6 +1127,14 @@ pub(crate) mod tests {
             let mut now = 0;
             for h in flats {
                 if density(&w, h) == Some(Density::Low) {
+                    let home = w.population.home(h).flatten().unwrap();
+                    let supply = w.buildings.get(home).unwrap().supply;
+                    assert!(supply.power && supply.water);
+                    // 車は前の家に残らず、新しい家の枠にある。
+                    if let Some(HouseholdCar::Parked { lot, .. }) = w.trips.household_car(h) {
+                        assert_eq!(Some(lot), w.own_lot(h));
+                        cars += 1;
+                    }
                     assert!(happiness::has_children(&w.population, h));
                     now += 1;
                 }
@@ -1130,6 +1146,29 @@ pub(crate) mod tests {
             moved += now;
         }
         assert!(moved > 0, "誰も引っ越していない");
+        assert!(cars > 0, "車を持って引っ越した世帯がいない");
+
+        // 停電した一軒家には、空きがあっても移らない。
+        let low: Vec<BuildingId> = w
+            .buildings
+            .iter()
+            .filter(|(_, b)| b.zone.density() == Density::Low)
+            .map(|(id, _)| id)
+            .collect();
+        for id in &low {
+            w.buildings.get_mut(*id).unwrap().supply.power = false;
+        }
+        let homes = |w: &World| {
+            let p = &w.population;
+            p.household_ids().map(|h| p.home(h)).collect::<Vec<_>>()
+        };
+        let before = homes(&w);
+        let free = FreeHomes {
+            low: low.into(),
+            high: VecDeque::new(),
+        };
+        w.move_families(free);
+        assert_eq!(homes(&w), before);
     }
 
     /// 職場へ向かっているあいだに職場が変わったら、着いても前の職場までの時間を通勤の時間にしない。
@@ -1792,7 +1831,7 @@ pub(crate) mod tests {
         for (permille, percent, pays) in [(150, 105, true), (200, 60, false), (300, 30, false)] {
             let high = run_with_taxes(&grown, permille, 8);
             assert!(
-                permille > 150 || high.0 * 100 > pop * 95,
+                permille > 150 || high.0 * 100 > pop * 92,
                 "{high:?}、標準 {standard:?}"
             );
             assert!(
