@@ -2939,6 +2939,37 @@
       #finance .finance-row button:hover {
         background: var(--hover);
       }
+      /* 指では、税率と料金の −、＋ を押し間違えない大きさにし、その分だけ欄を広げる */
+      @media (pointer: coarse) {
+        #finance {
+          width: 312px;
+        }
+        #finance .finance-row:not(.finance-policy) button {
+          width: 36px;
+          height: 36px;
+          font-size: 16px;
+        }
+        #finance summary.finance-row {
+          min-height: 36px;
+        }
+      }
+      /* いちばん狭い画面では、右の金額がはみ出さないよう詰める */
+      @media (pointer: coarse) and (max-width: 340px) {
+        #finance .finance-row {
+          gap: 2px;
+        }
+        #finance .finance-row:not(.finance-policy) button {
+          flex: none;
+          width: 28px;
+        }
+        #finance .finance-rate {
+          min-width: 3em;
+          white-space: nowrap;
+        }
+        #finance .finance-amount {
+          min-width: 4.5em;
+        }
+      }
       #finance .finance-effect {
         margin: 0 0 2px;
       }
