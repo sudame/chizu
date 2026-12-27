@@ -305,13 +305,14 @@ observe の人と車の欄（原因が交通にあるかを見分けるための
                  vacantHomes 外の世界と道路でつながった住宅の空き戸数、homelessHouseholds と homelessCitizens 家がなく空き家を待つ世帯と住民、
                  blockedHouseholds 来ようとしても空き家が足りず入れない世帯の数。
                  newcomerHappiness 越してくる人の見込みの幸福度。職があり、電気と水道が届く人として、
-                 住宅の税率、newcomerSavings、newcomerCommute、newcomerParking、newcomerEnvironment、newcomerPublic から決まり、出ていく境目（52）に近いほど wantingHouseholds が減る。
+                 住宅の税率、newcomerSavings、newcomerCommute、newcomerParking、newcomerEnvironment、newcomerPublic、newcomerRent から決まり、出ていく境目（52）に近いほど wantingHouseholds が減る。
                  newcomerSavings 見込みの世帯の蓄え。家のある世帯の蓄えを 100000 で抑えた平均で、働く人の職場の段階が高いほど上がる。
                  newcomerCommute 見込みの通勤の点。家と職のある住民の通勤の点（population.happinessParts.commute と同じ式）の平均で、
                  渋滞で通勤が長いほど下がる。職のない住民の満点を含めないので、happinessParts.commute より低く出る。
                  newcomerParking 見込みの駐車場の点。家のある世帯の駐車場の点（population.happinessParts.parking と同じ式）を
                  世帯ごとに平均した値で、車を持てない世帯が多いほど下がる。共同の駐車場を置くと上がる。
                  newcomerEnvironment 見込みの環境の点。家のある世帯の環境の点（population.happinessParts.environment）を世帯ごとに平均した値である。
+                 newcomerRent 見込みの、家賃で下がる暮らし向きの点。家のある世帯の平均である。
                  newcomerPublic 見込みの公共サービスの点。同じく世帯ごとの平均である。
                  vacantHomes が 0 なのに wantingHouseholds があるときは、住宅が足りないか、外の世界とつながっていない。
 
@@ -337,7 +338,7 @@ observe の population.happinessCauses（幸福度が満点から下がってい
   wealth の点: jobless 働く年齢で職がない、notWorkingAge 子どもか高齢者、lowSavings 世帯の蓄えが 100000 より少ない
     （蓄えは 1 時間ごとに暮らしに見合った額へ近づく。働く人の職場の段階が高いほど増え、住宅の税率が 10% を超えると減る）、
   tax 住宅の税率が 100‰ より高い（低ければ正）、crampedHome 子どものいる世帯が集合住宅（Residential）に住んでいる（ResidentialLow の空き家があれば、少しずつ移る）、
-  highRent 家の所の地価が 30 より高く、家賃が重い（ResidentialLow は Residential の 4 倍重い。蓄えのある世帯ほど軽い）。
+  highRent 家が店、オフィス、駅に近く、家賃が重い（ResidentialLow は Residential の 4 倍重い。蓄えのある世帯ほど軽い）。
   environment の点: littleGreen 公園の緑が足りない、noise 騒音、pollution 汚染。
   public の点: littleHealthcare 求められている医療が十分に届いていない、littleGarbage 求められているゴミ処理が十分に届いていない、littleEducation 求められている教育が十分に届いていない、
   littleFire 求められている消防が十分に届いていない、littlePolice 求められている警察が十分に届いていない。
@@ -368,7 +369,7 @@ parksInUse 1 人でもいる公園の数。住民は近くの公園へ歩いて�
 observe の environment.land（地価。0〜100）: 住宅、商業、オフィスの建物のある所の average、min、max。
   25 ＋ にぎわい × 0.5 ＋ 緑 × 0.3 − 騒音 × 0.15 − 汚染 × 0.5 である。にぎわいは、店、オフィス、路線の通る駅、バス停の近くほど高く、32 マス先でなくなる。
   地価の高い所の住宅、店、オフィスほどよく稼ぎ、税収が増える（稼ぎは 70 ＋ 地価 %）。工業の稼ぎは地価によらないので、安い所に置いてよい。
-  代わりに、地価の高い所の家賃は重く、幸福度を下げる（happinessCauses の highRent）。ResidentialLow は地価の安い所に、Residential は高い所に向く。
+  代わりに、店、オフィス、駅の近くは家賃が重く、幸福度を下げる（happinessCauses の highRent。公園と汚染では変わらない）。ResidentialLow は離れた所に、Residential は近くに向く。
   上げるには、オフィスを工業から離して店や駅のそばに塗る、住宅やオフィスの中に公園を置く。どこが高いかは map の --layer land で見る。
 
 observe の demandFactors（demand の内訳）:
@@ -2164,6 +2165,7 @@ fn migration(m: MigrationOutlook, totals: MigrationTotals) -> Value {
         newcomer_commute,
         newcomer_parking,
         newcomer_environment,
+        newcomer_rent,
         newcomer_public,
     } = m;
     // 中核に欄が足されたらここで止まり、observe に出すかを決められるよう、`..` なしで分解する。
@@ -2204,6 +2206,7 @@ fn migration(m: MigrationOutlook, totals: MigrationTotals) -> Value {
         "newcomerCommute": newcomer_commute,
         "newcomerParking": newcomer_parking,
         "newcomerEnvironment": newcomer_environment,
+        "newcomerRent": newcomer_rent,
         "newcomerPublic": newcomer_public,
     })
 }
@@ -3828,6 +3831,7 @@ const WATCHED: &[&str] = &[
     "/migration/newcomerCommute",
     "/migration/newcomerParking",
     "/migration/newcomerEnvironment",
+    "/migration/newcomerRent",
     "/demand/Residential",
     "/demand/Commercial",
     "/demand/Industrial",

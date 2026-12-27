@@ -62,14 +62,14 @@ pub const SAVINGS_FOR_FULL_BONUS: Money = Money(100_000);
 /// 子どものいる世帯が集合住宅に住むときに、暮らし向きの点数から引く値。
 pub const CRAMPED_PENALTY: u8 = 8;
 
-/// 家賃が暮らし向きの点数を下げない、地価の上限。街を育てたときの、住宅の地価の平均に近い。
-pub const RENT_FREE_LAND: u8 = 30;
+/// 家賃が暮らし向きの点数を下げない、にぎわいの上限。
+pub const RENT_FREE_BUSTLE: u8 = 20;
 
-/// 蓄えのない世帯が、一軒家で、地価が [`RENT_FREE_LAND`] を超えた分の何 % だけ、暮らし向きの点数を下げるか。
-pub const HOUSE_RENT_PERCENT: i64 = 100;
+/// 蓄えのない世帯が、一軒家で、にぎわいが [`RENT_FREE_BUSTLE`] を超えた分の何 % だけ、暮らし向きの点数を下げるか。
+pub const HOUSE_RENT_PERCENT: i64 = 50;
 
 /// 集合住宅での [`HOUSE_RENT_PERCENT`]。
-pub const APARTMENT_RENT_PERCENT: i64 = 25;
+pub const APARTMENT_RENT_PERCENT: i64 = 12;
 
 /// 幸福度を足すときの、通勤・生活サービス・駐車場・暮らし向き・環境の重み。渋滞を直す手が幸福度に効くよう、
 /// 通勤を暮らし向きの次に重くする。暮らし向きは全体の半分にして、税率の効きを保つ（`docs/design.md` の 1.6）。
@@ -249,7 +249,8 @@ pub fn harsh_environment(score: u8) -> u64 {
 /// 駐車場の点は、街の住宅の世帯の駐車場の点の平均 `parking`
 /// （[`crate::world::World::newcomer_parking`]）を見込む。車を持てない世帯の多い街ほど、越してくる人が減る。
 /// 環境の点も、同じく街の世帯の平均 `environment`（[`crate::world::World::newcomer_environment`]）を見込む。
-/// 公共サービスの点も同じである（[`crate::world::World::newcomer_public`]）。
+/// 公共サービスの点も同じである（[`crate::world::World::newcomer_public`]）。家賃で下がる分 `rent` も、街の世帯の平均
+/// （[`crate::world::World::newcomer_rent`]）を見込む。
 pub fn newcomer_happiness(
     tax_permille: u16,
     savings: Money,
@@ -257,12 +258,13 @@ pub fn newcomer_happiness(
     parking: u8,
     environment: u8,
     public: u8,
+    rent: u8,
 ) -> u8 {
     total(HappinessParts {
         commute,
         services: HAPPINESS_MAX,
         parking,
-        wealth: wealth_score(30, true, savings, tax_permille),
+        wealth: wealth_score(30, true, savings, tax_permille).saturating_sub(rent),
         environment,
         public,
     })
@@ -308,12 +310,14 @@ pub fn cramped(p: &Population, household: HouseholdId, home: &Building) -> bool 
     home.zone.density() == Density::High && has_children(p, household)
 }
 
-/// 地価 `at.land_value()` の所の家 `home` で、家賃が世帯の暮らし向きの点から引く分。`savings` は世帯の蓄えである。
+/// `at` の所の家 `home` で、家賃が世帯の暮らし向きの点から引く分。`savings` は世帯の蓄えである。
 ///
-/// 地価が [`RENT_FREE_LAND`] を超えた分に比例する。敷地を 1 世帯で使う一軒家は、分け合う集合住宅より重い。
+/// 店、オフィス、駅の近さ（にぎわい）が [`RENT_FREE_BUSTLE`] を超えた分に比例する。地価のうち、緑、騒音、汚染の分は
+/// 見ない。見ると、公園を置いた所の家が不幸になり、汚した所の家が幸せになる。
+/// 敷地を 1 世帯で使う一軒家は、分け合う集合住宅より重い。
 /// 蓄えが満点になる額（[`SAVINGS_FOR_FULL_BONUS`]）の世帯は、半分しか感じない。
 pub fn rent_penalty(home: Zone, at: Reading, savings: Money) -> u8 {
-    let over = i64::from(at.land_value().saturating_sub(RENT_FREE_LAND));
+    let over = i64::from(at.bustle.saturating_sub(RENT_FREE_BUSTLE));
     let percent = match home.density() {
         Density::Low => HOUSE_RENT_PERCENT,
         Density::High => APARTMENT_RENT_PERCENT,
@@ -396,20 +400,28 @@ mod tests {
         assert_eq!(commute_score(u64::MAX), 0);
     }
 
-    /// 家賃は地価 30 までは効かず、一軒家では集合住宅の 4 倍重く、蓄えがあれば半分になる。
+    /// 家賃は店や駅の近くでだけ効き、一軒家では集合住宅の 4 倍ほど重く、蓄えがあれば半分になる。公園と汚染では変わらない。
     #[test]
-    fn rent_weighs_on_houses_where_land_is_dear() {
+    fn rent_weighs_on_houses_near_shops() {
         let at = |bustle| Reading {
             bustle,
             ..Reading::default()
         };
         let (low, high) = (Zone::ResidentialLow, Zone::Residential);
-        assert_eq!([at(10), at(90)].map(Reading::land_value), [30, 70]);
-        assert_eq!(rent_penalty(low, at(10), Money::ZERO), 0);
-        assert_eq!(rent_penalty(low, at(90), Money(-5)), 40);
-        assert_eq!(rent_penalty(low, at(90), Money(250_000)), 20);
-        assert_eq!(rent_penalty(high, at(90), Money::ZERO), 10);
-        assert_eq!(rent_penalty(high, at(90), SAVINGS_FOR_FULL_BONUS), 5);
+        assert_eq!(rent_penalty(low, at(20), Money::ZERO), 0);
+        assert_eq!(rent_penalty(low, at(100), Money(-5)), 40);
+        assert_eq!(rent_penalty(low, at(100), Money(250_000)), 20);
+        assert_eq!(rent_penalty(high, at(100), Money::ZERO), 9);
+        assert_eq!(rent_penalty(high, at(100), SAVINGS_FOR_FULL_BONUS), 4);
+        for (green, pollution) in [(100, 0), (0, 100)] {
+            let changed = Reading {
+                green,
+                pollution,
+                ..at(60)
+            };
+            let rent = |r| rent_penalty(low, r, Money::ZERO);
+            assert_eq!(rent(changed), rent(at(60)));
+        }
     }
 
     #[test]
@@ -441,6 +453,7 @@ mod tests {
                 HAPPINESS_MAX,
                 CLEAN_SCORE,
                 HAPPINESS_MAX,
+                0,
             )
         };
         assert_eq!([at(100), at(200), at(300)], [86, 56, 46]);
@@ -450,7 +463,7 @@ mod tests {
     fn newcomers_expect_more_where_households_save() {
         let at = |savings| {
             let max = HAPPINESS_MAX;
-            newcomer_happiness(100, savings, max, max, CLEAN_SCORE, max)
+            newcomer_happiness(100, savings, max, max, CLEAN_SCORE, max, 0)
         };
         let full = SAVINGS_FOR_FULL_BONUS;
         assert_eq!([at(Money::ZERO), at(HALF), at(full)], [76, 86, 96]);
@@ -467,6 +480,7 @@ mod tests {
                 parking,
                 CLEAN_SCORE,
                 HAPPINESS_MAX,
+                0,
             )
         };
         assert_eq!(at(100, PARKING_CARLESS), 80);
@@ -485,6 +499,7 @@ mod tests {
                 HAPPINESS_MAX,
                 CLEAN_SCORE,
                 HAPPINESS_MAX,
+                0,
             )
         };
         assert_eq!([at(100, 100), at(100, 50), at(100, 0)], [86, 74, 61]);
@@ -500,6 +515,7 @@ mod tests {
                 HAPPINESS_MAX,
                 environment,
                 HAPPINESS_MAX,
+                0,
             )
         };
         assert_eq!([at(0), at(CLEAN_SCORE), at(HAPPINESS_MAX)], [67, 86, 90]);

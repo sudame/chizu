@@ -99,7 +99,7 @@ function causeLabel(name: HappinessCauseName, c: HappinessCauses): string {
     case "crampedHome":
       return "子どものいる世帯に集合住宅は手狭";
     case "highRent":
-      return "地価が高く、家賃が重い";
+      return "店や駅に近く、家賃が重い（一軒家ほど）";
   }
 }
 
@@ -125,8 +125,6 @@ const FIXES: Partial<Record<HappinessCauseName, CauseFix>> = {
   lowSavings: { kind: "jobs" },
   tax: { kind: "finance" },
   crampedHome: { kind: "tool", tool: "zone-ResidentialLow" },
-  // 1 つの敷地を分け合う集合住宅は、地価の高い所でも家賃が軽い
-  highRent: { kind: "tool", tool: "zone-Residential" },
   littleGreen: { kind: "tool", tool: "service-SmallPark" },
   littleHealthcare: { kind: "tool", tool: "service-Clinic" },
   littleGarbage: { kind: "tool", tool: "service-Landfill" },

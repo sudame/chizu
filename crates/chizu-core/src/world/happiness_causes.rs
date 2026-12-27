@@ -62,7 +62,7 @@ pub enum HappinessCause {
     LittlePolice = 17,
     /// 子どものいる世帯が、集合住宅を手狭に感じている。
     CrampedHome = 18,
-    /// 家の地価が高く、家賃が重い。
+    /// 家が店、オフィス、駅に近く、家賃が重い。
     HighRent = 19,
 }
 
@@ -532,7 +532,7 @@ mod tests {
         assert_eq!(causes.of(HappinessCause::Jobless).citizens, jobless);
         assert_eq!(causes.of(HappinessCause::NoPower).citizens, dark);
         assert!(causes.of(HappinessCause::Tax).centi > 0);
-        // 店のそばの家は地価が高い
+        // 店のそばの家は家賃が重い
         assert!(causes.of(HappinessCause::HighRent).centi > 0);
         // この街の住宅はみな集合住宅なので、子どものいる世帯の全員が手狭に感じる。暮らし向きの点がもとから 0 の人は、
         // それより下がらないので数えない。
