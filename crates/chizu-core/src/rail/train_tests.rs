@@ -304,9 +304,12 @@ fn a_route_block_names_every_gap_between_two_stations() {
         other => panic!("{other:?}"),
     };
     assert_eq!(gaps(&w), [(at(12, 8), at(53, 8))]);
+    // 近くを並んで走る線路があっても、まっすぐつなげる所を選ぶ。
+    ok(&mut w, rail((14, 4), (51, 4)));
+    assert_eq!(gaps(&w), [(at(12, 8), at(53, 8))]);
     ok(&mut w, rail((20, 8), (40, 8)));
     // 行き止まりより近くを通っていても、曲がってつなげない線路には寄らない。
-    ok(&mut w, rail((13, 5), (13, -20)));
+    ok(&mut w, rail((13, 2), (13, -20)));
     assert_eq!(gaps(&w), [(at(12, 8), at(20, 8)), (at(40, 8), at(53, 8))]);
     ok(&mut w, rail((12, 8), (20, 8)));
     assert_eq!(gaps(&w), [(at(40, 8), at(53, 8))]);

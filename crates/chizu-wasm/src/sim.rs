@@ -1699,7 +1699,7 @@ pub fn deny_text_at(reason: DenyReason, detail: Option<chizu_core::CrossingDenia
 fn route_block_text(block: Option<&RouteBlock>) -> &'static str {
     match block {
         Some(RouteBlock::Gaps(_)) => "線路が途切れている",
-        Some(RouteBlock::Turns(_)) => "線路の途中で折り返さないと届かない",
+        Some(RouteBlock::Turns(_)) => "線路の途中で折り返すか、急に曲がらないと届かない",
         None => deny_text(DenyReason::RailNoRoute),
     }
 }

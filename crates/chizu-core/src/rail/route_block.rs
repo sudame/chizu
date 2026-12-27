@@ -18,6 +18,10 @@ pub enum RouteBlock {
     Turns(Vec<TilePos>),
 }
 
+/// まっすぐ延ばしてつなげない端 1 つを、これだけ離れているのと同じに数える（1,000 分の 1 マス）。
+/// 近くを並んで走る線路を渡り継ぐより、行き止まりどうしをまっすぐ結ぶほうを選ばせる。
+const BEND_COST: i64 = 50_000;
+
 /// 線路の組（つながった線路の集まり）2 つのあいだの、いちばんつなぎやすい所。
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Joint {
@@ -32,6 +36,9 @@ impl Rail {
     /// 進路があるときと、ほかのコマンドは `None`。
     pub fn route_block(&self, command: &Command) -> Option<RouteBlock> {
         let (stations, looped) = self.command_stations(command)?;
+        if stations.iter().any(|s| self.stations.get(*s).is_none()) {
+            return None;
+        }
         let leg = self.legs(&stations, looped).err()?;
         let groups = self.node_groups();
         let from = groups[&self.tracks[leg.starts[0].0].a];
@@ -88,9 +95,17 @@ impl Rail {
                 let k = u64::try_from(along / (sx * sx + sy * sy)).unwrap_or(0);
                 let at = line.tile(k.min(line.len));
                 let (dx, dy) = (at.x - node.tile.x, at.y - node.tile.y);
+                let apart = ((dx * dx + dy * dy) * 1_000_000).isqrt();
+                if joints
+                    .get(&g)
+                    .and_then(|m| m.get(&h))
+                    .is_some_and(|j| j.cost < apart)
+                {
+                    continue;
+                }
                 let bends = i64::from(!self.opens_toward(node.tile, at))
                     + i64::from(!self.opens_toward(at, node.tile));
-                let cost = ((dx * dx + dy * dy) * 1_000_000).isqrt() * (1 + bends);
+                let cost = apart + bends * BEND_COST;
                 for (g, h, from, to) in [(g, h, node.tile, at), (h, g, at, node.tile)] {
                     let joint = Joint { cost, from, to };
                     joints
