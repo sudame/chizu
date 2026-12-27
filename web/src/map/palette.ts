@@ -53,6 +53,8 @@ export const PREVIEW_BAD_EDGE_COLOR = hex(RED);
 export const PREVIEW_ROAD_FILL_ALPHA = 0.7;
 /** 種類を変える道具でなぞった直線。変わる区間より薄くする。 */
 export const PREVIEW_LINE_COLOR = hex(BLUE, 0.18);
+/** 区画を引きずった範囲のうち、塗れない所の塗り。 */
+export const UNPAINTABLE_COLOR = hex("#5f6368", 0.14);
 /** 取り壊す範囲の塗り。 */
 export const BULLDOZE_FILL_COLOR = hex(RED, 0.25);
 /** 取り壊す範囲の縁。 */

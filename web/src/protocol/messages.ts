@@ -148,6 +148,19 @@ export type CommandMessage =
   | { kind: "CreateBusLine"; fromX: number; fromY: number; toX: number; toY: number }
   /** バスの路線の終点の先に、マス (atX, atY) のそばの停留所を足す。最初の停留所を指せば環状にする。 */
   | { kind: "ExtendBusLine"; lineIndex: number; lineGeneration: number; atX: number; atY: number }
+  /** バスの停留所を、マス (atX, atY) のそばへ動かす。停まる路線はみな新しい所に停まる。 */
+  | { kind: "MoveBusStop"; stopIndex: number; stopGeneration: number; atX: number; atY: number }
+  /** バスの路線の afterIndex 番目（0 始まり）の停留所の次に、マス (atX, atY) のそばの停留所を挿す。 */
+  | {
+      kind: "InsertBusStop";
+      lineIndex: number;
+      lineGeneration: number;
+      afterIndex: number;
+      atX: number;
+      atY: number;
+    }
+  /** バスの停留所を、停まるすべての路線から抜く。 */
+  | { kind: "RemoveBusStop"; stopIndex: number; stopGeneration: number }
   | { kind: "RemoveLine"; lineIndex: number; lineGeneration: number }
   /** 路線を走らせる列車の本数（0〜16）。行き詰まりを防ぐ上限を超える分は、中核が上限に抑える。 */
   | { kind: "SetLineTrains"; lineIndex: number; lineGeneration: number; trains: number }
@@ -286,8 +299,11 @@ export type MainToWorker =
   | { kind: "inspect"; query: InspectQuery }
   /** 線路を (x0, y0) から (x1, y1) に引けるかと建設費を、状態を変えずに中核に問い合わせる。 */
   | { kind: "probe-rail"; x0: number; y0: number; x1: number; y1: number }
-  /** マス (x, y) を指したときに決まるバスの停留所を中核に問い合わせる。 */
-  | { kind: "probe-bus"; x: number; y: number }
+  /**
+   * マス (x, y) を指したときに決まるバスの停留所を中核に問い合わせる。停留所を動かしているときは、その添え字と世代を
+   * moving に並べる。動かしていなければ空にする。
+   */
+  | { kind: "probe-bus"; x: number; y: number; moving: number[] }
   /** 区間ごとの、1 日のうち混むときに車が待たされる長さの段階を求める。 */
   | { kind: "day-waiting" }
   /** 右折レーンのある腕と作れる腕ごとの、交差点の手前で車が待たされる長さの段階を求める。 */

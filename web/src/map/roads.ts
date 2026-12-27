@@ -463,10 +463,17 @@ export class Geometry {
    * 中心 (x, y)（マスの単位）に置く、三角形の組み合わせの図形。点は [-1, 1] の範囲の形の座標で、
    * half の分だけ広げる。縮小しても半分の太さの下限（画面のピクセル）より小さくならない。
    */
-  shape(x: number, y: number, half: number, color: Color, triangles: readonly Triangle[]): void {
+  shape(
+    x: number,
+    y: number,
+    half: number,
+    color: Color,
+    triangles: readonly Triangle[],
+    min = MIN_PX,
+  ): void {
     for (const t of triangles) {
       for (const [sx, sy] of t) {
-        this.#vertex(x, y, sx, sy, half, MIN_PX, color);
+        this.#vertex(x, y, sx, sy, half, min, color);
       }
     }
   }

@@ -221,6 +221,18 @@ enum CommandJson {
         line: NodeJson,
         at: [i64; 2],
     },
+    MoveBusStop {
+        stop: NodeJson,
+        at: [i64; 2],
+    },
+    InsertBusStop {
+        line: NodeJson,
+        after_index: u8,
+        at: [i64; 2],
+    },
+    RemoveBusStop {
+        stop: NodeJson,
+    },
     RemoveLine {
         line: NodeJson,
     },
@@ -382,6 +394,22 @@ impl From<Command> for CommandJson {
                 line: line_json(line),
                 at: tile_json(at),
             },
+            Command::MoveBusStop { stop, at } => CommandJson::MoveBusStop {
+                stop: station_json(stop),
+                at: tile_json(at),
+            },
+            Command::InsertBusStop {
+                line,
+                after_index,
+                at,
+            } => CommandJson::InsertBusStop {
+                line: line_json(line),
+                after_index,
+                at: tile_json(at),
+            },
+            Command::RemoveBusStop { stop } => CommandJson::RemoveBusStop {
+                stop: station_json(stop),
+            },
             Command::RemoveLine { line } => CommandJson::RemoveLine {
                 line: line_json(line),
             },
@@ -501,6 +529,22 @@ impl CommandJson {
                 line: line_id(line),
                 at: tile(at),
             },
+            CommandJson::MoveBusStop { stop, at } => Command::MoveBusStop {
+                stop: station_id(stop),
+                at: tile(at),
+            },
+            CommandJson::InsertBusStop {
+                line,
+                after_index,
+                at,
+            } => Command::InsertBusStop {
+                line: line_id(line),
+                after_index,
+                at: tile(at),
+            },
+            CommandJson::RemoveBusStop { stop } => Command::RemoveBusStop {
+                stop: station_id(stop),
+            },
             CommandJson::RemoveLine { line } => Command::RemoveLine {
                 line: line_id(line),
             },
@@ -576,7 +620,7 @@ fn explain_out_of_range(value: &Value) -> Option<String> {
             SimSpeed::MAX.multiplier().into(),
         ),
         "PlaceBuilding" => int_field("rotation", "建物の向き", 0, 3),
-        "InsertLineStation" => int_field("after_index", "挿す位置", 0, 31),
+        "InsertLineStation" | "InsertBusStop" => int_field("after_index", "挿す位置", 0, 31),
         "SetLineTrains" => int_field(
             "trains",
             "列車の本数",
@@ -628,6 +672,9 @@ mod tests {
             json!({"type":"InsertLineStation","line":{"index":0,"generation":0},"after_index":0,"station":{"index":2,"generation":1}}),
             json!({"type":"CreateBusLine","from":[0,1],"to":[50,6]}),
             json!({"type":"ExtendBusLine","line":{"index":2147483648_u32,"generation":0},"at":[50,60]}),
+            json!({"type":"MoveBusStop","stop":{"index":2147483648_u32,"generation":0},"at":[50,61]}),
+            json!({"type":"InsertBusStop","line":{"index":2147483648_u32,"generation":0},"after_index":0,"at":[50,62]}),
+            json!({"type":"RemoveBusStop","stop":{"index":2147483648_u32,"generation":0}}),
             json!({"type":"RemoveLine","line":{"index":0,"generation":0}}),
             json!({"type":"SetLineTrains","line":{"index":0,"generation":0},"trains":16}),
             json!({"type":"SetFare","fare":20}),
@@ -810,6 +857,27 @@ mod tests {
                 },
                 at: TilePos::new(-3, 70),
             },
+            Command::MoveBusStop {
+                stop: StationId {
+                    index: 1 << 31,
+                    generation: 3,
+                },
+                at: TilePos::new(-4, 71),
+            },
+            Command::InsertBusStop {
+                line: LineId {
+                    index: 1 << 31,
+                    generation: 4,
+                },
+                after_index: 2,
+                at: TilePos::new(-5, 72),
+            },
+            Command::RemoveBusStop {
+                stop: StationId {
+                    index: 1 << 31,
+                    generation: 5,
+                },
+            },
             Command::SetFare { fare: 7 },
             Command::UpgradeFacility {
                 at: TilePos::new(-3, 7),
@@ -855,10 +923,13 @@ mod tests {
                 Command::SetLotFee { .. } => 20,
                 Command::CreateBusLine { .. } => 21,
                 Command::ExtendBusLine { .. } => 22,
-                Command::SetTurnLane { .. } => 23,
+                Command::MoveBusStop { .. } => 23,
+                Command::InsertBusStop { .. } => 24,
+                Command::RemoveBusStop { .. } => 25,
+                Command::SetTurnLane { .. } => 26,
             }
         }
-        let mut seen = [false; 24];
+        let mut seen = [false; 27];
         for c in commands {
             seen[kind(&c)] = true;
             let json = to_json(c);

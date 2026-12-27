@@ -720,6 +720,17 @@ observe の turnLanes:
       環状にした路線なら Denied（LineLimit）、路線がなければ Denied（NoSuchLine）。ほかの断る理由は CreateBusLine と同じ。
       道路か踏切が変わってバスが停まれなくなった停留所は、路線から外れる。残りが 1 つになった路線は消える
       （結果の shortenedBusLines と removedBusLines に路線の id が出る）。
+  {"type":"MoveBusStop","stop":{"index":n,"generation":g},"at":[x,y]}
+      停留所を at のそばへ動かす。停留所は observe の bus.stops の id で指す。停まる路線はみな新しい所に停まり、
+      待っている人も一緒に移る。結果の busLine には、停まる路線のうち 1 本が出る。バス停を 1 つ置くのと同じ費用がかかる。at の近くにほかのバス停か駅があれば、そこに
+      まとめて費用はかからない。鉄道の駅を指すと、バスだけが移る。いまと同じ所か、路線がもう停まる所なら
+      Denied（StationInLine）、バスの停まらない停留所なら Denied（NoSuchStation）。ほかの断る理由は CreateBusLine と同じ。
+  {"type":"InsertBusStop","line":{"index":n,"generation":g},"after_index":i,"at":[x,y]}
+      バスの路線の i 番目（0 始まり）の停留所の次に停留所を挿す。環状の路線にも挿せる。i が停留所の並びの外なら
+      Denied（NoSuchStation）。ほかの断る理由は ExtendBusLine と同じ。
+  {"type":"RemoveBusStop","stop":{"index":n,"generation":g}}
+      停留所を、停まるすべてのバスの路線から抜く。停留所が 1 つになる路線があれば Denied（TooFewStops）。
+      抜いた路線の id は結果の shortenedBusLines に出る。
   {"type":"RemoveLine","line":{"index":n,"generation":g}}
       路線をなくす。走っている列車も消える。バスの路線も指せて、どの路線も使わなくなったバス停は消える。
   {"type":"SetLineTrains","line":{"index":n,"generation":g},"trains":0..16}
@@ -3404,32 +3415,35 @@ fn note_line_changes(out: &mut Value, world: &World, before: &LineStates) {
     compare_lines(out, world, before, &line_states(world));
 }
 
-type BusLineStops = std::collections::BTreeMap<chizu_core::LineId, usize>;
+type BusLineStops = std::collections::BTreeMap<chizu_core::LineId, Vec<Option<[i64; 2]>>>;
 
-/// バスの路線ごとの、停留所の数。
+/// バスの路線ごとの、停留所のマスの並び。
 fn bus_line_stops(world: &World) -> BusLineStops {
     let lines = world.rail().bus_lines();
-    lines.map(|(id, l)| (id, l.stops.len())).collect()
+    let tile = |s: &chizu_core::StationId| world.bus_spot(*s).map(|p| [p.tile.x, p.tile.y]);
+    lines
+        .map(|(id, l)| (id, l.stops.iter().map(tile).collect()))
+        .collect()
 }
 
-/// コマンドでできたバスの路線と停留所の決まった所（busLine）、道路の取り壊しなどでなくなった路線（removedBusLines）、
+/// コマンドでできたか、停留所が増えたか動いたバスの路線と、停留所の決まった所（busLine）、道路の取り壊しなどでなくなった路線（removedBusLines）、
 /// 停留所が減った路線（shortenedBusLines）を `out` に足す。
 fn note_bus_changes(out: &mut Value, world: &World, before: &BusLineStops) {
     let after = bus_line_stops(world);
     let id = |l: &chizu_core::LineId| id_json(l.index, l.generation);
     let grown = after
         .iter()
-        .find(|(l, n)| before.get(*l).is_none_or(|b| b < *n));
-    if let Some((line, _)) = grown {
-        let stops = &world.rail().bus_line(*line).expect("路線がない").stops;
-        let tiles = stops.iter().filter_map(|s| world.bus_spot(*s));
+        .find(|(l, n)| before.get(*l).is_none_or(|b| b.len() <= n.len() && b != *n));
+    if let Some((line, tiles)) = grown {
         out["busLine"] = json!({
             "line": id(line),
-            "stops": tiles.map(|p| [p.tile.x, p.tile.y]).collect::<Vec<_>>(),
+            "stops": tiles.iter().flatten().collect::<Vec<_>>(),
         });
     }
-    let lost = |keep: &dyn Fn(Option<&usize>, &usize) -> bool| -> Vec<Value> {
-        let hit = before.iter().filter(|(l, n)| keep(after.get(*l), n));
+    let lost = |keep: &dyn Fn(Option<usize>, usize) -> bool| -> Vec<Value> {
+        let hit = before
+            .iter()
+            .filter(|(l, n)| keep(after.get(*l).map(Vec::len), n.len()));
         hit.map(|(l, _)| id(l)).collect()
     };
     for (name, list) in [

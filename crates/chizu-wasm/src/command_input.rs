@@ -263,6 +263,22 @@ pub fn parse(
             line: line_id(&field)?,
             at: tile(&field, "atX", "atY")?,
         }),
+        "MoveBusStop" => Ok(Command::MoveBusStop {
+            stop: stop_id(&field)?,
+            at: tile(&field, "atX", "atY")?,
+        }),
+        "InsertBusStop" => {
+            let after_index = integer(&field, "afterIndex")
+                .and_then(|v| u8::try_from(v).map_err(|_| InputError::BadInteger("afterIndex")))?;
+            Ok(Command::InsertBusStop {
+                line: line_id(&field)?,
+                after_index,
+                at: tile(&field, "atX", "atY")?,
+            })
+        }
+        "RemoveBusStop" => Ok(Command::RemoveBusStop {
+            stop: stop_id(&field)?,
+        }),
         "RemoveLine" => Ok(Command::RemoveLine {
             line: line_id(&field)?,
         }),
@@ -366,6 +382,14 @@ fn line_id(field: &impl Fn(&str) -> Field) -> Result<LineId, InputError> {
     let generation = integer(field, "lineGeneration")
         .and_then(|v| u16::try_from(v).map_err(|_| InputError::BadInteger("lineGeneration")))?;
     Ok(LineId { index, generation })
+}
+
+fn stop_id(field: &impl Fn(&str) -> Field) -> Result<StationId, InputError> {
+    let index = integer(field, "stopIndex")
+        .and_then(|v| u32::try_from(v).map_err(|_| InputError::BadInteger("stopIndex")))?;
+    let generation = integer(field, "stopGeneration")
+        .and_then(|v| u16::try_from(v).map_err(|_| InputError::BadInteger("stopGeneration")))?;
+    Ok(StationId { index, generation })
 }
 
 fn tile(
@@ -542,6 +566,42 @@ mod tests {
                 line: id,
                 at: TilePos::new(5, -2)
             })
+        );
+        let after = ("afterIndex", num(2.0));
+        assert_eq!(
+            line(
+                "InsertBusStop",
+                &[after, ("atX", num(5.0)), ("atY", num(-2.0))]
+            ),
+            Ok(Command::InsertBusStop {
+                line: id,
+                after_index: 2,
+                at: TilePos::new(5, -2)
+            })
+        );
+        let stop = StationId {
+            index: 1 << 31,
+            generation: 3,
+        };
+        let on_stop = |kind: &str| {
+            object(&[
+                ("kind", Field::Text(kind.into())),
+                ("stopIndex", num(f64::from(stop.index))),
+                ("stopGeneration", num(3.0)),
+                ("atX", num(5.0)),
+                ("atY", num(-2.0)),
+            ])
+        };
+        assert_eq!(
+            on_stop("MoveBusStop"),
+            Ok(Command::MoveBusStop {
+                stop,
+                at: TilePos::new(5, -2)
+            })
+        );
+        assert_eq!(
+            on_stop("RemoveBusStop"),
+            Ok(Command::RemoveBusStop { stop })
         );
         assert_eq!(
             line("RemoveLine", &[]),
