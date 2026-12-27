@@ -1,15 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <title>chizu</title>
-  <!-- 地図の道路と街区に、家の印を立てた絵 -->
+  <!-- 道で区切った街区を、線路が斜めに横切る絵 -->
   <clipPath id="tile"><rect width="64" height="64" rx="14"/></clipPath>
   <g clip-path="url(#tile)">
-    <path fill="#fff" d="M0 0h64v64H0z"/>
-    <path fill="#8fc97a" d="M0 0h23v25H0zM32 34h32v30H32z"/>
-    <path fill="#f2b84b" d="M32 0h32v25H32z"/>
-    <path fill="#7fa6ec" d="M0 34h23v30H0z"/>
-    <g transform="translate(32 60) scale(1.15)">
-      <path fill="#22315e" stroke="#fff" stroke-width="3.5" d="M0 0C-4-9-17-17-17-30a17 17 0 0 1 34 0C17-17 4-9 0 0z"/>
-      <path fill="#fff" d="M-9-30 0-39 9-30v9H-9z"/>
-    </g>
+    <path fill="#2b3a67" d="M0 0h64v64H0z"/>
+    <path fill="#ee6a47" d="M64 0v64H0z"/>
+    <path stroke="#f7efdc" stroke-width="8" d="M22 0v42M42 22v42"/>
+    <path stroke="#f7efdc" stroke-width="17" d="M-8 72 72-8"/>
+    <path stroke="#2b3a67" stroke-width="8.5" stroke-dasharray="12 13" stroke-dashoffset="-12.84" d="M1 63 63 1"/>
   </g>
 </svg>
