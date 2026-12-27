@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::World;
 use crate::building::{
     Building, DIAGONAL_LOT_SIDE, LANE_FRONTAGE, LANE_MIN_DEPTH, LotForm, MAX_LOT_SIDE, demand,
+    zone_demand,
 };
 use crate::chunk::{Layer, TileUse};
 use crate::clock::TICKS_PER_DAY;
@@ -24,7 +25,7 @@ use crate::id::BuildingId;
 use crate::movement::Place;
 use crate::network::{LinkId, SegmentId};
 use crate::rail::{STATION_TRACK_ROW, station_doors};
-use crate::rng::{RngPurpose, rng};
+use crate::rng::{Pcg32, RngPurpose, rng};
 use crate::round;
 use crate::service::{
     Facility, GrowthTurn, Headroom, IsolatedFacility, Supply, evaluate_supply, isolated_facilities,
@@ -106,6 +107,19 @@ pub fn level_up_ticks(demand: i64) -> u64 {
     let demand = u64::try_from(demand).unwrap_or(0);
     let ticks = LEVEL_UP_TICKS * LEVEL_UP_HALF_DEMAND / LEVEL_UP_HALF_DEMAND.saturating_add(demand);
     ticks.max(MIN_LEVEL_UP_TICKS)
+}
+
+/// 需要の大きさの比で、区画を 1 つ引く。候補が 1 つなら乱数を使わない。
+fn draw_zone(r: &mut Pcg32, wants: &[(Zone, i64)]) -> Option<Zone> {
+    let [_, _, ..] = wants else {
+        return wants.first().map(|(z, _)| *z);
+    };
+    let total: i64 = wants.iter().map(|(_, d)| d).sum();
+    let mut at = i64::from(r.below(u32::try_from(total).unwrap_or(u32::MAX)));
+    wants.iter().find_map(|(z, d)| {
+        at -= d;
+        (at < 0).then_some(*z)
+    })
 }
 
 /// 間口のマスから道路へ向かう 1 歩の候補。この順に調べる。`PlaceBuilding` の `rotation` もこの順である。
@@ -202,9 +216,10 @@ impl World {
     pub fn lot_shortage(&self) -> [bool; 4] {
         let stats = self.city_stats();
         let demand = demand(&stats);
+        let wanted = Zone::ALL.map(|z| zone_demand(&stats, z) > 0);
         let mut has_front = [false; 4];
         for (zone, _) in self.lots.fronts.values() {
-            has_front[zone.kind().index()] = true;
+            has_front[zone.kind().index()] |= wanted[*zone as usize - 1];
         }
         std::array::from_fn(|z| demand[z] > 0 && stats.zoned[z] && !has_front[z])
     }
@@ -220,12 +235,13 @@ impl World {
         );
         let mut out = [GrowthBlock::default(); 4];
         let mut nets = BTreeMap::<usize, StalledNetwork>::new();
-        let demand = demand(&self.city_stats());
+        let stats = self.city_stats();
+        let wanted = Zone::ALL.map(|z| zone_demand(&stats, z) > 0);
         for (front, (zone, d)) in &self.lots.fronts {
             let slot = &mut out[zone.kind().index()];
             slot.fronts += 1;
             // 新築は需要が正の区画にしか建たない。需要のない区画は、施設を置いても建たない。
-            if demand[zone.kind().index()] <= 0 {
+            if !wanted[*zone as usize - 1] {
                 continue;
             }
             // 新築と同じく、1 マスの建物（需要 1）が入らなければ建たない。
@@ -527,7 +543,7 @@ impl World {
             let b = *self.buildings.get(id).expect("建物がない");
             let supplied = b.supply.power && b.supply.water;
             let full = occupants[id.slot()] >= b.households() + b.workplaces();
-            let wanted = demand(&stats)[b.zone.kind().index()];
+            let wanted = zone_demand(&stats, b.zone);
             if supplied
                 && full
                 && wanted > 0
@@ -573,22 +589,42 @@ impl World {
             zones.sort_by_key(|z| std::cmp::Reverse(wants[z.index()]));
         }
         for zone in zones {
-            let pull = round::div_floor(demand(&stats)[zone.index()].max(0), SPAWN_PER_DEMAND);
+            // 住宅は低密度と高密度で需要が違うので、間口の残っているほうの需要を見る。
+            let painted: Vec<Zone> = Zone::ALL
+                .into_iter()
+                .filter(|z| z.kind() == zone)
+                .filter(|z| self.lots.fronts.values().any(|(f, _)| f == z))
+                .collect();
+            let strongest = painted.iter().map(|z| zone_demand(&stats, *z)).max();
+            let pull = round::div_floor(strongest.unwrap_or(0).max(0), SPAWN_PER_DEMAND);
             let spawns = u32::try_from(pull)
                 .unwrap_or(u32::MAX)
                 .saturating_add(SPAWN_PER_ZONE)
                 .min(MAX_SPAWN_PER_ZONE);
             for attempt in 0..spawns {
                 let list = &self.lots.by_zone[zone.index()];
-                if list.is_empty() || demand(&stats)[zone.index()] <= 0 {
+                let wants: Vec<(Zone, i64)> = painted
+                    .iter()
+                    .map(|z| (*z, zone_demand(&stats, *z)))
+                    .filter(|(_, d)| *d > 0)
+                    .collect();
+                if list.is_empty() || wants.is_empty() {
                     break;
                 }
                 let id = u64::from(zone as u8) * u64::from(MAX_SPAWN_PER_ZONE) + u64::from(attempt);
                 let mut r = rng(self.seed, RngPurpose::BuildingGrowth, id, tick);
-                let len = u32::try_from(list.len()).expect("候補の数が u32 に収まらない");
-                let front = *list.iter().nth(r.below(len) as usize).expect("候補がない");
-                // 住宅の候補には低密度と高密度の両方が入っているので、塗った区画は間口のマスから読む。
-                let (lot_zone, d) = self.lots.fronts[&front];
+                // 需要の大きさの比で区画を選び、その区画の間口から 1 つ引く。
+                let lot_zone = draw_zone(&mut r, &wants).expect("需要のある区画がない");
+                let of_zone = || {
+                    let fronts = self.lots.fronts.iter();
+                    fronts.filter(|(_, (z, _))| *z == lot_zone).map(|(t, _)| *t)
+                };
+                let len = u32::try_from(of_zone().count()).expect("候補の数が u32 に収まらない");
+                if len == 0 {
+                    continue;
+                }
+                let front = of_zone().nth(r.below(len) as usize).expect("候補がない");
+                let (_, d) = self.lots.fronts[&front];
                 let toward_road = FRONT_DIRS[usize::from(d)];
                 let low = lot_zone.density() == Density::Low;
                 // 低密度は、引いた間口を乱数で使わず、並びの端から 2 マスずつの組の頭にそろえる。
@@ -1270,6 +1306,60 @@ mod tests {
             top > LOW_DENSITY_MAX_LEVEL,
             "高密度の住宅が段階 3 に上がらない"
         );
+    }
+
+    /// 需要の大きい区画ほどよく引き、候補が 1 つなら乱数を使わない。
+    #[test]
+    fn zones_are_drawn_by_their_demand() {
+        let mut r = rng(0, RngPurpose::BuildingGrowth, 0, Tick(0));
+        let start = r.clone();
+        let one = [(Zone::Residential, 5)];
+        assert_eq!(draw_zone(&mut r, &one), Some(Zone::Residential));
+        assert_eq!(draw_zone(&mut r, &[]), None);
+        assert_eq!(r, start);
+        let two = [(Zone::Residential, 25), (Zone::ResidentialLow, 75)];
+        let low = (0..1_000)
+            .filter(|_| draw_zone(&mut r, &two) == Some(Zone::ResidentialLow))
+            .count();
+        assert!((700..800).contains(&low), "{low}");
+    }
+
+    /// 同じ長さの低密度と高密度の間口があるとき、一軒家のない街では低密度の家のほうが多く建つ。
+    #[test]
+    fn houses_fill_first_in_a_city_of_flats() {
+        use crate::world::people::tests::{city, run_days};
+        let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        run_days(&mut w, 3);
+        for (from, to) in [((-60, 40), (-60, 70)), ((-60, 70), (20, 70))] {
+            let road = Command::BuildRoad {
+                from: TilePos::new(from.0, from.1),
+                to: TilePos::new(to.0, to.1),
+                kind: RoadKind::Small,
+            };
+            assert_eq!(w.apply(&road), ApplyOutcome::Applied);
+        }
+        for (y, zone) in [(69, Zone::Residential), (71, Zone::ResidentialLow)] {
+            let area = TileRect::from_corners(TilePos::new(-59, y), TilePos::new(19, y));
+            let paint = Command::PaintZone {
+                area,
+                zone: Some(zone),
+            };
+            assert_eq!(w.apply(&paint), ApplyOutcome::Applied);
+        }
+        assert!(crate::building::house_shift(&w.city_stats()) > 0);
+        let built = |w: &World| {
+            let count = |z: Zone| {
+                let new = |b: &Building| b.area.min.y >= 69 && b.zone == z;
+                w.buildings().iter().filter(|(_, b)| new(b)).count()
+            };
+            [count(Zone::ResidentialLow), count(Zone::Residential)]
+        };
+        while built(&w)[0] < 8 {
+            assert!(w.tick().0 < 5 * TICKS_PER_DAY, "{:?}", built(&w));
+            w.step();
+        }
+        let [low, high] = built(&w);
+        assert!(low > high, "{low} {high}");
     }
 
     /// 低密度の住宅は、一軒家の並ぶ形だけが建つ。縦横の道路沿いでは、間口 2、奥行き 3 以上はいつも私道の敷地で、

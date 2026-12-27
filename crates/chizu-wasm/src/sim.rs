@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use chizu_core::building::{DemandFactorKind, demand_factors};
+use chizu_core::building::{DemandFactorKind, demand_factors, zone_demand};
 use chizu_core::policy::Policy;
 use chizu_core::record::RecordError;
 use chizu_core::service::building_demand;
@@ -17,7 +17,7 @@ use chizu_core::{
     ApplyOutcome, BuildingId, CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Command, CommandLog, DenyReason,
     GameTime, Layer, Line, LineFinance, LineId, NodeControl, RouteBlock, SegmentKind, ServiceKind,
     SiteBlock, SitePreview, StateHasher, TerrainTiles, Tick, TilePos, TileRect, TileUse, World,
-    terrain,
+    Zone, terrain,
 };
 
 use crate::rail_course::RailCourse;
@@ -44,7 +44,7 @@ pub const RAIL_STATS_LINE: usize = 14;
 
 /// [`Sim::city_stats`] が返す数のうち、固定の並びの個数。そのあとに需要の内訳が続く。
 /// 画面の側は `city-stats-layout.json` から読むので、変えたら `CHIZU_UPDATE_LAYOUT=1 cargo test -p chizu-wasm` で書き直す。
-pub const CITY_STATS_FIXED: usize = 29;
+pub const CITY_STATS_FIXED: usize = 31;
 
 /// 画面の側が読む、街の数字の並びと、需要の要因と幸福度が下がる理由の番号の表。
 pub fn city_stats_layout_json() -> String {
@@ -1286,7 +1286,8 @@ impl Sim {
                 .iter()
                 .sum::<u64>() as f64,
         ];
-        let breakdown = demand_factors(&self.world.city_stats());
+        let stats = self.world.city_stats();
+        let breakdown = demand_factors(&stats);
         out.extend(breakdown.totals().map(|d| d as f64));
         let utility = self.utility_numbers();
         out.extend(&utility[..14]);
@@ -1294,6 +1295,10 @@ impl Sim {
         // 主の網を見分ける印。画面が、需要の控えを別の網のものと比べないために使う。そのあとは余りの少ないほかの網の数
         out.push(utility[14]);
         out.extend(&utility[15..]);
+        // 住宅の需要を、低密度と高密度に分けたもの
+        out.extend(
+            [Zone::ResidentialLow, Zone::Residential].map(|z| zone_demand(&stats, z) as f64),
+        );
         debug_assert_eq!(out.len(), CITY_STATS_FIXED);
         // 固定の並びのあとに、需要の内訳を区画の種類（住宅・商業・工業・オフィスの順）ごとに並べる。
         // 種類ごとに、要因の数、そのあとに要因ごとの `[要因の番号, 寄与]`。番号は `DemandFactorKind` の値である。
