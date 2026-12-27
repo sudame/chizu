@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::building::{Building, BuildingCounts, Buildings};
+use crate::building::{Building, Buildings};
 use crate::citizens::{Activity, Population, WORKING_AGES};
 use crate::id::{BuildingId, CitizenId};
 use crate::movement::map_many;
@@ -20,20 +20,6 @@ pub const JOB_CANDIDATES: usize = 24;
 
 /// すでに勤めている住民が、職場の更新のたびに乗り換えを見直す割合（%）。
 pub const RECONSIDER_PERCENT: u32 = 5;
-
-/// 建物ごとの、そこで働く住民の数。消えた建物を指す住民は数えない。
-pub fn workers_by_building<'a>(
-    population: &Population,
-    buildings: &'a Buildings,
-) -> BuildingCounts<'a> {
-    let mut out = BuildingCounts::new(buildings);
-    for id in population.citizen_ids() {
-        if let Some(w) = population.workplace(id) {
-            out.add(w);
-        }
-    }
-    out
-}
 
 /// 空きを探す格子の 1 辺のマス数。
 const CELL: i64 = 16;

@@ -12,7 +12,6 @@ use super::{ApplyOutcome, DenyReason, World};
 use crate::car_place::CarPlace;
 use crate::clock::TICKS_PER_DAY;
 use crate::command::{ServiceKind, ZoneKind};
-use crate::jobs::workers_by_building;
 use crate::network::{SegmentKind, TILE_MM, road_cost_per_tile};
 use crate::policy::Policy;
 use crate::public_service::{PublicService, QUALITY_MAX};
@@ -246,7 +245,7 @@ impl World {
         // 区画の種類ごとの、税をかける前の額（住宅は賃金、ほかは利益）。
         let mut base = [0_i64; 4];
         // 雇える数を超えて勤めている住民の分は、賃金も利益も出ない。
-        let workers = workers_by_building(p, &self.buildings);
+        let workers = p.workers_by_building(&self.buildings);
         for (id, b) in self.buildings.iter() {
             let z = b.zone.kind().index();
             let hired = workers.get(id).min(b.workplaces_at(self.tax_permille[z]));

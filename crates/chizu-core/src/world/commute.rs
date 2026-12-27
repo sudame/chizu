@@ -220,7 +220,7 @@ impl World {
         }
         if let Some(lot) = own
             && self.owns_car(h)
-            && !self.trips.households_with_dropped_drive().contains(&h)
+            && self.trips.with_dropped_drive(&[h]).is_empty()
         {
             self.trips.place_car(h, citizen, lot);
         }
@@ -236,14 +236,16 @@ impl World {
         }
         // 車をなくしたまま走っている世帯には置かない。走っている車は着いたら消えるので、いま置くと 2 台になる。
         // この世帯の車は、次に車で出るときに出発の建物から現れる。
-        let driving = self.trips.households_with_dropped_drive();
-        let p = &self.population;
-        let placing: Vec<(HouseholdId, CitizenId, LotId)> = gained
+        let absent: Vec<HouseholdId> = gained
             .iter()
             .copied()
-            .filter(|h| {
-                self.owns_car(*h) && self.trips.household_car(*h).is_none() && !driving.contains(h)
-            })
+            .filter(|h| self.owns_car(*h) && self.trips.household_car(*h).is_none())
+            .collect();
+        let driving = self.trips.with_dropped_drive(&absent);
+        let p = &self.population;
+        let placing: Vec<(HouseholdId, CitizenId, LotId)> = absent
+            .into_iter()
+            .filter(|h| !driving.contains(h))
             .filter_map(|h| {
                 let by = p.members(h)?.iter().min().copied()?;
                 Some((h, by, self.own_lot(h)?))
