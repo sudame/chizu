@@ -503,8 +503,8 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
         break;
       }
       case "probe-bus": {
-        const { x, y } = message;
-        const [reason, atX, atY, existing, cost] = sim.bus_probe(x, y) as [
+        const { x, y, moving } = message;
+        const [reason, atX, atY, existing, cost] = sim.bus_probe(x, y, new Uint32Array(moving)) as [
           string | null,
           number,
           number,

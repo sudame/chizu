@@ -375,6 +375,11 @@ impl Rail {
         self.bus.stops.insert(at)
     }
 
+    /// バス停 `id` を動かす。待っている人は、停留所と一緒に移る。
+    pub(crate) fn move_bus_stop(&mut self, id: StationId, at: SidewalkPos) {
+        *self.bus.stops.get_mut(id).expect("バス停がない") = at;
+    }
+
     /// 停留所 2 つを結ぶ路線を引けるか。
     pub(crate) fn check_bus_line(&self, same: bool) -> Result<(), DenyReason> {
         if same {
@@ -419,20 +424,26 @@ impl Rail {
     }
 
     /// 路線 `id` の停留所の並びを替える。走っているバスは、同じ停留所へ同じ向きに向かう所へ移す。向かう停留所が
-    /// なくなったバスは消す。乗れなくなった人と降りられなくなった人は歩く。
+    /// なくなったバスは消す。乗れなくなった人と降りられなくなった人は歩く。`moved` は、代わりに停まるようになった
+    /// 停留所の、前と後である。前の停留所へ向かうバスは、後の停留所に着いたものとする。
     pub(crate) fn reshape_bus_line(
         &mut self,
         id: LineId,
         stops: Vec<StationId>,
         looped: bool,
         segments: Vec<u32>,
+        moved: Option<(StationId, StationId)>,
     ) -> Vec<TripId> {
         let before = self.bus.lines.get(id).expect("路線がない").calls();
         let after = calls_of(&stops, looped);
         assert_eq!(after.len(), segments.len(), "区間の数が合わない");
         let place = |k: u32| -> Option<u32> {
             let c = &before[k as usize];
-            let same = |x: &StopInfo| x.station == c.station;
+            let to = match moved {
+                Some((old, new)) if old == c.station => new,
+                _ => c.station,
+            };
+            let same = |x: &StopInfo| x.station == to;
             let i = after
                 .iter()
                 .position(|x| same(x) && arrival_dir(x) == arrival_dir(c))
