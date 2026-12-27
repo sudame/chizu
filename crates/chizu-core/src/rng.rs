@@ -51,6 +51,8 @@ pub enum RngPurpose {
     Thrift = 17,
     /// 火事が起きるか、消し止められるか。
     Fire = 18,
+    /// 住民の誕生日と、生まれる、家を出る、亡くなること。
+    Life = 19,
 }
 
 pub(crate) const GOLDEN_GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;

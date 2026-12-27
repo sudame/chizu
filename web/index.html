@@ -663,6 +663,7 @@
         align-items: center;
         white-space: nowrap;
       }
+      .figures[hidden],
       .figure[hidden] {
         display: none;
       }
@@ -3839,6 +3840,11 @@
             <summary class="headline"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-people" /></svg></span><strong id="overview-population">0</strong><span class="meter"></span><svg class="icon" aria-hidden="true"><use href="#i-flag" /></svg><span id="overview-target"></span></summary>
             <p id="overview-next"></p>
           </details>
+          <p id="overview-ages" class="figures" role="img" hidden>
+            <span class="figure"><svg class="icon small" aria-hidden="true"><use href="#i-child" /></svg><span></span></span>
+            <span class="figure"><svg class="icon small" aria-hidden="true"><use href="#i-adult" /></svg><span></span></span>
+            <span class="figure"><svg class="icon small" aria-hidden="true"><use href="#i-elder" /></svg><span></span></span>
+          </p>
           <div id="overview-happiness" class="headline" role="img" data-level="none"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-face-mid" /></svg></span><strong>0</strong><span class="meter"></span></div>
           <fieldset id="overview-parts" aria-label="幸福度の内訳">
             <button type="button" data-part="commute" data-level="none" aria-pressed="false"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-car" /></svg></span><span class="meter"></span><span>通勤</span></button>
