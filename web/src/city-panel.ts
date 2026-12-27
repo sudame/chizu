@@ -509,7 +509,9 @@ export function paintButtons(stats: CityStats, zone: number): PaintButton[] {
     return [];
   }
   if (zone !== 0) {
-    return [{ tool, name: `${ZONE_NAMES[zone]}の区画を塗る`, text: "塗る", value: null, wanted: false }];
+    return [
+      { tool, name: `${ZONE_NAMES[zone]}の区画を塗る`, text: "塗る", value: null, wanted: false },
+    ];
   }
   const { low, high } = stats.homeDemand;
   const button = (tool: string, text: string, value: number, other: number) => ({

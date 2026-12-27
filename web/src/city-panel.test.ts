@@ -467,7 +467,13 @@ describe("塗るボタン", () => {
 
   test("ほかの区画は 1 つだけ出す", () => {
     expect(paintButtons(stats(1, 2), 2)).toEqual([
-      { tool: "zone-Industrial", name: "工業の区画を塗る", text: "塗る", value: null, wanted: false },
+      {
+        tool: "zone-Industrial",
+        name: "工業の区画を塗る",
+        text: "塗る",
+        value: null,
+        wanted: false,
+      },
     ]);
   });
 });
