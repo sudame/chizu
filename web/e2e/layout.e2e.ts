@@ -223,6 +223,17 @@ for (const { name, open, shown } of STATES.filter((s) =>
     for (const step of open) {
       await step(page);
     }
+    for (const part of shown) {
+      await expect(page.locator(part)).toBeVisible();
+    }
+    await fillNotices(page);
+    // 閉じるまで残る、長い警告
+    await page.locator("#notices").evaluate((el) => {
+      const alert = document.createElement("div");
+      alert.className = "save-alert";
+      alert.textContent = "別のタブで遊んでいるので、このタブでは自動で保存しない。".repeat(2);
+      el.append(alert);
+    });
     for (const [width, height] of [
       [844, 390],
       [667, 375],

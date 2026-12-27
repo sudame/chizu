@@ -4213,7 +4213,8 @@
         body:has(:is(#inspector, #hud-details, #finance):not([hidden])) #map-meta {
           visibility: hidden;
         }
-        body[data-menu-open] #first-steps {
+        body[data-menu-open] #first-steps,
+        body[data-menu-open] #notices {
           visibility: hidden;
         }
         /* レイヤーは、上の帯と道具の帯のあいだを使い、横に多く並べる */
@@ -4234,6 +4235,8 @@
           bottom: auto;
           left: auto;
           align-items: flex-end;
+          /* 左に開くいちばん広い欄（詳細）の右に収める */
+          max-width: min(28em, calc(100vw - 508px));
         }
         #notice-toast {
           padding: 6px;
