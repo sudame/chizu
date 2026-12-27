@@ -639,9 +639,12 @@ mod car_tests {
                     .buildings()
                     .get(b)
                     .is_some_and(|b| b.zone.kind() == ZoneKind::Commercial);
-                let row = p.citizen(by).unwrap();
-                let home = row.schedule.next == Activity::Work && row.trip.is_none();
-                if shop && home && row.workplace != Some(b) {
+                // 停めた人が亡くなっていても、車は店に残らない。
+                let stays = p.citizen(by).is_none_or(|row| {
+                    let home = row.schedule.next == Activity::Work && row.trip.is_none();
+                    home && row.workplace != Some(b)
+                });
+                if shop && stays {
                     left += 1;
                 }
                 driven_home += u32::from(p.home(h).flatten() == Some(b));
