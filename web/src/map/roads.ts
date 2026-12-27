@@ -627,7 +627,9 @@ export class Geometry {
         arc: true,
       }));
       discs.forEach((other, j) => {
-        if (j !== i && cell.length > 0) {
+        // 離れた円は何も切らない。散らばった停留所の数が多いと、確かめるだけで重い
+        const near = Math.hypot(other.x - disc.x, other.y - disc.y) < disc.radius + other.radius;
+        if (j !== i && near && cell.length > 0) {
           cell = clipCell(cell, disc, other, i < j);
         }
       });

@@ -226,6 +226,19 @@ describe("Geometry", () => {
 describe("合わせた円の範囲", () => {
   const FILL = hex("#1a73e8", 0.12);
   const EDGE = hex("#1a73e8", 0.5);
+  const DISCS: readonly Disc[] = [
+    { x: 0, y: 0, radius: 40 },
+    { x: 30, y: 7, radius: 40 },
+    { x: 12, y: 33, radius: 40 },
+    { x: 20, y: 10, radius: 64 },
+    { x: 130, y: 0, radius: 40 },
+    { x: 130, y: 0, radius: 40 },
+    { x: 131, y: 1, radius: 10 },
+    { x: 185, y: 20, radius: 40 },
+  ];
+  /** いちばん深く入っている円の縁までの長さ。どの円にも入らなければ負になる。 */
+  const depth = (x: number, y: number) =>
+    Math.max(...DISCS.map((d) => d.radius - Math.hypot(x - d.x, y - d.y)));
   const reach = (discs: readonly Disc[]) => {
     const fill = new Geometry({ x: 0, y: 0 });
     fill.reach(discs, FILL, EDGE, 0);
@@ -250,25 +263,40 @@ describe("合わせた円の範囲", () => {
   };
 
   test("いくつ重なっても 1 度だけ塗り、どの円にも入らない所は塗らない", () => {
-    const discs = [
-      { x: 0, y: 0, radius: 40 },
-      { x: 30, y: 7, radius: 40 },
-      { x: 12, y: 33, radius: 40 },
-      { x: 20, y: 10, radius: 64 },
-      { x: 130, y: 0, radius: 40 },
-      { x: 130, y: 0, radius: 40 },
-      { x: 131, y: 1, radius: 10 },
-    ];
-    const painted = reach(discs);
-    for (let x = -70.13; x < 180; x += 9.7) {
+    const painted = reach(DISCS);
+    for (let x = -70.13; x < 240; x += 9.7) {
       for (let y = -70.29; y < 110; y += 9.3) {
-        const deep = Math.max(...discs.map((d) => d.radius - Math.hypot(x - d.x, y - d.y)));
+        const deep = depth(x, y);
         // 円を多角形で近づけた分の、縁のすぐ近くは見ない
         if (Math.abs(deep) > 0.1) {
           expect(painted(x, y), `(${x}, ${y})`).toBe(deep > 0 ? 1 : 0);
         }
       }
     }
+  });
+
+  test("縁は外側だけに、切れ目なく引く", () => {
+    const g = new Geometry({ x: 0, y: 0 });
+    g.reach(DISCS, FILL, EDGE, 1);
+    const words = g.build();
+    const word = (k: number, i: number) => words[k * VERTEX_FLOATS + i] ?? 0;
+    let drawn = 0;
+    // 線は 2 つの三角形で、1 つ目のはじめと終わりの頂点が両端にあり、2 つ目では同じ端になる
+    for (let k = 0; k < g.vertexCount; k += 3) {
+      if (Math.abs(word(k, 9) - (EDGE[3] ?? 0)) > 1e-3) continue;
+      const [ax, ay, bx, by] = [word(k, 0), word(k, 1), word(k + 2, 0), word(k + 2, 1)];
+      expect(Math.abs(depth((ax + bx) / 2, (ay + by) / 2))).toBeLessThan(0.1);
+      drawn += Math.hypot(bx - ax, by - ay);
+    }
+    // 同じ円は 1 つだけ数え、縁をたどって、どの円にも入らない所の長さを足す
+    const steps = 20_000;
+    const outer = DISCS.filter((_, i) => i !== 5).reduce((sum, d) => {
+      const out = Array.from({ length: steps }, (_, k) => (2 * Math.PI * k) / steps).filter(
+        (a) => depth(d.x + d.radius * Math.cos(a), d.y + d.radius * Math.sin(a)) < 1e-9,
+      );
+      return sum + (out.length / steps) * 2 * Math.PI * d.radius;
+    }, 0);
+    expect(drawn / outer).toBeCloseTo(1, 2);
   });
 });
 

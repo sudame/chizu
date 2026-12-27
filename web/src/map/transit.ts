@@ -157,7 +157,7 @@ export function stationKey(s: { index: number; generation: number }): string {
 
 // 色
 const BLUE = "#1a73e8";
-/** 駅の徒歩圏の円の塗りと縁。 */
+/** 歩ける範囲の塗りと縁。 */
 export const CATCHMENT_FILL: Color = hex(BLUE, 0.12);
 export const CATCHMENT_EDGE: Color = hex(BLUE, 0.5);
 /**
@@ -169,7 +169,7 @@ export const STATION_ALERT_COLOR: Color = hex("#ea4335", 0.55);
 /** 止まっている路線の線。 */
 export const STOPPED_LINE_COLOR: Color = hex("#9aa0a6");
 
-/** 徒歩圏の円の縁の太さ（画面のピクセル）。 */
+/** 歩ける範囲の縁の太さ（画面のピクセル）。 */
 const CATCHMENT_EDGE_PX = 1.5;
 
 /** 路線の色の線の半分の太さ（マス）と、画面での下限（ピクセル）。 */
