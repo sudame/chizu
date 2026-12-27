@@ -11,6 +11,7 @@ import {
   formatDuration,
   type InspectView,
   type StationView,
+  type UpgradeOffer,
 } from "./inspector.ts";
 import { GLYPH_PATHS } from "./map/facility-symbols.ts";
 import { facilityStyle } from "./map/palette.ts";
@@ -246,6 +247,34 @@ export function facilityMark(view: FacilityView | StationView): string {
   const service = view.kind === "station" ? "Station" : view.service;
   const style = facilityStyle(SERVICE_NAMES.indexOf(service) + 1);
   return `<svg class="facility-mark" viewBox="-1.8 -1.8 3.6 3.6" aria-hidden="true"><circle r="1.8" fill="${style.circle}" /><path d="${GLYPH_PATHS[style.glyph]}" fill="#fff" /></svg>`;
+}
+
+/** 改良の説明とボタン。いまの値から改良したあとの値へ、矢印でつなぐ。 */
+export function upgradeMarkup(offer: UpgradeOffer): { note: string; button: string } {
+  const change = (name: string, word: string, before: string, after: string, tone: string) =>
+    `<span class="change ${tone}">${icon(name)}${wordOf(word)}<span>${before}</span>${icon("next")}<b>${after}</b></span>`;
+  const [capacity, nextCapacity] = offer.capacity;
+  const [upkeep, nextUpkeep] = offer.upkeepPerDay;
+  const note = [
+    change(
+      offer.service === "PowerPlant" ? "bolt" : "drop",
+      "供給量",
+      n(capacity),
+      n(nextCapacity),
+      "good",
+    ),
+    change("coin", "維持費", `−${n(upkeep)}`, `−${n(nextUpkeep)}`, ""),
+    ...(offer.cleaner > 0
+      ? [
+          `<span class="change good">${icon("smoke")}${wordOf("騒音・汚染")}<b>−${offer.cleaner}%</b></span>`,
+        ]
+      : []),
+  ].join("");
+  const button =
+    offer.population > 0
+      ? `${wordOf("改良")}<span class="price">${icon("flag")}${icon("people")}${n(offer.population)}</span>`
+      : `${wordOf(`段 ${offer.level} に改良`)}<span class="price">${icon("coin")}${n(offer.cost)}</span>`;
+  return { note, button };
 }
 
 /** 埋まり具合の良し悪し。空きが少ないほど悪い。 */

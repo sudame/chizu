@@ -53,7 +53,7 @@ import {
   trackLotShortage,
 } from "./growth-notice.ts";
 import { setupHudPanel, trackHeight } from "./hud-panel.ts";
-import { burningCard, inspectCard, setupInspectCard } from "./inspect-card.ts";
+import { burningCard, inspectCard, setupInspectCard, upgradeMarkup } from "./inspect-card.ts";
 import { type InspectDetail, parseInspectDetail } from "./inspect-detail.ts";
 import {
   type FlowWay,
@@ -2924,6 +2924,7 @@ const inspector = setupInspector(
     sendCommand(command);
     requestInspect();
   },
+  upgradeMarkup,
 );
 function closeInspector(): void {
   inspected = null;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { burningCard, inspectCard, toneOf } from "./inspect-card.ts";
+import { burningCard, inspectCard, toneOf, upgradeMarkup } from "./inspect-card.ts";
 import { type InspectDetail, parseInspectDetail } from "./inspect-detail.ts";
 import type { BuildingView, FacilityView } from "./inspector.ts";
 
@@ -112,5 +112,35 @@ describe("inspectCard", () => {
 describe("toneOf", () => {
   it("点の高い順に、良い、ふつう、悪いに分ける", () => {
     expect([65, 64, 40, 39].map(toneOf)).toEqual(["good", "mid", "mid", "bad"]);
+  });
+});
+
+describe("upgradeMarkup", () => {
+  const offer = {
+    note: "",
+    button: "",
+    service: "PowerPlant" as const,
+    level: 2,
+    capacity: [3600, 10_800] as [number, number],
+    upkeepPerDay: [1200, 3600] as [number, number],
+    cleaner: 0,
+    cost: 120_000,
+    population: 0,
+    command: null,
+  };
+
+  it("いまの値と改良したあとの値を矢印でつなぎ、ボタンに費用を出す", () => {
+    const { note, button } = upgradeMarkup(offer);
+    expect(note).toMatch(/供給量.*3,600.*#i-next.*10,800/);
+    expect(note).toMatch(/維持費.*−1,200.*#i-next.*−3,600/);
+    expect(note).not.toContain("汚染");
+    expect(button).toMatch(/段 2 に改良.*120,000/);
+  });
+
+  it("人口が足りないあいだは、費用の代わりに要る人口を出す", () => {
+    const { note, button } = upgradeMarkup({ ...offer, cleaner: 60, population: 2500 });
+    expect(note).toMatch(/騒音・汚染.*−60%/);
+    expect(button).toMatch(/#i-people.*2,500/);
+    expect(button).not.toContain("120,000");
   });
 });
