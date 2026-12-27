@@ -261,7 +261,7 @@ export function busPreview(
   net: BusNetwork,
   draft: BusDraft,
   next: { at: Tile; ok: boolean } | null,
-  stationDoors: readonly Tile[] = [],
+  stationDoors: readonly (readonly Tile[])[] = [],
 ): Geometry {
   const target = busTarget(draft, net.lines);
   const last = target?.stations.at(-1) ?? draft.first;
@@ -280,8 +280,13 @@ export function busPreview(
     );
     const mine = target?.stations ?? (draft.first === null ? [] : [draft.first]);
     const own = new Set(mine.map(key).filter((k) => !others.has(k)));
-    for (const at of [...net.stops.map((s) => s.at), ...stationDoors]) {
-      const far = Math.hypot(at.x - next.at.x, at.y - next.at.y);
+    const distance = (t: Tile) => Math.hypot(t.x - next.at.x, t.y - next.at.y);
+    // 出入口が 2 つある駅は、近いほうへ歩く
+    const doors = stationDoors.flatMap((d) =>
+      [...d].sort((a, b) => distance(a) - distance(b)).slice(0, 1),
+    );
+    for (const at of [...net.stops.map((s) => s.at), ...doors]) {
+      const far = distance(at);
       if (far > 0 && far <= CHANGE_WALK_RADIUS && !own.has(key(at))) {
         changeSteps(g, { a: next.at, b: at });
       }

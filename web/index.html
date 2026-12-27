@@ -448,6 +448,25 @@
       #hud-deficit[data-deficit="true"]::before {
         clip-path: polygon(0 0, 100% 0, 50% 100%);
       }
+      /* 収入（上）と支出（下）の棒。押すと開く収支の欄の、いちばん上の 2 本の帯と同じ長さの比にする */
+      #hud-balance {
+        display: grid;
+        gap: 2px;
+        width: 28px;
+      }
+      #hud-balance[hidden] {
+        display: none;
+      }
+      #hud-balance i {
+        height: 6px;
+        background: linear-gradient(var(--c), var(--c)) 0 0 / calc(var(--v, 0) * 100%) 100% no-repeat
+          var(--line);
+        border-radius: 2px;
+        --c: var(--good);
+      }
+      #hud-balance i + i {
+        --c: var(--bad);
+      }
       #hud-people {
         display: flex;
         gap: 5px;
@@ -631,7 +650,7 @@
         overflow-y: auto;
       }
       #finance {
-        width: 280px;
+        width: 320px;
         max-width: 100%;
         min-height: 6em;
         overflow-y: auto;
@@ -1044,7 +1063,10 @@
         }
       }
       #finance h2 {
-        margin: 0 0 4px;
+        margin: 0 0 8px;
+        font-size: 16px;
+        color: var(--good);
+        font-variant-numeric: tabular-nums;
       }
       #finance.deficit h2 {
         color: var(--bad);
@@ -1054,10 +1076,52 @@
         font-size: 12px;
         color: var(--ink-sub);
       }
+      /* 行の下に、いちばん大きい行をいっぱいにした棒を敷く */
       #finance .finance-row {
+        position: relative;
         display: flex;
         gap: 4px;
         align-items: center;
+        min-height: 24px;
+        padding-bottom: 6px;
+        margin-bottom: 3px;
+      }
+      /* 背景で描くと、押せる行に乗せたときの薄い色と入れ替わって消える */
+      #finance .finance-row::after {
+        position: absolute;
+        bottom: 0;
+        left: 0;
+        width: calc(var(--v, 0) * 100%);
+        height: 4px;
+        background: var(--c);
+        content: "";
+      }
+      #finance summary {
+        list-style: none;
+        cursor: pointer;
+      }
+      #finance summary::-webkit-details-marker {
+        display: none;
+      }
+      #finance summary:hover {
+        background-color: var(--hover);
+      }
+      /* 押すと内訳が開く行には、名前の横に向きの変わる山形を付ける */
+      #finance summary .finance-name::after {
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        margin: 0 0 2px 8px;
+        border: solid var(--ink-sub);
+        border-width: 0 1.5px 1.5px 0;
+        transform: rotate(-45deg);
+        content: "";
+      }
+      #finance details[open] summary .finance-name::after {
+        transform: rotate(45deg);
+      }
+      #finance .finance-part {
+        margin-left: 24px;
       }
       #finance .finance-row[hidden] {
         display: none;
@@ -1066,10 +1130,26 @@
         flex: 1;
         white-space: nowrap;
       }
+      /* 絵の札の色は、上の帯の切れの色と同じで、凡例を兼ねる */
       svg.finance-icon {
+        box-sizing: border-box;
+        width: 20px;
+        height: 20px;
+        padding: 2px;
+        color: #fff;
+        background: var(--c, var(--ink-sub));
+        border-radius: 4px;
+      }
+      #finance .finance-amount > svg.finance-icon {
         width: 16px;
         height: 16px;
+        padding: 0;
         color: var(--ink-sub);
+        background: none;
+      }
+      #finance .finance-part > svg.finance-icon {
+        color: var(--c);
+        background: none;
       }
       #finance .finance-zero {
         color: var(--ink-sub);
@@ -1079,64 +1159,76 @@
       }
       .finance-balance {
         display: grid;
-        gap: 4px;
+        gap: 6px;
         padding-bottom: 4px;
       }
       .finance-side {
-        display: grid;
-        grid-template-columns: 2.5em 1fr minmax(5em, auto);
-        gap: 8px;
-        align-items: center;
-        font-weight: 600;
-        font-variant-numeric: tabular-nums;
-        text-align: right;
-        --bar: var(--good);
-      }
-      .finance-side[data-sign="minus"] {
-        --bar: var(--bad);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 2px;
+        align-items: baseline;
+        justify-content: space-between;
       }
       .finance-sign {
         font-size: 12px;
-        font-weight: 400;
         color: var(--ink-sub);
-        text-align: left;
+      }
+      .finance-total {
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
       }
       .finance-bar {
-        height: 12px;
-        background: linear-gradient(var(--bar), var(--bar)) 0 0 / calc(var(--v, 0) * 100%) 100%
-          no-repeat var(--hover);
-        border-radius: 6px;
+        display: flex;
+        flex: 0 0 100%;
+        height: 24px;
+        overflow: hidden;
+        background: var(--hover);
+        border-radius: 4px;
+      }
+      /* 短いほうの帯の余りが、黒字（緑）か赤字（赤）の大きさである */
+      .finance-bar::after {
+        flex: 1;
+        background: repeating-linear-gradient(
+          135deg,
+          var(--gap-color) 0 2px,
+          transparent 2px 7px
+        );
+        content: "";
+        --gap-color: #18803880;
+      }
+      #finance.deficit .finance-bar::after {
+        --gap-color: #b3261e80;
+      }
+      /* となりの切れとは、白い線で分ける */
+      .finance-slice {
+        box-sizing: border-box;
+        display: grid;
+        flex: 0 0 calc(var(--v, 0) * 100%);
+        place-items: center;
+        overflow: hidden;
+        background: var(--c);
+        box-shadow: inset -2px 0 var(--panel);
+      }
+      .finance-slice.narrow {
+        box-shadow: inset -1px 0 var(--panel);
+      }
+      /* 細すぎる切れは、線で隠さず色だけを出す */
+      .finance-slice.thin {
+        box-shadow: none;
+      }
+      .finance-slice[hidden],
+      .finance-slice.narrow > svg {
+        display: none;
       }
       #finance .finance-rate {
         min-width: 3.5em;
         text-align: center;
         font-variant-numeric: tabular-nums;
       }
-      /* 金額の下に、いちばん大きい行をいっぱいにした棒を敷く。収入は緑、支出は赤 */
       #finance .finance-amount {
-        box-sizing: border-box;
         min-width: 5em;
-        padding: 0 2px 3px;
         text-align: right;
         font-variant-numeric: tabular-nums;
-        background: linear-gradient(var(--bar, transparent), var(--bar, transparent)) 100% 100% /
-          calc(var(--v, 0) * 100%) 3px no-repeat;
-      }
-      #finance .finance-amount[data-sign="plus"] {
-        --bar: var(--good);
-      }
-      #finance .finance-amount[data-sign="minus"] {
-        --bar: var(--bad);
-      }
-      #finance .finance-net {
-        justify-content: space-between;
-        margin-top: 4px;
-        padding-top: 4px;
-        font-weight: 600;
-        border-top: 1px solid var(--line);
-      }
-      #finance.deficit .finance-net {
-        color: var(--bad);
       }
       #finance .finance-note {
         margin: 4px 0 0;
@@ -2857,6 +2949,9 @@
           height: 36px;
           font-size: 16px;
         }
+        #finance summary.finance-row {
+          min-height: 36px;
+        }
       }
       /* いちばん狭い画面では、右の金額がはみ出さないよう詰める */
       @media (pointer: coarse) and (max-width: 340px) {
@@ -2869,6 +2964,7 @@
         }
         #finance .finance-rate {
           min-width: 3em;
+          white-space: nowrap;
         }
         #finance .finance-amount {
           min-width: 4.5em;
@@ -3557,6 +3653,9 @@
           padding: 4px;
           margin: 0;
         }
+        #hud-balance {
+          width: 14px;
+        }
         #hud-time {
           display: none;
         }
@@ -3705,6 +3804,9 @@
         }
         #hud {
           gap: 8px;
+        }
+        #hud-balance {
+          display: none;
         }
         /* 字の幅は端末のフォントで変わるので、ゆとりを残す */
         #hud > * {
@@ -4433,6 +4535,7 @@
             <svg class="icon hud-icon coin" aria-hidden="true"><use href="#i-coin" /></svg>
             <span id="hud-money">0</span>
             <span id="hud-deficit" hidden></span>
+            <span id="hud-balance" aria-hidden="true" hidden><i></i><i></i></span>
           </button>
           <span class="vsep" aria-hidden="true"></span>
           <span id="hud-people" role="img" aria-label="人口 0"><svg class="icon hud-icon" aria-hidden="true"><use href="#i-people" /></svg><span id="hud-population">0</span><span id="hud-goal"><span class="meter"></span><svg class="icon hud-icon small" aria-hidden="true"><use href="#i-flag" /></svg><span id="hud-target"></span></span></span>
@@ -4441,7 +4544,7 @@
       </div>
       <div id="first-steps" data-map-panel class="panel" role="status" hidden></div>
       <div id="finance" data-map-panel class="panel" hidden>
-        <h2 data-finance-summary>収支</h2>
+        <h2 class="finance-net" data-finance-summary>収支</h2>
         <div data-finance-body></div>
       </div>
       <div id="hud-details" data-map-panel class="panel" hidden>

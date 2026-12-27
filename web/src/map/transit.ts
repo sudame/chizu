@@ -10,7 +10,7 @@ import {
 } from "./bus.ts";
 import { laneLayout, lineColorCode, MAX_LANES, type RailLineInfo } from "./lines.ts";
 import { type Color, hex } from "./palette.ts";
-import type { RailStation } from "./rail.ts";
+import { parseDoors, type RailStation } from "./rail.ts";
 import {
   type CoursePiece,
   coursePieces,
@@ -23,7 +23,7 @@ import { STATION_WALK_RADIUS } from "./tools.ts";
 
 /** chizu-wasm の rail_stats の見出しの数と、駅 1 つ、路線 1 本の数の個数。 */
 export const RAIL_STATS_HEADER = 4;
-export const RAIL_STATS_STATION = 15;
+export const RAIL_STATS_STATION = 18;
 export const RAIL_STATS_LINE = 9;
 
 export type StationStat = {
@@ -31,9 +31,8 @@ export type StationStat = {
   generation: number;
   /** 駅の敷地の min のマス。 */
   min: Tile;
-  /** 駅の出入口のマス。出入口がなければ敷地の min。 */
-  door: Tile;
-  hasDoor: boolean;
+  /** 駅の出入口のマス。駅舎の側、反対側の順に並べ、道路に面していない側は入らない。 */
+  doors: Tile[];
   /** 徒歩圏の世帯の数と、そのうち車を持てない世帯の数。 */
   households: number;
   carless: number;
@@ -83,22 +82,19 @@ export function parseRailStats(tick: number, data: ArrayLike<number>): RailStats
     if (i + RAIL_STATS_STATION > data.length) {
       break;
     }
-    const min = { x: at(i + 2), y: at(i + 3) };
-    const hasDoor = at(i + 6) === 1;
     stations.push({
       index: at(i),
       generation: at(i + 1),
-      min,
-      door: hasDoor ? { x: at(i + 4), y: at(i + 5) } : min,
-      hasDoor,
-      households: at(i + 7),
-      carless: at(i + 8),
-      waiting: at(i + 9),
-      boarded: at(i + 10),
-      dayBoarded: at(i + 11),
-      dayAlighted: at(i + 12),
-      leftBehind: at(i + 13) === 1,
-      shared: at(i + 14),
+      min: { x: at(i + 2), y: at(i + 3) },
+      doors: parseDoors(data, i + 4),
+      households: at(i + 10),
+      carless: at(i + 11),
+      waiting: at(i + 12),
+      boarded: at(i + 13),
+      dayBoarded: at(i + 14),
+      dayAlighted: at(i + 15),
+      leftBehind: at(i + 16) === 1,
+      shared: at(i + 17),
     });
   }
   const lines: LineStat[] = [];
@@ -202,6 +198,9 @@ export type TransitMeshes = {
   stations: Geometry;
 };
 
+/** マスの真ん中。 */
+export const tileCenter = (t: Tile): Tile => ({ x: t.x + 0.5, y: t.y + 0.5 });
+
 const center = (st: RailStation): { x: number; y: number } => ({
   x: (st.min.x + st.max.x + 1) / 2,
   y: (st.min.y + st.max.y + 1) / 2,
@@ -209,7 +208,7 @@ const center = (st: RailStation): { x: number; y: number } => ({
 
 /**
  * 公共交通の主題図のメッシュを作る。
- * - 円：出入口のマスの真ん中から、駅まで歩く範囲（中核が駅を探す物差しと同じ）
+ * - 円：出入口のマスの真ん中から、駅まで歩く範囲（中核が駅を探す物差しと同じ）。出入口が 2 つなら、合わせた範囲
  * - 路線：路線の色の線を、駅のあいだごとの混み具合の色で縁取る。混んだ段ほど縁を太くする。上りと下りで同じ線路を
  *   通るなら、混んだほうの色にする。止まっている路線は灰色の細い線にし、列車のいない路線は縁を付けない
  * - 歩いて乗り換えられる所：2 つの停留所か駅を、歩く人の色の点でつなぐ
@@ -232,16 +231,13 @@ export function transitMeshes(
   };
   const statOf = new Map(stats?.stations.map((s) => [`${s.min.x},${s.min.y}`, s]));
   for (const s of stats?.stations ?? []) {
-    if (s.hasDoor) {
-      meshes.circles.circle(
-        s.door.x + 0.5,
-        s.door.y + 0.5,
-        STATION_WALK_RADIUS,
-        CATCHMENT_FILL,
-        CATCHMENT_EDGE,
-        CATCHMENT_EDGE_PX,
-      );
-    }
+    meshes.circles.reach(
+      s.doors.map(tileCenter),
+      STATION_WALK_RADIUS,
+      CATCHMENT_FILL,
+      CATCHMENT_EDGE,
+      CATCHMENT_EDGE_PX,
+    );
   }
   const busStat = new Map(buses.stats?.stops.map((s) => [stationKey(s), s]));
   for (const { at } of buses.stops) {
@@ -377,7 +373,7 @@ export function transitTexts(
   const out: TransitText[] = [];
   for (const st of stations) {
     const stat = statOf.get(`${st.min.x},${st.min.y}`);
-    if (stat === undefined || !stat.hasDoor) {
+    if (stat === undefined || stat.doors.length === 0) {
       continue;
     }
     const c = center(st);
@@ -389,6 +385,20 @@ export function transitTexts(
     });
   }
   return out;
+}
+
+/** 駅を置く前の答え（chizu-wasm の station_probe の、向き 1 つぶん）を読む。置けない向きは null。 */
+export function parseStationProbe(
+  data: readonly number[] | null | undefined,
+): { households: number; carless: number; doors: Tile[] } | null {
+  if (data === null || data === undefined) {
+    return null;
+  }
+  const doors: Tile[] = [];
+  for (let i = 2; i + 1 < data.length; i += 2) {
+    doors.push({ x: data[i] ?? 0, y: data[i + 1] ?? 0 });
+  }
+  return { households: data[0] ?? 0, carless: data[1] ?? 0, doors };
 }
 
 /** 徒歩圏の世帯の文。 */

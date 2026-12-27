@@ -1,5 +1,5 @@
 import { chooseLayer } from "../scripts/ui.ts";
-import { WITHOUT_UTILITIES } from "./cities.ts";
+import { ROAD, WITHOUT_UTILITIES } from "./cities.ts";
 import { expect, test } from "./fixtures.ts";
 
 test("帯は見え、たためる欄と収支の欄は閉じて始まり、画面の 6% も覆わない", async ({
@@ -80,7 +80,7 @@ test("詳細の欄の開閉は、読み直しても覚えている", async ({ pa
   await expect(details).toBeHidden();
 });
 
-test("お金を押すと収支の欄が開き、まだ持っていない施設の維持費の行は出ない", async ({
+test("お金を押すと収支の欄が開き、鉄道がなくても公共交通の維持費の行がある", async ({
   page,
   game,
 }) => {
@@ -89,9 +89,25 @@ test("お金を押すと収支の欄が開き、まだ持っていない施設�
   await expect(page.locator("#finance")).toBeVisible();
   await expect(page.locator("#finance-toggle")).toHaveAttribute("aria-expanded", "true");
   await expect(page.locator("#finance .finance-net")).toBeVisible();
-  // 新しい街にあるのは、つながった高速道路だけである
-  await expect(page.getByRole("button", { name: "住宅の税率を上げる" })).toBeVisible();
-  await expect(page.locator("#finance .finance-row", { hasText: "公共交通" })).toBeHidden();
+  await expect(page.locator('#finance [data-expense="transit"]')).toBeVisible();
+});
+
+test("収支の帯は、まとまりごとに切れて、額のないものは出ない。まとまりの行を押すと内訳が出る", async ({
+  page,
+  game,
+}) => {
+  // 道路の維持費だけがかかる街
+  await game.open([ROAD], 1);
+  await expect(page.locator("#hud-balance")).toBeVisible();
+  await page.locator("#finance-toggle").click();
+  const slice = (id: string) => page.locator(`#finance [data-slice="${id}"]`);
+  await expect(slice("road")).toBeVisible();
+  await expect(slice("utility")).toBeHidden();
+  await expect(slice("Residential")).toBeHidden();
+  const group = page.locator('#finance [data-expense="road"]');
+  await expect(group.getByText("駐車場の維持費")).toBeHidden();
+  await group.locator("summary").click();
+  await expect(group.getByText("駐車場の維持費")).toBeVisible();
 });
 
 test("収支の欄は、お金をもう一度押すか、地図を押すか、Esc で閉じる", async ({ page, game }) => {
@@ -194,6 +210,7 @@ test("スマホの幅では、桁の多い街でも上の帯は 2 行で、中�
         "#hud-deficit": "1.2万",
         "#hud-population": "12,345",
       };
+      document.querySelector("#hud-balance")?.removeAttribute("hidden");
       for (const [selector, value] of Object.entries(text)) {
         const el = document.querySelector<HTMLElement>(selector);
         if (el !== null) {

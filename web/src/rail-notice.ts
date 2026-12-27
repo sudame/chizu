@@ -160,7 +160,9 @@ export function overlapPermille(s: StationStat): number {
 }
 
 const near = (a: StationStat, b: StationStat) =>
-  (a.door.x - b.door.x) ** 2 + (a.door.y - b.door.y) ** 2 <= (2 * STATION_WALK_RADIUS) ** 2;
+  a.doors.some((p) =>
+    b.doors.some((q) => (p.x - q.x) ** 2 + (p.y - q.y) ** 2 <= (2 * STATION_WALK_RADIUS) ** 2),
+  );
 
 /**
  * 徒歩圏が隣の駅と大きく重なり、その隣の駅より使われていない駅と、そのときの隣の駅。
@@ -174,12 +176,12 @@ export function overlappedStations(
     byRecent ? (recent?.boardedIn(s) ?? 0) : s.boarded;
   const out: { station: StationStat; partner: StationStat }[] = [];
   for (const s of stats.stations) {
-    if (!s.hasDoor || s.households === 0 || overlapPermille(s) < OVERLAP_PERMILLE) {
+    if (s.households === 0 || overlapPermille(s) < OVERLAP_PERMILLE) {
       continue;
     }
     let partner: StationStat | null = null;
     for (const o of stats.stations) {
-      if (o === s || !o.hasDoor || !near(s, o)) {
+      if (o === s || !near(s, o)) {
         continue;
       }
       const byRecent = recent?.boardedIn(s) != null && recent.boardedIn(o) != null;
@@ -316,7 +318,7 @@ export function railNotices(
         if (!onLine(st)) {
           return "どの路線にも入っていない。路線に入れるか、取り壊して維持費を減らす";
         }
-        if (!st.hasDoor) {
+        if (st.doors.length === 0) {
           return "道路に面していないので、歩いて来られない。道路に面した所に置き直す";
         }
         if (st.households === 0) {

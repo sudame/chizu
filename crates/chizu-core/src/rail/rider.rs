@@ -145,7 +145,7 @@ impl Rider {
     /// 待っているあいだに乗れなくなったときに、どこから歩くか。乗り換える駅で待つ人は、その駅から歩く。
     pub fn waiting_exit(&self) -> ExitFrom {
         if self.leg == 0 {
-            ExitFrom::Door(self.door)
+            ExitFrom::Waiting(self.door, self.plan.board)
         } else {
             ExitFrom::Station(self.leg_route().0)
         }
@@ -157,6 +157,8 @@ impl Rider {
 pub enum ExitFrom {
     /// この出入口から歩く。
     Door(SidewalkPos),
+    /// この出入口から入って駅で待っていた人が、その駅の出入口のどれかから歩く。
+    Waiting(SidewalkPos, StationId),
     /// この駅の出入口から歩く。
     Station(StationId),
     /// この敷地の駅の出入口から歩く。取り壊した駅で乗り換えを待っていた人に使う。

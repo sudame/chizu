@@ -54,8 +54,7 @@ const stationStat = (over: Partial<StationStat> = {}): StationStat => ({
   index: 0,
   generation: 0,
   min: { x: 10, y: 20 },
-  door: { x: 12, y: 22 },
-  hasDoor: true,
+  doors: [{ x: 12, y: 22 }],
   households: 100,
   carless: 10,
   waiting: 0,
@@ -303,7 +302,7 @@ describe("直近の乗った人の数と、使われない駅の知らせ", () =
       stationStat({
         index,
         min: { x, y: 20 },
-        door: { x, y: 22 },
+        doors: [{ x, y: 22 }],
         households: 700,
         shared: heavy,
         boarded,
