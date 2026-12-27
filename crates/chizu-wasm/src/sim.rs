@@ -14,9 +14,9 @@ use chizu_core::world::growth::GROWTH_INTERVAL;
 use chizu_core::world::happiness_causes::HappinessCause;
 use chizu_core::zone::ZONE_DEPTH;
 use chizu_core::{
-    ApplyOutcome, CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Command, CommandLog, DenyReason, GameTime,
-    Layer, Line, NodeControl, SegmentKind, ServiceKind, SiteBlock, SitePreview, StateHasher,
-    TerrainTiles, Tick, TilePos, TileRect, TileUse, World, terrain,
+    ApplyOutcome, BuildingId, CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Command, CommandLog, DenyReason,
+    GameTime, Layer, Line, NodeControl, SegmentKind, ServiceKind, SiteBlock, SitePreview,
+    StateHasher, TerrainTiles, Tick, TilePos, TileRect, TileUse, World, terrain,
 };
 
 use crate::snapshot::{Header, Mover, TripleBuffer};
@@ -82,6 +82,9 @@ pub fn unlocks_json() -> String {
     format!("[\n{}\n]\n", rows.join(",\n"))
 }
 
+/// 火事を消し止める割合を求め直す時の区切り。道路網の版、施設の数、時である。
+type CoverKey = (u64, usize, u64);
+
 pub struct Sim {
     world: World,
     log: CommandLog,
@@ -113,6 +116,9 @@ pub struct Sim {
     buildings_version: Cell<Option<(usize, u64, f64)>>,
     /// 街の数字の電気と水道の分の控え。`(供給の版, 値)` で、版が変わったときだけ計算し直す。
     utility_cache: Cell<Option<(u64, [f64; 17])>>,
+    /// 燃えている建物の、消し止める割合の控え。`((道路網の版, 施設の数, 時), 割合)` で、画面に何度も送る値を、
+    /// 街じゅうの消防をたどって毎回求め直さないためにある。
+    fire_covers: std::cell::RefCell<(CoverKey, BTreeMap<BuildingId, u8>)>,
     /// 線路と駅の版。線路や駅を変えうるコマンドを受けるたびに上げる。画面向けで、状態には入れない。
     rail_revision: u64,
     /// バスの路線が通る道の控え。`(線路と駅の版, 道)` で、版が変わったときだけ求め直す。
@@ -157,6 +163,7 @@ impl Sim {
             unrecorded_ops: 0,
             buildings_version: Cell::new(None),
             utility_cache: Cell::new(None),
+            fire_covers: std::cell::RefCell::default(),
             rail_revision: 0,
             bus_routes: std::cell::RefCell::new(None),
             history: History::default(),
@@ -312,6 +319,7 @@ impl Sim {
         self.note_edge_changes();
         self.buildings_version.set(None);
         self.utility_cache.set(None);
+        self.fire_covers.take();
         // 時刻が同じなら移動体の位置も同じなので、前に描いたものを使い続ける。
         let same_tick = before.tick() == self.world.tick();
         self.movers_key = None;
@@ -1377,14 +1385,27 @@ impl Sim {
         out
     }
 
+    /// 建物 `id` の火事を消し止める割合（%）。
+    fn fire_cover(&self, id: BuildingId) -> u8 {
+        let w = &self.world;
+        let hour = w.tick().0 / (chizu_core::TICKS_PER_DAY / 24);
+        let key = (w.network().version(), w.facilities().len(), hour);
+        let mut cache = self.fire_covers.borrow_mut();
+        if cache.0 != key {
+            *cache = (key, BTreeMap::new());
+        }
+        *cache.1.entry(id).or_insert_with(|| w.fire_cover(id))
+    }
+
     /// 街の火事を、次の数で返す。燃えている建物の数 n、直近の 1 日に消し止めた数、
-    /// 燃えている建物 n 棟の真ん中の `[x, y]`、直近の 1 日に焼け落ちた建物のあったマスの `[x, y]`（新しい順）が続く。
+    /// 燃えている建物 n 棟の `[真ん中の x, y, 燃え終わるまでの tick, 消し止める割合（%）]`、
+    /// 直近の 1 日に焼け落ちた建物のあったマスの `[x, y]`（新しい順）が続く。
     /// 状態は変えない。
     pub fn fires(&self) -> Vec<f64> {
         let fires = self.world.fires();
         let saved = fires.ended().iter().filter(|e| e.saved).count();
         let mut out = vec![fires.burning().len() as f64, saved as f64];
-        for (id, _) in fires.burning() {
+        for (id, until) in fires.burning() {
             let area = self
                 .world
                 .buildings()
@@ -1393,6 +1414,8 @@ impl Sim {
                 .area;
             out.push((area.min.x + area.max.x + 1) as f64 / 2.0);
             out.push((area.min.y + area.max.y + 1) as f64 / 2.0);
+            out.push(until.0.saturating_sub(self.world.tick().0) as f64);
+            out.push(f64::from(self.fire_cover(id)));
         }
         for e in fires.ended().iter().rev().filter(|e| !e.saved) {
             out.extend([e.front.x as f64, e.front.y as f64]);

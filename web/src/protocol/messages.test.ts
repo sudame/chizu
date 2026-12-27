@@ -123,7 +123,7 @@ describe("isWorkerToMain", () => {
     expect(isWorkerToMain({ ...overview, carless: undefined })).toBe(false);
     // 火事は、固定の 2 つのあとに、燃えている建物と焼け跡の位置が続く
     expect(isWorkerToMain({ ...overview, fires: [0, 0] })).toBe(true);
-    expect(isWorkerToMain({ ...overview, fires: [2, 0, 10, 12] })).toBe(false);
+    expect(isWorkerToMain({ ...overview, fires: [1, 0, 10, 12] })).toBe(false);
     expect(isWorkerToMain({ ...overview, fires: [0, 0, 1] })).toBe(false);
     expect(isWorkerToMain({ ...overview, fires: undefined })).toBe(false);
     expect(isWorkerToMain({ ...overview, tick: undefined })).toBe(false);
