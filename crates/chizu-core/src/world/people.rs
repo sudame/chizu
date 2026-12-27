@@ -816,7 +816,11 @@ impl World {
     fn move_families(&mut self, mut homes: FreeHomes) {
         homes.low.retain(|b| {
             let home = self.buildings.get(*b);
-            home.is_some_and(|b| b.supply.power && b.supply.water)
+            home.is_some_and(|b| {
+                let at = self.environment.at(b.front);
+                let rent = happiness::rent_penalty(b.zone, at, Money::ZERO);
+                b.supply.power && b.supply.water && rent < happiness::CRAMPED_PENALTY
+            })
         });
         if homes.low.is_empty() {
             return;

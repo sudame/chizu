@@ -336,7 +336,8 @@ observe の population.happinessCauses（幸福度が満点から下がってい
   parking の点: carless 車を持てない、farParking 借りた共同の駐車場が遠い、parkingFee 料金が高い。
   wealth の点: jobless 働く年齢で職がない、notWorkingAge 子どもか高齢者、lowSavings 世帯の蓄えが 100000 より少ない
     （蓄えは 1 時間ごとに暮らしに見合った額へ近づく。働く人の職場の段階が高いほど増え、住宅の税率が 10% を超えると減る）、
-  tax 住宅の税率が 100‰ より高い（低ければ正）、crampedHome 子どものいる世帯が集合住宅（Residential）に住んでいる（ResidentialLow の空き家があれば、少しずつ移る）。
+  tax 住宅の税率が 100‰ より高い（低ければ正）、crampedHome 子どものいる世帯が集合住宅（Residential）に住んでいる（ResidentialLow の空き家があれば、少しずつ移る）、
+  highRent 家の所の地価が 30 より高く、家賃が重い（ResidentialLow は Residential の 4 倍重い。蓄えのある世帯ほど軽い）。
   environment の点: littleGreen 公園の緑が足りない、noise 騒音、pollution 汚染。
   public の点: littleHealthcare 求められている医療が十分に届いていない、littleGarbage 求められているゴミ処理が十分に届いていない、littleEducation 求められている教育が十分に届いていない、
   littleFire 求められている消防が十分に届いていない、littlePolice 求められている警察が十分に届いていない。
@@ -367,6 +368,7 @@ parksInUse 1 人でもいる公園の数。住民は近くの公園へ歩いて�
 observe の environment.land（地価。0〜100）: 住宅、商業、オフィスの建物のある所の average、min、max。
   25 ＋ にぎわい × 0.5 ＋ 緑 × 0.3 − 騒音 × 0.15 − 汚染 × 0.5 である。にぎわいは、店、オフィス、路線の通る駅、バス停の近くほど高く、32 マス先でなくなる。
   地価の高い所の住宅、店、オフィスほどよく稼ぎ、税収が増える（稼ぎは 70 ＋ 地価 %）。工業の稼ぎは地価によらないので、安い所に置いてよい。
+  代わりに、地価の高い所の家賃は重く、幸福度を下げる（happinessCauses の highRent）。ResidentialLow は地価の安い所に、Residential は高い所に向く。
   上げるには、オフィスを工業から離して店や駅のそばに塗る、住宅やオフィスの中に公園を置く。どこが高いかは map の --layer land で見る。
 
 observe の demandFactors（demand の内訳）:
@@ -3775,6 +3777,7 @@ const WATCHED: &[&str] = &[
     "/population/happinessCauses/littleFire/happiness",
     "/population/happinessCauses/littlePolice/happiness",
     "/population/happinessCauses/crampedHome/happiness",
+    "/population/happinessCauses/highRent/happiness",
     "/publicServices/health/quality",
     "/publicServices/health/served",
     "/publicServices/health/capacity",

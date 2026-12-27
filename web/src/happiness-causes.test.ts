@@ -58,6 +58,7 @@ describe("幸福度が下がる理由", () => {
     const now = causes({ crampedHome: [2, 400] });
     expect(partCauses("wealth", now, null).map((r) => r.name)).toEqual(["crampedHome"]);
     expect(causeFix("crampedHome", -2)).toEqual({ kind: "tool", tool: "zone-ResidentialLow" });
+    expect(causeFix("highRent", -2)).toEqual({ kind: "tool", tool: "zone-Residential" });
   });
 
   test("街全体では、下げている理由だけを点をまたいで大きい順に出す", () => {
