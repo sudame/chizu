@@ -186,7 +186,7 @@ export function isHighwayJoined(
 /** 端を画面の真ん中からずらす量。画面の短い辺に対する割合。 */
 const END_OFFSET = 0.2;
 /** 道具の帯と、その上に開いた 2 段目が覆う、画面の下からの高さ（CSS ピクセル）。余白を含む。 */
-const TOOLS_HEIGHT = 200;
+const TOOLS_HEIGHT = 230;
 /** 道具の帯が 2 段になる幅（index.html の 560px の区切り）と、そのときの高さ。 */
 const NARROW_WIDTH = 560;
 const NARROW_TOOLS_HEIGHT = 320;
