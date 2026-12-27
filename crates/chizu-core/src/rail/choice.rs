@@ -29,6 +29,7 @@ use rayon::prelude::*;
 
 use super::bus::{BUS_WALK_RADIUS, capacity};
 use super::crowd::{CROWD_SLOT_TICKS, LineCrowd, crowd_slot, felt_extra};
+use super::fare::{Fares, journey_fare};
 use super::line::{RailLine, StepKind};
 use super::rider::{FARE_SECONDS, QueueKey, Transfer, estimate_segments, money_seconds};
 use super::{LineId, Rail, StationId};
@@ -1350,7 +1351,7 @@ pub struct RideChoice<'a> {
     live: BTreeMap<LineId, LineLive>,
     /// 待ち行列ごとの、いま並ぶ人を運びきるまでに見送る列車の数。0 なら載せない。
     passed_up: BTreeMap<QueueKey, u64>,
-    fare: u16,
+    fares: Fares,
     /// いまの tick。時間帯の始まりからの長さで、乗るころの時間帯を求める。
     now: u64,
 }
@@ -1389,7 +1390,7 @@ impl<'a> RideChoice<'a> {
         }
         RideChoice {
             now: now.0,
-            ..RideChoice::from_parts(planner, live, passed_up, rail.fare())
+            ..RideChoice::from_parts(planner, live, passed_up, rail.fares().clone())
         }
     }
 
@@ -1398,13 +1399,13 @@ impl<'a> RideChoice<'a> {
         planner: &'a RailPlanner,
         live: BTreeMap<LineId, LineLive>,
         passed_up: BTreeMap<QueueKey, u64>,
-        fare: u16,
+        fares: Fares,
     ) -> RideChoice<'a> {
         RideChoice {
             planner,
             live,
             passed_up,
-            fare,
+            fares,
             now: 0,
         }
     }
@@ -1431,19 +1432,24 @@ impl<'a> RideChoice<'a> {
     /// 出入口が `from` の建物から、出入口が `to` の建物へ向かう鉄道の候補。運賃は基準の重み（[`FARE_SECONDS`]）で
     /// 費用に足す。世帯の蓄えで運賃の重さを変えるときは [`RideChoice::offer_for`] を使う。
     pub fn offer(&self, from: &WalkEnd, to: &WalkEnd) -> Option<RideOffer> {
-        self.offer_paying(from, to, u64::from(self.fare) * FARE_SECONDS)
+        self.offer_paying(from, to, |fare| u64::from(fare) * FARE_SECONDS)
     }
 
     /// [`RideChoice::offer`] と同じだが、運賃を蓄え `savings` の世帯の重さ（[`money_seconds`]）で費用に足す。
     pub fn offer_for(&self, from: &WalkEnd, to: &WalkEnd, savings: Money) -> Option<RideOffer> {
-        self.offer_paying(from, to, money_seconds(u64::from(self.fare), savings))
+        self.offer_paying(from, to, |fare| money_seconds(u64::from(fare), savings))
     }
 
-    /// 出入口が `from` の建物から、出入口が `to` の建物へ向かう鉄道の候補。運賃を秒に直した `fare_seconds` を費用に
-    /// 足す。乗り換え 1 回の進路も比べる。費用の同じ組は、乗る駅、降りる駅の ID の小さい順に選び、同じ組なら
+    /// 出入口が `from` の建物から、出入口が `to` の建物へ向かう鉄道の候補。路線の運賃を `seconds` で秒に直して費用に
+    /// 足す。乗り換えるときは、2 本の路線で払う運賃（[`journey_fare`]）を足す。乗り換え 1 回の進路も比べる。費用の同じ組は、乗る駅、降りる駅の ID の小さい順に選び、同じ組なら
     /// 乗り換えない進路を先にして、そのあとは（路線、乗り換える駅、乗り換え先の路線）の ID の小さい順に選ぶ。
-    /// 運賃はどの組にも同じだけ足すので、どの組を選ぶかは運賃の重さによらない。
-    fn offer_paying(&self, from: &WalkEnd, to: &WalkEnd, fare_seconds: u64) -> Option<RideOffer> {
+    /// 乗り換えの進路は、運賃を見ずに組ごとに 1 つへ絞ったもの（[`PairRoutes`]）である。
+    fn offer_paying(
+        &self,
+        from: &WalkEnd,
+        to: &WalkEnd,
+        seconds: impl Fn(u16) -> u64,
+    ) -> Option<RideOffer> {
         if self.is_empty() {
             return None;
         }
@@ -1458,21 +1464,19 @@ impl<'a> RideChoice<'a> {
                 best = Some((key, offer));
             }
         };
-        // `starts` と `goals` は歩く時間の短い順なので、歩く時間と運賃だけで今のいちばんを超えたら、残りは見ない。
+        // `starts` と `goals` は歩く時間の短い順なので、歩く時間といちばん安い運賃だけで今のいちばんを超えたら、残りは見ない。
+        let lowest = seconds(self.fares.lowest());
         let mut bound = u64::MAX;
         for (a, wa) in &starts {
-            if goals
-                .first()
-                .is_none_or(|(_, wb)| wa + wb + fare_seconds > bound)
-            {
+            if goals.first().is_none_or(|(_, wb)| wa + wb + lowest > bound) {
                 break;
             }
             let (sa, _, door) = self.planner.doors[*a as usize];
             // 駅に着くころが、いまから何番目の時間帯か。
             let ahead = ((self.now % CROWD_SLOT_TICKS + wa) / CROWD_SLOT_TICKS) as usize;
             for (b, wb) in &goals {
-                let walk = wa + wb + fare_seconds;
-                if walk > bound {
+                let walk = wa + wb;
+                if walk + lowest > bound {
                     break;
                 }
                 let (sb, _, _) = self.planner.doors[*b as usize];
@@ -1483,7 +1487,7 @@ impl<'a> RideChoice<'a> {
                     let Some(leg) = self.leg_cost(sa, d, ahead) else {
                         continue;
                     };
-                    let cost = walk + leg;
+                    let cost = walk + leg + seconds(self.fares.of(d.line));
                     bound = bound.min(cost);
                     consider(
                         (cost, sa, sb, false, d.line, None, None),
@@ -1508,7 +1512,9 @@ impl<'a> RideChoice<'a> {
                 ) else {
                     continue;
                 };
-                let cost = walk + first + TRANSFER_SECONDS + u64::from(t.walk) + second;
+                let fare = journey_fare(self.fares.of(t.first.line), self.fares.of(t.second.line));
+                let cost =
+                    walk + first + TRANSFER_SECONDS + u64::from(t.walk) + second + seconds(fare);
                 bound = bound.min(cost);
                 consider(
                     (
@@ -1585,7 +1591,63 @@ mod tests {
             .iter()
             .map(|l| (l.line, LineLive::new(l.trains, &l.segments)))
             .collect::<BTreeMap<_, _>>();
-        RideChoice::from_parts(planner, live, BTreeMap::new(), 5)
+        RideChoice::from_parts(planner, live, BTreeMap::new(), Fares::new(5))
+    }
+
+    /// 同じ駅を結ぶ路線が 2 本あれば、少し遅くても運賃の安いほうを選ぶ。蓄えの多い世帯は、運賃を軽く見て速いほうに
+    /// 乗る。
+    #[test]
+    fn a_cheaper_line_wins_over_a_slightly_faster_one() {
+        let lines = [shape(0, &[0, 3], 100), shape(1, &[0, 3], 150)];
+        let planner = RailPlanner::from_shapes(far_doors(), &lines);
+        let mut c = choice(&planner, &lines);
+        let (from, to) = (
+            WalkEnd::at(TilePos::new(0, 0)),
+            WalkEnd::at(TilePos::new(1_000, 0)),
+        );
+        assert_eq!(c.offer(&from, &to).unwrap().line, line(0));
+        c.fares.set(line(0), Some(15));
+        let o = c.offer(&from, &to).unwrap();
+        assert_eq!((o.line, o.cost), (line(1), 300 + 5 * FARE_SECONDS));
+        let rich = crate::happiness::SAVINGS_FOR_FULL_BONUS;
+        assert_eq!(c.offer_for(&from, &to, rich).unwrap().line, line(0));
+    }
+
+    /// 乗り換える進路には、2 本の路線の高いほうの運賃を 1 回だけ足す。
+    #[test]
+    fn a_transfer_costs_the_dearer_fare_once() {
+        let lines = [shape(0, &[0, 1], 100), shape(1, &[1, 3], 100)];
+        let planner = RailPlanner::from_shapes(far_doors(), &lines);
+        for (first, second) in [(2, 9), (9, 2)] {
+            let mut c = choice(&planner, &lines);
+            c.fares.set(line(0), Some(first));
+            c.fares.set(line(1), Some(second));
+            let o = c
+                .offer(
+                    &WalkEnd::at(TilePos::new(0, 0)),
+                    &WalkEnd::at(TilePos::new(1_000, 0)),
+                )
+                .unwrap();
+            assert_eq!(o.cost, 400 + TRANSFER_SECONDS + 9 * FARE_SECONDS);
+        }
+    }
+
+    /// 遠い駅の路線の運賃が安ければ、近い駅の候補が見つかったあとも見落とさない。
+    #[test]
+    fn a_farther_station_with_a_cheaper_line_is_seen() {
+        let doors = vec![door(0, 0), door(1, 20), door(2, 1_000)];
+        let lines = [shape(0, &[0, 2], 100), shape(1, &[1, 2], 100)];
+        let planner = RailPlanner::from_shapes(doors, &lines);
+        let mut c = choice(&planner, &lines);
+        c.fares.set(line(0), Some(20));
+        c.fares.set(line(1), Some(0));
+        let o = c
+            .offer(
+                &WalkEnd::at(TilePos::new(0, 0)),
+                &WalkEnd::at(TilePos::new(1_000, 0)),
+            )
+            .unwrap();
+        assert_eq!((o.board, o.line), (station(1), line(1)));
     }
 
     /// 駅 0 と駅 3 の出入口だけを、遠く離して置く。乗り換える駅（1、2）は、どちらの建物からも遠い。
@@ -1791,7 +1853,7 @@ mod tests {
                 ),
                 (line(1), LineLive::new(1, &lines[1].segments)),
             ];
-            RideChoice::from_parts(&planner, live.into(), BTreeMap::new(), 5)
+            RideChoice::from_parts(&planner, live.into(), BTreeMap::new(), Fares::new(5))
                 .offer(
                     &WalkEnd::at(TilePos::new(0, 0)),
                     &WalkEnd::at(TilePos::new(1_000, 0)),

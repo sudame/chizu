@@ -1,6 +1,7 @@
 // 路線の一覧。鉄道の道具の帯の中に出し、路線ごとに色、駅の並び、本数と上限、止まっている印を見せる。
-// 本数は 1 ずつ上げ下げできる。路線を延ばす、駅を挿す、消すこともここから行う。
+// 本数は 1 ずつ上げ下げできる。運賃と収支の行は line-money.ts が作る。路線を延ばす、駅を挿す、消すこともここから行う。
 
+import type { LineMoney } from "./line-money.ts";
 import { type LineRef, removeLineCommand, setLineTrainsCommand } from "./map/line-tool.ts";
 import {
   isBusLine,
@@ -133,7 +134,7 @@ export type LinePanelHandlers = {
   insert: (line: LineRef) => void;
 };
 
-function element<K extends keyof HTMLElementTagNameMap>(
+export function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className?: string,
   text?: string,
@@ -149,7 +150,7 @@ function element<K extends keyof HTMLElementTagNameMap>(
 }
 
 const SVG = "http://www.w3.org/2000/svg";
-function icon(id: string): SVGSVGElement {
+export function icon(id: string): SVGSVGElement {
   const svg = document.createElementNS(SVG, "svg");
   svg.setAttribute("class", "icon");
   svg.setAttribute("aria-hidden", "true");
@@ -159,7 +160,7 @@ function icon(id: string): SVGSVGElement {
   return svg;
 }
 
-function iconButton(id: string, label: string, onClick: () => void): HTMLButtonElement {
+export function iconButton(id: string, label: string, onClick: () => void): HTMLButtonElement {
   const button = element("button", "line-button");
   button.type = "button";
   button.ariaLabel = label;
@@ -177,7 +178,7 @@ function describe(el: HTMLElement, label: string): void {
 }
 
 /** 絵に添える数。読み上げと title には、何の数かの文を置く。 */
-function figure(id: string, text: string, label: string): HTMLElement {
+export function figure(id: string, text: string, label: string): HTMLElement {
   const el = element("span", "line-figure");
   describe(el, label);
   el.append(icon(id), text);
@@ -229,8 +230,10 @@ export function renderLines(
   extending: LineRef | null,
   inserting: LineRef | null,
   handlers: LinePanelHandlers,
+  money: LineMoney,
 ): void {
   list.replaceChildren();
+  money.clear();
   list.dataset.count = String(lines.length);
   const isRef = (at: LineRef | null, ref: LineRef) =>
     String(at?.index === ref.index && at.generation === ref.generation);
@@ -299,7 +302,7 @@ export function renderLines(
         ),
       );
     }
-    item.append(shape);
+    item.append(shape, money.row(ref, row.name));
     if (row.warning !== "") {
       const warning = element("span", "line-warn");
       warning.dataset.warning = line.stopped ? "stopped" : "limit";
@@ -310,4 +313,5 @@ export function renderLines(
     }
     list.append(item);
   }
+  money.refresh();
 }

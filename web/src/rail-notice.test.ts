@@ -48,6 +48,11 @@ const lineStat = (over: Partial<LineStat> = {}): LineStat => ({
   aboard: 100,
   running: 2,
   trackPermille: [],
+  fare: 5,
+  ownFare: false,
+  dayFares: 0,
+  upkeep: 0,
+  dayBoarded: 0,
   ...over,
 });
 const stationStat = (over: Partial<StationStat> = {}): StationStat => ({

@@ -66,6 +66,17 @@ export function removeLineCommand(line: LineRef): CommandMessage {
   return { kind: "RemoveLine", lineIndex: line.index, lineGeneration: line.generation };
 }
 
+/** 路線の運賃を決める。`null` なら街の運賃に従わせる。 */
+export function setLineFareCommand(line: LineRef, fare: number | null): CommandMessage {
+  return {
+    kind: "SetLineFare",
+    lineIndex: line.index,
+    lineGeneration: line.generation,
+    own: fare !== null,
+    fare: fare ?? 0,
+  };
+}
+
 /** 本数を 0〜MAX_LINE_TRAINS に収めて決める。 */
 export function setLineTrainsCommand(line: LineRef, trains: number): CommandMessage {
   return {
