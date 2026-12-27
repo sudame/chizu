@@ -1,4 +1,4 @@
-import { pickSpeed, pickTool } from "../scripts/ui.ts";
+import { openLines, pickSpeed, pickTool } from "../scripts/ui.ts";
 import { ROAD } from "./cities.ts";
 import type { Command } from "./city.ts";
 import { expect, test } from "./fixtures.ts";
@@ -54,19 +54,19 @@ test("路線のバスが走り、＋で増える", async ({ page, game }) => {
   await game.resume();
   await pickSpeed(page, 6);
   await expect(game.map).toHaveAttribute("data-bus-running", "2");
-  await pickTool(page, "bus");
+  await openLines(page);
   await page.getByRole("button", { name: /の本数を増やす$/ }).click();
   await expect(game.map).toHaveAttribute("data-bus-running", "3");
 });
 
 test("路線ごとに運賃を変え、街の運賃に戻せる", async ({ page, game }) => {
   await game.open([ROAD, ...BUS_LINE], 16);
-  await pickTool(page, "bus");
+  await openLines(page);
   const row = page.locator("#line-list .line-money");
   await expect(row).toHaveAttribute("data-fare", "5");
   await expect(row).toHaveAttribute("data-own", "false");
   // 走らせた分の維持費だけがかかっている
-  await expect(row).toHaveAttribute("data-net", "minus");
+  await expect(page.locator("#line-list .line-net")).toHaveAttribute("data-net", "minus");
   const raise = page.getByRole("button", { name: "の運賃を上げる" });
   await raise.click();
   await raise.click();
@@ -79,7 +79,7 @@ test("路線ごとに運賃を変え、街の運賃に戻せる", async ({ page,
 
 test("運賃を押してすぐ取り消すと、元の運賃から数え直す", async ({ page, game }) => {
   await game.open([ROAD, ...BUS_LINE], 16);
-  await pickTool(page, "bus");
+  await openLines(page);
   const row = page.locator("#line-list .line-money");
   await expect(row).toHaveAttribute("data-fare", "5");
   const raise = page.getByRole("button", { name: "の運賃を上げる" });

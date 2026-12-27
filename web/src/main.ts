@@ -70,7 +70,7 @@ import { keyAction, PanKeys } from "./keys.ts";
 import { setupLandMarks } from "./land-marks.ts";
 import { renderLegend } from "./legend.ts";
 import { LineMoney } from "./line-money.ts";
-import { renderLines } from "./line-panel.ts";
+import { linesMark, renderLines, showOpenLine } from "./line-panel.ts";
 import { setupLoading } from "./loading.ts";
 import {
   type BulldozePreview,
@@ -2888,12 +2888,11 @@ function showRailBreaks(breaks: RailBreaks): void {
   railBreaks.show(breaks);
   const spots = breakCenters(breaks);
   const vp = viewport();
-  const below = linesPanel.hidden ? element("#toolbar") : linesPanel;
   const free = {
     left: 0,
     top: element("#hudbar").getBoundingClientRect().bottom,
-    right: vp.width,
-    bottom: below.getBoundingClientRect().top,
+    right: linesPanel.hidden ? vp.width : linesPanel.getBoundingClientRect().left,
+    bottom: element("#toolbar").getBoundingClientRect().top,
   };
   const shifts = spots.map((at) => centerShift(camera.worldToScreen(at.x, at.y, vp), free));
   const last = shifts.at(-1);
@@ -2927,12 +2926,42 @@ setInterval(requestInspect, INSPECT_INTERVAL_MS);
 
 const lineList = element<HTMLElement>("#line-list");
 const linesPanel = element<HTMLElement>("#lines-panel");
-const railMenu = element<HTMLElement>("#menu-rail");
-/** 路線の一覧は、路線の道具を使っているか、鉄道の帯を開いているあいだ、路線があれば出す。 */
-function updateLinesPanel(): void {
-  const none = railLines.length === 0 && busNetwork.lines.length === 0;
-  linesPanel.hidden = none || !(tool.kind === "line" || tool.kind === "bus" || !railMenu.hidden);
+const linesButton = element<HTMLButtonElement>("#lines-open");
+/** 路線のパネルを地図の横に出したままにできる幅。index.html の幅と合わせる。 */
+const roomForLines = window.matchMedia("(min-width: 761px)");
+const linesPopover = popovers.add(linesButton, linesPanel, () => roomForLines.matches);
+element("#lines-close").addEventListener("click", () => {
+  linesPopover.close();
+  linesButton.focus();
+});
+/** 詳細を開いている路線の鍵。 */
+let openLine: string | null = null;
+function setOpenLine(key: string | null): void {
+  openLine = key;
+  showOpenLine(lineList, key);
+  revealOpenLine();
 }
+/** 詳細を開いた路線を、一覧の見える所まで送る。 */
+function revealOpenLine(): void {
+  lineList.querySelector("li[data-open]")?.scrollIntoView({ block: "nearest" });
+}
+let linesShown = false;
+// 開いているあいだは、一覧の色と見比べられるよう、地図を公共交通の主題図にする
+new MutationObserver(() => {
+  const open = !linesPanel.hidden;
+  // ほかのパネルを開くと、閉じているこのパネルにも hidden が入り直す。そのときに、選んだ主題図を戻さない
+  if (open === linesShown) {
+    return;
+  }
+  linesShown = open;
+  document.body.toggleAttribute("data-lines-open", open);
+  const only = railLines.length + busNetwork.lines.length === 1;
+  if (open && openLine === null && only) {
+    setOpenLine(lineList.querySelector<HTMLElement>("li")?.dataset.line ?? null);
+  }
+  revealOpenLine();
+  followTheme();
+}).observe(linesPanel, { attributes: true, attributeFilter: ["hidden"] });
 let lineListShown = "";
 const lineMoney = new LineMoney(sendCommand);
 /** 駅の名前。地図に出している施設の名前を引き、まだ名前がないあいだは「駅」とする。 */
@@ -2946,10 +2975,23 @@ function stopLabel(min: Tile): string {
     ? stationLabel(min)
     : (labels.roadNameAt(min) ?? "道路");
 }
+/** 狭い画面では路線のパネルが地図を覆うので、地図を押す道具を持ったら閉じる。 */
+function showMapForLine(): void {
+  if (!roomForLines.matches) {
+    linesPopover.close();
+  }
+}
 /** 路線の一覧を書き直す。中身が変わっていないときは、押している途中のボタンを作り直さない。 */
 function showLines(): void {
-  updateLinesPanel();
   const lines = [...railLines, ...busNetwork.lines];
+  if (!lines.some((l) => lineKey(l) === openLine)) {
+    openLine = null;
+  }
+  linesButton.hidden = lines.length === 0;
+  linesButton.dataset.mark = linesMark(lines);
+  if (lines.length === 0 && linesPopover.isOpen()) {
+    linesPopover.close();
+  }
   const extending = lineDraft.extend ?? busDraft.extend;
   const key = JSON.stringify([
     lines,
@@ -2975,6 +3017,7 @@ function showLines(): void {
         }
         showLines();
         updatePreview();
+        showMapForLine();
       }
     },
     insert: (line: LineRef) => {
@@ -2984,11 +3027,13 @@ function showLines(): void {
         lineDraft = { ...EMPTY_DRAFT, insert: { line, after: null } };
         showLines();
         updatePreview();
+        showMapForLine();
       }
     },
+    open: setOpenLine,
   };
   const inserting = lineDraft.insert?.line ?? null;
-  renderLines(lineList, lines, stationLabel, extending, inserting, handlers, lineMoney);
+  renderLines(lineList, lines, stationLabel, extending, inserting, openLine, handlers, lineMoney);
 }
 // 駅の名前は、地図の名前の置き場所を求めたあとに決まるので、遅れて届いたぶんを直す
 setInterval(showLines, 1000);
@@ -3100,6 +3145,16 @@ function cancelTool(keepBreaks = false): void {
   updatePreview();
 }
 
+/** 主題図を、持っている道具、路線のパネル、選んだものの順に決めて、変わっていれば当てる。 */
+function followTheme(): void {
+  const next = toolTheme(tool) ?? (linesPanel.hidden ? chosenTheme : "transit");
+  if (next !== theme) {
+    theme = next;
+    showThemeButton(theme);
+    applyTheme();
+  }
+}
+
 function selectTool(next: Tool, button: HTMLButtonElement): void {
   tool = next;
   // 道具は地図の外で選ぶので、前に通ったマスの見積もりを出さない。地図に入れば決まる
@@ -3129,18 +3184,12 @@ function selectTool(next: Tool, button: HTMLButtonElement): void {
     }
   }
   mapCanvas.dataset.tool = button.dataset.tool;
-  updateLinesPanel();
   manualRotation = null;
   if (renderer !== null) {
     renderer.showZonable = next.kind === "zone";
   }
   closeInspector();
-  const nextTheme = toolTheme(next) ?? chosenTheme;
-  if (nextTheme !== theme) {
-    theme = nextTheme;
-    showThemeButton(theme);
-    applyTheme();
-  }
+  followTheme();
   // 前の道具の結果を、次の道具の結果と取り違えないようにする
   clearToolMessage();
   cancelTool(next.kind === "rail" || next.kind === "line");
@@ -3278,7 +3327,6 @@ function escapeOnce(): void {
     return;
   }
   closeEscapePanels();
-  updateLinesPanel();
   const view = toolButtons.find((b) => b.dataset.tool === "none");
   // 開発用の道具は tool には出ないので、選んでいるボタンの名前で見分ける
   if (mapCanvas.dataset.tool !== "none" && view !== undefined) {
@@ -3683,7 +3731,6 @@ for (const { toggle, menu } of toolGroups) {
       // 通知センターもこの札を押すので、フォーカスが札にあったかも見る
       const byKeyboard = event.detail === 0 && menu.contains(document.activeElement);
       popovers.closeAll();
-      updateLinesPanel();
       if (byKeyboard) {
         toggle.focus();
       }
@@ -3976,6 +4023,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
       updatePreview();
     }
     renderer?.roads.setRailLines(lineMeshesLast);
+    const making = lineDraft.pending !== null;
     lineDraft = adoptCreated(lineDraft, railLines, knownLines);
     // 延ばしていた路線が消えるか、環状になったら、延ばすのをやめる
     if (lineDraft.extend !== null) {
@@ -3992,6 +4040,13 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
       lineDraft = EMPTY_DRAFT;
     }
     showLines();
+    if (making && lineDraft.extend !== null) {
+      // 引いただけでは 1 本も走らないので、本数を決める所を見せる。狭い画面では地図を覆うので、ボタンの印だけにする
+      setOpenLine(lineKey(lineDraft.extend));
+      if (roomForLines.matches) {
+        linesPopover.open();
+      }
+    }
     if (tool.kind === "line") {
       updatePreview();
     }

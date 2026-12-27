@@ -1,7 +1,9 @@
 // どの幅でも、帯と地図の部品のボタンが覆われず、開いた欄どうしが重ならないことを確かめる。
 
 import type { Page } from "@playwright/test";
-import { chooseLayer } from "../scripts/ui.ts";
+import { openLines } from "../scripts/ui.ts";
+import { ROAD } from "./cities.ts";
+import type { Command } from "./city.ts";
 import { afterFrames, expect, test } from "./fixtures.ts";
 
 const WIDTHS = [1280, 1201, 1041, 1000, 900, 860, 780, 640, 500, 390, 360];
@@ -38,20 +40,22 @@ const longStatus = (page: Page) =>
       "できなかった：ほかの建物か道路と重なる。空いた土地か、道路のない所を選ぶと置ける";
   });
 
-/** 路線の一覧を、駅の多い路線の幅で出し、いちばん幅の広い公共交通の凡例を選ぶ。 */
-const linesPanel = async (page: Page) => {
-  await chooseLayer(page, "transit");
-  await page.keyboard.press("Escape");
-  await page.locator("#lines-panel").evaluate((el) => {
-    // 路線のない街では、画面が 1 秒ごとに一覧を隠し直すので、写しを置く
-    const copy = el.cloneNode(true) as HTMLElement;
-    el.replaceWith(copy);
-    copy.hidden = false;
-    copy.append("駅の名前の長い路線".repeat(12));
-  });
-};
+/** バスの路線が 10 本ある街。路線のパネルが、中身を送れる高さまで伸びる。 */
+const MANY_LINES: Command[] = [
+  ROAD,
+  ...Array.from(
+    { length: 10 },
+    (_, i): Command => ({ type: "CreateBusLine", from: [16, 32], to: [48 - i, 32] }),
+  ),
+];
 
-const STATES: { name: string; open: ((page: Page) => Promise<void>)[]; shown: string[] }[] = [
+const STATES: {
+  name: string;
+  /** 始まりの街。なければ新しい街。 */
+  city?: Command[];
+  open: ((page: Page) => Promise<void>)[];
+  shown: string[];
+}[] = [
   { name: "詳細", open: [details], shown: ["#hud-details"] },
   { name: "収支", open: [finance], shown: ["#finance"] },
   { name: "道路の 2 段目", open: [press('button[data-menu="road"]')], shown: ["#menu-road"] },
@@ -78,7 +82,19 @@ const STATES: { name: string; open: ((page: Page) => Promise<void>)[]; shown: st
   },
   { name: "信号の 2 段目", open: [press('button[data-menu="signal"]')], shown: ["#menu-signal"] },
   { name: "長い見積もりと凡例", open: [longStatus], shown: ["#tool-status", "#theme-legend"] },
-  { name: "路線の一覧と凡例", open: [linesPanel], shown: ["#lines-panel"] },
+  { name: "路線のパネル", city: MANY_LINES, open: [openLines], shown: ["#lines-panel"] },
+  {
+    name: "長い見積もりと路線のパネル",
+    city: MANY_LINES,
+    open: [longStatus, openLines],
+    shown: ["#tool-status", "#lines-panel"],
+  },
+  {
+    name: "検査の欄と路線のパネル",
+    city: MANY_LINES,
+    open: [inspector, openLines],
+    shown: ["#lines-panel"],
+  },
   { name: "レイヤー", open: [press("#layers-open")], shown: ["#layer-panel"] },
   { name: "通知センター", open: [notices], shown: ["#notice-panel"] },
   // 狭い幅では、一覧が検査の欄や詳細の欄を隠す
@@ -123,7 +139,7 @@ function measure(page: Page) {
     };
     const covered = [
       ...document.querySelectorAll<HTMLElement>(
-        "#hudbar button, #toolbar button, #map-controls button, #notice-bell, #share-open, #feedback-open, .tool-menu button, #layer-panel button",
+        "#hudbar button, #toolbar button, #map-controls .map-button, #notice-bell, #share-open, #feedback-open, .tool-menu button, #layer-panel button",
       ),
     ]
       .filter((b) => {
@@ -144,6 +160,7 @@ function measure(page: Page) {
       "#finance",
       "#inspector",
       "#layer-panel",
+      "#lines-panel",
       "#theme-legend",
       "#notices",
       "#notice-panel",
@@ -183,9 +200,13 @@ function measure(page: Page) {
   });
 }
 
-for (const { name, open, shown } of STATES) {
+for (const { name, city, open, shown } of STATES) {
   test(`${name}を開いても、どの幅でも部品が重ならない`, async ({ page, game }) => {
-    await game.start();
+    if (city === undefined) {
+      await game.start();
+    } else {
+      await game.open(city, 16);
+    }
     for (const step of open) {
       await step(page);
     }
