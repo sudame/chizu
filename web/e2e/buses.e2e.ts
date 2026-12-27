@@ -62,7 +62,7 @@ test("バス通りの道具を持つと、バスの通る道が地図に出て�
 }) => {
   await game.open([ROAD, OTHER_ROAD, ...BUS_LINE], 16);
   await pickTool(page, "upgrade-Bus");
-  // 車のいない街なので、バスの通る道はあっても、混む道はない
+  // 車のいない街なので、バスの通る道はあっても、長く待たされる道はない
   await expect(game.map).toHaveAttribute("data-bus-streets", "0/1");
   await game.hoverTile(30, 32);
   const tag = page.locator("#cursor-tag");
