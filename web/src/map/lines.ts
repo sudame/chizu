@@ -2,7 +2,15 @@
 // 路線は中核の `RailLine` で、駅の並びと、通る線路を持つ。色は路線の添え字の順に 8 色を回して当てる。
 
 import { hex } from "./palette.ts";
-import { coursePieces, type NodeCuts, pieceOffsets, ribbon } from "./rail-course.ts";
+import {
+  coursePieces,
+  isHigh,
+  type NodeCuts,
+  pieceOffsets,
+  type RailEnd,
+  railEnds,
+  ribbon,
+} from "./rail-course.ts";
 import { Geometry, type Tile } from "./roads.ts";
 
 /** 路線の色。路線の添え字の順に当てる。車の色の表と、道路と信号の色から離してある（docs/design.md の 3.10 の 8）。 */
@@ -30,6 +38,8 @@ export const LINE_COLOR_NAMES: readonly string[] = [
 
 /** chizu-wasm の rail_lines の、路線ごとの見出しの数の個数。 */
 export const LINE_HEADER = 26;
+/** rail_lines の、路線が通る線路 1 本の数の個数。 */
+const LINE_TRACK_STRIDE = 5;
 /** 本数の上限。chizu-core の MAX_LINE_TRAINS と同じ。 */
 export const MAX_LINE_TRAINS = 16;
 
@@ -89,7 +99,7 @@ export type RailLineInfo = {
   /** 駅の並び。駅の敷地の min のマスで指す。 */
   stations: Tile[];
   /** 通る線路（重ならないもの）。 */
-  tracks: { a: Tile; b: Tile }[];
+  tracks: { a: RailEnd; b: RailEnd }[];
   /** 待てる所の数。2 つ未満だと上限は 0 になる。 */
   waitPlaces: number;
   /** 上限が 0 のとき、進路を共有しているほかの路線。上限が 0 でなければ空。 */
@@ -135,7 +145,7 @@ export function parseLines(data: ArrayLike<number>): RailLineInfo[] {
     const stationCount = at(9);
     const trackCount = at(10);
     const sharedCount = at(12);
-    const sharedAt = i + LINE_HEADER + stationCount * 2 + trackCount * 4;
+    const sharedAt = i + LINE_HEADER + stationCount * 2 + trackCount * LINE_TRACK_STRIDE;
     const end = sharedAt + sharedCount * 2;
     if (end > data.length) {
       break;
@@ -145,13 +155,11 @@ export function parseLines(data: ArrayLike<number>): RailLineInfo[] {
       const p = i + LINE_HEADER + k * 2;
       stations.push({ x: data[p] ?? 0, y: data[p + 1] ?? 0 });
     }
-    const tracks: { a: Tile; b: Tile }[] = [];
+    const tracks: RailLineInfo["tracks"] = [];
     for (let k = 0; k < trackCount; k++) {
-      const p = i + LINE_HEADER + stationCount * 2 + k * 4;
-      tracks.push({
-        a: { x: data[p] ?? 0, y: data[p + 1] ?? 0 },
-        b: { x: data[p + 2] ?? 0, y: data[p + 3] ?? 0 },
-      });
+      const p = i + LINE_HEADER + stationCount * 2 + k * LINE_TRACK_STRIDE;
+      const n = (i: number) => data[p + i] ?? 0;
+      tracks.push(railEnds(n(0), n(1), n(2), n(3), n(4)));
     }
     const sharedWith: LineRef[] = [];
     for (let k = 0; k < sharedCount; k++) {
@@ -238,6 +246,9 @@ export type LineMeshes = {
   far: Geometry;
   /** 寄りと細部。 */
   near: Geometry;
+  /** 高架と坂の上の、引きと標準、寄りと細部。 */
+  highFar: Geometry;
+  highNear: Geometry;
 };
 
 /**
@@ -248,7 +259,12 @@ export type LineMeshes = {
 export function lineMeshes(lines: readonly RailLineInfo[], cuts: NodeCuts = new Map()): LineMeshes {
   const live = lines.filter((l) => !l.stopped && l.tracks.length > 0);
   const origin = live[0]?.tracks[0]?.a ?? { x: 0, y: 0 };
-  const meshes: LineMeshes = { far: new Geometry(origin), near: new Geometry(origin) };
+  const meshes: LineMeshes = {
+    far: new Geometry(origin),
+    near: new Geometry(origin),
+    highFar: new Geometry(origin),
+    highNear: new Geometry(origin),
+  };
   // 線路ごとに通る路線の添え字を集める。向きによらず同じ線路として数える
   const key = (a: Tile, b: Tile) => {
     const first = a.x < b.x || (a.x === b.x && a.y <= b.y);
@@ -287,8 +303,11 @@ export function lineMeshes(lines: readonly RailLineInfo[], cuts: NodeCuts = new 
       const half = Math.min(...piece.tracks.map((t) => lanes[t.track]?.half ?? LINE_HALF));
       const nearHalf = Math.min(LINE_NEAR_HALF, half);
       const k = nearHalf / half;
-      ribbon(meshes.far, piece, from, to, half, color, LINE_MIN_PX);
-      ribbon(meshes.near, piece, from * k, to * k, nearHalf, color, LINE_NEAR_MIN_PX);
+      const [far, near] = isHigh(piece)
+        ? [meshes.highFar, meshes.highNear]
+        : [meshes.far, meshes.near];
+      ribbon(far, piece, from, to, half, color, LINE_MIN_PX);
+      ribbon(near, piece, from * k, to * k, nearHalf, color, LINE_NEAR_MIN_PX);
     }
   }
   return meshes;

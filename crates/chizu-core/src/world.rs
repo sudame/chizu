@@ -18,7 +18,7 @@ use crate::movement::{Mover, SidewalkPos, Trips};
 use crate::network::{FlowChange, Line, Network, TILE_MM, TURN_LANE_COST, road_cost};
 use crate::policy::{Policies, Policy};
 use crate::public_service::PublicState;
-use crate::rail::{LineId, Rail, StationId, rail_cost};
+use crate::rail::{LineId, Rail, RailPlan, StationId};
 use crate::rng::{RngPurpose, mix_words};
 use crate::routing::{AstarRouter, BAND_TICKS, Delays, GraphError, strands_cars};
 use crate::schedule::bucket_at;
@@ -163,10 +163,14 @@ pub enum DenyReason {
     NoTurnLaneArm = 43,
     /// 腕の右折レーンが、もうその状態になっている。
     TurnLaneUnchanged = 44,
+    /// 線路の坂を置く長さがない。
+    RampTooShort = 45,
+    /// 坂が、道路かほかの線路にかかる。坂の途中は、下も上も通れない。
+    RampBlocked = 46,
 }
 
 impl DenyReason {
-    pub const ALL: [DenyReason; 45] = [
+    pub const ALL: [DenyReason; 47] = [
         DenyReason::NotOwned,
         DenyReason::Water,
         DenyReason::NotEnoughMoney,
@@ -212,6 +216,8 @@ impl DenyReason {
         DenyReason::OneWayTraps,
         DenyReason::NoTurnLaneArm,
         DenyReason::TurnLaneUnchanged,
+        DenyReason::RampTooShort,
+        DenyReason::RampBlocked,
     ];
 
     pub fn index(self) -> usize {
@@ -459,7 +465,8 @@ impl World {
     }
 
     /// マスの使い道を道路と線路の網に合わせて書き直し、変えたチャンクの版を上げる。メモリにないチャンクのマスは飛ばす。
-    /// 道路と線路の両方が通れば踏切、道路だけなら道路、駅の敷地なら駅、線路だけなら線路、どれでもなければ空きにする。
+    /// 道路と線路の両方が通れば踏切、道路だけなら道路、駅の敷地なら駅、線路だけなら線路、上を高架が通るだけなら
+    /// 高架の下、どれでもなければ空きにする。
     /// 線路の網の踏切の一覧もそろえる。
     fn sync_road_tiles(&mut self, tiles: impl IntoIterator<Item = TilePos>) {
         let tiles: Vec<TilePos> = tiles.into_iter().collect();
@@ -484,6 +491,8 @@ impl World {
                 TileUse::Station
             } else if self.rail.is_rail_tile(t) {
                 TileUse::Rail
+            } else if self.rail.is_under_viaduct(t) {
+                TileUse::Viaduct
             } else {
                 TileUse::Empty
             };
@@ -573,8 +582,11 @@ impl World {
                                 partly = true;
                                 blocked_by_building += 1;
                             }
-                            // 線路と踏切のマスも、道路のマスと同じく区画を載せる所ではない。
-                            TileUse::Road | TileUse::Rail | TileUse::Crossing => {}
+                            // 線路と踏切と高架の下のマスも、道路のマスと同じく区画を載せる所ではない。
+                            TileUse::Road
+                            | TileUse::Rail
+                            | TileUse::Crossing
+                            | TileUse::Viaduct => {}
                             TileUse::Empty => {
                                 partly = true;
                                 blocked_otherwise += 1;
@@ -748,18 +760,19 @@ impl World {
 
     /// 線路を引く。土地と所持金は道路と同じく確かめる。道路のマスと、駅と施設のマスは通れない。
     /// 駅のマスは、駅の線路の端のマスで線路を始めるか終えるときだけ通れる。建物のマスを通れば、その建物は取り壊す。
-    fn build_rail(&mut self, from: TilePos, to: TilePos) -> ApplyOutcome {
+    fn build_rail(&mut self, from: TilePos, to: TilePos, layer: Layer) -> ApplyOutcome {
         let Ok(line) = Line::between(from, to) else {
             return ApplyOutcome::Rejected;
         };
-        let cost = match self.check_build_rail(&line) {
+        let plan = self.rail.plan_rail(&line, layer);
+        let cost = match self.check_rail_plan(&plan) {
             Ok(cost) => cost,
             Err(reason) => return ApplyOutcome::Denied(reason),
         };
         let extra = self
-            .check_rail_crossings(&line)
+            .check_rail_crossings(&plan)
             .expect("確かめた踏切が置けない");
-        if let Err(reason) = self.rail.build_rail(&line, &extra) {
+        if let Err(reason) = self.rail.build_plan(&plan, &extra) {
             return ApplyOutcome::Denied(reason);
         }
         self.money = self.money - cost;
@@ -768,10 +781,25 @@ impl World {
         ApplyOutcome::Applied
     }
 
-    /// 線路を引けるかを、状態を変えずに調べる。引けるなら建設費を返す。
-    /// 画面が引く前に理由と費用を示すために公開してあり、`BuildRail` の適用と同じ順で調べる。
+    /// 線路を地上に引けるかを、状態を変えずに調べる。引けるなら建設費を返す。
     pub fn check_build_rail(&self, line: &Line) -> Result<Money, DenyReason> {
-        line.tiles().try_for_each(|t| self.check_buildable(t))?;
+        self.check_rail_plan(&self.rail.plan_rail(line, Layer::Ground))
+    }
+
+    /// 計画のとおりに線路を引けるかを、状態を変えずに調べる。引けるなら建設費を返す。
+    /// 画面が引く前に理由と費用を示すために公開してあり、`BuildRail` と `BuildElevatedRail` の適用と同じ順で調べる。
+    ///
+    /// 高架は、道路（高速道路と交差点も）、線路、水辺の上を越えられる。駅と施設の上は通れず、建物は地上の線路と
+    /// 同じく取り壊す。道路の真上に沿って走ることはできない。下の道路が見えなくなるためである。
+    pub fn check_rail_plan(&self, plan: &RailPlan) -> Result<Money, DenyReason> {
+        let line = &plan.line;
+        (0..=line.len).try_for_each(|k| match self.check_buildable(line.tile(k)) {
+            Err(DenyReason::Water) if plan.is_overhead(k) => Ok(()),
+            r => r,
+        })?;
+        if plan.level().is_none() {
+            return Err(DenyReason::RampTooShort);
+        }
         let blocked = (0..=line.len).any(|k| {
             let t = line.tile(k);
             match self.tile_state(t).map(|(_, u)| u) {
@@ -784,7 +812,8 @@ impl World {
                     | TileUse::Building
                     | TileUse::Rail
                     | TileUse::Road
-                    | TileUse::Crossing,
+                    | TileUse::Crossing
+                    | TileUse::Viaduct,
                 )
                 | None => false,
             }
@@ -792,17 +821,37 @@ impl World {
         if blocked {
             return Err(DenyReason::Occupied);
         }
-        // 道路とマスの角で交わる線路は、踏切にできないので断る。
-        if self.network.crosses_corner(line) {
-            return Err(DenyReason::CornerCrossing);
+        // 坂の途中は、道路を通さない。
+        let on_road = |k: &u64| self.network.is_road_tile(line.tile(*k));
+        if (0..=line.len).any(|k| plan.is_inside_ramp(k) && on_road(&k))
+            || plan.ramp_lines().any(|l| self.network.crosses_corner(&l))
+        {
+            return Err(DenyReason::RampBlocked);
         }
-        // 道路を横切るマスは、踏切の決まりを満たすときだけ通れる。
-        let extra = self.check_rail_crossings(line)?;
-        let cost = rail_cost(line);
+        let extra = match plan.layer {
+            Layer::Elevated => {
+                if self.network.shares_steps(line) {
+                    return Err(DenyReason::Occupied);
+                }
+                BTreeSet::new()
+            }
+            Layer::Ground | Layer::Underground => {
+                // 道路とマスの角で交わる線路は、踏切にできないので断る。
+                if plan
+                    .level_line()
+                    .is_some_and(|l| self.network.crosses_corner(&l))
+                {
+                    return Err(DenyReason::CornerCrossing);
+                }
+                // 道路を横切るマスは、踏切の決まりを満たすときだけ通れる。
+                self.check_rail_crossings(plan)?
+            }
+        };
+        let cost = plan.cost();
         if self.money < cost {
             return Err(DenyReason::NotEnoughMoney);
         }
-        self.rail.check_rail(line, &extra)?;
+        self.rail.check_plan(plan, &extra)?;
         Ok(cost)
     }
 
@@ -1129,6 +1178,7 @@ impl World {
                     | Command::UpgradeRoad { .. }
                     | Command::SetOneWay { .. }
                     | Command::BuildRail { .. }
+                    | Command::BuildElevatedRail { .. }
                     | Command::Bulldoze { .. }
                     // 停まれる所は停止線から測り、停止線の位置は横断歩道の有無で変わる。
                     | Command::SetCrosswalk { .. }
@@ -1157,6 +1207,7 @@ impl World {
             | Command::UpgradeRoad { .. }
             | Command::SetOneWay { .. }
             | Command::BuildRail { .. }
+            | Command::BuildElevatedRail { .. }
             | Command::CreateLine { .. }
             | Command::ExtendLine { .. }
             | Command::InsertLineStation { .. }
@@ -1214,7 +1265,8 @@ impl World {
             Command::BuildRoad { from, to, kind } => self.build_road(from, to, kind),
             Command::UpgradeRoad { from, to, kind } => self.upgrade_road(from, to, kind),
             Command::SetOneWay { from, to, on } => self.set_one_way(from, to, on),
-            Command::BuildRail { from, to } => self.build_rail(from, to),
+            Command::BuildRail { from, to } => self.build_rail(from, to, Layer::Ground),
+            Command::BuildElevatedRail { from, to } => self.build_rail(from, to, Layer::Elevated),
             Command::CreateLine { from, to } => {
                 outcome(self.rail.create_line(from, to).map(|_| ()))
             }
@@ -1638,10 +1690,12 @@ mod tests {
             | DenyReason::OneWayUnchanged
             | DenyReason::OneWayTraps
             | DenyReason::NoTurnLaneArm
-            | DenyReason::TurnLaneUnchanged => DenyReason::ALL.contains(&r),
+            | DenyReason::TurnLaneUnchanged
+            | DenyReason::RampTooShort
+            | DenyReason::RampBlocked => DenyReason::ALL.contains(&r),
         };
         assert!(DenyReason::ALL.into_iter().all(listed));
-        assert_eq!(DenyReason::ALL.len(), 45);
+        assert_eq!(DenyReason::ALL.len(), 47);
     }
     use crate::command::MAX_TAX_PERMILLE;
 

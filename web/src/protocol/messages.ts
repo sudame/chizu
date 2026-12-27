@@ -108,6 +108,8 @@ export type CommandMessage =
   | { kind: "SetOneWay"; fromX: number; fromY: number; toX: number; toY: number; on: boolean }
   /** 線路を (fromX, fromY) から (toX, toY) の直線に引く。駅の線路は駅を置くと同時にできる。 */
   | { kind: "BuildRail"; fromX: number; fromY: number; toX: number; toY: number }
+  /** 線路を高架で引く。端が地上の線路に重なれば、そこが坂になってつながる。 */
+  | { kind: "BuildElevatedRail"; fromX: number; fromY: number; toX: number; toY: number }
   | { kind: "Bulldoze"; minX: number; minY: number; maxX: number; maxY: number }
   | {
       kind: "PaintZone";
@@ -185,7 +187,7 @@ export type Outcome = "Applied" | "AppliedPartly" | "Denied" | "Rejected" | "Not
 /** 区間 1 本の数の個数。chizu-wasm の road_segments と同じ。 */
 export const SEGMENT_STRIDE = 6;
 /** 線路 1 本の数の個数。chizu-wasm の rail_tracks と同じ。 */
-export const RAIL_TRACK_STRIDE = 7;
+export const RAIL_TRACK_STRIDE = 8;
 /** 踏切 1 つの数の個数。chizu-wasm の rail_crossings と同じ。 */
 export const RAIL_CROSSING_STRIDE = 7;
 /** 駅 1 つの数の個数。chizu-wasm の rail_stations と同じ。 */
@@ -314,8 +316,8 @@ export type MainToWorker =
   | { kind: "probe-service"; service: ServiceName; x: number; y: number }
   /** マス (x, y) にある建物か施設の様子を中核に問い合わせる。 */
   | { kind: "inspect"; query: InspectQuery }
-  /** 線路を (x0, y0) から (x1, y1) に引けるかと建設費を、状態を変えずに中核に問い合わせる。 */
-  | { kind: "probe-rail"; x0: number; y0: number; x1: number; y1: number }
+  /** 線路を (x0, y0) から (x1, y1) に、地上か高架（high）で引けるかと建設費を、状態を変えずに中核に問い合わせる。 */
+  | { kind: "probe-rail"; x0: number; y0: number; x1: number; y1: number; high: boolean }
   /**
    * マス (x, y) を指したときに決まるバスの停留所を中核に問い合わせる。停留所を動かしているときは、その添え字と世代を
    * moving に並べる。動かしていなければ空にする。
@@ -421,7 +423,7 @@ export type WorkerToMain =
     }
   /**
    * probe-rail の答え。x0〜y1 は問い合わせの写しで、reason は引けない理由の文（引けるなら null）、
-   * cost は建設費（直線の形が正しくないときは 0）。
+   * cost は建設費（直線の形が正しくないときは 0）、ramps は始点の側と終点の側の坂の長さ（マス。坂にならなければ 0）。
    */
   | {
       kind: "rail-probe";
@@ -429,8 +431,10 @@ export type WorkerToMain =
       y0: number;
       x1: number;
       y1: number;
+      high: boolean;
       reason: string | null;
       cost: number;
+      ramps: [number, number];
     }
   /** probe-road の答え。key は問い合わせの写し、info は chizu-wasm の road_probe の数の並び（road-probe.ts が読む）。 */
   | { kind: "road-probe"; key: string; info: number[] }
@@ -796,8 +800,12 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
         Number.isInteger(v.y0) &&
         Number.isInteger(v.x1) &&
         Number.isInteger(v.y1) &&
+        typeof v.high === "boolean" &&
         (v.reason === null || typeof v.reason === "string") &&
-        typeof v.cost === "number"
+        typeof v.cost === "number" &&
+        Array.isArray(v.ramps) &&
+        v.ramps.length === 2 &&
+        v.ramps.every((n) => Number.isInteger(n))
       );
     case "road-probe":
       return (

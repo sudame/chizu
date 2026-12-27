@@ -258,6 +258,10 @@ pub fn parse(
             from: tile(&field, "fromX", "fromY")?,
             to: tile(&field, "toX", "toY")?,
         }),
+        "BuildElevatedRail" => Ok(Command::BuildElevatedRail {
+            from: tile(&field, "fromX", "fromY")?,
+            to: tile(&field, "toX", "toY")?,
+        }),
         "CreateLine" => {
             let station = |x, y| -> Result<StationId, InputError> {
                 station_at(tile(&field, x, y)?).ok_or(InputError::NoStation)
@@ -893,19 +897,20 @@ mod tests {
 
     #[test]
     fn accepts_build_rail() {
-        let rail = object(&[
-            ("kind", Field::Text("BuildRail".into())),
-            ("fromX", Field::Number(1.0)),
-            ("fromY", Field::Number(2.0)),
-            ("toX", Field::Number(9.0)),
-            ("toY", Field::Number(2.0)),
-        ]);
+        let rail = |kind: &str| {
+            object(&[
+                ("kind", Field::Text(kind.into())),
+                ("fromX", Field::Number(1.0)),
+                ("fromY", Field::Number(2.0)),
+                ("toX", Field::Number(9.0)),
+                ("toY", Field::Number(2.0)),
+            ])
+        };
+        let (from, to) = (TilePos::new(1, 2), TilePos::new(9, 2));
+        assert_eq!(rail("BuildRail"), Ok(Command::BuildRail { from, to }));
         assert_eq!(
-            rail,
-            Ok(Command::BuildRail {
-                from: TilePos::new(1, 2),
-                to: TilePos::new(9, 2),
-            })
+            rail("BuildElevatedRail"),
+            Ok(Command::BuildElevatedRail { from, to })
         );
         assert_eq!(
             object(&[("kind", Field::Text("BuildRail".into()))]),

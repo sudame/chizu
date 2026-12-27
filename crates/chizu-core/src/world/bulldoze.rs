@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::World;
+use crate::chunk::Layer;
 use crate::network::Line;
 use crate::tile::{TilePos, TileRect};
 
@@ -107,8 +108,9 @@ impl World {
             .iter()
             .flat_map(Line::tiles)
             .filter(|t| {
-                rail.tracks_through(*t)
+                [Layer::Ground, Layer::Elevated]
                     .iter()
+                    .flat_map(|l| rail.tracks_on(*l, *t))
                     .all(|id| track_ids.contains(id))
             })
             .collect();

@@ -92,7 +92,7 @@ export class LineMoney {
       minus.disabled = shown <= 0;
       plus.disabled = shown >= MAX_FARE;
       const people = stat.dayBoarded.toLocaleString("ja-JP");
-      riders.lastChild?.replaceWith(people);
+      riders.lastChild?.replaceWith(`乗客 ${people}`);
       riders.title = `直近 24 時間に乗った人 ${people}`;
       riders.ariaLabel = riders.title;
       income.style.setProperty("--v", barShare(stat.dayFares, widest).toFixed(3));

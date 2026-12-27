@@ -56,6 +56,15 @@ describe("inspectCard", () => {
     expect(html).toContain("約 25 分");
   });
 
+  it("通う人がいなければ、行き先の帯を通勤とは書かない", () => {
+    const purpose = '<span class="word">通勤</span><b>';
+    const links = DETAIL.links.filter((l) => l.role !== "commute");
+    expect(inspectCard(HOME, DETAIL)).toContain(purpose);
+    const html = inspectCard(HOME, { ...DETAIL, links });
+    expect(html).toContain('<span class="word">用事</span>');
+    expect(html).not.toContain(purpose);
+  });
+
   it("届いていない水道を目立たせる", () => {
     const html = inspectCard(HOME, DETAIL);
     expect(html).toContain('class="supply ok" title="電気が届いている"');

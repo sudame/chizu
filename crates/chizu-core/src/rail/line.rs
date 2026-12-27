@@ -1521,6 +1521,7 @@ impl Rail {
     /// その列車は、読み戻した状態を保存したときと同じに保つため、ここでは消さず、次の tick に
     /// [`Rail::step_with`] が消す。
     pub(crate) fn restore_plans(&mut self) {
+        self.restore_high();
         self.replan();
     }
 

@@ -1,4 +1,5 @@
-// 検査の欄の絵。押したものの暮らしぶりを、顔、人の形、棒、絵と数で見せる。文の説明は title と aria-label に置く。
+// 検査の欄の絵。押したものの暮らしぶりを、顔、人の形、棒、絵と数で見せる。絵だけでは何の数か決まらないので、
+// 短い言葉を横に添える。長い説明は title と aria-label に置く。
 // 中身は数と、このファイルの決まった文だけから作るので、HTML の文字列で組み立てる。
 
 import { BURN_MINUTES, BURNING_MINUTE_TICKS, type Burning, savedLikely } from "./fires.ts";
@@ -55,13 +56,23 @@ const STAGE_NAMES: Record<LifeStage, string> = {
   elder: "高齢者",
 };
 
-/** 絵と数の小さな組。 */
-export const stat = (name: string, value: string, title: string, extra = "", unit = "") =>
-  `<span class="stat ${extra}" title="${title}" role="img" aria-label="${title} ${value}${unit}">${icon(name)}<b>${value}${unit === "" ? "" : `<small>${unit}</small>`}</b></span>`;
+/** 絵の横に添える短い言葉。 */
+const wordOf = (word: string) => (word === "" ? "" : `<span class="word">${word}</span>`);
 
-/** 枠つきの棒。 */
-const gauge = (name: string, value: number, max: number, title: string, tone = "") =>
-  `<div class="gauge ${tone}" title="${title}" role="img" aria-label="${title} ${n(value)} / ${n(max)}">${icon(name)}` +
+/** 絵と数の小さな組。`word` は絵の横に出す短い言葉。 */
+export const stat = (
+  name: string,
+  value: string,
+  title: string,
+  extra = "",
+  unit = "",
+  word = "",
+) =>
+  `<span class="stat ${extra}" title="${title}" role="img" aria-label="${title} ${value}${unit}">${icon(name)}${wordOf(word)}<b>${value}${unit === "" ? "" : `<small>${unit}</small>`}</b></span>`;
+
+/** 枠つきの棒。`word` は絵の横に出す短い言葉。 */
+const gauge = (name: string, value: number, max: number, title: string, word: string, tone = "") =>
+  `<div class="gauge ${tone}" title="${title}" role="img" aria-label="${title} ${n(value)} / ${n(max)}">${icon(name)}${wordOf(word)}` +
   `<span class="track"><i style="width: ${percent(value, max)}%"></i></span><b>${n(value)}<small>/${n(max)}</small></b></div>`;
 
 export const head = (mark: string, face: string) => `<div class="card-head">${mark}${face}</div>`;
@@ -75,22 +86,22 @@ function faceMark(h: Happiness | null): string {
     return "";
   }
   const tone = toneOf(h.total);
-  return `<span class="face ${tone}" title="幸福度" role="img" aria-label="幸福度 ${h.total}">${icon(`face-${tone}`)}<b>${h.total}</b></span>`;
+  return `<span class="face ${tone}" title="幸福度" role="img" aria-label="幸福度 ${h.total}">${icon(`face-${tone}`)}${wordOf("幸福度")}<b>${h.total}</b></span>`;
 }
 
 /** 幸福度の点を、絵を下に置いた縦の棒で並べる。低い点ほど短く、赤くなる。 */
 function partBars(h: Happiness): string {
-  const parts: [string, string, number][] = [
-    ["car", "通勤", h.commute],
-    ["plug", "電気と水道", h.services],
-    ["parking", "駐車場", h.parking],
-    ["coin", "暮らし向き", h.wealth],
-    ["leaf", "環境", h.environment],
-    ["health", "公共サービス", h.public],
+  const parts: [icon: string, title: string, word: string, score: number][] = [
+    ["car", "通勤", "通勤", h.commute],
+    ["plug", "電気と水道", "電気・水", h.services],
+    ["parking", "駐車場", "駐車場", h.parking],
+    ["coin", "暮らし向き", "暮らし", h.wealth],
+    ["leaf", "環境", "環境", h.environment],
+    ["health", "公共サービス", "公共", h.public],
   ];
   const bars = parts.map(
-    ([name, title, v]) =>
-      `<span class="part ${toneOf(v)}" title="${title} ${v}" role="img" aria-label="${title} ${v}"><span class="slot"><i style="height: ${Math.max(v, 4)}%"></i></span>${icon(name)}</span>`,
+    ([name, title, word, v]) =>
+      `<span class="part ${toneOf(v)}" title="${title} ${v}" role="img" aria-label="${title} ${v}"><span class="slot"><i style="height: ${Math.max(v, 4)}%"></i></span>${icon(name)}${wordOf(word)}</span>`,
   );
   return `<div class="parts">${bars.join("")}</div>`;
 }
@@ -119,20 +130,22 @@ const emptyRoom = () => `<span class="household empty"></span>`;
 function placesRow(d: InspectDetail, order: readonly ("home" | "work" | "out")[]): string {
   const p = d.places;
   const names = {
-    home: ["home", "家にいる"],
-    work: ["briefcase", "職場にいる"],
-    out: ["bag", "出かけ先にいる"],
+    home: ["home", "家にいる", "在宅"],
+    work: ["briefcase", "職場にいる", "仕事"],
+    out: ["bag", "出かけ先にいる", "外出先"],
   } as const;
-  const still = order.map((k) => stat(names[k][0], n(p[k]), names[k][1], p[k] === 0 ? "none" : ""));
+  const still = order.map((k) =>
+    stat(names[k][0], n(p[k]), names[k][1], p[k] === 0 ? "none" : "", "", names[k][2]),
+  );
   const moving = (
     [
-      ["walk", p.walking, "歩いている"],
-      ["car", p.driving, "車に乗っている"],
-      ["rail", p.riding, "鉄道に乗っている"],
+      ["walk", p.walking, "歩いている", "徒歩"],
+      ["car", p.driving, "車に乗っている", "車"],
+      ["rail", p.riding, "鉄道に乗っている", "鉄道"],
     ] as const
   )
     .filter(([, v]) => v > 0)
-    .map(([name, v, title]) => stat(name, n(v), title, "moving"));
+    .map(([name, v, title, word]) => stat(name, n(v), title, "moving", "", word));
   return `<div class="places">${[...still, ...moving].join("")}</div>`;
 }
 
@@ -153,9 +166,10 @@ function commuteBand(d: InspectDetail, left: string, right: string): string {
   const time = d.commuteSeconds;
   const tone = d.happiness === null ? "" : toneOf(d.happiness.commute);
   const label = time === null ? "" : formatDuration(time);
+  const purpose = d.links.some((l) => l.role === "commute") ? "通勤" : "用事";
   return (
     `<button type="button" class="commute ${tone}" data-inspect-fit title="行き先をすべて見る" aria-label="行き先をすべて見る">` +
-    `<span class="ends">${left}</span><span class="way">${time === null ? "" : `<b>${label}</b>`}<i></i></span><span class="ends">${right}</span></button>`
+    `<span class="ends">${left}</span><span class="way">${wordOf(purpose)}${time === null ? "" : `<b>${label}</b>`}<i></i></span><span class="ends">${right}</span></button>`
   );
 }
 
@@ -173,13 +187,13 @@ function endChips(links: readonly InspectLink[], role: "commute" | "errand", ver
 
 function supplyRow(view: BuildingView): string {
   const one = (name: string, ok: boolean, title: string) =>
-    `<span class="supply ${ok ? "ok" : "missing"}" title="${title}が${ok ? "届いている" : "届いていない"}" role="img" aria-label="${title}が${ok ? "届いている" : "届いていない"}">${icon(name)}</span>`;
+    `<span class="supply ${ok ? "ok" : "missing"}" title="${title}が${ok ? "届いている" : "届いていない"}" role="img" aria-label="${title}が${ok ? "届いている" : "届いていない"}">${icon(name)}${wordOf(title)}</span>`;
   const { lot } = view;
   const spaces = lot.surface + lot.indoor;
   const parked = lot.surfaceParked + lot.indoorParked;
   return (
     `<div class="supplies">${one("bolt", view.power, "電気")}${one("drop", view.water, "水道")}` +
-    `${spaces === 0 ? "" : gauge("parking", parked, spaces, "停まっている車")}</div>`
+    `${spaces === 0 ? "" : gauge("parking", parked, spaces, "停まっている車", "駐車")}</div>`
   );
 }
 
@@ -198,7 +212,7 @@ function homeCard(view: BuildingView, d: InspectDetail): string {
           works,
         ),
     d.jobless > 0
-      ? `<div class="places">${stat("jobless", n(d.jobless), "職がない", "bad")}</div>`
+      ? `<div class="places">${stat("jobless", n(d.jobless), "職がない", "bad", "", "職がない")}</div>`
       : "",
     d.people > 0 ? placesRow(d, ["home", "work", "out"]) : "",
     d.happiness === null ? "" : partBars(d.happiness),
@@ -211,17 +225,17 @@ function workCard(view: BuildingView, d: InspectDetail): string {
   const [commuters, visitors] = travellers(d);
   return [
     head(zoneMark(code, view.level), faceMark(d.happiness)),
-    gauge("people", view.occupied, view.capacity, "働く人"),
+    gauge("people", view.occupied, view.capacity, "働く人", "働く人"),
     commuteBand(
       d,
       chip(1, commuters || visitors, commuters > 0 ? "働きに来る" : "用で来る"),
       `<span class="chip-end zone-${code}">${icon(zoneIcon(code))}</span>`,
     ),
-    `<div class="places">${stat("briefcase", n(d.places.work), "いま働いている")}${
+    `<div class="places">${stat("briefcase", n(d.places.work), "いま働いている", "", "", "仕事中")}${
       view.zone === "Commercial"
-        ? stat("bag", n(d.customers), "いま店にいる客")
+        ? stat("bag", n(d.customers), "いま店にいる客", "", "", "客")
         : d.customers > 0
-          ? stat("bag", n(d.customers), "いま用で来ている人")
+          ? stat("bag", n(d.customers), "いま用で来ている人", "", "", "来客")
           : ""
     }</div>`,
     supplyRow(view),
@@ -244,29 +258,33 @@ function facilityCard(view: FacilityView, d: InspectDetail | null): string {
     level === undefined
       ? ""
       : `<span class="pips" title="段 ${level}" role="img" aria-label="段 ${level}">${"<i></i>".repeat(level)}</span>`;
-  const upkeep = stat("coin", `−${n(view.upkeepPerDay)}`, "1 日の維持費");
+  const upkeep = stat("coin", `−${n(view.upkeepPerDay)}`, "1 日の維持費", "", "/日", "維持費");
   const body: string[] = [];
   if (view.public !== null) {
     const { served, capacity } = view.public;
-    body.push(gauge("people", served, capacity, "受け持つ住民", loadTone(served, capacity)));
+    body.push(
+      gauge("people", served, capacity, "受け持つ住民", "受け持ち", loadTone(served, capacity)),
+    );
   }
   if (view.parking !== null) {
     const { parked, rented, spaces } = view.parking;
-    body.push(gauge("car", parked, spaces, "停まっている車", loadTone(parked, spaces)));
-    body.push(gauge("key", rented, spaces, "世帯に貸した枠"));
+    body.push(gauge("car", parked, spaces, "停まっている車", "駐車", loadTone(parked, spaces)));
+    body.push(gauge("key", rented, spaces, "世帯に貸した枠", "貸した枠"));
   }
   if (view.service === "PowerPlant" || view.service === "WaterPump") {
     const [name, title] = view.service === "PowerPlant" ? ["bolt", "電気"] : ["drop", "水道"];
     body.push(
-      `<div class="places">${stat(name as string, n(view.capacity), `${title}の供給量`)}</div>`,
+      `<div class="places">${stat(name as string, n(view.capacity), `${title}の供給量`, "", "", "供給量")}</div>`,
     );
   }
   if (d !== null && isPark(view.service)) {
-    body.push(`<div class="places">${stat("walk", n(d.customers), "いま遊びに来ている人")}</div>`);
+    body.push(
+      `<div class="places">${stat("walk", n(d.customers), "いま遊びに来ている人", "", "", "来ている人")}</div>`,
+    );
   }
   if (d !== null && d.links.length > 0) {
     body.push(
-      `<button type="button" class="commute" data-inspect-fit title="つながる家をすべて見る" aria-label="つながる家をすべて見る"><span class="ends"><span class="chip-end zone-1" title="つながる家">${icon("home")}<b>${n(d.linkTotal)}</b></span></span><span class="way"><i></i></span><span class="ends">${facilityMark(view)}</span></button>`,
+      `<button type="button" class="commute" data-inspect-fit title="つながる家をすべて見る" aria-label="つながる家をすべて見る"><span class="ends"><span class="chip-end zone-1" title="つながる家">${icon("home")}<b>${n(d.linkTotal)}<small> 棟</small></b></span></span><span class="way"><i></i></span><span class="ends">${facilityMark(view)}</span></button>`,
     );
   }
   return head(facilityMark(view) + pips, upkeep) + body.join("");
@@ -301,8 +319,14 @@ export function burningCard({ ticksLeft, cover }: Burning, picture: string): str
     : `<button type="button" class="burning-fix" data-inspect-tool="service-FireHouse" title="消防分署の道具を持つ" aria-label="消防分署の道具を持つ">＋${picture}消防分署</button>`;
   return (
     `<div class="burning ${tone}">` +
-    gauge("fire", Math.ceil(left / BURNING_MINUTE_TICKS), BURN_MINUTES, "燃え終わるまでの分") +
-    `<span class="stat ${tone}" title="消し止める割合" role="img" aria-label="消し止める割合 ${cover}%">${icon("fire-truck")}<b>${cover}<small>%</small></b></span>${fix}</div>`
+    gauge(
+      "fire",
+      Math.ceil(left / BURNING_MINUTE_TICKS),
+      BURN_MINUTES,
+      "燃え終わるまでの分",
+      "残り分",
+    ) +
+    `<span class="stat ${tone}" title="消し止める割合" role="img" aria-label="消し止める割合 ${cover}%">${icon("fire-truck")}${wordOf("消せる")}<b>${cover}<small>%</small></b></span>${fix}</div>`
   );
 }
 

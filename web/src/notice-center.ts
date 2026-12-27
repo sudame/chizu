@@ -12,6 +12,18 @@ import { toolName, toolPictureOf } from "./tool-pictures.ts";
 // 通知センター。警告の知らせを、画面の隅の鐘の印と数の印、押すと開く一覧にまとめる。
 // 新しい知らせは、小さな札で 1 回だけ数秒知らせる。解けた知らせは一覧から消え、閉じた知らせは状態が変わるまで出し直さない。
 
+/** ボタンの絵の横に添える短い言葉。 */
+function word(text: string): HTMLElement {
+  const el = document.createElement("span");
+  el.className = "word";
+  el.textContent = text;
+  return el;
+}
+
+/** 直す道具のボタンの言葉。何をするボタンかが決まるものは、道具の名前より先に、することを書く。 */
+const fixWord = (tool: string) =>
+  tool === BUY_POWER_FIX ? "収支で買う" : tool === CONNECT_TOOL ? "道路でつなぐ" : toolName(tool);
+
 /** 移る先のマス。 */
 export type Target = { x: number; y: number };
 
@@ -248,7 +260,7 @@ export function setupNoticeCenter(
     const jumpButton = document.createElement("button");
     jumpButton.type = "button";
     jumpButton.className = "notice-jump";
-    jumpButton.append(icon("i-service"));
+    jumpButton.append(icon("i-service"), word("見る"));
     const close = document.createElement("button");
     close.type = "button";
     close.className = "notice-close";
@@ -338,10 +350,12 @@ export function setupNoticeCenter(
       button.dataset.fix = tool;
       button.title =
         tool === BUY_POWER_FIX
-          ? "収支の欄を開き、電気を街の外から買う政策を見せる"
-          : `${toolName(tool)}の道具を持つ`;
+          ? "収支で買う：収支の欄を開き、電気を街の外から買う政策を見せる"
+          : tool === CONNECT_TOOL
+            ? "道路でつなぐ：道路の道具を持つ"
+            : `${toolName(tool)}の道具を持つ`;
       button.setAttribute("aria-label", button.title);
-      button.append(toolPictureOf(tool));
+      button.append(toolPictureOf(tool), word(fixWord(tool)));
       return button;
     });
     for (const gone of old.values()) {
