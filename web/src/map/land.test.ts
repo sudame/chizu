@@ -1,22 +1,13 @@
 import { describe, expect, test } from "vitest";
-import { landBeside, landOffer } from "./land.ts";
+import { landBeside, landOffer, parseLand } from "./land.ts";
 
 /** x が 0 以下のチャンクを買ってあり、x が 3 以上は手元にない。 */
 const owned = (cx: number) => (cx >= 3 ? null : cx <= 0);
 const overview = { chunkPrice: 75_000, bought: 1, slots: 6, nextPopulation: 250 };
 
 test("買った土地に辺で接する、まだ買っていない土地を挙げる", () => {
-  const chunks = [-1, 0, 1, 2].flatMap((cx) =>
-    [-1, 0, 1].map((cy) => ({ cx, cy, owned: cy === 0 && (cx === 0 || cx === 1) })),
-  );
-  expect(landBeside(chunks).map((c) => [c.cx, c.cy])).toEqual([
-    [-1, 0],
-    [0, -1],
-    [0, 1],
-    [1, -1],
-    [1, 1],
-    [2, 0],
-  ]);
+  const beside = landBeside(parseLand([0, 0, 1, 0])).map((c) => `${c.cx},${c.cy}`);
+  expect(beside.sort()).toEqual(["-1,0", "0,-1", "0,1", "1,-1", "1,1", "2,0"]);
 });
 
 describe("landOffer", () => {

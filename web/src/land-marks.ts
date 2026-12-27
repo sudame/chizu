@@ -19,8 +19,8 @@ const brief = (v: number) =>
     : `${(v / 1e4).toLocaleString("ja-JP", { maximumFractionDigits: 1 })}万`;
 
 /** 値札の数を縮める幅と、絵だけにする幅。土地 1 つの画面での幅（ピクセル）で決め、隣の値札と重ならないようにする。 */
-const SHORT_PX = 92;
-const ICON_PX = 56;
+const SHORT_PX = 100;
+const ICON_PX = 62;
 
 /** `root` に値札を並べる。`marks` は土地の真ん中の座標である。 */
 export function setupLandMarks(root: HTMLElement) {

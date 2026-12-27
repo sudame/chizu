@@ -82,7 +82,7 @@ import { ChunkStore } from "./map/chunk-sync.ts";
 import { DetailCache, roofBody } from "./map/detail.ts";
 import { InspectLinks } from "./map/inspect-links.ts";
 import { LabelLayer } from "./map/label-layer.ts";
-import { landBeside, landOffer } from "./map/land.ts";
+import { type Land, landBeside, landOffer, parseLand } from "./map/land.ts";
 import { BUS_STREET_CODE } from "./map/lanes.ts";
 import { TRAFFIC_LEVELS } from "./map/layers.ts";
 import {
@@ -1494,6 +1494,10 @@ function busStopAt(): Tile | null {
   return segmentAt(roadSegments, cursorPoint, reach)?.near ?? cursor;
 }
 
+/** 買った土地のチャンク。まだ届いていなければ空。 */
+let ownedLand: Land = [];
+const isOwned = (cx: number, cy: number) =>
+  ownedLand.length === 0 ? null : ownedLand.some((c) => c.cx === cx && c.cy === cy);
 const LAND_WAIT_COLOR = hex("#9aa0a6");
 const chunkMin = (c: { cx: number; cy: number }): Tile => ({
   x: c.cx * CHUNK_SIDE,
@@ -1504,7 +1508,7 @@ const canBuyLand = () => hasLandSlot() && money >= (overview?.chunkPrice ?? 0);
 
 /** 土地の道具を持っていれば、買える土地に値札を付ける。持っていなければ外す。土地の並びを返す。 */
 function showLandMarks(): { cx: number; cy: number }[] {
-  const land = tool.kind === "buy" ? landBeside(store.all()) : [];
+  const land = tool.kind === "buy" ? landBeside(ownedLand) : [];
   const half = CHUNK_SIDE / 2;
   const marks = land.map((c) => ({ x: chunkMin(c).x + half, y: chunkMin(c).y + half }));
   landMarks.update(overview === null ? [] : marks, {
@@ -1519,7 +1523,7 @@ function showLandMarks(): { cx: number; cy: number }[] {
 function frameLand(): void {
   const inset = { left: 16, right: 72, top: 96, bottom: 136 };
   const vp = viewport();
-  const seen = landBeside(store.all()).some((c) => {
+  const seen = landBeside(ownedLand).some((c) => {
     const p = camera.worldToScreen(
       chunkMin(c).x + CHUNK_SIDE / 2,
       chunkMin(c).y + CHUNK_SIDE / 2,
@@ -1532,12 +1536,11 @@ function frameLand(): void {
       p.y < vp.height - inset.bottom
     );
   });
-  const owned = [...store.all()].filter((c) => c.owned);
-  if (seen || owned.length === 0) {
+  if (seen || ownedLand.length === 0) {
     return;
   }
-  const xs = owned.map((c) => c.cx);
-  const ys = owned.map((c) => c.cy);
+  const xs = ownedLand.map((c) => c.cx);
+  const ys = ownedLand.map((c) => c.cy);
   camera.fit(
     {
       minX: (Math.min(...xs) - 1) * CHUNK_SIDE,
@@ -1976,7 +1979,7 @@ function updatePreview(): void {
     const c = buyChunkCommand(cursor);
     if (c.kind === "BuyChunk") {
       const min = chunkMin(c);
-      const offer = landOffer((cx, cy) => store.get(cx, cy)?.owned ?? null, c, overview, money);
+      const offer = landOffer(isOwned, c, overview, money);
       // 買ってある土地は、断る印も買う印も付けない
       if (offer.state !== "owned") {
         const ok = offer.state === "ok";
@@ -2394,6 +2397,8 @@ function selectTool(next: Tool, button: HTMLButtonElement): void {
   }
   if (next.kind === "buy") {
     frameLand();
+    // 地図が動くと、前に指していた所は別の土地になる
+    hover = null;
   }
   bulldozeSent = "";
   bulldozeShown = null;
@@ -3271,6 +3276,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     noticeCenter.set("debt", debtNotices(overview.publicFunding));
     fires = parseFires(message.fires);
     fireMarks.update(fires);
+    ownedLand = parseLand(message.land);
     labels.setFires(fires.burning);
     noticeCenter.set("fire", fireNotices(fires));
     refreshLandOffer();
