@@ -427,6 +427,20 @@ function addViaducts(
   }
 }
 
+function isHighTrack({ a, b }: RailTrack): boolean {
+  return a.high === true || b.high === true;
+}
+
+/** 線路の、マスの幅の中に点があるか。 */
+function passes({ a, b }: RailTrack, p: { x: number; y: number }): boolean {
+  const [dx, dy] = [b.x - a.x, b.y - a.y];
+  const [px, py] = [p.x - a.x - 0.5, p.y - a.y - 0.5];
+  const len = Math.hypot(dx, dy);
+  const along = (px * dx + py * dy) / len;
+  const across = Math.abs(px * dy - py * dx) / len;
+  return along >= 0 && along <= len && across < BED_HALF;
+}
+
 /** 線路と駅の頂点。線路も駅もなければ、どれも空である。 */
 export function railMeshes(
   tracks: readonly RailTrack[],
@@ -477,6 +491,10 @@ export function railMeshes(
     caps.filter((c) => isHigh(c.piece)),
   );
   for (const line of crossovers) {
+    // 坂の上のわたり線は、床版に隠れないよう高架のレールと一緒に描く
+    const middle = line[line.length >> 1];
+    const over = middle !== undefined && tracks.some((t) => isHighTrack(t) && passes(t, middle));
+    const rails = over ? meshes.high.rails : meshes.rails;
     const points = line.map((p, k) => {
       const q = line[Math.max(k - 1, 0)] ?? p;
       const r = line[Math.min(k + 1, line.length - 1)] ?? p;
@@ -484,7 +502,7 @@ export function railMeshes(
       return { ...p, nx: -(r.y - q.y) / len, ny: (r.x - q.x) / len, along: 0 };
     });
     for (const o of [-RAIL_OFFSET, RAIL_OFFSET]) {
-      ribbon(meshes.rails, { points, length: 0 }, o, o, 0, RAIL_RAIL_COLOR, RAIL_MIN_PX);
+      ribbon(rails, { points, length: 0 }, o, o, 0, RAIL_RAIL_COLOR, RAIL_MIN_PX);
     }
   }
   for (const st of stations) {
