@@ -520,10 +520,16 @@ mod tests {
         assert_eq!(causes.of(HappinessCause::Jobless).citizens, jobless);
         assert_eq!(causes.of(HappinessCause::NoPower).citizens, dark);
         assert!(causes.of(HappinessCause::Tax).centi > 0);
-        // この街の住宅はみな集合住宅なので、子どものいる世帯の全員が手狭に感じる
+        // この街の住宅はみな集合住宅なので、子どものいる世帯の全員が手狭に感じる。暮らし向きの点がもとから 0 の人は、
+        // それより下がらないので数えない。
         let families = p.citizen_ids().filter(|id| {
-            let h = p.citizen(*id).unwrap().household;
-            p.home(h).flatten().is_some() && crate::happiness::has_children(p, h)
+            let row = p.citizen(*id).unwrap();
+            let h = row.household;
+            let savings = p.household_money(h).unwrap();
+            let tax = w.tax_permille[ZoneKind::Residential.index()];
+            p.home(h).flatten().is_some()
+                && crate::happiness::has_children(p, h)
+                && wealth_score(row.age, row.workplace.is_some(), savings, tax) > 0
         });
         let cramped = causes.of(HappinessCause::CrampedHome);
         assert!(cramped.citizens > 0 && cramped.centi > 0);

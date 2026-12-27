@@ -8,7 +8,16 @@ import {
   utilityNotices,
 } from "./city-panel.ts";
 import { setupCoach } from "./coach.ts";
-import { type Chip, costChip, EMPTY_TAG, lossChips, setupCursorTag } from "./cursor-tag.ts";
+import {
+  type Chip,
+  type CursorTag,
+  costChip,
+  crossingChips,
+  EMPTY_TAG,
+  lossChips,
+  setupCursorTag,
+  visiblePart,
+} from "./cursor-tag.ts";
 import { DEV_TOOLS } from "./dev-tools.ts";
 import { DEV_WALK_TOOL, setupDevWalks } from "./dev-walks.ts";
 import { closeEscapePanels, closeWithEscape, escapeStep, handlesEscape } from "./escape.ts";
@@ -329,7 +338,7 @@ import {
 import { type SnapshotHeader, SnapshotReader } from "./protocol/snapshot.ts";
 import { breakCenters, parseRailBreaks, type RailBreaks, setupRailBreaks } from "./rail-breaks.ts";
 import { GaveUpWindow, RecentRides, railNotices } from "./rail-notice.ts";
-import { parseRoadProbe, RoadProbeGate, roadProbeText } from "./road-probe.ts";
+import { parseRoadProbe, type RoadProbe, RoadProbeGate, roadProbeText } from "./road-probe.ts";
 import { type SaveLook, setupSaves } from "./save/main-side.ts";
 import { drawCityPicture } from "./save/picture.ts";
 import { setupScaleBar } from "./scale-bar.ts";
@@ -1685,9 +1694,9 @@ function busStreetChips(segments: readonly { from: Tile; to: Tile }[]): Chip[] {
   );
   const lines = Math.max(0, ...uses.map((u) => u.lines));
   if (lines === 0) {
-    return [{ icon: "i-bus", text: "×", tone: "bad" }];
+    return [{ icon: "i-bus", label: "バスが通らない", tone: "bad" }];
   }
-  const chips: Chip[] = [{ icon: "i-bus", text: String(lines) }];
+  const chips: Chip[] = [{ icon: "i-bus", label: "路線", text: String(lines) }];
   if (uses.some((u) => u.level === 0)) {
     // 待ちの段階が届くまでは、効くとも効かないとも言わない
     return chips;
@@ -1696,8 +1705,8 @@ function busStreetChips(segments: readonly { from: Tile; to: Tile }[]): Chip[] {
   return [
     ...chips,
     helps
-      ? { icon: "i-clock", text: "▼", tone: "good" }
-      : { icon: "i-clock", text: "±0", tone: "soft" },
+      ? { icon: "i-clock", label: "待ち", text: "▼", tone: "good" }
+      : { icon: "i-clock", label: "待ち", text: "±0", tone: "soft" },
   ];
 }
 
@@ -1881,6 +1890,8 @@ function updatePreview(): void {
   let info = "";
   let infoText = "";
   let tag = EMPTY_TAG;
+  // 中核の答えを待つあいだは、説明の行を書き直さず、ちらつかせない
+  let waiting = false;
   if (holdsBusStreet()) {
     geometry = new Geometry(cursor ?? { x: 0, y: 0 });
     drawBusStreets(geometry);
@@ -1915,8 +1926,12 @@ function updatePreview(): void {
       }
       if (plan.segments.length > 0) {
         info = `区間 ${plan.segments.length} 本・費用 ${plan.cost.toLocaleString("ja-JP")}`;
-        info += roadProbeSuffix(upgradeRoadCommand(tool.road, from, to));
-        tag = { refused: short ? "所持金が足りない" : null, chips: [costChip(plan.cost, money)] };
+        const probe = askRoadProbe(upgradeRoadCommand(tool.road, from, to));
+        info += roadProbeSuffix(probe);
+        tag = {
+          refused: short ? "所持金が足りない" : null,
+          chips: [costChip(plan.cost, money), ...crossingChips(probe)],
+        };
         if (tool.road === "Bus") {
           tag.chips.push(...busStreetChips(plan.segments));
         }
@@ -1937,6 +1952,7 @@ function updatePreview(): void {
     } else if (to.x !== from.x || to.y !== from.y) {
       const key = requestRailProbe(from, to);
       const answer = railShown?.key === key ? railShown : null;
+      waiting = answer === null;
       // 答えが届くまでは、引けるものとして示す
       const ok = answer === null || answer.reason === null;
       const length = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y));
@@ -2059,10 +2075,14 @@ function updatePreview(): void {
         info += `・${DISCONNECTED_NOTICE}`;
         // 引けるが、電気も水道も届かない
         if (length > 0) {
-          tag.chips.push({ icon: "i-bolt", text: "×", tone: "bad" });
+          tag.chips.push({ icon: "i-bolt", label: "つながらない", tone: "bad" });
         }
       }
-      info += roadProbeSuffix(buildRoadCommand(tool.road, from, to));
+      const probe = askRoadProbe(buildRoadCommand(tool.road, from, to));
+      info += roadProbeSuffix(probe);
+      if (length > 0) {
+        tag.chips.push(...crossingChips(probe));
+      }
       mapCanvas.dataset.previewCost = String(cost);
     }
     geometry.square(from, ROAD_VISUAL_HALF, PREVIEW_OK_COLOR, MIN_PX);
@@ -2083,6 +2103,7 @@ function updatePreview(): void {
       // 実際に消える区間、施設、建物を、範囲より先に（下に）塗る
       const key = requestBulldozePreview(min, max);
       const preview = bulldozeShown?.key === key ? bulldozeShown.preview : null;
+      waiting = preview === null;
       if (preview !== null) {
         for (const t of removedRoadTiles(preview)) {
           geometry.square(t, ROAD_VISUAL_HALF, BULLDOZE_REACH_FILL_COLOR, MIN_PX);
@@ -2110,9 +2131,9 @@ function updatePreview(): void {
           chips: lossChips([
             ["i-road", preview.roadTiles],
             ["i-rail", preview.railTiles],
-            ["i-office", preview.buildings.length],
-            ["i-service", preview.facilities.length + preview.stations.length],
-            ["i-people", preview.displacedHouseholds],
+            ["i-office", preview.buildings.length, "建物"],
+            ["i-service", preview.facilities.length + preview.stations.length, "施設"],
+            ["i-people", preview.displacedHouseholds, "世帯"],
           ]),
         };
         // test:wasm が読む
@@ -2239,7 +2260,11 @@ function updatePreview(): void {
     if (tool.service === "Station") {
       const near = station === null ? "" : `・${householdsText(station)}`;
       if (station !== null) {
-        chips.push({ icon: "i-people", text: station.households.toLocaleString("ja-JP") });
+        chips.push({
+          icon: "i-people",
+          label: "近くの世帯",
+          text: station.households.toLocaleString("ja-JP"),
+        });
       }
       cost = `徒歩圏 ${STATION_WALK_RADIUS} マス${near}・${cost}`;
       // test:wasm が読む
@@ -2250,22 +2275,35 @@ function updatePreview(): void {
     }
     if (isPark(tool.service)) {
       cost = `${parkRangeNote(tool.service)}・${cost}`;
-      chips.push({ icon: "i-face-good" });
+      chips.push({ icon: "i-face-good", label: "幸福度", text: "▲", tone: "good" });
     }
     const earnings = landmarkEarnings(tool.service);
     if (earnings !== null) {
       cost = `${earningsNote(earnings)}・${cost}`;
-      chips.push({ icon: earnings.icon, text: `×${earnings.times}` });
+      chips.push({ icon: earnings.icon, label: earnings.label, text: `×${earnings.times}` });
     }
     if (info.people > 0) {
       cost = `${publicReachNote(info)}・${cost}`;
-      chips.push({ icon: "i-people", text: info.people.toLocaleString("ja-JP") });
+      chips.push({
+        icon: "i-people",
+        label: "受け持つ人",
+        text: info.people.toLocaleString("ja-JP"),
+      });
     }
     if (parking) {
       const fresh = probe?.service === tool.service && probe.x === at.x && probe.y === at.y;
       const carless = fresh && probe !== null ? probe.carless : null;
       cost = `${parkingRangeNote(carless, info.spaces)}・${cost}`;
-      chips.push({ icon: "i-parking", text: info.spaces.toLocaleString("ja-JP") });
+      chips.push({ icon: "i-parking", text: `${info.spaces.toLocaleString("ja-JP")} 台` });
+      if (carless !== null) {
+        // 円の中の、車を持てない世帯。いなければ、ここに置いても効かない
+        chips.push({
+          icon: "i-car",
+          label: "車のない世帯",
+          text: carless.toLocaleString("ja-JP"),
+          tone: carless > 0 ? "good" : "soft",
+        });
+      }
       // test:wasm が読む
       mapCanvas.dataset.parkingCarless = String(carless ?? "");
     }
@@ -2275,12 +2313,12 @@ function updatePreview(): void {
     }
     chips.push(
       ...lossChips([
-        ["i-office", site?.buildings.length ?? 0],
-        ["i-people", site?.displacedHouseholds ?? 0],
+        ["i-office", site?.buildings.length ?? 0, "建物"],
+        ["i-people", site?.displacedHouseholds ?? 0, "世帯"],
       ]),
     );
     if (ghost === null) {
-      chips.push({ icon: "i-rotate", text: "R", tone: "soft" });
+      chips.push({ icon: "i-rotate", label: "回す", text: "R", tone: "soft" });
     }
     // 答えが届くまでは、断らない
     tag = { refused: siteFresh && !choice.placeable ? choice.reason : null, chips };
@@ -2359,7 +2397,15 @@ function updatePreview(): void {
       if (offer.state !== "owned" && overview !== null) {
         tag = {
           refused: offer.state === "denied" ? offer.text.replace("買えない：", "") : null,
-          chips: [costChip(overview.chunkPrice, money)],
+          chips: [
+            costChip(overview.chunkPrice, money),
+            {
+              icon: "i-land",
+              label: "あと",
+              text: (overview.slots - overview.bought).toLocaleString("ja-JP"),
+              tone: "soft",
+            },
+          ],
         };
       }
     }
@@ -2387,8 +2433,29 @@ function updatePreview(): void {
   busTrash.toggleAttribute("data-refused", busGrip?.kind === "move" && !busGrip.removable);
   mapCanvas.toggleAttribute("data-panning", pointer?.mode === "pan");
   renderer?.roads.setPreview(geometry);
-  toolInfo.textContent = infoText || info || toolHint(tool, touchScreen.matches);
+  if (!waiting) {
+    // 使い方の文は札に出ないので、いつも見せる
+    const estimate = infoText || info;
+    showToolInfo(
+      estimate || toolHint(tool, touchScreen.matches),
+      estimate === "" ? EMPTY_TAG : tag,
+    );
+  }
   cursorTag.show(tag);
+}
+
+/** 道具の説明の行を書く。札が絵と数で見せているものは、読み上げにだけ残す。 */
+function showToolInfo(text: string, tag: CursorTag): void {
+  const seen = visiblePart(text, tag);
+  const rest = text.startsWith(seen) ? text.slice(seen.length) : `・${text}`;
+  if (toolInfo.textContent === seen + rest && toolInfo.dataset.seen === seen) {
+    return;
+  }
+  toolInfo.dataset.seen = seen;
+  const quiet = document.createElement("span");
+  quiet.className = "quiet";
+  quiet.textContent = rest;
+  toolInfo.replaceChildren(seen, ...(rest === "" ? [] : [quiet]));
 }
 
 /** 買った土地や値段、所持金が変わったら、土地の道具の文と枠を書き直す。 */
@@ -2466,14 +2533,14 @@ function requestBulldozePreview(min: Tile, max: Tile): string {
 }
 
 /**
- * 道路のコマンドが踏切を作り、路線の本数の上限を下げるときの見積もりの文（先頭に「・」を付ける）。線路も路線もなければ空。
+ * 道路のコマンドが作る踏切と、それで下がる路線の本数の上限の見積もり。路線がなければ null。
  * 直線の端が変わるたびに、状態を変えずに Worker へ問い合わせる。答えが届くまでは出さない。
  */
-function roadProbeSuffix(command: CommandMessage): string {
+function askRoadProbe(command: CommandMessage): RoadProbe | null {
   if (railLines.length === 0) {
     delete mapCanvas.dataset.roadCrossings;
     delete mapCanvas.dataset.roadLowered;
-    return "";
+    return null;
   }
   const key = roadProbe.keyOf(command);
   if (roadProbe.shouldSend(key)) {
@@ -2485,6 +2552,11 @@ function roadProbeSuffix(command: CommandMessage): string {
   mapCanvas.dataset.roadLowered = (probe?.lowered ?? [])
     .map((l) => `${l.index}.${l.generation}:${l.before}>${l.after}`)
     .join(",");
+  return probe;
+}
+
+/** 踏切の見積もりの文。先頭に「・」を付け、踏切ができなければ空にする。 */
+function roadProbeSuffix(probe: RoadProbe | null): string {
   const text = roadProbeText(probe);
   return text === "" ? "" : `・${text}`;
 }
