@@ -31,6 +31,7 @@ describe("coachTarget", () => {
 
   test("施設と区画は、まだ足りないものを勧める", () => {
     const water = step({ id: "utilities", service: "WaterPump" });
+    expect(coachTarget(water, "none", closed)).toBe('button[data-menu="utility"]');
     expect(coachTarget(water, "service-PowerPlant", open)).toBe(
       'button[data-tool="service-WaterPump"]',
     );

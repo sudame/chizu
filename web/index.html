@@ -2152,24 +2152,35 @@
       #menu-road {
         flex-direction: row;
         gap: 0;
-      }
-      #menu-road .row {
-        flex-wrap: nowrap;
-      }
-      /* 種類が多い施設は、組を横に続けて並べ、組のあいだを空ける */
-      #menu-service {
-        flex-flow: wrap;
-        gap: 8px 24px;
-        justify-content: center;
         /* 左右の真ん中に置くと幅が画面の半分までになるので、中身の幅を指定する */
         width: max-content;
-        /* 広い画面では、左下の縮尺に届かない幅まで広げて段を減らす */
-        max-width: min(900px, calc(100vw - 380px));
       }
-      #menu-road .row + .row {
+      #menu-road .row,
+      #menu-park .row {
+        flex-wrap: nowrap;
+      }
+      #menu-road .row + .row,
+      #menu-park .row + .row {
         padding-left: 8px;
         margin-left: 8px;
         border-left: 1px solid var(--line);
+      }
+      #menu-park {
+        flex-direction: row;
+        gap: 0;
+        width: max-content;
+      }
+      /* 公共サービスは 1 種類を 1 列にし、上に小さい施設、下に大きい施設を置く */
+      #menu-service {
+        flex-direction: row;
+        gap: 4px;
+        width: max-content;
+      }
+      #menu-service .row {
+        flex: 1 1 0;
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: stretch;
       }
       /* 絵の札。絵で選び、名前は添えるだけにする */
       .tool-card {
@@ -2277,6 +2288,12 @@
         color: var(--bad);
       }
 
+      /* 右下の凡例に届かない幅で折り返す。凡例を隠す狭い画面では、幅いっぱいまで使う */
+      @media (min-width: 1041px) {
+        #lines-panel {
+          max-width: calc(100vw - 2 * (var(--edge) + 40px + 2 * var(--gap) + var(--legend-width)));
+        }
+      }
       /* 鉄道の帯の中の路線の一覧。路線が多いときは縦にスクロールする */
       .lines {
         display: flex;
@@ -3077,9 +3094,9 @@
         filter: brightness(1.1);
       }
 
-      /* 幅 900px 以下では、下の道具の帯が左下と右下の部品に届くので、部品を帯の上へ上げる */
+      /* 幅 1040px 以下では、下の道具の帯が左下と右下の部品に届くので、部品を帯の上へ上げる */
       /* 狭い画面では、駅の欄を短くして送り、下に地図の線を見せる */
-      @media (max-width: 900px) {
+      @media (max-width: 1040px) {
         #overlay > #inspector:has(.station-head) {
           max-height: 46dvh;
         }
@@ -3150,37 +3167,68 @@
         #theme-legend {
           display: none;
         }
-        /* 2 段目を開いているあいだはボタンを隠すので、幅いっぱいまで使う */
-        #menu-service {
-          max-width: 100%;
-        }
         /* 右下の拡大と縮小のボタンに届かない幅で折り返す */
         #tool-status {
           max-width: calc(100vw - 2 * (var(--edge) + 40px + var(--gap)));
         }
       }
-      /* 幅 640px 以下では、道具の帯を絵だけにし、上の帯は折り返す */
-      @media (max-width: 640px) {
+      /* 名前を添えた 10 個の道具が 1 段に収まらない幅では、帯を絵だけにする */
+      @media (min-width: 561px) and (max-width: 740px) {
         #toolbar .tool {
           width: 44px;
         }
-        /* 札が何段にもならないよう、組の区切りをやめて詰める */
+        #toolbar .tool span {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+          white-space: nowrap;
+        }
+      }
+      /* 幅 560px 以下では、道具を 5 つずつ 2 段に並べ、指で押せる大きさと名前を残す */
+      @media (max-width: 560px) {
+        #toolstack {
+          width: 100%;
+        }
+        #toolbar {
+          display: grid;
+          grid-template-columns: repeat(5, minmax(0, 1fr));
+          gap: 2px;
+          width: 100%;
+          max-width: 400px;
+          padding: 4px;
+        }
+        #toolbar .tool {
+          width: auto;
+          height: 44px;
+          white-space: nowrap;
+        }
+        #toolbar .vsep {
+          display: none;
+        }
+      }
+      /* 幅 640px 以下では、2 段目の札を詰め、上の帯は折り返す */
+      @media (max-width: 640px) {
         #menu-service {
           gap: 2px;
           padding: 8px 4px;
         }
         #menu-service .tool-card {
-          min-width: 62px;
+          min-width: 0;
           padding: 2px 1px;
         }
-        #menu-service .row {
+        /* 公園と名所は 3 枚ずつ 2 段に並べる */
+        #menu-park:not([hidden]) {
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          gap: 4px;
+          padding: 8px;
+        }
+        #menu-park .row {
           display: contents;
         }
-        /* 施設の札は段が多く、上の案内まで届くので、開いているあいだは案内を隠す */
-        body:has(#menu-service:not([hidden])) #first-steps {
-          visibility: hidden;
-        }
-        /* 道路の 6 枚が 1 段に収まるようにする */
+        /* 道路の札を詰める */
         #menu-road {
           padding: 8px;
         }
@@ -3198,14 +3246,6 @@
         #menu-road .tool-picture {
           width: 44px;
           height: 32px;
-        }
-        #toolbar .tool span {
-          position: absolute;
-          width: 1px;
-          height: 1px;
-          overflow: hidden;
-          clip-path: inset(50%);
-          white-space: nowrap;
         }
         #hudbar {
           min-height: 36px;
@@ -3252,15 +3292,6 @@
         #hud-speed {
           position: absolute;
           clip-path: inset(50%);
-        }
-      }
-      /* 幅 420px 以下では、道具が 8 つ並ぶ帯が折り返さないよう、ボタンを細くして間を詰める */
-      @media (max-width: 420px) {
-        #toolbar {
-          gap: 2px;
-        }
-        #toolbar .tool {
-          width: 38px;
         }
       }
       /* 幅 480px 以下では、上の帯を 2 行に決める。1 行目に速度、「⋯」、需要、2 行目に日付、お金、人口を置く。
@@ -3331,11 +3362,13 @@
         #hud-time {
           display: none;
         }
-        /* 信号と横断歩道の 4 枚を 1 段に収める。長い名前は 2 行に折る */
+        /* 公共交通の 4 枚と、信号と横断歩道の 4 枚を、それぞれ 1 段に収める。長い名前は 2 行に折る */
+        #menu-rail .row,
         #menu-signal .row {
           display: grid;
           grid-template-columns: repeat(4, minmax(0, 1fr));
         }
+        #menu-rail .tool-card,
         #menu-signal .tool-card {
           justify-content: flex-start;
           min-width: 0;
@@ -3425,23 +3458,45 @@
           height: 33px;
         }
       }
-      /* 1 段に並べると左下の部品に届く幅では、引く道具の真下に、同じ種類へ変える道具を置く */
-      @media (max-width: 1000px) {
-        #menu-road {
-          flex-direction: column;
-          gap: 4px;
+      /* 1 段に並べると左下の部品に届く幅では、引く道具の真下に、同じ種類へ変える道具を置き、右端に駐車場を縦に積む */
+      @media (max-width: 1200px) {
+        #menu-road:not([hidden]) {
+          display: grid;
+          grid-template-columns: auto auto;
+          gap: 4px 0;
         }
-        #menu-road .row {
-          justify-content: space-between;
-        }
-        #menu-road .row + .row {
+        #menu-road .row:nth-child(2) {
           padding: 4px 0 0;
           margin-left: 0;
           border-top: 1px solid var(--line);
           border-left: 0;
         }
-        #menu-road .tool-card {
+        #menu-road .row:nth-child(3) {
+          flex-direction: column;
+          grid-row: 1 / span 2;
+          grid-column: 2;
+          justify-content: space-between;
+        }
+        #menu-road .row:not(:nth-child(3)) .tool-card {
           width: 68px;
+        }
+      }
+      @media (max-width: 480px) {
+        #menu-road .row:not(:nth-child(3)) .tool-card {
+          width: 55px;
+        }
+      }
+      /* いちばん狭い画面でも、道路とサービスの 5 列が画面からはみ出さないように詰める */
+      @media (max-width: 350px) {
+        #menu-road .row:not(:nth-child(3)) .tool-card {
+          width: 50px;
+        }
+        #menu-road .row .tool-card,
+        #menu-service .tool-card {
+          font-size: 10px;
+        }
+        #menu-service .tool-picture {
+          width: 48px;
         }
       }
       @media (max-width: 380px) {
@@ -4062,6 +4117,9 @@
         <symbol id="i-road" viewBox="0 0 20 20"><path d="M7.5 3L4 17M12.5 3L16 17M10 4v2.5M10 9v2M10 13.5V16" /></symbol>
         <symbol id="i-zone" viewBox="0 0 20 20"><rect x="3.5" y="3.5" width="5.5" height="5.5" rx="1" /><rect x="11" y="3.5" width="5.5" height="5.5" rx="1" /><rect x="3.5" y="11" width="5.5" height="5.5" rx="1" /><rect x="11" y="11" width="5.5" height="5.5" rx="1" /></symbol>
         <symbol id="i-service" viewBox="0 0 20 20"><path d="M10 17.5s-5.5-4.6-5.5-9a5.5 5.5 0 0111 0c0 4.4-5.5 9-5.5 9z" /><circle cx="10" cy="8.5" r="2" /></symbol>
+        <symbol id="i-utility" viewBox="0 0 20 20"><path d="M7.800 2.500L2.500 9.500h3.700l-1.200 5 5.300-7H6.700zM14 8.500c.500 2 3.200 4 3.200 6.200a3.200 3.200 0 01-6.400 0C10.800 12.500 13.500 10.500 14 8.500z" /></symbol>
+        <symbol id="i-care" viewBox="0 0 20 20"><path d="M10 2.500l6.500 2.300v5c0 3.700-2.700 6.300-6.500 7.700-3.800-1.400-6.500-4-6.500-7.700v-5zM10 7v6M7 10h6" /></symbol>
+        <symbol id="i-tree" viewBox="0 0 20 20"><path d="M10 17.500v-7M10 13.500l2.500-2M6.500 13.500a3.500 3.500 0 01-1.300-6.700 4.900 4.900 0 019.600 0 3.500 3.500 0 01-1.300 6.700z" /></symbol>
         <symbol id="i-rail" viewBox="0 0 20 20"><path d="M7 3l-2.5 14M13 3l2.5 14M5.8 7h8.4M5 11h10M4.3 15h11.4" /></symbol>
         <symbol id="i-bus" viewBox="0 0 20 20"><path d="M4 4.5a1.5 1.5 0 0 1 1.5-1.5h9a1.5 1.5 0 0 1 1.5 1.5v10.5h-12zM4 10.5h12M6 15v2M14 15v2" /><circle cx="7" cy="12.8" r=".6" /><circle cx="13" cy="12.8" r=".6" /></symbol>
         <symbol id="i-signal" viewBox="0 0 20 20"><rect x="6.5" y="2.5" width="7" height="15" rx="3" /><circle cx="10" cy="6.2" r=".8" /><circle cx="10" cy="10" r=".8" /><circle cx="10" cy="13.8" r=".8" /></symbol>
@@ -4301,6 +4359,10 @@
           <button type="button" class="tool-card" data-tool="upgrade-Large" aria-pressed="false" aria-label="大に変える">大</button>
           <button type="button" class="tool-card" data-tool="upgrade-Bus" aria-pressed="false" aria-label="バス通りに変える">バス通り</button>
         </div>
+        <div class="row">
+          <button type="button" class="tool-card" data-tool="service-ParkingLot" aria-pressed="false">平面の駐車場</button>
+          <button type="button" class="tool-card" data-tool="service-ParkingGarage" aria-pressed="false">駐車場ビル</button>
+        </div>
       </div>
       <div id="menu-zone" class="tool-menu panel" hidden>
         <div class="row">
@@ -4312,28 +4374,13 @@
           <button type="button" class="tool-card" data-tool="zone-Clear" aria-pressed="false">区画を消す</button>
         </div>
       </div>
-      <div id="menu-service" class="tool-menu panel" hidden>
+      <div id="menu-utility" class="tool-menu panel" hidden>
         <div class="row">
           <button type="button" class="tool-card" data-tool="service-PowerPlant" aria-pressed="false">発電所</button>
           <button type="button" class="tool-card" data-tool="service-WaterPump" aria-pressed="false">浄水場</button>
         </div>
-        <div class="row">
-          <button type="button" class="tool-card" data-tool="service-ParkingLot" aria-pressed="false">平面の駐車場</button>
-          <button type="button" class="tool-card" data-tool="service-ParkingGarage" aria-pressed="false">駐車場ビル</button>
-          <button type="button" class="tool-card" data-tool="service-Station" aria-pressed="false">駅</button>
-        </div>
-        <div class="row">
-          <button type="button" class="tool-card" data-tool="service-SmallPark" aria-pressed="false">小さな公園</button>
-          <button type="button" class="tool-card" data-tool="service-LargePark" aria-pressed="false">大きな公園</button>
-        </div>
-        <div class="row">
-          <button type="button" class="tool-card" data-tool="service-BotanicalGarden" aria-pressed="false">植物園</button>
-          <button type="button" class="tool-card" data-tool="service-ObservationTower" aria-pressed="false">展望タワー</button>
-        </div>
-        <div class="row">
-          <button type="button" class="tool-card" data-tool="service-University" aria-pressed="false">大学</button>
-          <button type="button" class="tool-card" data-tool="service-ExhibitionHall" aria-pressed="false">見本市会場</button>
-        </div>
+      </div>
+      <div id="menu-service" class="tool-menu panel" hidden>
         <div class="row">
           <button type="button" class="tool-card" data-tool="service-Clinic" aria-pressed="false">診療所</button>
           <button type="button" class="tool-card" data-tool="service-Hospital" aria-pressed="false">病院</button>
@@ -4355,8 +4402,21 @@
           <button type="button" class="tool-card" data-tool="service-PoliceStation" aria-pressed="false">警察署</button>
         </div>
       </div>
+      <div id="menu-park" class="tool-menu panel" hidden>
+        <div class="row">
+          <button type="button" class="tool-card" data-tool="service-SmallPark" aria-pressed="false">小さな公園</button>
+          <button type="button" class="tool-card" data-tool="service-LargePark" aria-pressed="false">大きな公園</button>
+        </div>
+        <div class="row">
+          <button type="button" class="tool-card" data-tool="service-BotanicalGarden" aria-pressed="false">植物園</button>
+          <button type="button" class="tool-card" data-tool="service-ObservationTower" aria-pressed="false">展望タワー</button>
+          <button type="button" class="tool-card" data-tool="service-University" aria-pressed="false">大学</button>
+          <button type="button" class="tool-card" data-tool="service-ExhibitionHall" aria-pressed="false">見本市会場</button>
+        </div>
+      </div>
       <div id="menu-rail" class="tool-menu panel" hidden>
         <div class="row">
+          <button type="button" class="tool-card" data-tool="service-Station" aria-pressed="false">駅</button>
           <button type="button" class="tool-card" data-tool="rail" aria-pressed="false">線路を引く</button>
           <button type="button" class="tool-card" data-tool="line" aria-pressed="false">路線を引く</button>
           <button type="button" class="tool-card" data-tool="bus" aria-pressed="false">バスを走らせる</button>
@@ -4378,7 +4438,9 @@
         <span class="vsep" aria-hidden="true"></span>
         <button type="button" class="tool" data-menu="road" aria-pressed="false" aria-controls="menu-road" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-road" /></svg><span>道路</span></button>
         <button type="button" class="tool" data-menu="zone" aria-pressed="false" aria-controls="menu-zone" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-zone" /></svg><span>区画</span></button>
-        <button type="button" class="tool" data-menu="service" aria-pressed="false" aria-controls="menu-service" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-service" /></svg><span>施設</span></button>
+        <button type="button" class="tool" data-menu="utility" aria-pressed="false" aria-controls="menu-utility" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-utility" /></svg><span>電気・水道</span></button>
+        <button type="button" class="tool" data-menu="service" aria-pressed="false" aria-controls="menu-service" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-care" /></svg><span>サービス</span></button>
+        <button type="button" class="tool" data-menu="park" aria-pressed="false" aria-controls="menu-park" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-tree" /></svg><span>公園・名所</span></button>
         <button type="button" class="tool" data-menu="rail" aria-pressed="false" aria-controls="menu-rail" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-rail" /></svg><span>公共交通</span></button>
         <button type="button" class="tool" data-menu="signal" aria-pressed="false" aria-controls="menu-signal" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-signal" /></svg><span>信号</span></button>
         <button type="button" class="tool" data-tool="buy" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-land" /></svg><span>土地</span></button>

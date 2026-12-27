@@ -27,7 +27,7 @@ export type StationStop = {
 /** 駅で乗った人か降りた人の流れ。 */
 export type StationFlow = {
   people: number;
-  /** そのうち、この駅で乗り換えた人。建物とのあいだは歩かない。 */
+  /** そのうち、この駅か、歩いて行ける別の駅で乗り換えた人。建物とのあいだは歩かない。 */
   changed: number;
   /** 区画の番号ごとの人数。乗った人では出てきた建物、降りた人では行き先で、0 は消えた建物。 */
   zones: number[];

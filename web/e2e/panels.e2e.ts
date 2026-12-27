@@ -30,13 +30,15 @@ test("税率を 1% ずつ上げ下げできる", async ({ page, game }) => {
   await expect(row).toHaveAttribute("data-permille", "110");
 });
 
-test("道具の帯に、8 つのボタンが並ぶ", async ({ page, game }) => {
+test("道具の帯に、10 個のボタンが並ぶ", async ({ page, game }) => {
   await game.start();
   await expect(page.locator("#toolbar .tool")).toHaveText([
     "見る",
     "道路",
     "区画",
-    "施設",
+    "電気・水道",
+    "サービス",
+    "公園・名所",
     "公共交通",
     "信号",
     "土地",
@@ -70,16 +72,34 @@ test("施設を選ぶと 2 段目が閉じて街が見え、帯のボタンの�
   game,
 }) => {
   await game.start();
-  const service = page.locator('button[data-menu="service"]');
+  const service = page.locator('button[data-menu="utility"]');
   await service.click();
   await page.locator('button[data-tool="service-PowerPlant"]').click();
-  await expect(page.locator("#menu-service")).toBeHidden();
+  await expect(page.locator("#menu-utility")).toBeHidden();
   await expect(game.map).toHaveAttribute("data-tool", "service-PowerPlant");
   await expect(service.locator(".tool-picture")).toBeVisible();
   await service.click();
-  await expect(page.locator("#menu-service")).toBeVisible();
+  await expect(page.locator("#menu-utility")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(service.locator(".tool-picture")).toHaveCount(0);
+});
+
+test("駅は公共交通、駐車場は道路の 2 段目にあり、選ぶとその 2 段目が閉じる", async ({
+  page,
+  game,
+}) => {
+  await game.start();
+  for (const [menu, tool] of [
+    ["rail", "service-Station"],
+    ["road", "service-ParkingLot"],
+  ]) {
+    const toggle = page.locator(`button[data-menu="${menu}"]`);
+    await toggle.click();
+    await page.locator(`#menu-${menu} button[data-tool="${tool}"]`).click();
+    await expect(page.locator(`#menu-${menu}`)).toBeHidden();
+    await expect(game.map).toHaveAttribute("data-tool", tool ?? "");
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  }
 });
 
 test("Esc を 1 回押すと、詳細の欄も 2 段目も閉じて「見る」に戻る", async ({ page, game }) => {

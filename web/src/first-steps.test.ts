@@ -95,7 +95,7 @@ describe("見始める位置", () => {
       expect(endY).toBeGreaterThan(viewport.height * 0.4);
       expect(endY).toBeLessThanOrEqual(viewport.height * 0.75);
       // 開いた道具の 2 段目に隠れない
-      expect(endY).toBeLessThan(viewport.height - 180);
+      expect(endY).toBeLessThan(viewport.height - (viewport.width <= 560 ? 300 : 210));
     }
   });
 

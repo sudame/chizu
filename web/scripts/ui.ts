@@ -5,23 +5,6 @@ import { accessSync, constants } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 
-const MENUS: Record<string, string> = {
-  road: "road",
-  upgrade: "road",
-  zone: "zone",
-  service: "service",
-  rail: "rail",
-  line: "rail",
-  bus: "rail",
-  signal: "signal",
-  crosswalk: "signal",
-};
-
-/** 2 段目の中にある道具の名前から、それを開く帯のボタンの名前を引く。帯に直接ある道具は null。 */
-function menuOf(tool: string): string | null {
-  return MENUS[tool.split("-")[0] ?? ""] ?? null;
-}
-
 /**
  * これから開くページの描画を、毎秒 10 回までに間引く。
  * GPU のないマシンでは、毎秒 60 回の描画だけで CPU を使い切り、画面の操作と Worker が何倍も遅くなる。
@@ -38,9 +21,9 @@ export async function drawSlowly(page: Page): Promise<void> {
 /** 道具を選ぶ。2 段目の中にあるものは、閉じていれば帯のボタンで開いてから押す。 */
 export async function pickTool(page: Page, tool: string): Promise<void> {
   const button = page.locator(`button[data-tool="${tool}"]`);
-  const menu = menuOf(tool);
-  if (menu !== null && !(await button.isVisible())) {
-    await page.locator(`button[data-menu="${menu}"]`).click();
+  if (!(await button.isVisible())) {
+    const menu = page.locator(".tool-menu", { has: button });
+    await page.locator(`button[aria-controls="${await menu.getAttribute("id")}"]`).click();
   }
   await button.click();
 }
