@@ -94,6 +94,10 @@ pub(super) fn is_junction(net: &Network, n: NodeId) -> bool {
     net.node(n).is_some_and(|x| x.segments.len() >= 3)
 }
 
+/// 右折レーンにこの台数より少なくない車が並んだら、埋まりかけているとみなす。先頭が待ちきれなくなるまでの長さも、
+/// この数で割る。右折レーンに並べるのは 4 台までなので、あふれて後ろの車線をふさぐ前に通す。
+const FULL: u32 = 3;
+
 /// 1 歩の向きの角度。x の正の向きを 0 とし、y の正の向きへ 45 度ごとに 1 ずつ増える。
 fn heading(step: (i8, i8)) -> u8 {
     match step {
@@ -228,6 +232,8 @@ pub(super) struct Approach {
     pub to_lane: LaneId,
     /// 入ってくるリンクの道路と、バスかどうかで決まる格（[`class`]）。
     pub class: u8,
+    /// 右折レーンの先頭にいれば、右折レーンの車の台数。
+    pub turning: Option<usize>,
     /// 停止線で止めると、減速の上限を破るか。
     pub committed: bool,
     /// 出ていく車線に、交差点を抜けきるだけの空きがありそうか。
@@ -304,7 +310,11 @@ pub(super) fn holds(
             patience = patience.saturating_add(st.red_ticks);
             // 青でない腕の候補は、止まりきれるかぎり停止線で止め、動きも置かない。
             group.retain(|(c, mv)| {
-                let stop = !c.committed && st.light_for(mv.arm_in % 4) != Light::Green;
+                // 右折の矢印のあいだは、右折レーンの車だけを通す。
+                let axis = mv.arm_in % 4;
+                let go = st.light_for(axis) == Light::Green
+                    && (!st.arrow_for(axis) || c.turning.is_some());
+                let stop = !c.committed && !go;
                 if stop {
                     held.push(c.id);
                 }
@@ -333,7 +343,13 @@ pub(super) fn holds(
             (
                 !c.committed,
                 !c.in_box,
-                c.waited < patience,
+                c.waited
+                    < patience
+                        / if c.turning.is_some_and(|n| n >= FULL as usize) {
+                            FULL
+                        } else {
+                            1
+                        },
                 Reverse(c.class),
                 mv.turn(),
                 Reverse(c.waited),

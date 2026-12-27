@@ -37,6 +37,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::congestion::MS_PER_TICK;
+use crate::command::Heading;
 use crate::command::NodeId;
 use crate::network::{Network, NodeControl};
 use crate::units::Tick;
@@ -53,6 +54,14 @@ pub const ALL_RED: u64 = 2;
 /// 1 つの軸の段階の長さ。
 pub const PHASE: u64 = GREEN + YELLOW + ALL_RED;
 
+/// 右折の矢印を出す、段階の青に入ってからの tick と、そのときに右折レーンで待っていなければならない台数。
+/// 青の終わり際に、対向の直進を止めて、右折レーンの車だけを通す。矢印は状態を持たずに tick ごとに決めるので、
+/// 右折の車が抜けて減っていっても続くよう、要る台数を後ろほど少なくする。
+const ARROW: [(u64, u8); 3] = [(18, 3), (22, 2), (26, 2)];
+
+/// [`ARROW`] の 1 段の tick 数。
+const ARROW_STEP: u64 = 4;
+
 /// 歩く人は、渡る腕と交わる軸の青が終わるこの tick 数前からは、新しく渡り始めない。渡っている人が
 /// 黄と全方向の赤のうちに渡り終えるようにする。
 pub const WALK_CLEAR: u64 = 8;
@@ -64,6 +73,8 @@ pub enum Light {
     Green = 0,
     Yellow = 1,
     Red = 2,
+    /// 直進と左折は止まり、右折レーンの車だけが進む。腕の灯火（[`arm_lights`]）にだけ使う。
+    Arrow = 3,
 }
 
 /// 信号のある交差点の、軸ごとの様子。
@@ -79,6 +90,8 @@ pub struct AxisDemand {
     pub crossing: bool,
     /// そのうち、[`PED_WAIT`](super::crossing::PED_WAIT) tick 以上待った人がいる。
     pub patient: bool,
+    /// その軸の右折レーンで待つ車の台数。2 つの腕の多いほうである。
+    pub turning: u8,
 }
 
 /// tick を進める前の、信号のある交差点ごとの軸の様子。状態には持たず、tick ごとに作り直す。
@@ -149,9 +162,16 @@ pub struct SignalState {
     pub elapsed: u64,
     /// 軸ごとの、交差点の手前まで来た車がいるか。
     pub cars: [bool; 4],
+    /// 右折の矢印が出ている軸。その軸の灯火は青のまま、右折レーンの車だけが交差点に入る。
+    pub arrow: Option<u8>,
 }
 
 impl SignalState {
+    /// 軸 `axis` の右折レーンの車だけを通しているか。
+    pub fn arrow_for(&self, axis: u8) -> bool {
+        self.arrow == Some(axis)
+    }
+
     /// 軸 `axis` の腕から入る車への灯火。
     pub fn light_for(&self, axis: u8) -> Light {
         self.lights[usize::from(axis)]
@@ -250,8 +270,16 @@ pub fn state(net: &Network, node: NodeId, now: Tick, demand: &Demand) -> Option<
         Light::Red
     };
     let d = demand.at(node);
+    let lights = actuate(&order, phase, fixed, &d);
+    let own = order[phase];
+    let arrow = ARROW
+        .iter()
+        .find(|(from, _)| (*from..from + ARROW_STEP).contains(&within))
+        .is_some_and(|(_, need)| d[usize::from(own)].turning >= *need)
+        && lights[usize::from(own)] == Light::Green;
     Some(SignalState {
-        lights: actuate(&order, phase, fixed, &d),
+        lights,
+        arrow: arrow.then_some(own),
         red_ticks: u32::try_from(cycle - GREEN).expect("赤の長さが u32 に収まらない"),
         elapsed: within,
         cars: d.map(|a| a.cars),
@@ -311,9 +339,17 @@ pub fn arm_lights(
     let (Some(st), Some(n)) = (state(net, node, now, demand), net.node(node)) else {
         return Vec::new();
     };
+    let light = |step| match st.arrow_for(axis(step)) {
+        // 右折の矢印のあいだは、右折レーンのない向かいの腕の車も止まる。
+        true if Heading::of_step(step).is_some_and(|h| net.turn_lane_of(node, h).is_some()) => {
+            Light::Arrow
+        }
+        true => Light::Red,
+        false => st.light_for(axis(step)),
+    };
     n.segments
         .iter()
         .filter_map(|s| arm_step(net, node, *s))
-        .map(|step| (step, st.light_for(axis(step))))
+        .map(|step| (step, light(step)))
         .collect()
 }

@@ -399,6 +399,12 @@ pub enum Command {
         arm: Heading,
         on: bool,
     },
+    /// 交差点 `node` へ向き `arm` の腕から入る車のために、停止線の手前に右折レーンを足す（`on` が `true`）か、なくす。
+    SetTurnLane {
+        node: NodeId,
+        arm: Heading,
+        on: bool,
+    },
     BuyChunk {
         coord: ChunkCoord,
     },
@@ -588,6 +594,7 @@ impl Command {
             Command::BuyChunk { coord } => coord.in_world(),
             Command::SetSignal { .. }
             | Command::SetCrosswalk { .. }
+            | Command::SetTurnLane { .. }
             | Command::SetTaxRate { .. }
             | Command::SetParkingFee { .. }
             | Command::SetSimSpeed { .. }
@@ -672,6 +679,7 @@ impl Command {
             // 種類の enum と `SimSpeed` は、型そのものが範囲の外の値を持てない。ID はどの値も指せる（ないものは断る）。
             Command::SetSignal { .. }
             | Command::SetCrosswalk { .. }
+            | Command::SetTurnLane { .. }
             | Command::BuyChunk { .. }
             | Command::SetSimSpeed { .. }
             | Command::CreateLine { .. }

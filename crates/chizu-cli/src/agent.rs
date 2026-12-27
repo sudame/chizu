@@ -37,7 +37,7 @@ use chizu_core::{
     ApplyOutcome, BuildingId, CHUNK_SIDE, CarPlace, CarSample, Carless, CarlessReason, ChunkCoord,
     CitizenPlaces, Command, CommandLog, CommuteDistances, CommuteTimes, DailyLotMisses, DayTraffic,
     DenyReason, GameTime, HappinessParts, Heading, Layer, Line, LotMisses, MigrationOutlook,
-    MigrationTotals, NodeControl, NodeId, ParkingTally, PublicService, Reading, Rescues,
+    MigrationTotals, Node, NodeControl, NodeId, ParkingTally, PublicService, Reading, Rescues,
     ServiceKind, SharedLot, SiteBlock, SitePreview, TICKS_PER_DAY, TILE_MM, TilePos, TileRect,
     TileUse, Traffic, World, Zone, ZoneKind, carless_areas, replay,
 };
@@ -526,6 +526,9 @@ observe の bus（路線バス）:
 observe の removedCrosswalks:
   横断歩道を外した腕のある交差点ごとに、at マス、node ノードの ID、arms 外した腕の向き（SetCrosswalk の arm と同じ名前）。
 
+observe の turnLanes:
+  右折レーンのある交差点ごとに、at マス、node ノードの ID、arms 右折レーンのある腕の向き（SetTurnLane の arm と同じ名前）。
+
 地図（map）:
   observe と同じく何も書かず、フィードバックのディレクトリにも打てる。角 (x0,y0)〜(x1,y1) は両端を含み、順番は問わない。
   1 文字が 1 マスで、先頭に凡例、上に x、行頭に y の目盛りが付く。座標は act のコマンドと同じである。
@@ -652,6 +655,16 @@ observe の removedCrosswalks:
       同じく車を止めて渡る。経路を選ぶときは、そうして越える腕 1 本ごとに 100m 歩くぶんの時間を足すので、ほかの交差点を
       回る遠回りがそれより短ければ、その交差点を避ける。外した腕は、区間を分けても種類を変えても外したまま残り、
       腕を取り壊すと印も消える。外した腕は observe の removedCrosswalks と、map の Y と s で分かる。
+  {"type":"SetTurnLane","at":[x,y],"arm":"E"|"SE"|"S"|"SW"|"W"|"NW"|"N"|"NE","on":true|false}
+      マス at の交差点の、向き arm の腕から入る車のために、停止線の手前に右折レーンを足す（on が true）か、なくす（on が false）。
+      足す費用は 1 本 1500 で、維持費はかからない。なくしても戻らない。道幅は変わらず、まわりの建物にも当たらない。
+      arm と at の代わりの node は SetCrosswalk と同じである。マスにノードがなければ Invalid、交差点でなければ
+      Denied（NotJunction）、右へ曲がれる道がないか、手前が 5 マスより短いか、高速道路の腕なら Denied（NoTurnLaneArm）、
+      変わらなければ Denied（TurnLaneUnchanged）。
+      右折の車が対向の直進を待つあいだ、後ろの直進と左折の車がふさがれなくなる。右折レーンに並ぶのは 4 台までで、
+      信号のある交差点では、右折の車が溜まると、青の終わりに右折の矢印（observe の signals の Arrow）が出る。
+      片側 1 車線の道の、信号のある交差点でよく効く。信号のない交差点では、横の道の車の待ちが延びることもある。
+      道路の種類を変えても残り、腕を取り壊すと消える。observe の turnLanes と、map の > で分かる。
   {"type":"BuildRail","from":[x,y],"to":[x,y]}
       複線の線路を引く。直線の形と長さの上限（1024 マス）は道路と同じで、1 マスあたり 500（斜めは長さに比例）、
       維持費は 1 日に建設費の 1%。端が既存の線路のノードに当たればつなぎ、途中のマスで既存の線路に当たれば、
@@ -2871,6 +2884,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
         },
         "signals": signals(world),
         "removedCrosswalks": removed_crosswalks(world),
+        "turnLanes": turn_lanes(world),
         "rail": rail(world),
         "bus": bus(world),
     })
@@ -3603,15 +3617,25 @@ fn trains(world: &World) -> Value {
 
 /// 横断歩道を外した腕のある交差点と、外した腕の向き。
 fn removed_crosswalks(world: &World) -> Value {
+    marked_arms(world, |n| n.no_crosswalk)
+}
+
+/// 右折レーンのある交差点と、その腕の向き。
+fn turn_lanes(world: &World) -> Value {
+    marked_arms(world, |n| n.turn_lanes)
+}
+
+/// ノードの腕の印 `bits` の立っている交差点と、その腕の向き。
+fn marked_arms(world: &World, bits: impl Fn(&Node) -> u8) -> Value {
     let net = world.network();
     let out = net
         .nodes()
-        .filter(|(_, n)| n.no_crosswalk != 0)
+        .filter(|(_, n)| bits(n) != 0)
         .map(|(id, n)| {
             let t = n.tile();
             let arms: Vec<Value> = Heading::ALL
                 .into_iter()
-                .filter(|h| n.crosswalk_removed(*h))
+                .filter(|h| bits(n) & (1 << *h as u8) != 0)
                 .map(|h| json!(format!("{h:?}")))
                 .collect();
             json!({

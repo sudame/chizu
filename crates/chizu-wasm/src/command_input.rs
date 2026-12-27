@@ -335,6 +335,16 @@ pub fn parse(
             let node = node_at(tile(&field, "x", "y")?).ok_or(InputError::NoNode)?;
             Ok(Command::SetCrosswalk { node, arm, on })
         }
+        "SetTurnLane" => {
+            let on = match field("on") {
+                Field::Bool(b) => b,
+                _ => return Err(InputError::BadBool("on")),
+            };
+            let step = (integer(&field, "dx")?, integer(&field, "dy")?);
+            let arm = Heading::of_step(step).ok_or(InputError::BadArm)?;
+            let node = node_at(tile(&field, "x", "y")?).ok_or(InputError::NoNode)?;
+            Ok(Command::SetTurnLane { node, arm, on })
+        }
         _ => Err(InputError::UnknownKind(kind)),
     }
 }

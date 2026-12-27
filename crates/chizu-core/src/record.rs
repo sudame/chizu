@@ -55,11 +55,12 @@
 //! | 21 | `SetLotFee` | at `TilePos`、own `u8`（0 なら街の料金に従う。1 なら自分の料金）、fee `u16`（own が 0 なら 0） |
 //! | 22 | `CreateBusLine` | from `TilePos`、to `TilePos` |
 //! | 23 | `ExtendBusLine` | line の index `u32`、generation `u16`、at `TilePos` |
+//! | 24 | `SetTurnLane` | index `u32`、generation `u16`、arm `u8`（`Heading` の値）、on `u8`（0 か 1） |
 //!
 //! 形式を変えるときは版を上げる。種類の番号は使い回さない。種類を足すだけなら、古い記録はそのまま
 //! 読めるので版は上げない。`PaintZone` の区画に低密度の住宅（5）を足したときも、同じ理由で版を上げていない。
 //! 1 は前から住宅で、いまは高密度の住宅と読む。`BuildRail`（12）と、`PlaceBuilding` の駅（施設の種類 5）を足したときも
-//! 同じ理由で版を上げていない。路線のコマンド（13〜17）、運賃（18）、施設の改良（19）、政策（20）、駐車場ごとの料金（21）、バスの路線（22 と 23）も同じである。
+//! 同じ理由で版を上げていない。路線のコマンド（13〜17）、運賃（18）、施設の改良（19）、政策（20）、駐車場ごとの料金（21）、バスの路線（22 と 23）、右折レーン（24）も同じである。
 
 use core::fmt;
 
@@ -458,6 +459,13 @@ fn encode_command(w: &mut Writer, c: &Command) {
             w.u8(arm as u8);
             w.u8(u8::from(on));
         }
+        Command::SetTurnLane { node, arm, on } => {
+            w.u8(24);
+            w.u32(node.index);
+            w.u16(node.generation);
+            w.u8(arm as u8);
+            w.u8(u8::from(on));
+        }
         Command::SetParkingFee { fee } => {
             w.u8(11);
             w.u16(fee);
@@ -678,6 +686,16 @@ fn decode_command(r: &mut Reader<'_>) -> Result<Command, DecodeError> {
             },
             at: r.tile()?,
         },
+        24 => {
+            let node = NodeId {
+                index: r.u32()?,
+                generation: r.u16()?,
+            };
+            let arm = r.code("Heading", Heading::from_code)?;
+            let on = r.u8()?;
+            let on = r.check(on <= 1, "SetTurnLane の on", on == 1)?;
+            Command::SetTurnLane { node, arm, on }
+        }
         other => return Err(DecodeError::UnknownCommand(other)),
     };
     Ok(c)
@@ -802,6 +820,14 @@ mod tests {
                 },
                 arm: Heading::NE,
                 on: false,
+            },
+            Command::SetTurnLane {
+                node: NodeId {
+                    index: 42,
+                    generation: 2,
+                },
+                arm: Heading::W,
+                on: true,
             },
             Command::SetParkingFee {
                 fee: MAX_PARKING_FEE,
@@ -1051,15 +1077,17 @@ mod tests {
         assert!(invalid_command(&rail((2, 1))));
         assert!(invalid_command(&rail((0, 0))));
         // 腕の向きは 0〜7、on は 0 か 1 だけを読む。
-        let crosswalk = |arm: u8, on: u8| {
-            let mut c = vec![10];
-            c.extend_from_slice(&[0; 6]);
-            c.extend_from_slice(&[arm, on]);
-            c
-        };
-        assert!(CommandLog::decode(&single(0, 0, &crosswalk(7, 1))).is_ok());
-        assert!(invalid(&crosswalk(8, 0)));
-        assert!(invalid(&crosswalk(0, 2)));
+        for kind in [10, 24] {
+            let arm = |arm: u8, on: u8| {
+                let mut c = vec![kind];
+                c.extend_from_slice(&[0; 6]);
+                c.extend_from_slice(&[arm, on]);
+                c
+            };
+            assert!(CommandLog::decode(&single(0, 0, &arm(7, 1))).is_ok());
+            assert!(invalid(&arm(8, 0)));
+            assert!(invalid(&arm(0, 2)));
+        }
     }
 
     #[test]
@@ -1386,6 +1414,13 @@ mod tests {
                 }),
             (any::<u32>(), any::<u16>(), 0_u8..8, any::<bool>()).prop_map(
                 |(index, generation, arm, on)| Command::SetCrosswalk {
+                    node: NodeId { index, generation },
+                    arm: Heading::from_code(arm).unwrap(),
+                    on,
+                }
+            ),
+            (any::<u32>(), any::<u16>(), 0_u8..8, any::<bool>()).prop_map(
+                |(index, generation, arm, on)| Command::SetTurnLane {
                     node: NodeId { index, generation },
                     arm: Heading::from_code(arm).unwrap(),
                     on,

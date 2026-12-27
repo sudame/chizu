@@ -29,7 +29,7 @@ mod divert;
 mod junction;
 #[cfg(test)]
 mod junction_tests;
-pub(crate) mod lane_shift;
+pub mod lane_shift;
 mod link_stats;
 mod parking;
 #[cfg(test)]
@@ -47,6 +47,9 @@ pub mod stop_line;
 mod stop_line_tests;
 #[cfg(test)]
 mod tests;
+pub mod turn_lane;
+#[cfg(test)]
+mod turn_lane_tests;
 #[cfg(test)]
 mod upgrade_tests;
 
@@ -367,7 +370,8 @@ impl Trip {
         let here = match pos::link_geometry(net, *link) {
             Some((start, step, len)) => {
                 (self.start, self.step, self.link_len) == (start, step, len)
-                    && net.link_lanes(*link).any(|l| l == self.lane)
+                    && (net.link_lanes(*link).any(|l| l == self.lane)
+                        || net.turn_lane(*link) == Some(self.lane))
             }
             None => !synced,
         };
@@ -469,7 +473,14 @@ impl Trip {
             LaneMode::Car => net
                 .link_lanes(link)
                 .position(|l| l == self.lane)
-                .unwrap_or(0),
+                .unwrap_or_else(|| {
+                    // 右折レーンは、中央寄りの車線の次の番号とみなす。
+                    if net.turn_lane(link) == Some(self.lane) {
+                        net.link_lanes(link).count()
+                    } else {
+                        0
+                    }
+                }),
             LaneMode::Sidewalk => 0,
         };
         let (x, y) = lane_shift::target(net, link, self.step, index);
@@ -1591,6 +1602,11 @@ impl Trips {
         self.stats.road_waits(segment)
     }
 
+    /// リンク `link` の、[`Trips::road_waits`] と同じ値。
+    pub fn link_waits(&self, link: LinkId) -> [u64; 24] {
+        self.stats.link_waits(link)
+    }
+
     /// 移動の主体を ID の順に返す。
     pub fn iter(&self) -> impl Iterator<Item = (TripId, &Trip)> {
         self.rows.iter().enumerate().filter_map(|(i, t)| {
@@ -1989,6 +2005,7 @@ impl Trips {
     /// 経路探索が古い網のままなら、先に作り直す。
     /// [`Trips::note_before_change`] で控えた主体は、控えた車線の番号と描いていたずれを使う。
     pub fn reroute(&mut self, net: &Network, router: &mut AstarRouter) -> Vec<TripId> {
+        self.leave_turn_lanes(net);
         let noted = std::mem::take(&mut self.noted);
         router.sync(net);
         // 予定を立て直すのに、新しい区間の所要時間も要る。

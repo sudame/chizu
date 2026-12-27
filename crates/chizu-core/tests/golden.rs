@@ -142,6 +142,13 @@ fn scenarios() -> Vec<Scenario> {
             money: None,
         },
         Scenario {
+            name: "turn_lanes",
+            seed: 42,
+            ticks: COMMUTE_TICKS,
+            log: turn_lanes(),
+            money: None,
+        },
+        Scenario {
             name: "road_upgrade",
             seed: 42,
             ticks: UPGRADE_TICK + 900,
@@ -956,6 +963,65 @@ fn crosswalks_scenario_removes_and_restores() {
     };
     assert_eq!(mask(0), 1 << Heading::N as u8);
     assert_eq!(mask(20), 1 << Heading::E as u8);
+}
+
+/// 右折レーンのシナリオで、右折レーンをなくす tick。
+const TURN_LANE_OFF_TICK: u64 = 2_100;
+
+/// 信号のシナリオの街の 2 つの十字路に右折レーンを足し、朝の通勤のさなかに 1 本をなくす記録。
+fn turn_lanes() -> CommandLog {
+    let mut log = signals();
+    let mut world = World::new(42);
+    replay(&mut world, &log, 6);
+    let node = |y| world.network().node_at(TilePos::new(40, y)).unwrap();
+    let (south, north) = (node(0), node(20));
+    for (node, arm) in [
+        (south, Heading::E),
+        (south, Heading::W),
+        (south, Heading::S),
+        (north, Heading::N),
+        (north, Heading::W),
+    ] {
+        log.record(
+            Tick(6),
+            Command::SetTurnLane {
+                node,
+                arm,
+                on: true,
+            },
+        )
+        .unwrap();
+    }
+    log.record(
+        Tick(TURN_LANE_OFF_TICK),
+        Command::SetTurnLane {
+            node: south,
+            arm: Heading::W,
+            on: false,
+        },
+    )
+    .unwrap();
+    log
+}
+
+/// 右折レーンのシナリオで、足すのとなくすのがどれも適用され、右折レーンを車が使う。
+#[test]
+fn turn_lanes_scenario_uses_the_lanes() {
+    let log = turn_lanes();
+    let mut world = World::new(42);
+    let stats = replay(&mut world, &log, TURN_LANE_OFF_TICK + 1);
+    assert_eq!(stats.denied, 0);
+    let mut used = 0;
+    for _ in TURN_LANE_OFF_TICK..COMMUTE_TICKS + TICKS_PER_DAY {
+        world.step();
+        let net = world.network();
+        used += world
+            .trips()
+            .iter()
+            .filter(|(_, t)| net.turn_lane(t.link()) == Some(t.lane))
+            .count();
+    }
+    assert!(used > 0, "右折レーンに入った車がいない");
 }
 
 /// 信号のシナリオで、信号が 2 つとも置けていて、車が赤の信号の手前で止まることを確かめる。

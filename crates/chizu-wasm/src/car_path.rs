@@ -25,6 +25,8 @@
 //! 経路を探し直すと、中核は抜けてきたリンクを忘れる。曲線の途中の車が飛ばないよう、
 //! 描いた曲線の始まりを [`Entry`] として呼ぶ側に覚えさせ、次の回に渡してもらう。
 
+use crate::turn_zones::TurnZones;
+use chizu_core::movement::lane_shift;
 use chizu_core::movement::stop_line::{self, DRAWN_CAR_HALF_MM, ZEBRA_MM};
 use chizu_core::network::TILE_MM;
 use chizu_core::{CarPath, Dir, LinkId, Mm, Network, NodeId};
@@ -184,13 +186,27 @@ struct Layout {
     clear: f64,
     /// 終わりのノードの通り抜けの区間に入る所（停止線）の、始まりからの距離。区間がなければリンクの長さ。
     stop: f64,
+    /// 右折レーンのために車線を詰めて描く所。
+    zones: TurnZones,
 }
 
 impl Layout {
     fn of(net: &Network, link: LinkId, len: f64) -> Layout {
         let clear = f64::from(stop_line::clear_line(net, link).0).min(len);
         let stop = f64::from(stop_line::stop_line(net, link).0).clamp(clear, len);
-        Layout { len, clear, stop }
+        Layout {
+            len,
+            clear,
+            stop,
+            zones: TurnZones::of(net, link),
+        }
+    }
+
+    /// 向き `dir` に進むリンクの、中心線からのずれ `lane` を、始まりから `along` の位置で車線を詰めたずれにする。
+    fn squeeze(&self, dir: V, along: f64, lane: V) -> V {
+        let left = (dir.1, -dir.0);
+        let d = dot(lane, left);
+        add(lane, scale(left, self.zones.squeeze(along, d) - d))
     }
 }
 
@@ -888,6 +904,7 @@ fn link_sig(net: &Network, link: LinkId) -> Option<Vec<u64>> {
     for n in [g.from, g.to] {
         sig.extend([u64::from(n.index), u64::from(n.generation)]);
     }
+    sig.extend(lay.zones.bends().map(f64::to_bits));
     if let Some((square, arms)) = Carriageway::arms(net, g.from) {
         sig.push(square.to_bits());
         for (d, h) in arms {
@@ -1081,10 +1098,26 @@ impl Paths {
         let start = center(net, g.from)?;
         let lane = (key.lane.0 as f64, key.lane.1 as f64);
         let angle = g.dir.1.atan2(g.dir.0);
-        let on_lane = |along: f64| add(add(start, scale(g.dir, along)), lane);
+        let on_lane = |along: f64| {
+            add(
+                add(start, scale(g.dir, along)),
+                lay.squeeze(g.dir, along, lane),
+            )
+        };
+        // 右折レーンの前後で車線が寄る所。
+        let bends = |from: f64| {
+            let inside = move |s: &f64| from < *s && *s < lay.stop;
+            lay.zones
+                .bends()
+                .filter(inside)
+                .map(|s| (on_lane(s), angle))
+        };
         let end = (on_lane(lay.stop), angle);
         let Some(e) = entry.filter(|_| lay.clear > 0.0) else {
-            return Some(Path::from_points([(on_lane(0.0), angle), end], 0, 0.0));
+            let points = core::iter::once((on_lane(0.0), angle))
+                .chain(bends(0.0))
+                .chain([end]);
+            return Some(Path::from_points(points, 0, 0.0));
         };
         let q = on_lane(lay.clear);
         let cw = Carriageway::of(net, g.from)?;
@@ -1102,6 +1135,7 @@ impl Paths {
         }
         put(t.length());
         let settle_index = at.len() - 1;
+        at.extend(bends(lay.clear));
         at.push(end);
         Some(Path::from_points(at, settle_index, e.lead))
     }
@@ -1228,7 +1262,9 @@ pub fn draw(
     // 曲線の上の車は車線のずれによらず道筋の上にいる。ほかの車は、車線を移り終えていれば道筋の上にいる。
     // 中核は、ノードを越えた車を越えた先の所に置き、そこから前の車線のずれを今の車線のずれへ移す。
     // 曲線を通る道筋は前の車線から今の車線へつながっているので、その移り変わりのあいだも道筋の上に描く。
+    // リンクの途中で右折レーンへ移る車は、道筋の上にいない。
     let settling = shift != path.lane_shift
+        && path.along <= lane_shift::BLEND_MM
         && path
             .prev
             .is_some_and(|(_, shown)| between(mm(shift), mm(shown), mm(path.lane_shift)));
@@ -1271,8 +1307,8 @@ pub fn draw(
     if o < 0.0 {
         return None;
     }
-    let side = mm(shift);
     let along = o;
+    let side = lay.squeeze(g.dir, along, mm(shift));
     Some(Placed {
         drawn: Drawn {
             x: start.0 + g.dir.0 * along + side.0,
@@ -1307,11 +1343,15 @@ fn entry_from(
     let pg = geom(net, prev)?;
     (pg.to == g.from).then_some(())?;
     let plen = link_len(net, prev);
-    let lead = plen - Layout::of(net, prev, plen).stop;
+    let lay = Layout::of(net, prev, plen);
+    let lead = plen - lay.stop;
     Some(Entry {
         node: start,
         dir: g.dir,
-        p0: add(sub(start, scale(pg.dir, lead)), mm(shown)),
+        p0: add(
+            sub(start, scale(pg.dir, lead)),
+            lay.squeeze(pg.dir, lay.stop, mm(shown)),
+        ),
         d0: pg.dir,
         lead,
     })

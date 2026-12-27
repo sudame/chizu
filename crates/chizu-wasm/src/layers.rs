@@ -471,7 +471,7 @@ pub fn day_waiting(world: &World) -> Vec<u8> {
         .collect()
 }
 
-fn waiting_level(mut waits: [u64; 24]) -> u8 {
+pub(crate) fn waiting_level(mut waits: [u64; 24]) -> u8 {
     waits.sort_unstable();
     match waits[waits.len() - 2] {
         SIGNAL_CYCLE_MS.. => 3,

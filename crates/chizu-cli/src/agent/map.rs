@@ -11,8 +11,8 @@ use chizu_core::network::{NodeControl, SegmentKind};
 use chizu_core::rail::choice::{walk_radius, within};
 use chizu_core::tile::local_index;
 use chizu_core::{
-    CHUNK_SIDE, CROWD_LEVELS, Congestion, NATURAL_SEED_BIT, PublicService, Reading, ServiceKind,
-    TilePos, TileRect, World, Zone, ZoneKind, crowd_level, is_water,
+    CHUNK_SIDE, CROWD_LEVELS, Congestion, Heading, NATURAL_SEED_BIT, PublicService, Reading,
+    ServiceKind, TilePos, TileRect, World, Zone, ZoneKind, crowd_level, is_water,
 };
 
 /// 1 回の出力に載せる文字（セル）の数の上限。始めに買ってある 192×192 マスが、縮尺 2 でちょうど収まる。
@@ -41,6 +41,7 @@ pub const LEGEND: &str = "\
   S s      信号のある交差点（s は横断歩道を外した腕がある。--layer traffic では混み具合の文字を先に出す）
   Z Y      信号のない交差点。Z は高速道路でないどの腕にも横断歩道があり、Y は横断歩道を外した腕がある
            （--layer traffic では混み具合の文字を先に出す）
+  >        右折レーンのある腕の、交差点の隣のマス（--layer traffic では混み具合の文字を先に出す）
   H 1 2 3 4  道路（H 高速道路、1 2 3 4 は Small Medium Large Bus）
   T        線路（複線。駅の外のマス）
   =        私道の通るマス（私道の敷地の住宅の、端の列。私道の脇の枠もこの列にある。駐車場と建物より先に出す）
@@ -236,6 +237,8 @@ struct Cell {
     signal_removed: bool,
     /// 横断歩道を外した腕のある、信号のない交差点があるか。
     removed: bool,
+    /// 右折レーンのある腕の、交差点の隣のマスがあるか。
+    turn_lane: bool,
     /// 道路の最大の種類。0 は道路なし。
     road: u8,
     building: [u32; Zone::ALL.len()],
@@ -341,6 +344,9 @@ impl Cell {
         }
         if self.crosswalk && self.congestion.is_none() {
             return if self.removed { 'Y' } else { 'Z' };
+        }
+        if self.turn_lane && self.congestion.is_none() {
+            return '>';
         }
         match self.road {
             0 => {}
@@ -743,6 +749,14 @@ pub fn render(
     }
 
     for (_, n) in world.network().nodes() {
+        for h in Heading::ALL {
+            let (dx, dy) = h.step();
+            if n.turn_lanes & (1 << h as u8) != 0
+                && let Some(cell) = grid.cell_mut(TilePos::new(n.tile().x + dx, n.tile().y + dy))
+            {
+                cell.turn_lane = true;
+            }
+        }
         if let Some(cell) = grid.cell_mut(n.tile()) {
             cell.signal |= n.control == NodeControl::Signal;
             // 高速道路の腕には横断歩道がないので、ほかの腕がある交差点だけを数える。
