@@ -248,6 +248,16 @@ impl Trip {
         self.mode
     }
 
+    /// 車が、出発の位置 `from` のある側と反対の向きの車線から出るかを `walk.far` に覚える。車から歩きに切り替えるときに、
+    /// 建物の側から歩き出すのに使う。一方通行の道路では、リンクが `from` の側によらず決まるので、[`rate`] では分からない。
+    fn note_driving_side(&mut self, net: &Network, from: SidewalkPos) {
+        if self.mode == LaneMode::Car
+            && let Some((_, step, _)) = pos::link_geometry(net, self.link())
+        {
+            self.walk.far = step != from.step;
+        }
+    }
+
     /// いまの経路の終わりの位置。
     pub fn destination(&self) -> SidewalkPos {
         self.dest
@@ -1048,10 +1058,7 @@ type Ends = (Spot, Spot);
 /// 歩道の位置 `(link, offset)` を、同じ区間の逆向きの歩道のリンクの上で表したもの。
 fn flip(net: &Network, (link, offset): Spot) -> Option<Spot> {
     let back = LinkId {
-        dir: match link.dir {
-            Dir::Forward => Dir::Backward,
-            Dir::Backward => Dir::Forward,
-        },
+        dir: link.dir.reversed(),
         ..link
     };
     let len = pos::link_geometry(net, back)?.2;
@@ -1352,8 +1359,6 @@ fn rate(g: &Graph, mode: LaneMode, (a, b): Ends, e: Ends, r: Arc<Route>) -> Opti
     // 側が違えば、出発の位置で道路を横切る。
     let (far, far_end) = (e.0.0 != a.0, e.1.0 != b.0);
     let jay = mode == LaneMode::Sidewalk && r.links.len() == 1 && far != far_end;
-    // 車では、出発の建物と反対の向きの車線から出るかを `far` に持つ。車から歩きに
-    // 切り替えるときに、建物の側から歩き出すのに使う。
     let walk = crossing::Walk {
         far,
         jay: jay.then_some(0),
@@ -1762,10 +1767,12 @@ impl Trips {
         resolved
             .iter()
             .zip(walks)
-            .map(|(e, (_, to))| {
+            .map(|(e, (from, to))| {
                 (*e)?;
                 let (route, e, jay) = routes.next().expect("探した経路の数が合わない")?;
-                let id = self.insert(make_trip(net, route, e, *to, now, jay));
+                let mut t = make_trip(net, route, e, *to, now, jay);
+                t.note_driving_side(net, *from);
+                let id = self.insert(t);
                 if self.is_coarse() {
                     self.schedule(net, id.slot());
                 } else if mode == LaneMode::Car {
@@ -2025,7 +2032,7 @@ impl Trips {
             let mut found = Vec::new();
             for (id, _, at, dest) in broken.iter().filter(|b| b.1 == mode) {
                 match (at.resolve_on(net, mode), dest.resolve_on(net, mode)) {
-                    (Some(a), Some(b)) => found.push((*id, (a, b), *dest)),
+                    (Some(a), Some(b)) => found.push((*id, (a, b), (*at, *dest))),
                     _ => lost.push(*id),
                 }
             }
@@ -2042,7 +2049,7 @@ impl Trips {
             // 車線の上の車。1 台ごとに作り直すと全車を数え直すので、一度だけ作り、置き直した車の分だけ直す。
             let mut ix = (mode == LaneMode::Car && !self.is_coarse() && !found.is_empty())
                 .then(|| car::LaneIndex::of(&self.rows, net));
-            for ((id, _, dest), route) in found.into_iter().zip(routes) {
+            for ((id, _, (at, dest)), route) in found.into_iter().zip(routes) {
                 let Some((route, ends, jay)) = route else {
                     lost.push(id);
                     continue;
@@ -2073,6 +2080,7 @@ impl Trips {
                 let old_far = old.walk.far;
                 let start = old.walk_start();
                 let mut t = make_trip(net, route, ends, dest, departed, jay);
+                t.note_driving_side(net, at);
                 // 探し直しても、描く位置は前の出入口かノードから続ける（描画のためだけの値）。
                 t.origin = t.rerouted_origin(net, start);
                 (

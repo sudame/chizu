@@ -1619,7 +1619,7 @@ impl Trips {
                 Default::default()
             };
             let mut routes = routes.into_iter();
-            for ((i, _, to, then), e) in legs.into_iter().zip(resolved) {
+            for ((i, from, to, then), e) in legs.into_iter().zip(resolved) {
                 let found = e.and_then(|_| routes.next().expect("探した経路の数が合わない"));
                 let Some((route, e, jay)) = found else {
                     ended.push(i);
@@ -1631,6 +1631,7 @@ impl Trips {
                 // 車は道路のどちらの側の車線からも出るので、移る幅は道路の幅ほどになりうる。
                 let shown = old.shift_on_leg(net, old.leg as usize);
                 let mut t: Trip = make_trip(net, route, e, to, departed, jay);
+                t.note_driving_side(net, from);
                 t.then = then;
                 t.via = via;
                 self.rows[i] = Some(t);

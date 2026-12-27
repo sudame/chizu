@@ -147,3 +147,147 @@ fn trips_survive_when_a_bulldozed_road_is_rebuilt_before_the_next_step() {
     assert_eq!(built, ApplyOutcome::Applied);
     check(&before, &w);
 }
+
+fn one_way(w: &mut World, a: TilePos, b: TilePos, on: bool) -> ApplyOutcome {
+    w.apply(&Command::SetOneWay { from: a, to: b, on })
+}
+
+#[test]
+fn one_way_roads_keep_their_direction_when_split_upgraded_and_restored() {
+    let mut w = town();
+    let (a, b) = (t(20, 40), t(50, 40));
+    assert_eq!(one_way(&mut w, b, a, true), ApplyOutcome::Applied);
+    assert_eq!(
+        one_way(&mut w, b, a, true),
+        ApplyOutcome::Denied(DenyReason::OneWayUnchanged)
+    );
+    // どの車も、変えたその場で通る向きへ走り出す。
+    for _ in 0..5 {
+        w.step();
+        for (_, trip) in w.trips.iter().filter(|(_, x)| x.mode() == LaneMode::Car) {
+            let p = trip.position();
+            assert!(
+                !(p.tile.y == 40 && p.tile.x < 50 && p.step == (1, 0)),
+                "逆走 {p:?}"
+            );
+        }
+    }
+    assert_eq!(
+        w.build_road(t(35, 40), t(35, 50), RoadKind::Small),
+        ApplyOutcome::Applied
+    );
+    assert_eq!(
+        w.apply(&Command::UpgradeRoad {
+            from: a,
+            to: b,
+            kind: RoadKind::Large
+        }),
+        ApplyOutcome::Applied
+    );
+    let line = Line::between(b, a).unwrap();
+    let ids = w.network.segments_along(&line);
+    assert_eq!(ids.len(), 2);
+    for id in ids {
+        let dir = w.network.one_way(id).expect("一方通行でなくなった");
+        let link = crate::network::LinkId {
+            segment: id,
+            dir,
+            mode: LaneMode::Car,
+        };
+        assert_eq!(w.network.link_lanes(link).count(), 6);
+        let step = w.network.segment_line(id).unwrap().step.0;
+        assert_eq!(
+            step,
+            if dir == crate::network::Dir::Forward {
+                -1
+            } else {
+                1
+            }
+        );
+    }
+    w.step();
+    let mut back = World::from_snapshot(&w.to_snapshot()).expect("読み戻せない");
+    for _ in 0..50 {
+        w.step();
+        back.step();
+    }
+    assert_eq!(back.state_hash(), w.state_hash());
+    assert_eq!(one_way(&mut w, a, b, false), ApplyOutcome::Applied);
+    let line = Line::between(a, b).unwrap();
+    assert!(
+        w.network
+            .segments_along(&line)
+            .iter()
+            .all(|id| w.network.one_way(*id).is_none())
+    );
+}
+
+#[test]
+fn a_one_way_road_that_would_trap_cars_is_denied() {
+    let trap = ApplyOutcome::Denied(DenyReason::OneWayTraps);
+    let mut w = town();
+    // 行き止まりの道は、どちら向きにもできない。
+    let (a, b) = (t(60, 40), t(60, 30));
+    assert_eq!(w.build_road(a, b, RoadKind::Small), ApplyOutcome::Applied);
+    let before = w.state_hash();
+    assert_eq!(one_way(&mut w, a, b, true), trap);
+    assert_eq!(one_way(&mut w, b, a, true), trap);
+    assert_eq!(w.state_hash(), before);
+    // 環状の道は回る向きになら 1 本ずつ変えられ、向かい合わせにはできない。
+    let ring = [t(20, 40), t(20, 50), t(50, 50), t(50, 40)];
+    let mut w = World::new(1);
+    w.money = Money(100_000_000);
+    for k in 0..4 {
+        let built = w.build_road(ring[k], ring[(k + 1) % 4], RoadKind::Small);
+        assert_eq!(built, ApplyOutcome::Applied);
+    }
+    for k in 0..3 {
+        assert_eq!(
+            one_way(&mut w, ring[k], ring[k + 1], true),
+            ApplyOutcome::Applied
+        );
+    }
+    assert_eq!(one_way(&mut w, ring[0], ring[3], true), trap);
+    assert_eq!(
+        one_way(&mut w, ring[3], ring[0], true),
+        ApplyOutcome::Applied
+    );
+}
+
+#[test]
+fn the_only_road_to_the_highway_cannot_be_one_way() {
+    let mut w = World::new(1);
+    w.money = Money(100_000_000);
+    let inner = w
+        .network
+        .segments()
+        .find_map(|(_, s)| {
+            let n = w.network.node(s.a)?;
+            (s.kind == crate::network::SegmentKind::Highway).then(|| n.tile())
+        })
+        .expect("高速道路がない");
+    let line = |id| w.network.segment_line(id).unwrap();
+    let step = w
+        .network
+        .segments()
+        .map(|(id, _)| line(id).step)
+        .next()
+        .unwrap();
+    // 高速道路の内側の端から街へ延ばし、その先に輪を作る。
+    let end = TilePos::new(inner.x - step.0 * 10, inner.y - step.1 * 10);
+    let side = |t: TilePos, k: i64| TilePos::new(t.x - step.1 * k, t.y - step.0 * k);
+    let far = TilePos::new(end.x - step.0 * 10, end.y - step.1 * 10);
+    for (a, b) in [
+        (inner, end),
+        (end, far),
+        (end, side(end, 10)),
+        (far, side(far, 10)),
+        (side(end, 10), side(far, 10)),
+    ] {
+        assert_eq!(w.build_road(a, b, RoadKind::Small), ApplyOutcome::Applied);
+    }
+    let trap = ApplyOutcome::Denied(DenyReason::OneWayTraps);
+    assert_eq!(one_way(&mut w, inner, end, true), trap);
+    assert_eq!(one_way(&mut w, end, inner, true), trap);
+    assert_eq!(one_way(&mut w, end, far, true), ApplyOutcome::Applied);
+}

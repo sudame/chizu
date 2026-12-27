@@ -5,6 +5,7 @@ import {
   BUS_WALK_RADIUS,
   type BusStats,
   type BusStop,
+  type BusStopStat,
   type ChangeWalk,
   changeSteps,
 } from "./bus.ts";
@@ -207,6 +208,13 @@ export function stationRadius(rides: number): number {
   return Math.min(1.6 + 0.12 * Math.sqrt(Math.max(rides, 0)), 5);
 }
 
+/** バス停の丸の半径の下限（px）。 */
+export const BUS_STOP_PX = 7;
+
+/** バス停の丸の半径（マス）。`stat` は、数がまだ届いていなければ undefined である。 */
+export const busStopRadius = (stat: BusStopStat | undefined): number =>
+  stationRadius(stat === undefined ? 0 : stat.dayBoarded + stat.dayAlighted) * 0.7;
+
 /** 乗りきれない印を出す、待っている人の数。 */
 export const WAITING_ALERT = 100;
 
@@ -281,11 +289,11 @@ export function transitMeshes(
   for (const stop of buses.stops) {
     const s = busStat.get(stationKey(stop));
     const [x, y] = [stop.at.x + 0.5, stop.at.y + 0.5];
-    const r = stationRadius(s === undefined ? 0 : s.dayBoarded + s.dayAlighted) * 0.7;
+    const r = busStopRadius(s);
     if (s !== undefined && (s.leftBehind || s.waiting >= WAITING_ALERT)) {
       meshes.stations.disc(x, y, r + 0.8, STATION_ALERT_COLOR, 10, 24);
     }
-    meshes.stations.disc(x, y, r, STATION_RING_COLOR, 7, 24);
+    meshes.stations.disc(x, y, r, STATION_RING_COLOR, BUS_STOP_PX, 24);
     meshes.stations.disc(x, y, r * 0.5, GAP_COLOR, 3.5, 24);
   }
   for (const st of stations) {

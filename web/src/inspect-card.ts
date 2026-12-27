@@ -3,6 +3,7 @@
 
 import { BURN_MINUTES, BURNING_MINUTE_TICKS, type Burning, savedLikely } from "./fires.ts";
 import type { Happiness, InspectDetail, InspectLink, LifeStage } from "./inspect-detail.ts";
+import type { FlowWay, RoadScope } from "./inspect-road.ts";
 import {
   type BuildingView,
   type FacilityView,
@@ -307,15 +308,32 @@ export function burningCard({ ticksLeft, cover }: Burning, picture: string): str
 
 /**
  * 絵を欄に入れる。中身が変わったときだけ、変わった所を書き換える。`onSide` は、駅の乗った人と降りた人を切り替えたとき、
- * `onTool` は、直す道具のボタンを押したとき。
+ * `onTool` は、直す道具のボタンを押したとき、`onRoad` は、道路の向きか範囲を押したときと、向きのボタンをカーソルで指したとき。
  */
 export function setupInspectCard(
   box: HTMLElement,
   onFit: () => void,
   onSide: (side: "board" | "alight") => void,
   onTool: (name: string) => void,
+  onRoad: (pick: { way: FlowWay } | { scope: RoadScope } | { preview: FlowWay | null }) => void,
 ) {
   let shown = "";
+  let pointed: FlowWay | null = null;
+  const point = (way: FlowWay | null) => {
+    if (way !== pointed) {
+      pointed = way;
+      onRoad({ preview: way });
+    }
+  };
+  // 指で触ると、押したあともカーソルが乗ったままの扱いになるので、マウスとペンだけにする
+  box.addEventListener("pointerover", (event) => {
+    if (event.pointerType !== "touch" && event.target instanceof Element) {
+      const way =
+        event.target.closest<HTMLButtonElement>("[data-road-way]:enabled")?.dataset.roadWay;
+      point(way === "both" || way === "along" || way === "back" ? way : null);
+    }
+  });
+  box.addEventListener("pointerleave", () => point(null));
   box.addEventListener("click", (event) => {
     if (!(event.target instanceof Element)) {
       return;
@@ -330,6 +348,14 @@ export function setupInspectCard(
     const tool = event.target.closest<HTMLElement>("[data-inspect-tool]")?.dataset.inspectTool;
     if (tool !== undefined) {
       onTool(tool);
+    }
+    const road = event.target.closest<HTMLElement>("[data-road-way], [data-road-scope]")?.dataset;
+    const { roadWay: way, roadScope: scope } = road ?? {};
+    if (way === "both" || way === "along" || way === "back") {
+      onRoad({ way });
+    }
+    if (scope === "segment" || scope === "street") {
+      onRoad({ scope });
     }
   });
   return (html: string) => {

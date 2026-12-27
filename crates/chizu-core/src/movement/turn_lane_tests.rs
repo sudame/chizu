@@ -356,3 +356,34 @@ fn an_arm_facing_nothing_gets_no_arrow() {
     assert!(arrow(0));
     assert!(!arrow(2));
 }
+
+/// 一方通行の腕には対向の車がないので右折レーンを作れず、あとから一方通行にすると消える。向かいの腕が
+/// 出ていくだけの一方通行なら、矢印も出さない。
+#[test]
+fn one_way_roads_need_neither_the_lane_nor_the_arrow() {
+    let (mut n, node) = cross(RoadKind::Small);
+    n.set_signal(node, true).unwrap();
+    for h in [Heading::E, Heading::W] {
+        add(&mut n, node, h);
+    }
+    let arrow = |n: &Network| {
+        let mut d = signal::Demand::default();
+        d.note(node, 0, |a| (a.cars, a.turning) = (true, 4));
+        (0..signal::PHASE * 2)
+            .any(|t| signal::state(n, node, Tick(t), &d).unwrap().arrow == Some(0))
+    };
+    assert!(arrow(&n));
+    let east = Line::between(TilePos::new(40, 40), TilePos::new(80, 40)).unwrap();
+    let changes = n.plan_one_way(&east, true).unwrap();
+    n.change_one_way(&changes);
+    assert!(n.is_consistent());
+    assert!(n.turn_lane_of(node, Heading::E).is_none());
+    assert!(n.turn_lane_of(node, Heading::W).is_some());
+    assert!(!arrow(&n));
+    // 右へ出る道に入れなくなれば、右折レーンも要らない。
+    let north = Line::between(TilePos::new(40, 80), TilePos::new(40, 40)).unwrap();
+    let changes = n.plan_one_way(&north, true).unwrap();
+    n.change_one_way(&changes);
+    assert!(n.is_consistent());
+    assert!(n.turn_lane_of(node, Heading::W).is_none());
+}

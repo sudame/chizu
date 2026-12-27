@@ -2,7 +2,7 @@
 // 数の読み方と文言は Vitest で確かめられる。
 
 import { formatFee, PendingFee } from "./finance.ts";
-import { lineName } from "./map/lines.ts";
+import { BUS_ID, lineName } from "./map/lines.ts";
 import { landmarkEarnings, PARK_RADIUS } from "./map/tools.ts";
 import {
   type InspectQuery,
@@ -181,6 +181,7 @@ export type RoadView = {
   target: InspectTarget;
   /** 道路の種類の名前。 */
   name: string;
+  highway: boolean;
   /** いまの混み具合。0（空いている）〜3（詰まっている）。 */
   congestion: number;
 };
@@ -214,7 +215,9 @@ export function parseInspect(numbers: ArrayLike<number>): InspectView | null {
   const target: InspectTarget = [at(0), at(INSPECT_LENGTH - 2), at(INSPECT_LENGTH - 1)];
   if (at(0) === 4) {
     const name = ROAD_NAMES[at(1)];
-    return name === undefined ? null : { kind: "road", target, name, congestion: at(2) };
+    return name === undefined
+      ? null
+      : { kind: "road", target, name, highway: at(1) === 0, congestion: at(2) };
   }
   if (at(0) === 3) {
     const count = Math.min(Math.max(at(7), 0), STATION_LINES);
@@ -436,7 +439,7 @@ export function describeInspect(view: InspectView): InspectText {
     if (view.missed > 0) {
       rows.push({ label: "乗り損ねた人", value: `${n(view.missed)} 人` });
     }
-    return { title: SERVICE_LABEL.Station, rows };
+    return { title: view.target[1] >= BUS_ID ? "バス停" : SERVICE_LABEL.Station, rows };
   }
   if (view.kind === "facility") {
     const upkeep = { label: "維持費", value: `${n(view.upkeepPerDay)} / 日` };
@@ -611,6 +614,9 @@ export const UPGRADE_REST_MS = 1000;
 export function sameQuery(a: InspectQuery, b: InspectQuery): boolean {
   if (a.kind === "tile" && b.kind === "tile") {
     return a.x === b.x && a.y === b.y;
+  }
+  if (a.kind === "road" && b.kind === "road") {
+    return a.ends.every((v, i) => v === b.ends[i]);
   }
   if (a.kind === "target" && b.kind === "target") {
     return a.target.every((v, i) => v === b.target[i]);

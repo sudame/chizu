@@ -615,6 +615,19 @@ fn riders_walk_to_a_nearby_stop_to_change() {
     assert_eq!(back.state_hash(), w.state_hash());
     let tally = w.rail().ride_tally();
     assert_eq!(tally.line_transfers.keys().copied().max(), Some(second));
+    // 駅を通らない人も、乗ったバス停、乗り換えたバス停、降りたバス停の流れに入る。
+    let ends = stops(&w, second);
+    let changed: u64 = (ends.iter())
+        .map(|s| w.rail().station_flows(*s, w.tick()).boarded.changed)
+        .sum();
+    assert!(changed > 0, "乗り換えた人がバス停の流れにいない");
+    let (mut on, mut off) = (0, 0);
+    for (s, _) in w.rail().bus_stops() {
+        let f = w.rail().station_flows(s, w.tick());
+        on += f.boarded.places.values().sum::<u64>();
+        off += f.alighted.places.values().sum::<u64>();
+    }
+    assert!(on > 0 && on == off, "{on} {off}");
     // 2 本目に乗るときは、運賃を取らない。
     let paid = u64::try_from(tally.fares / i64::from(w.rail().fares().city())).unwrap();
     let free = tally.line_boarded.values().sum::<u64>() - paid;

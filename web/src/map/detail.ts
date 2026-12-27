@@ -369,7 +369,7 @@ export function nearTreeGeometry(
 /**
  * 道路の細部。歩道の外の植え込みに、2 マスごとの街路樹と、`shrubs` が true ならそのあいだの低木の点を並べる。
  * 交差点の腕ごとに、横断歩道の外側の、入ってくる車線の側に停止線を引く。横断歩道を外した腕では、縞の分だけ
- * 交差点の側に寄せる。`rect` にかかるものだけを描く。
+ * 交差点の側に寄せる。一方通行の腕では、入ってくる腕の車道の幅いっぱいに引き、出ていくだけの腕には引かない。`rect` にかかるものだけを描く。
  * 高速道路には歩道も横断歩道もないので描かない。斜めの区間には植え込みがないので、街路樹は描かない。
  */
 export function streetGeometry(
@@ -407,17 +407,33 @@ export function streetGeometry(
       const kind = segments[arm.segment * SEGMENT_STRIDE + 4] ?? 0;
       if (kind !== HIGHWAY_CODE) {
         const zebra = (noCrosswalk & headingBit(arm)) === 0;
-        const turn = turnLaneAt(turnLanes, { x, y }, arm.dx, arm.dy);
-        stopLine(geometry, { x, y }, arm, node.half, kind, zebra, turn !== undefined);
+        const lanes = incomingLanes(segments, arm.segment, { x, y });
+        const turn = turnLaneAt(turnLanes, { x, y }, arm.dx, arm.dy) !== undefined;
+        if (lanes !== "none") {
+          const cover = turn ? "turn-lane" : lanes;
+          stopLine(geometry, { x, y }, arm, node.half, kind, zebra, cover);
+        }
       }
     }
   }
   return geometry;
 }
 
+/** 区間 `index` の車線のうち、端のノード `at` へ向かうもの。両方の向きに通れば半分、一方通行なら全部か、1 本もない。 */
+function incomingLanes(segments: Float64Array, index: number, at: Tile): "half" | "all" | "none" {
+  const i = index * SEGMENT_STRIDE;
+  const flow = segments[i + 5] ?? 0;
+  if (flow === 0) {
+    return "half";
+  }
+  const start = segments[i] === at.x && segments[i + 1] === at.y;
+  return start === flow < 0 ? "all" : "none";
+}
+
 /**
  * 交差点 `at` の腕 `arm` の停止線。横断歩道の外側に、入ってくる車線（左側通行なので、交差点から出ていく向きの右）の
  * 幅だけ、腕を横切る線を引く。`zebra` が false（横断歩道を外した腕）なら、縞の分だけ交差点の側に寄せる。
+ * `cover` が `all`（一方通行）なら車道の幅いっぱいに、`turn-lane` なら対向の側へ寄った中央線まで引く。
  */
 function stopLine(
   geometry: Geometry,
@@ -426,7 +442,7 @@ function stopLine(
   half: number,
   kind: number,
   zebra: boolean,
-  turnLane: boolean,
+  cover: "half" | "all" | "turn-lane",
 ): void {
   const sx = Math.sign(arm.dx);
   const sy = Math.sign(arm.dy);
@@ -435,8 +451,7 @@ function stopLine(
   const len = Math.hypot(sx, sy);
   const carriage = carriagewayHalfWidth(kind);
   const width = diagonal ? Math.min(carriage, DIAGONAL_ASPHALT_HALF) : carriage;
-  // 右折レーンがあれば、対向の側へ寄った中央線まで引く
-  const inner = turnLane ? shiftedCenter(kind) : 0;
+  const inner = { half: 0, all: -width, "turn-lane": shiftedCenter(kind) }[cover];
   const start = (diagonal ? half * Math.SQRT2 : half) + (zebra ? ZEBRA_LENGTH : 0) + STOP_LINE_GAP;
   geometry.strip(
     at,

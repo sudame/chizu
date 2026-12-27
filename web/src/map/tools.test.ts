@@ -90,8 +90,12 @@ describe("upgradePlan", () => {
   const table = parseRoadCostTable([250, 450, 750, 550, 8000, 11314]);
   // 小の横の道路 2 本（0〜10 と 10〜20）、それにつながる中の縦の道路、大の斜めの道路、高速道路
   const segments = [
-    0, 0, 10, 0, 1, 10, 0, 20, 0, 1, 10, 0, 10, 10, 2, 20, 0, 23, 3, 3, 20, 0, 40, 0, 4,
-  ];
+    [0, 0, 10, 0, 1, 0],
+    [10, 0, 20, 0, 1, 0],
+    [10, 0, 10, 10, 2, 0],
+    [20, 0, 23, 3, 3, 0],
+    [20, 0, 40, 0, 4, 0],
+  ].flat();
   const plan = (kind: "Small" | "Medium" | "Large", a: [number, number], b: [number, number]) =>
     upgradePlan(segments, table, kind, { x: a[0], y: a[1] }, { x: b[0], y: b[1] });
 

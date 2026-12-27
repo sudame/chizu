@@ -2268,6 +2268,51 @@ fn act_removes_and_restores_a_crosswalk_by_tile_and_observe_and_map_show_it() {
 }
 
 #[test]
+fn act_turns_a_road_one_way_and_observe_lists_it() {
+    let dir = session("agent-one-way");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "42"]);
+    let cmds = write(
+        &dir.join("c.json"),
+        r#"[{"type":"BuildRoad","from":[0,0],"to":[10,0],"kind":"Small"},
+            {"type":"BuildRoad","from":[0,10],"to":[10,10],"kind":"Small"},
+            {"type":"BuildRoad","from":[0,0],"to":[0,10],"kind":"Small"},
+            {"type":"BuildRoad","from":[10,0],"to":[10,20],"kind":"Small"},
+            {"type":"SetOneWay","from":[10,0],"to":[0,0],"on":true},
+            {"type":"SetOneWay","from":[4,0],"to":[3,0],"on":true},
+            {"type":"SetOneWay","from":[10,15],"to":[10,20],"on":true},
+            {"type":"SetOneWay","from":[0,10],"to":[10,10],"on":true},
+            {"type":"SetOneWay","from":[0,10],"to":[10,10],"on":false},
+            {"type":"SetOneWay","from":[0,40],"to":[10,40],"on":true}]"#,
+    );
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    let outcomes: Vec<(&str, Option<&str>)> = acted["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .skip(4)
+        .map(|r| (r["outcome"].as_str().unwrap(), r["reason"].as_str()))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            ("Applied", None),
+            ("Denied", Some("OneWayUnchanged")),
+            ("Denied", Some("OneWayTraps")),
+            ("Applied", None),
+            ("Applied", None),
+            ("Denied", Some("NoRoadToChange")),
+        ]
+    );
+    let seen = json(&cli(&["agent", "observe", d]));
+    assert_eq!(
+        seen["oneWayRoads"],
+        serde_json::json!([{"from": [10, 0], "to": [0, 0]}]),
+        "{seen}"
+    );
+}
+
+#[test]
 fn act_adds_and_removes_a_turn_lane_and_observe_and_map_show_it() {
     let dir = session("agent-turn-lane");
     let d = dir.to_str().unwrap();

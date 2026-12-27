@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 use super::congestion::MS_PER_TICK;
 use crate::command::Heading;
 use crate::command::NodeId;
-use crate::network::{Network, NodeControl};
+use crate::network::{Dir, Network, NodeControl};
 use crate::units::Tick;
 
 /// 1 つの軸を青にする tick 数の上限。
@@ -205,10 +205,22 @@ pub fn arm_axis(net: &Network, node: NodeId, segment: crate::network::SegmentId)
     arm_step(net, node, segment).map(axis)
 }
 
-/// 交差点 `node` の軸 `own` の腕が向き合っているか。向かいの腕がなければ、右折を待たせる対向の直進もない。
+/// 交差点 `node` の軸 `own` の両側の腕から車が入ってくるか。向かいの腕がないか、出ていくだけの一方通行なら、
+/// 右折を待たせる対向の直進もない。
 fn faced(net: &Network, node: NodeId, own: u8) -> bool {
+    let enters = |s: crate::network::SegmentId| {
+        let to = |seg: &crate::network::Segment| {
+            if seg.b == node {
+                Dir::Forward
+            } else {
+                Dir::Backward
+            }
+        };
+        net.segment(s)
+            .is_some_and(|seg| net.one_way(s).is_none_or(|d| d == to(seg)))
+    };
     let arms = net.node(node).into_iter().flat_map(|n| &n.segments);
-    arms.filter(|s| arm_axis(net, node, **s) == Some(own))
+    arms.filter(|s| arm_axis(net, node, **s) == Some(own) && enters(**s))
         .count()
         > 1
 }

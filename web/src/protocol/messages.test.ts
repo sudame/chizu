@@ -19,7 +19,7 @@ describe("isWorkerToMain", () => {
   const roads = {
     kind: "roads",
     revision: 1,
-    segments: new Float64Array([0, 0, 4, 0, 1]),
+    segments: new Float64Array([0, 0, 4, 0, 1, 0]),
     nodes: new Float64Array([0, 0, 1, 0, 0, 4, 0, 1, 0, 0]),
     turnLanes: new Float64Array(),
   };

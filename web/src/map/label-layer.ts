@@ -40,7 +40,7 @@ import {
   type Viewport,
 } from "./labels.ts";
 import type { Lot } from "./lots.ts";
-import { chunkOf } from "./names.ts";
+import { chunkOf, segmentRoadName } from "./names.ts";
 import type { Tile } from "./roads.ts";
 import {
   drawStationCrowd,
@@ -49,6 +49,7 @@ import {
   type StationCrowd,
   sameCrowds,
 } from "./station-crowd.ts";
+import { segmentAt } from "./targets.ts";
 import type { TransitText } from "./transit.ts";
 
 /** 施設の種類の番号のうち駅（ServiceKind::Station）。 */
@@ -253,6 +254,14 @@ export class LabelLayer {
       (f) => f.kind === STATION_KIND && f.members.some((m) => m.x === cx && m.y === cy),
     );
     return found?.name ?? null;
+  }
+
+  /** マス `at` を通る道路の名前。道路がないか、街の種がまだ届いていないときは null。 */
+  roadNameAt(at: Tile): string | null {
+    const found = segmentAt(this.#segments, { x: at.x + 0.5, y: at.y + 0.5 }, 0);
+    return found === null || this.#seed === null
+      ? null
+      : segmentRoadName(this.#seed, found.from, found.to, found.kind);
   }
 
   /** 公共交通の主題図の文字を差し替える。空にすれば消す。 */

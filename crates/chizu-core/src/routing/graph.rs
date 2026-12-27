@@ -1,13 +1,14 @@
 //! 経路探索のグラフ。リンクを頂点、ノードでのつながりを辺にする。
 
 use core::fmt;
+use std::collections::BTreeMap;
 
 use crate::command::{NodeId, RoadKind};
 use crate::movement::crossing::{self, JAYWALK_DETOUR_MM};
 use crate::movement::signal;
 use crate::movement::turn_lane;
 use crate::network::{
-    Dir, LaneId, LaneMode, Line, LinkId, Network, NodeControl, SegmentId, SegmentKind,
+    Dir, FlowChange, LaneId, LaneMode, Line, LinkId, Network, NodeControl, SegmentId, SegmentKind,
 };
 use crate::rng::{GOLDEN_GAMMA, RngPurpose, mix_words, mix64};
 use crate::tile::TilePos;
@@ -593,6 +594,92 @@ impl Graph {
         let speed = u64::try_from(self.max_speed.0).expect("速さが負");
         mm.checked_mul(1_000).expect("所要時間があふれた") / speed
     }
+}
+
+/// 網 `net` の区間を `changes` のとおりに変えると、車で行き来できなくなる所ができるか。
+///
+/// 車で互いに行き来できた区間どうしと、街の外から来られた区間、街の外へ出られた区間が、変えたあともそうであるかを
+/// 見る（[`Reach`]）。向きがなくなるリンクは、同じ区間に残る逆向きのリンクに置き換えて見るので、その区間に面した
+/// 建物に出入りできなくなることも見つかる。
+pub fn strands_cars(net: &Network, changes: &[FlowChange]) -> bool {
+    let mut after = net.clone();
+    let ids = after.change_one_way(changes);
+    let renamed: BTreeMap<SegmentId, SegmentId> =
+        changes.iter().map(|c| c.segment).zip(ids).collect();
+    let (old, new) = (Reach::of(net), Reach::of(&after));
+    let mut kept = BTreeMap::new();
+    old.graph.links.iter().enumerate().any(|(v, l)| {
+        let segment = renamed.get(&l.segment).copied().unwrap_or(l.segment);
+        let dir = after.one_way(segment).unwrap_or(l.dir);
+        let moved = new.graph.vertex(LinkId { segment, dir, ..*l });
+        let w = moved.expect("変えたあとの車のリンクがない") as usize;
+        let now = new.component[w];
+        *kept.entry(old.component[v]).or_insert(now) != now
+            || old.from_outside[v] && !new.from_outside[w]
+            || old.to_outside[v] && !new.to_outside[w]
+    })
+}
+
+/// 車のリンクどうしの行き来。道路に面した建物に停まった車は、どちらの向きにも出られるので、両方の向きに通る道路の
+/// 2 本のリンクは、互いに行き来できるとみなす。
+struct Reach {
+    graph: Graph,
+    /// 頂点ごとの、互いに行き来できるリンクの集まりの番号。
+    component: Vec<u32>,
+    /// 頂点ごとの、街の外から来られるか。
+    from_outside: Vec<bool>,
+    /// 頂点ごとの、街の外へ出られるか。
+    to_outside: Vec<bool>,
+}
+
+impl Reach {
+    fn of(net: &Network) -> Reach {
+        let graph = Graph::build(net, LaneMode::Car);
+        let mut start = vec![0];
+        let mut edges = Vec::new();
+        for (v, l) in (0..).zip(&graph.links) {
+            edges.extend_from_slice(graph.edges(v));
+            let road = net
+                .segment(l.segment)
+                .is_some_and(|s| s.kind != SegmentKind::Highway);
+            let back = LinkId {
+                dir: l.dir.reversed(),
+                ..*l
+            };
+            let back = graph.vertex(back).filter(|_| road);
+            edges.extend(back.map(|to| Edge { to, cost: 0 }));
+            start.push(u32::try_from(edges.len()).expect("辺が u32 に収まらない"));
+        }
+        let (rev_start, rev_edges) = reverse(&start, &edges);
+        let outside = |inward: bool| -> Vec<bool> {
+            let at = |l: &LinkId| {
+                let (from, to) = link_ends(net, *l).expect("網の中身が食い違っている");
+                let end = if inward { from } else { to };
+                net.node(end).is_some_and(|n| n.outside)
+            };
+            graph.links.iter().map(at).collect()
+        };
+        Reach {
+            component: components(&start, &edges).0,
+            from_outside: spread(&start, &edges, outside(true)),
+            to_outside: spread(&rev_start, &rev_edges, outside(false)),
+            graph,
+        }
+    }
+}
+
+/// `seen` の頂点から辺をたどって着ける頂点を、すべて `seen` に足す。
+fn spread(start: &[u32], edges: &[Edge], mut seen: Vec<bool>) -> Vec<bool> {
+    let mut work: Vec<usize> = (0..seen.len()).filter(|v| seen[*v]).collect();
+    while let Some(v) = work.pop() {
+        for e in &edges[start[v] as usize..start[v + 1] as usize] {
+            let to = e.to as usize;
+            if !std::mem::replace(&mut seen[to], true) {
+                work.push(to);
+            }
+        }
+    }
+    seen
 }
 
 /// リンク `links` ごとの、終わりの交差点と、その交差点に入る腕の軸。交差点はノードの順に並べる。

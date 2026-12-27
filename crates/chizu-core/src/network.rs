@@ -325,6 +325,15 @@ pub struct Segment {
     pub built: u64,
 }
 
+impl Dir {
+    pub fn reversed(self) -> Dir {
+        match self {
+            Dir::Forward => Dir::Backward,
+            Dir::Backward => Dir::Forward,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lane {
     pub segment: SegmentId,
@@ -468,6 +477,14 @@ pub struct KindChange {
     pub segments: Vec<SegmentId>,
     /// 費用の合計。
     pub cost: Money,
+}
+
+/// 区間 1 本の、一方通行の変え方。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FlowChange {
+    pub segment: SegmentId,
+    /// 車を通す向き。両方の向きに通すなら `None`。
+    pub one_way: Option<Dir>,
 }
 
 /// 道路と歩道の網。
@@ -690,6 +707,18 @@ impl Network {
             })
     }
 
+    /// 区間 `id` が一方通行なら、車を通す向き。
+    ///
+    /// 一方通行の区間は、道幅も車線の合計の本数も両方の向きに通す区間と同じで、すべての車の車線が同じ向きになる。
+    /// 逆向きの車のリンクには車線がない。向きは車線が持つので、区間には別に持たない。
+    pub fn one_way(&self, id: SegmentId) -> Option<Dir> {
+        let s = self.segment(id)?;
+        let dir = |k: usize| Some(self.lanes.get(*s.lanes.get(k)?)?.dir);
+        // 車の車線は `a` から `b` への向きを先に並べるので、両方の向きの区間では、片側の本数だけ先の車線が逆を向く。
+        let first = dir(0)?;
+        (dir(usize::from(s.kind.car_lanes_per_side()))? == first).then_some(first)
+    }
+
     /// リンク `link` に、路線バスだけが走る車線があるか。
     pub fn has_bus_lane(&self, link: LinkId) -> bool {
         link.mode == LaneMode::Car
@@ -835,10 +864,17 @@ impl Network {
             let chunks = chunks_of(&line);
             in_chunks += chunks.len();
             on_tiles += line.tiles().count();
+            let one_way = self.one_way(id);
             turns
                 && s.a != s.b
                 && s.lanes.len() == 2 * (cars + walks)
+                && (one_way.is_none() || s.kind != SegmentKind::Highway)
                 && [Dir::Forward, Dir::Backward].into_iter().all(|dir| {
+                    let cars = match one_way {
+                        None => cars,
+                        Some(d) if d == dir => 2 * cars,
+                        Some(_) => 0,
+                    };
                     count(LaneMode::Car, dir) == cars && count(LaneMode::Sidewalk, dir) == walks
                 })
                 && [s.a, s.b]
@@ -877,7 +913,13 @@ impl Network {
         })
     }
 
-    fn add_segment(&mut self, a: NodeId, b: NodeId, kind: SegmentKind) -> SegmentId {
+    fn add_segment(
+        &mut self,
+        a: NodeId,
+        b: NodeId,
+        kind: SegmentKind,
+        one_way: Option<Dir>,
+    ) -> SegmentId {
         let line = Line::straight(self.nodes[a].tile(), self.nodes[b].tile())
             .expect("区間が 8 方向の直線でない");
         let length = line.length();
@@ -890,8 +932,8 @@ impl Network {
             built: self.version,
         });
         let mut lanes = Vec::new();
-        let mut push = |mode, count| {
-            for dir in [Dir::Forward, Dir::Backward] {
+        let mut push = |mode, dirs: [Dir; 2], count| {
+            for dir in dirs {
                 for _ in 0..count {
                     lanes.push(self.lanes.insert(Lane {
                         segment: id,
@@ -902,8 +944,10 @@ impl Network {
                 }
             }
         };
-        push(LaneMode::Car, kind.car_lanes_per_side());
-        push(LaneMode::Sidewalk, u8::from(kind.has_sidewalks()));
+        let both = [Dir::Forward, Dir::Backward];
+        let cars = one_way.map_or(both, |d| [d, d]);
+        push(LaneMode::Car, cars, kind.car_lanes_per_side());
+        push(LaneMode::Sidewalk, both, u8::from(kind.has_sidewalks()));
         self.segments[id].lanes = lanes;
         for dir in [Dir::Forward, Dir::Backward] {
             let end = if dir == Dir::Forward { b } else { a };
@@ -961,10 +1005,11 @@ impl Network {
 
     /// 区間をマス `t` で 2 つに分け、そこに置いたノードを返す。
     fn split_segment(&mut self, id: SegmentId, t: TilePos) -> NodeId {
+        let one_way = self.one_way(id);
         let s = self.remove_segment(id);
         let n = self.add_node(t, false);
-        self.add_segment(s.a, n, s.kind);
-        self.add_segment(n, s.b, s.kind);
+        self.add_segment(s.a, n, s.kind, one_way);
+        self.add_segment(n, s.b, s.kind, one_way);
         n
     }
 
@@ -972,7 +1017,7 @@ impl Network {
     pub(crate) fn add_highway(&mut self, inner: TilePos, outer: TilePos) {
         let a = self.add_node(inner, false);
         let b = self.add_node(outer, true);
-        self.add_segment(a, b, SegmentKind::Highway);
+        self.add_segment(a, b, SegmentKind::Highway, None);
         self.bump_version();
     }
 
@@ -1068,7 +1113,7 @@ impl Network {
             })
             .collect();
         for w in nodes.windows(2) {
-            self.add_segment(w[0], w[1], SegmentKind::Road(kind));
+            self.add_segment(w[0], w[1], SegmentKind::Road(kind), None);
         }
         self.settle_turn_lanes();
         self.bump_version();
@@ -1134,12 +1179,55 @@ impl Network {
             .segments
             .iter()
             .map(|id| {
+                let one_way = self.one_way(*id);
                 let s = self.remove_segment(*id);
                 assert!(
                     matches!(s.kind, SegmentKind::Road(_)),
                     "高速道路の種類は変えない"
                 );
-                self.add_segment(s.a, s.b, SegmentKind::Road(change.kind))
+                self.add_segment(s.a, s.b, SegmentKind::Road(change.kind), one_way)
+            })
+            .collect();
+        self.bump_version();
+        ids
+    }
+
+    /// 直線 `line` と同じ 1 歩を通る道路の区間を、`line` の始まりから終わりへの一方通行（`on` が `true`）にするか、
+    /// 両方の向きに通す見積もり。区間の ID の順に並ぶ。網は変えない。
+    ///
+    /// 高速道路は変えない。通る道路がなければ `NoRoadToChange`、どれもすでにその向きなら `OneWayUnchanged` を返す。
+    pub fn plan_one_way(&self, line: &Line, on: bool) -> Result<Vec<FlowChange>, DenyReason> {
+        let mut any_road = false;
+        let mut changes = Vec::new();
+        for segment in self.segments_along(line) {
+            if !matches!(self.segments[segment].kind, SegmentKind::Road(_)) {
+                continue;
+            }
+            any_road = true;
+            let along = self.segment_line(segment).expect("区間がない").step == line.step;
+            let dir = if along { Dir::Forward } else { Dir::Backward };
+            let one_way = on.then_some(dir);
+            if self.one_way(segment) != one_way {
+                changes.push(FlowChange { segment, one_way });
+            }
+        }
+        if !any_road {
+            return Err(DenyReason::NoRoadToChange);
+        }
+        if changes.is_empty() {
+            return Err(DenyReason::OneWayUnchanged);
+        }
+        Ok(changes)
+    }
+
+    /// 見積もった区間の車を通す向きを変え、変えた区間の新しい ID を `changes` の順に返す。
+    /// 区間と車線の ID が変わるので、走っている移動は [`Network::change_road_kind`] と同じく控えて探し直す。
+    pub fn change_one_way(&mut self, changes: &[FlowChange]) -> Vec<SegmentId> {
+        let ids = changes
+            .iter()
+            .map(|c| {
+                let s = self.remove_segment(c.segment);
+                self.add_segment(s.a, s.b, s.kind, c.one_way)
             })
             .collect();
         // 幅が変わると停止線が動き、短い腕では右折レーンが収まらなくなることがある。
@@ -1261,9 +1349,11 @@ impl Network {
         let Some(link) = self.arriving(node, arm) else {
             return false;
         };
+        // 一方通行の腕には対向の車がないので、右折を待つ車のための車線は要らない。
         let road = self
             .segment(link.segment)
-            .is_some_and(|s| s.kind.has_sidewalks());
+            .is_some_and(|s| s.kind.has_sidewalks())
+            && self.one_way(link.segment).is_none();
         let turns = n.segments.iter().any(|s| {
             let to = LinkId {
                 segment: *s,

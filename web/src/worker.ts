@@ -550,7 +550,9 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
         const info =
           query.kind === "tile"
             ? sim.inspect(query.x, query.y)
-            : sim.inspect_target(...query.target);
+            : query.kind === "road"
+              ? sim.inspect_road(...query.ends)
+              : sim.inspect_target(...query.target);
         const detail =
           info.length === 0
             ? []

@@ -49,8 +49,8 @@ pub use movement::{
     Trips, VehicleKind, WalkAhead, WalkPath, crowd_level,
 };
 pub use network::{
-    Dir, KindChange, Lane, LaneId, LaneMode, Line, LinkId, Network, Node, NodeControl, Segment,
-    SegmentId, SegmentKind, TILE_MM, road_change_cost,
+    Dir, FlowChange, KindChange, Lane, LaneId, LaneMode, Line, LinkId, Network, Node, NodeControl,
+    Segment, SegmentId, SegmentKind, TILE_MM, road_change_cost,
 };
 pub use public_service::{PublicFacility, PublicLevels, PublicService};
 pub use rail::{

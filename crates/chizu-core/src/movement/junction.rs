@@ -136,9 +136,9 @@ pub(super) struct Move {
     /// ノードから見た、入ってくる腕と出ていく腕の向きの角度。
     arm_in: u8,
     arm_out: u8,
-    /// 出口を、出ていく腕の向きから戻す量。中央寄りの車線が 1 で、道路の端の車線ほど大きい。
-    /// 車線を決めない動きは 1 にする。
-    back: u8,
+    /// 出口を、出ていく腕の向きから戻す量。中心線の左のいちばん中央寄りの車線が 1 で、道路の左の端の車線ほど大きい。
+    /// 一方通行の道路の、中心線の右の車線では 0 以下になる。車線を決めない動きは 1 にする。
+    back: i8,
 }
 
 impl Move {
@@ -159,9 +159,15 @@ impl Move {
     pub(super) fn into_lane(net: &Network, from: LinkId, to: LinkId, lane: LaneId) -> Move {
         let lanes: Vec<LaneId> = net.link_lanes(to).collect();
         let index = lanes.iter().position(|l| *l == lane).unwrap_or(0);
-        // 車線は片側 3 本までなので、戻す量は 1〜3 に収まり、隣の腕の入口や出口とは重ならない。
-        let back =
-            u8::try_from(lanes.len().saturating_sub(index).clamp(1, 3)).expect("車線が多すぎる");
+        // 車線は片側 3 本までなので、戻す量は -2〜3 に収まり、隣の腕の入口や出口とは重ならない。0 以下になるのは
+        // 一方通行の道路だけで、そこから入ってくる車はいないので、この腕の入口とも重ならない。
+        let left = if net.one_way(to.segment).is_some() {
+            lanes.len() / 2
+        } else {
+            lanes.len()
+        };
+        let side = |n: usize| i8::try_from(n).expect("車線が多すぎる");
+        let back = side(left) - side(index);
         Move {
             back,
             ..Move::new(net, from, to)
@@ -174,7 +180,7 @@ impl Move {
     fn ends(&self) -> (u8, u8) {
         (
             self.arm_in * 8 + 2,
-            (self.arm_out * 8 + 64 - self.back) % 64,
+            (self.arm_out * 8 + 64).wrapping_add_signed(-self.back) % 64,
         )
     }
 

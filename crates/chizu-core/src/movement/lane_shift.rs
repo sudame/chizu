@@ -34,7 +34,12 @@ pub fn lateral_mm(net: &Network, link: LinkId, index: usize) -> i64 {
     let lane = kind.lane_width_mm();
     match link.mode {
         LaneMode::Car => {
-            let index = i64::try_from(index).unwrap_or(i64::MAX).min(per_side);
+            // 一方通行の道路では、車線が道路の端から反対の端まで並び、中心線の右では負になる。
+            let last = match net.one_way(link.segment) {
+                Some(_) => (2 * per_side - 1).max(0),
+                None => per_side,
+            };
+            let index = i64::try_from(index).unwrap_or(i64::MAX).min(last);
             (per_side - index) * lane - lane / 2
         }
         LaneMode::Sidewalk => -(per_side * lane + kind.sidewalk_width_mm() / 2),

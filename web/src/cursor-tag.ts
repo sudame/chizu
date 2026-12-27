@@ -1,11 +1,15 @@
 // カーソルのそばに出す小さな札。押す前に、置けるか、いくらか、何が起きるかを、文を読まずに絵と数で見せる。
-// 詳しい文は、道具の帯の上の見積もりの行に置く。
+// 道具の帯の上の行には、絵だけでは分かりにくい断った理由の文だけを添える（`visiblePart`）。
 
-/** 札に並べる 1 つ。絵と数で、文は持たない。 */
+import type { RoadProbe } from "./road-probe.ts";
+
+/** 札に並べる 1 つ。絵と数で見せ、文は持たない。 */
 export type Chip = {
   /** index.html の symbol の id */
   icon: string;
   text?: string;
+  /** 絵だけでは意味が決まらないものに添える、短い言葉 */
+  label?: string;
   /** bad は足りない、消える。good は効く。soft は添え物 */
   tone?: "bad" | "good" | "soft";
 };
@@ -41,6 +45,7 @@ const REASON_ICONS: readonly (readonly [string, string])[] = [
   ["信号", "i-signal"],
   ["交差点", "i-signal"],
   ["横断歩道", "i-signal"],
+  ["車が出られない", "i-car"],
   ["道路", "i-road"],
   ["駐車場", "i-parking"],
   ["施設", "i-service"],
@@ -52,6 +57,18 @@ export function reasonIcon(reason: string): string {
   return REASON_ICONS.find(([word]) => reason.includes(word))?.[1] ?? "i-close";
 }
 
+/**
+ * 見積もりの文のうち、目に見せる頭の部分。札が値段や数を見せているあいだは、断った理由までに切る。
+ * 残りは読み上げのためだけに置く。札に何も出ていなければ、文のすべてを見せる。
+ */
+export function visiblePart(text: string, tag: CursorTag): string {
+  if (tag.refused !== null) {
+    const at = text.indexOf(tag.refused);
+    return at < 0 ? tag.refused : text.slice(0, at + tag.refused.length);
+  }
+  return tag.chips.length > 0 ? "" : text;
+}
+
 const n = (v: number) => v.toLocaleString("ja-JP");
 
 /** 値段。所持金が足りなければ赤くする。 */
@@ -60,10 +77,29 @@ export function costChip(cost: number, money: number): Chip {
 }
 
 /** 消えるものの数。0 なら並べない。 */
-export function lossChips(losses: readonly (readonly [icon: string, count: number])[]): Chip[] {
+export function lossChips(
+  losses: readonly (readonly [icon: string, count: number, label?: string])[],
+): Chip[] {
   return losses
     .filter(([, count]) => count > 0)
-    .map(([icon, count]) => ({ icon, text: `−${n(count)}`, tone: "bad" }));
+    .map(([icon, count, label]) => ({
+      icon,
+      text: `−${n(count)}`,
+      tone: "bad",
+      ...(label === undefined ? {} : { label }),
+    }));
+}
+
+/** 引くとできる踏切の数と、そのために下がる列車の本数の上限。踏切ができなければ並べない。 */
+export function crossingChips(probe: RoadProbe | null): Chip[] {
+  if (probe === null || probe.crossings === 0) {
+    return [];
+  }
+  const fewer = probe.lowered.reduce((sum, l) => sum + l.before - l.after, 0);
+  return [
+    { icon: "i-rail", label: "踏切", text: `+${n(probe.crossings)}` },
+    ...lossChips([["i-train", fewer, "本数の上限"]]),
+  ];
 }
 
 /** 札とカーソルのすき間（px）。 */
@@ -136,13 +172,20 @@ export function setupCursorTag(el: HTMLElement) {
     const next = JSON.stringify([refused, tag.chips]);
     if (next !== shown) {
       shown = next;
-      const parts = tag.chips.map(({ icon, text, tone }) => {
+      const parts = tag.chips.map(({ icon, text, label, tone }) => {
         const chip = document.createElement("span");
         chip.className = "tag-item";
         if (tone !== undefined) {
           chip.dataset.tone = tone;
         }
-        chip.append(iconOf(icon), ...(text === undefined ? [] : [text]));
+        chip.append(iconOf(icon));
+        if (label !== undefined) {
+          const word = document.createElement("span");
+          word.className = "word";
+          word.textContent = label;
+          chip.append(word);
+        }
+        chip.append(text ?? "");
         return chip;
       });
       if (refused !== null) {
