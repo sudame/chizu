@@ -150,3 +150,18 @@ test("離れた駅のあいだに道をつなぐと、歩いて乗り換えら�
   await game.clickTile(20, 48);
   await expect(game.map).not.toHaveAttribute("data-change-walks", "0");
 });
+
+test("バス停をつまんで動かすと、路線がそのまま付いてくる", async ({ page, game }) => {
+  await game.open(BUS_RUNNING, 16);
+  await pickTool(page, "bus");
+  await expect(page.locator("#bus-trash")).toBeHidden();
+  await game.hoverTile(16, 32);
+  await page.mouse.down();
+  await game.hoverTile(24, 32);
+  await expect(page.locator("#bus-trash")).toBeVisible();
+  await expect(game.map).toHaveAttribute("data-bus-at", "24,32");
+  await page.mouse.up();
+  await expect(page.locator("#bus-trash")).toBeHidden();
+  await expect(game.map).toHaveAttribute("data-bus-stops", "24,32 48,32");
+  await expect(game.map).toHaveAttribute("data-bus-lines", "2");
+});
