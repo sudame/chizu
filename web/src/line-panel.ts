@@ -297,7 +297,7 @@ export function renderLines(
       shape.append(
         figure(
           "i-clock",
-          moveMinutes(line.headway),
+          `間隔 ${moveMinutes(line.headway)}`,
           `${row.headway}（来るまでの間と、1 周にかかる時間）`,
         ),
       );
