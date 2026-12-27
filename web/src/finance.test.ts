@@ -3,9 +3,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   balanceNote,
   barShare,
+  breakdown,
   compactMoney,
   debtNotices,
   deficitNote,
+  EXPENSE_GROUPS,
   EXPENSE_ICONS,
   fareCommand,
   financeRows,
@@ -154,7 +156,7 @@ describe("文言と数字の整形", () => {
     expect(balanceNote(null)).toBe("");
   });
 
-  it("税収と維持費と差し引きの行を作る", () => {
+  it("税収と維持費の行を作る", () => {
     const f = parseFinance(SAMPLE);
     expect(f).not.toBeNull();
     if (f === null) {
@@ -182,7 +184,6 @@ describe("文言と数字の整形", () => {
     ]);
     expect(rows.parkingFees).toEqual({ label: "駐車場の料金", value: "+120" });
     expect(rows.fares).toEqual({ label: "公共交通の運賃", value: "+60" });
-    expect(rows.net).toEqual({ label: "差し引き", value: "+130" });
   });
 });
 
@@ -350,10 +351,30 @@ describe("絵と棒", () => {
     expect(barShare(0, 0)).toBe(0);
   });
 
+  it("帯の内訳の合計は収入と支出に等しく、入れている政策だけを数える", () => {
+    const values = [...SAMPLE];
+    values.splice(24, 3, 1, 0, 60);
+    for (const finance of [parseFinance(SAMPLE), parseFinance(values)]) {
+      if (finance === null) {
+        throw new Error("読めない");
+      }
+      const { income, expenses } = breakdown(finance);
+      const sum = (parts: typeof income) => parts.reduce((total, p) => total + p.amount, 0);
+      expect(sum(income)).toBe(finance.income);
+      expect(sum(expenses)).toBe(finance.expenses);
+    }
+  });
+
+  it("維持費のどの行も、まとまりのちょうど 1 つに入る", () => {
+    const rows = EXPENSE_GROUPS.flatMap((g) => g.rows);
+    expect([...rows].sort((a, b) => a - b)).toEqual(EXPENSE_ICONS.map((_, i) => i));
+  });
+
   it("どの行にも絵があり、index.html に描いてある", () => {
     const finance = parseFinance(SAMPLE) as NonNullable<ReturnType<typeof parseFinance>>;
     expect(EXPENSE_ICONS).toHaveLength(financeRows(finance).expenses.length);
-    for (const id of [...TAX_ICONS, ...EXPENSE_ICONS, ...Object.values(POLICY_ICONS)]) {
+    const groups = EXPENSE_GROUPS.map((g) => g.icon);
+    for (const id of [...TAX_ICONS, ...EXPENSE_ICONS, ...groups, ...Object.values(POLICY_ICONS)]) {
       expect(html).toContain(`<symbol id="${id}"`);
     }
   });

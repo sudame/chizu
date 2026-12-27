@@ -14,6 +14,7 @@ import { closeEscapePanels, closeWithEscape, escapeStep, handlesEscape } from ".
 import { setupFeedback } from "./feedback.ts";
 import {
   balanceNote,
+  barShare,
   canBuyPower,
   compactMoney,
   debtNotices,
@@ -399,6 +400,23 @@ function alignSpeed(speed: number): void {
   }
 }
 
+const hudBalance = element<HTMLElement>("#hud-balance");
+let shownBalance: Finance | null = null;
+/** 所持金の横の、収入と支出の小さな棒。長いほうをいっぱいにする。 */
+function showHudBalance(): void {
+  if (finance === shownBalance || finance === null) {
+    return;
+  }
+  shownBalance = finance;
+  const { income, expenses } = finance;
+  const longest = Math.max(income, expenses);
+  hudBalance.hidden = longest === 0;
+  [income, expenses].forEach((amount, i) => {
+    const bar = hudBalance.children[i] as HTMLElement | undefined;
+    bar?.style.setProperty("--v", barShare(amount, longest).toFixed(3));
+  });
+}
+
 function draw(header: SnapshotHeader): void {
   alignSpeed(header.speed);
   setText(hudTime, describeTime(header));
@@ -418,6 +436,7 @@ function draw(header: SnapshotHeader): void {
   }
   hudDeficit.hidden = finance === null || finance.net === 0;
   hudDeficit.dataset.deficit = String(note !== "");
+  showHudBalance();
   const speed = header.speed;
   setText(hudSpeed, header.paused ? "一時停止中" : describeSpeed(speed));
   // 帯のボタンに出ていない速度（288 倍）のときと、止めているときだけ、速度の文字を出す
