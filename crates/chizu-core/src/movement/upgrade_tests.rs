@@ -272,3 +272,110 @@ fn cars_pushed_off_a_narrowed_road_count_as_stopped_on_the_road() {
     );
     c.run_until_empty(600);
 }
+
+impl Cars {
+    /// `from` から `to` への直線が通る道路を一方通行にするか戻し、`World` と同じく探し直す。
+    fn one_way(&mut self, from: (i64, i64), to: (i64, i64), on: bool) {
+        let line = Line::between(TilePos::new(from.0, from.1), TilePos::new(to.0, to.1)).unwrap();
+        let changes = self.net.plan_one_way(&line, on).unwrap();
+        self.trips
+            .note_before_change(&self.net, &changes.iter().map(|c| c.segment).collect());
+        self.net.change_one_way(&changes);
+        assert!(self.router.sync(&self.net));
+        let lost = self.trips.reroute(&self.net, &mut self.router);
+        assert!(lost.is_empty(), "通れなくなった車がある {lost:?}");
+        self.check();
+    }
+}
+
+/// 東西の 2 本の通りを、両端と真ん中の南北の道でつないだ街区。
+fn block(kind: RoadKind) -> Network {
+    let mut n = Network::new();
+    road(&mut n, (0, 0), (40, 0), kind);
+    road(&mut n, (0, 20), (40, 20), kind);
+    for x in [0, 20, 40] {
+        road(&mut n, (x, 0), (x, 20), kind);
+    }
+    n
+}
+
+#[test]
+fn cars_on_a_road_made_one_way_all_arrive_and_never_drive_against_it() {
+    for kind in [
+        RoadKind::Small,
+        RoadKind::Medium,
+        RoadKind::Large,
+        RoadKind::Bus,
+    ] {
+        let mut c = Cars::new(block(kind));
+        for x in [3, 8, 24, 30] {
+            c.drive(at(x, 0, (1, 0)), at(35, 0, (1, 0)));
+            c.drive(at(x + 5, 0, (-1, 0)), at(3, 0, (-1, 0)));
+            c.drive(at(x, 20, (1, 0)), at(12, 0, (-1, 0)));
+        }
+        for _ in 0..6 {
+            c.step();
+        }
+        assert!(c.trips.iter().any(|(_, t)| t.step.0 < 0));
+        c.one_way((0, 0), (40, 0), true);
+        c.one_way((40, 20), (0, 20), true);
+        for _ in 0..600 {
+            c.step();
+            for (_, t) in c.trips.iter() {
+                let y = t.position().tile.y;
+                if t.step.1 == 0 {
+                    assert_eq!(t.step.0, if y == 0 { 1 } else { -1 }, "{kind:?} を逆走した");
+                }
+            }
+            if c.trips.is_empty() {
+                break;
+            }
+        }
+        c.run_until_empty(1);
+    }
+}
+
+#[test]
+fn a_one_way_road_uses_every_lane_in_one_direction() {
+    let mut c = Cars::new(block(RoadKind::Small));
+    c.one_way((20, 0), (40, 0), true);
+    let (link, _) = at(25, 0, (-1, 0))
+        .resolve_on(&c.net, LaneMode::Car)
+        .unwrap();
+    assert_eq!(c.net.link_lanes(link).count(), 2);
+    for _ in 0..8 {
+        c.drive(at(2, 0, (1, 0)), at(38, 0, (1, 0)));
+    }
+    let mut used = std::collections::BTreeSet::new();
+    for _ in 0..300 {
+        c.step();
+        let on = c.trips.iter().filter(|(_, t)| t.link() == link);
+        used.extend(on.filter_map(|(_, t)| c.net.link_lanes(t.link()).position(|l| l == t.lane())));
+    }
+    assert!(c.trips.is_empty());
+    assert_eq!(used.into_iter().collect::<Vec<_>>(), [0, 1]);
+}
+
+#[test]
+fn a_door_on_either_side_of_a_one_way_road_is_reached_at_the_same_spot() {
+    let mut c = Cars::new(block(RoadKind::Medium));
+    let spots = [at(5, 0, (1, 0)), at(6, 0, (-1, 0))].map(|p| SidewalkPos {
+        along: LaneOffset(3_000),
+        ..p
+    });
+    let world = spots.map(|p| p.world());
+    c.one_way((40, 0), (0, 0), true);
+    for (p, w) in spots.into_iter().zip(world) {
+        let (link, offset) = p.resolve_on(&c.net, LaneMode::Car).unwrap();
+        assert_eq!(link.dir, crate::network::Dir::Backward);
+        let on = SidewalkPos::on_any_link(&c.net, link, offset).unwrap();
+        assert_eq!((on.step, on.world()), ((-1, 0), w));
+        // 歩道は、これまでどおり両側にある。
+        let (walk, _) = p.resolve(&c.net).unwrap();
+        assert_eq!(walk.dir == link.dir, p.step == (-1, 0));
+        assert!(curb::curb_spot(&c.net, p).is_some_and(|s| curb::may_stop(&c.net, s)));
+    }
+    // 1 本の道に 1 台ずつ、行き先が手前にあるときは街区を回って着く。
+    c.drive(at(5, 0, (1, 0)), at(12, 0, (1, 0)));
+    c.run_until_empty(400);
+}

@@ -37,8 +37,8 @@ use chizu_core::world::public::PublicSummary;
 use chizu_core::{
     ApplyOutcome, BuildingId, CHUNK_SIDE, CarPlace, CarSample, Carless, CarlessReason, ChunkCoord,
     CitizenPlaces, Command, CommandLog, CommuteDistances, CommuteTimes, DailyLotMisses, DayTraffic,
-    DenyReason, GameTime, HappinessParts, Heading, Layer, Line, LotMisses, MigrationOutlook,
-    MigrationTotals, NodeControl, NodeId, ParkingTally, PublicService, Reading, Rescues,
+    DenyReason, Dir, GameTime, HappinessParts, Heading, Layer, Line, LotMisses, MigrationOutlook,
+    MigrationTotals, Node, NodeControl, NodeId, ParkingTally, PublicService, Reading, Rescues,
     RouteBlock, ServiceKind, SharedLot, SiteBlock, SitePreview, TICKS_PER_DAY, TILE_MM, TilePos,
     TileRect, TileUse, Traffic, World, Zone, ZoneKind, carless_areas, replay,
 };
@@ -538,6 +538,12 @@ observe の bus（路線バス）:
 observe の removedCrosswalks:
   横断歩道を外した腕のある交差点ごとに、at マス、node ノードの ID、arms 外した腕の向き（SetCrosswalk の arm と同じ名前）。
 
+observe の turnLanes:
+  右折レーンのある交差点ごとに、at マス、node ノードの ID、arms 右折レーンのある腕の向き（SetTurnLane の arm と同じ名前）。
+
+observe の oneWayRoads:
+  一方通行の道路の区間ごとに、from 車が入る端のマス、to 車が出る端のマス。
+
 地図（map）:
   observe と同じく何も書かず、フィードバックのディレクトリにも打てる。角 (x0,y0)〜(x1,y1) は両端を含み、順番は問わない。
   1 文字が 1 マスで、先頭に凡例、上に x、行頭に y の目盛りが付く。座標は act のコマンドと同じである。
@@ -589,6 +595,16 @@ observe の removedCrosswalks:
       形、ノード、信号、区画、建物はそのままで、走っている車と歩く人は、いまの位置から経路を探し直す。
       費用は区間ごとの建設費の差額で、上げるときだけかかり、下げても払い戻さない。高速道路は変えない。
       変える道路がなければ Denied（NoRoadToChange）、どれもすでに kind なら Denied（RoadKindUnchanged）。
+  {"type":"SetOneWay","from":[x,y],"to":[x,y],"on":true|false}
+      直線と同じ 1 歩を通る既存の道路の区間を、区間ごと、from から to への一方通行にする（on が true）か、
+      両方の向きに通れるように戻す（on が false。from と to の順は問わない）。費用はかからない。
+      道幅も車線の合計の本数も変わらず、一方通行では車の車線がすべて同じ向きになる（Medium なら片側 2 本の 2 方向が、
+      1 方向の 4 本になる）。歩道は両側に残り、歩く人はどちらへも歩ける。Bus のバス専用の車線は進む向きの左端の 1 本だけになる。
+      種類を変えても、途中に交差点を足して分けても、向きは残る。高速道路は変えない。
+      変える道路がなければ Denied（NoRoadToChange）、変わらなければ Denied（OneWayUnchanged）、車が出られないか
+      入れない所ができるなら Denied（OneWayTraps。行き止まりや、街の外へ出るただ 1 本の道など）。
+      1 本ずつ変える途中で OneWayTraps になるときは、並行する通りと組にして、環になる順に変える。
+      一方通行の道路は observe の oneWayRoads で分かる。
   {"type":"Bulldoze","area":[[x,y],[x,y]]}
       範囲の道路、線路、施設、駅、建物を取り壊す。道路は、範囲にかかった区間（交差点から交差点まで）ごと消える。
       線路も、範囲にかかった区間（ノードからノードまで）ごと消える。駅は、範囲にかかれば駅の中の線路ごと消え、
@@ -664,6 +680,16 @@ observe の removedCrosswalks:
       同じく車を止めて渡る。経路を選ぶときは、そうして越える腕 1 本ごとに 100m 歩くぶんの時間を足すので、ほかの交差点を
       回る遠回りがそれより短ければ、その交差点を避ける。外した腕は、区間を分けても種類を変えても外したまま残り、
       腕を取り壊すと印も消える。外した腕は observe の removedCrosswalks と、map の Y と s で分かる。
+  {"type":"SetTurnLane","at":[x,y],"arm":"E"|"SE"|"S"|"SW"|"W"|"NW"|"N"|"NE","on":true|false}
+      マス at の交差点の、向き arm の腕から入る車のために、停止線の手前に右折レーンを足す（on が true）か、なくす（on が false）。
+      足す費用は 1 本 1500 で、維持費はかからない。なくしても戻らない。道幅は変わらず、まわりの建物にも当たらない。
+      arm と at の代わりの node は SetCrosswalk と同じである。マスにノードがなければ Invalid、交差点でなければ
+      Denied（NotJunction）、右へ曲がれる道がないか、手前が 5 マスより短いか、高速道路の腕なら Denied（NoTurnLaneArm）、
+      変わらなければ Denied（TurnLaneUnchanged）。
+      右折の車が対向の直進を待つあいだ、後ろの直進と左折の車がふさがれなくなる。右折レーンに並ぶのは 4 台までで、
+      信号のある交差点では、右折の車が溜まると、青の終わりに右折の矢印（observe の signals の Arrow）が出る。
+      片側 1 車線の道の、信号のある交差点でよく効く。信号のない交差点では、横の道の車の待ちが延びることもある。
+      道路の種類を変えても残り、腕を取り壊すと消える。observe の turnLanes と、map の > で分かる。
   {"type":"BuildRail","from":[x,y],"to":[x,y]}
       複線の線路を引く。直線の形と長さの上限（1024 マス）は道路と同じで、1 マスあたり 500（斜めは長さに比例）、
       維持費は 1 日に建設費の 1%。端が既存の線路のノードに当たればつなぎ、途中のマスで既存の線路に当たれば、
@@ -2941,6 +2967,8 @@ fn observe(world: &World, before: &CarSample) -> Value {
         },
         "signals": signals(world),
         "removedCrosswalks": removed_crosswalks(world),
+        "oneWayRoads": one_way_roads(world),
+        "turnLanes": turn_lanes(world),
         "rail": rail(world),
         "bus": bus(world),
     })
@@ -3710,17 +3738,46 @@ fn trains(world: &World) -> Value {
     json!(out)
 }
 
+/// 一方通行の道路の、車が入る端と出る端のマス。
+fn one_way_roads(world: &World) -> Value {
+    let net = world.network();
+    let out = net
+        .segments()
+        .filter_map(|(id, _)| {
+            let dir = net.one_way(id)?;
+            let line = net.segment_line(id)?;
+            let (a, b) = (line.start, line.end());
+            let (from, to) = match dir {
+                Dir::Forward => (a, b),
+                Dir::Backward => (b, a),
+            };
+            Some(json!({"from": [from.x, from.y], "to": [to.x, to.y]}))
+        })
+        .collect::<Vec<_>>();
+    json!(out)
+}
+
 /// 横断歩道を外した腕のある交差点と、外した腕の向き。
 fn removed_crosswalks(world: &World) -> Value {
+    marked_arms(world, |n| n.no_crosswalk)
+}
+
+/// 右折レーンのある交差点と、その腕の向き。
+fn turn_lanes(world: &World) -> Value {
+    marked_arms(world, |n| n.turn_lanes)
+}
+
+/// ノードの腕の印 `bits` の立っている交差点と、その腕の向き。
+fn marked_arms(world: &World, bits: impl Fn(&Node) -> u8) -> Value {
     let net = world.network();
     let out = net
         .nodes()
-        .filter(|(_, n)| n.no_crosswalk != 0)
+        .filter(|(_, n)| bits(n) != 0)
         .map(|(id, n)| {
             let t = n.tile();
             let arms: Vec<Value> = Heading::ALL
                 .into_iter()
-                .filter(|h| n.crosswalk_removed(*h))
+                .filter(|h| bits(n) & (1 << *h as u8) != 0)
                 .map(|h| json!(format!("{h:?}")))
                 .collect();
             json!({

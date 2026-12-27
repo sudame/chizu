@@ -491,9 +491,8 @@ export function railMeshes(
     caps.filter((c) => isHigh(c.piece)),
   );
   for (const line of crossovers) {
-    // 坂の上のわたり線は、床版に隠れないよう高架のレールと一緒に描く
-    const middle = line[line.length >> 1];
-    const over = middle !== undefined && tracks.some((t) => isHighTrack(t) && passes(t, middle));
+    // 坂の上のわたり線は、床版に隠れないよう高架のレールと一緒に描く。上を横切るだけの高架は、全体が収まらないので外れる
+    const over = tracks.some((t) => isHighTrack(t) && line.every((p) => passes(t, p)));
     const rails = over ? meshes.high.rails : meshes.rails;
     const points = line.map((p, k) => {
       const q = line[Math.max(k - 1, 0)] ?? p;

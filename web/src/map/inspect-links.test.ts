@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InspectLink } from "../inspect-detail.ts";
-import { bundleLinks, bundlePaths, linkPath } from "./inspect-links.ts";
+import { bundleLinks, bundlePaths, chevrons, linkPath } from "./inspect-links.ts";
 
 const link = (over: Partial<InspectLink>): InspectLink => ({
   x: 20,
@@ -52,5 +52,18 @@ describe("bundlePaths", () => {
     expect(bundles.map((b) => b.onward)).toEqual([false, true, true]);
     expect(bundles[1]?.width).toBeLessThan(bundles[2]?.width ?? 0);
     expect(bundles[2]?.d).toBe("M0 0L4 0M0 0L4 0");
+  });
+});
+
+describe("chevrons", () => {
+  it("一方通行の道路にだけ、車の通る向きの山形を並べる", () => {
+    const line = { ax: 0, ay: 0, bx: 0, by: 10 };
+    expect(chevrons({ line, now: "both" })).toEqual([]);
+    expect(chevrons({ line, now: null })).toEqual([]);
+    expect(chevrons({ line, now: "along" })).toEqual([
+      { x: 0, y: 2.5, angle: 90 },
+      { x: 0, y: 7.5, angle: 90 },
+    ]);
+    expect(chevrons({ line, now: "back" })[0]?.angle).toBe(270);
   });
 });

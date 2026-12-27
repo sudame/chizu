@@ -291,6 +291,20 @@ function crosswalk(on: boolean): string {
   return rect(1, 5, W - 2, 30, "#8a8f98", 'rx="4"') + bars.join("") + badge(on ? "add" : "remove");
 }
 
+/** 停止線の手前だけ車線が増え、右へ曲がる矢印のある道路。 */
+function turnLane(on: boolean): string {
+  const white = 'fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round"';
+  return (
+    rect(1, 3, W - 2, 34, "#8a8f98", 'rx="4"') +
+    path("M1 20H14L22 25H44", `${white} stroke-width="1.6"`) +
+    path("M14 20L22 15H44", `${white} stroke-width="1.6" stroke-dasharray="4 3"`) +
+    path("M22 25H44V15H22L14 20Z", 'fill="#7baaf7" opacity="0.75"') +
+    path("M24 19H36V31M31.5 27L36 32L40.5 27", `${white} stroke-width="3"`) +
+    rect(45, 4, 2.6, 21, "#fff") +
+    badge(on ? "add" : "remove")
+  );
+}
+
 /** 街の外から電気を買う政策。差し込みと稲妻に、お金の印を添える。 */
 function buyPower(): string {
   const use = (id: string, x: number, y: number, size: number, more: string) =>
@@ -342,6 +356,8 @@ export function toolPicture(
     "signal-off": () => signal(false),
     "crosswalk-on": () => crosswalk(true),
     "crosswalk-off": () => crosswalk(false),
+    "turn-lane-on": () => turnLane(true),
+    "turn-lane-off": () => turnLane(false),
     "policy-BuyPower": buyPower,
   };
   return others[tool]?.() ?? "";
@@ -400,14 +416,28 @@ export function drawToolPictures(
       mark.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#${effect.icon}" /></svg>×${effect.times}`;
       button.append(mark);
     }
-    let price = button.querySelector<HTMLElement>(".tool-price");
-    if (price === null) {
-      price = document.createElement("span");
-      price.className = "tool-price";
-      button.append(price);
+    setPrice(button, services[known].cost);
+  }
+}
+
+/** 札に費用を出す。所持金が足りないときの印（`markUnaffordable`）もこの費用で決める。 */
+function setPrice(button: HTMLButtonElement, cost: number): void {
+  let price = button.querySelector<HTMLElement>(".tool-price");
+  if (price === null) {
+    price = document.createElement("span");
+    price.className = "tool-price";
+    button.append(price);
+  }
+  button.dataset.cost = String(cost);
+  price.textContent = cost.toLocaleString("ja-JP");
+}
+
+/** 右折レーンの札に費用を出す。 */
+export function priceTurnLane(buttons: Iterable<HTMLButtonElement>, cost: number): void {
+  for (const button of buttons) {
+    if (button.dataset.tool === "turn-lane-on") {
+      setPrice(button, cost);
     }
-    button.dataset.cost = String(services[known].cost);
-    price.textContent = services[known].cost.toLocaleString("ja-JP");
   }
 }
 

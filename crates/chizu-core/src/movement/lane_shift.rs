@@ -24,6 +24,7 @@ pub struct Blend {
 
 /// リンクの上で、進む向きの左へ中心線から離れる距離（mm）。右なら負になる。
 /// 車は `index` 番目の車線の中心、歩く人は歩道の中心までである。歩道は右側にある。
+/// 車線の数と同じ番号は右折レーンで、中央寄りの車線の 1 本右である。右折レーンのある所は、画面が車線を詰めて描く。
 pub fn lateral_mm(net: &Network, link: LinkId, index: usize) -> i64 {
     let Some(segment) = net.segment(link.segment) else {
         return 0;
@@ -33,9 +34,12 @@ pub fn lateral_mm(net: &Network, link: LinkId, index: usize) -> i64 {
     let lane = kind.lane_width_mm();
     match link.mode {
         LaneMode::Car => {
-            let index = i64::try_from(index)
-                .unwrap_or(i64::MAX)
-                .min((per_side - 1).max(0));
+            // 一方通行の道路では、車線が道路の端から反対の端まで並び、中心線の右では負になる。
+            let last = match net.one_way(link.segment) {
+                Some(_) => (2 * per_side - 1).max(0),
+                None => per_side,
+            };
+            let index = i64::try_from(index).unwrap_or(i64::MAX).min(last);
             (per_side - index) * lane - lane / 2
         }
         LaneMode::Sidewalk => -(per_side * lane + kind.sidewalk_width_mm() / 2),
@@ -121,7 +125,8 @@ mod tests {
         let (n, car, walk) = build(RoadKind::Large);
         let lanes: Vec<i64> = (0..3).map(|i| lateral_mm(&n, car, i)).collect();
         assert_eq!(lanes, [2_800, 1_680, 560]);
-        assert_eq!(lateral_mm(&n, car, 9), 560);
+        assert_eq!(lateral_mm(&n, car, 3), -560, "右折レーン");
+        assert_eq!(lateral_mm(&n, car, 9), -560);
         assert_eq!(lateral_mm(&n, walk, 0), -(3 * 1_120 + 320));
         let (n, car, walk) = build(RoadKind::Small);
         assert_eq!(lateral_mm(&n, car, 0), 880);

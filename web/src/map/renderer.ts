@@ -609,8 +609,8 @@ export class MapRenderer {
       this.#drawWash();
       this.roads.draw(camera, viewport, "theme");
     }
-    // 道具の仮の表示は、主題図に隠れないよう最後に描く。高架があれば、高架に隠れないよう drawAbove で描く
-    if (!forImage && !this.splitsLevels) {
+    // 道具の仮の表示は、主題図に隠れないよう最後に描く。ふだんは、高架と駅の通路に隠れないよう drawAbove で描く
+    if (!forImage && this.#washed) {
       this.roads.draw(camera, viewport, "preview");
     }
     return drawn;
@@ -637,7 +637,7 @@ export class MapRenderer {
     }
     // 駅の線路をまたぐ通路は、列車と人の上に描く
     this.roads.draw(camera, viewport, "over");
-    if (this.splitsLevels && !forImage) {
+    if (!forImage) {
       this.roads.draw(camera, viewport, "preview");
     }
   }

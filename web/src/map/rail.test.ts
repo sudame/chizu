@@ -254,6 +254,14 @@ describe("曲がり角と分岐のつなぎ目", () => {
     expect(crossed.rails.vertexCount).toBe(0);
     expect(crossed.high.rails.vertexCount).toBe(plain.high.rails.vertexCount + 2 * 2 * 6);
   });
+
+  test("地上のわたり線は、上を斜めに横切る高架には描かない", () => {
+    const line = parseCrossovers([3, 1, 5.3, 3, 5.5, 5, 5.7]);
+    const above = parseTracks([-7, -5, 13, 15, 0, 0, 0, 3]);
+    const [plain, crossed] = [railMeshes(above, []), railMeshes(above, [], line)];
+    expect(crossed.high.rails.vertexCount).toBe(plain.high.rails.vertexCount);
+    expect(crossed.rails.vertexCount).toBe(2 * 2 * 6);
+  });
 });
 
 describe("踏切", () => {

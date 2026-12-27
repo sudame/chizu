@@ -18,6 +18,8 @@ pub mod snapshot;
 #[cfg(test)]
 mod test_town;
 pub mod trains;
+pub mod turn_lanes;
+pub mod turn_zones;
 pub mod undo;
 pub mod walk_path;
 
@@ -99,6 +101,16 @@ pub fn service_table() -> Vec<f64> {
 /// Worker から使うシミュレーション。
 #[wasm_bindgen]
 pub struct Simulation(sim::Sim, layers::LayerCache);
+
+/// 画面から届いたマスの座標を読む。
+fn tile(x: f64, y: f64) -> Result<TilePos, JsError> {
+    let coord = |v: f64| {
+        (v.fract() == 0.0 && v.abs() <= 9_007_199_254_740_991.0)
+            .then_some(v as i64)
+            .ok_or_else(|| JsError::new("マスの座標が整数でない"))
+    };
+    Ok(TilePos::new(coord(x)?, coord(y)?))
+}
 
 #[wasm_bindgen]
 impl Simulation {
@@ -200,7 +212,8 @@ impl Simulation {
         self.0.network_version() as f64
     }
 
-    /// 区間ごとに `[a の x, a の y, b の x, b の y, 種類]`。座標はマスの座標で、種類は `sim::segment_kind_code`。
+    /// 区間ごとに `[a の x, a の y, b の x, b の y, 種類, 車の通る向き]`。座標はマスの座標で、
+    /// 種類は `sim::segment_kind_code`、向きは `sim::flow_code`。
     pub fn road_segments(&self) -> Vec<f64> {
         self.0.road_segments()
     }
@@ -272,12 +285,12 @@ impl Simulation {
 
     /// マス (x, y) にある建物か施設の様子。何もなければ空の配列。並びは `inspect::encode` にある。
     pub fn inspect(&self, x: f64, y: f64) -> Result<Vec<f64>, JsError> {
-        let coord = |v: f64| {
-            (v.fract() == 0.0 && v.abs() <= 9_007_199_254_740_991.0)
-                .then_some(v as i64)
-                .ok_or_else(|| JsError::new("マスの座標が整数でない"))
-        };
-        Ok(self.0.inspect(TilePos::new(coord(x)?, coord(y)?)))
+        Ok(self.0.inspect(tile(x, y)?))
+    }
+
+    /// 両端のマスが (ax, ay) と (bx, by) の道路の様子。作り直されて識別子が変わった道路を引き直すのに使う。並びは `inspect` と同じ。
+    pub fn inspect_road(&self, ax: f64, ay: f64, bx: f64, by: f64) -> Result<Vec<f64>, JsError> {
+        Ok(self.0.inspect_road(tile(ax, ay)?, tile(bx, by)?))
     }
 
     /// 押したものの識別子 `[種類, a, b]`（`inspect` の答えの先頭と最後の 2 つ）で様子を求める。

@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{CAR_LENGTH, MIN_GAP, Trips, signal};
+use super::{CAR_LENGTH, MIN_GAP, Trips, signal, turn_lane};
 use crate::command::Detail;
 use crate::network::{Dir, LaneMode, LinkId, Network, SegmentId};
 use crate::routing::{BAND_TICKS, Delay, Delays};
@@ -77,11 +77,25 @@ pub fn classify(cars: u64, stopped: u64, capacity: u64) -> Congestion {
 /// 車線ごとに車線の長さを車 1 台がふさぐ長さで割った台数（切り捨て）を足す。最低 1 台とする。
 /// `bus` なら路線バスが走る車線、そうでなければほかの車が走る車線で求める。
 pub(super) fn capacity_cars(net: &Network, link: LinkId, bus: bool) -> u64 {
-    net.lanes_for(link, bus)
+    let whole = net
+        .lanes_for(link, bus)
         .filter_map(|l| net.lane(l))
         .map(|l| l.length.0.unsigned_abs() / SPACING_MM)
         .sum::<u64>()
-        .max(1)
+        .max(1);
+    let turn = net.turn_lane(link).filter(|_| !bus).map_or(0, |_| {
+        let (start, end) = turn_lane::turn_zone(net, link);
+        u64::from(end.0 - start.0) / SPACING_MM
+    });
+    whole + turn
+}
+
+/// リンク `link` の終わりから車がさばける速さが、車線の何本ぶんか（千分率）。右折レーンは、右折の車が半分ほど
+/// いるときのほかは使い切れないので、半分の車線とみなす。`bus` の意味は [`capacity_cars`] と同じである。
+pub(super) fn flow_permille(net: &Network, link: LinkId, bus: bool) -> u64 {
+    let lanes = net.lanes_for(link, bus).count().max(1) as u64;
+    let turn = u64::from(!bus && net.turn_lane(link).is_some());
+    lanes * 1_000 + turn * 500
 }
 
 /// この速さ（mm/tick）より遅い車を、車線に並んでいる車とみなす。時速 7.2km である。
@@ -99,11 +113,11 @@ pub(super) const MS_PER_TICK: u64 = 1_000;
 /// 1 台あたりの時間で抜けられる台数である。
 pub(super) const SATURATED_PER_LANE: u64 = signal::GREEN * MS_PER_TICK / QUEUE_MS_PER_CAR;
 
-/// リンク `link`（車線 `lanes` 本）で、並んでいる車がこの台数より多ければ、さばききれていないとみなす。
+/// リンク `link` で、並んでいる車がこの台数より多ければ、さばききれていないとみなす。
 /// 1 回の青でさばけない台数（[`SATURATED_PER_LANE`] × 車線）にする。ただし短いリンクにはそれだけ並べないので、
 /// 並べる台数の上限が埋まった列もさばききれていないとみなす。止まった 1 台の偶然で決めないよう、2 台より少ない列は数えない。
-fn saturated_queue(net: &Network, link: LinkId, lanes: u64) -> u64 {
-    (SATURATED_PER_LANE * lanes)
+fn saturated_queue(net: &Network, link: LinkId) -> u64 {
+    (SATURATED_PER_LANE * flow_permille(net, link, false) / 1_000)
         .min(capacity_cars(net, link, false) - 1)
         .max(1)
 }
@@ -178,21 +192,21 @@ impl Trips {
                     .iter()
                     .filter(|(link, _)| counted(**link))
                     .map(|(link, n)| {
-                        let lanes = net.lanes_for(*link, false).count().max(1) as u64;
+                        let flow = flow_permille(net, *link, false);
                         (
                             *link,
-                            u64::from(*n) * QUEUE_MS_PER_CAR * 1_000 / (lanes * ms),
+                            u64::from(*n) * QUEUE_MS_PER_CAR * 1_000_000 / (flow * ms),
                         )
                     })
                     .collect()
             })
             .unwrap_or_default();
         Delays::from_rows(queued.into_iter().map(|(link, n)| {
-            let lanes = net.lanes_for(link, false).count().max(1) as u64;
-            let floor = n * QUEUE_MS_PER_CAR / lanes;
+            let flow = flow_permille(net, link, false);
+            let floor = n * QUEUE_MS_PER_CAR * 1_000 / flow;
             let counted = counted(link);
             let measured = counted_ms
-                .filter(|_| counted && n > saturated_queue(net, link, lanes))
+                .filter(|_| counted && n > saturated_queue(net, link))
                 .map_or(0, |ms| {
                     let left = u64::from(exits.get(&link).copied().unwrap_or(0)).max(1);
                     n * (ms / left)
