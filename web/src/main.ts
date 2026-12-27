@@ -46,6 +46,7 @@ import { parseRoadDetail, type RoadDetail, roadCard } from "./inspect-road.ts";
 import { parseStationDetail, type StationSide, stationCard } from "./inspect-station.ts";
 import { applyInspectReply, type InspectView, setupInspector } from "./inspector.ts";
 import { keyAction, PanKeys } from "./keys.ts";
+import { setupLandMarks } from "./land-marks.ts";
 import { renderLegend } from "./legend.ts";
 import { renderLines } from "./line-panel.ts";
 import { setupLoading } from "./loading.ts";
@@ -81,7 +82,7 @@ import { ChunkStore } from "./map/chunk-sync.ts";
 import { DetailCache, roofBody } from "./map/detail.ts";
 import { InspectLinks } from "./map/inspect-links.ts";
 import { LabelLayer } from "./map/label-layer.ts";
-import { landOffer } from "./map/land.ts";
+import { landBeside, landOffer } from "./map/land.ts";
 import { BUS_STREET_CODE } from "./map/lanes.ts";
 import { TRAFFIC_LEVELS } from "./map/layers.ts";
 import {
@@ -451,6 +452,7 @@ const fireMarks = setupFireMarks(
   element<HTMLElement>("#fire-marks"),
   (at) => buildingAt(cityBuildings, at) === null,
 );
+const landMarks = setupLandMarks(element<HTMLElement>("#land-marks"));
 const firstMarker = element<HTMLElement>("#first-marker");
 const coach = setupCoach(document.querySelector<SVGSVGElement>("#coach") as SVGSVGElement);
 // 新しく始めた街では、道路網が届いたら、高速道路の端が見える所へ地図を動かす
@@ -1025,9 +1027,10 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
   mapCanvas.dataset.cameraY = String(camera.y);
   mapCanvas.dataset.zoom = String(camera.zoom);
   drawFirstSteps(vp);
-  fireMarks.frame(`${camera.x},${camera.y},${camera.zoom},${vp.width},${vp.height}`, (at) =>
-    camera.worldToScreen(at.x, at.y, vp),
-  );
+  const cameraKey = `${camera.x},${camera.y},${camera.zoom},${vp.width},${vp.height}`;
+  const toScreen = (at: Tile) => camera.worldToScreen(at.x, at.y, vp);
+  fireMarks.frame(cameraKey, toScreen);
+  landMarks.frame(cameraKey, CHUNK_SIDE * camera.zoom, toScreen);
   updateScale(camera.zoom);
   zoomInButton.disabled = camera.zoom >= MAX_ZOOM;
   zoomOutButton.disabled = camera.zoom <= MIN_ZOOM;
@@ -1491,6 +1494,62 @@ function busStopAt(): Tile | null {
   return segmentAt(roadSegments, cursorPoint, reach)?.near ?? cursor;
 }
 
+const LAND_WAIT_COLOR = hex("#9aa0a6");
+const chunkMin = (c: { cx: number; cy: number }): Tile => ({
+  x: c.cx * CHUNK_SIDE,
+  y: c.cy * CHUNK_SIDE,
+});
+const hasLandSlot = () => overview === null || overview.bought < overview.slots;
+const canBuyLand = () => hasLandSlot() && money >= (overview?.chunkPrice ?? 0);
+
+/** 土地の道具を持っていれば、買える土地に値札を付ける。持っていなければ外す。土地の並びを返す。 */
+function showLandMarks(): { cx: number; cy: number }[] {
+  const land = tool.kind === "buy" ? landBeside(store.all()) : [];
+  const half = CHUNK_SIDE / 2;
+  const marks = land.map((c) => ({ x: chunkMin(c).x + half, y: chunkMin(c).y + half }));
+  landMarks.update(overview === null ? [] : marks, {
+    price: overview?.chunkPrice ?? 0,
+    short: money < (overview?.chunkPrice ?? 0),
+    waitsFor: hasLandSlot() ? null : (overview?.nextPopulation ?? 0),
+  });
+  return land;
+}
+
+/** 買える土地が 1 つも画面の中にないとき、買った土地とそのまわりが収まる所まで引く。 */
+function frameLand(): void {
+  const inset = { left: 16, right: 72, top: 96, bottom: 136 };
+  const vp = viewport();
+  const seen = landBeside(store.all()).some((c) => {
+    const p = camera.worldToScreen(
+      chunkMin(c).x + CHUNK_SIDE / 2,
+      chunkMin(c).y + CHUNK_SIDE / 2,
+      vp,
+    );
+    return (
+      p.x > inset.left &&
+      p.x < vp.width - inset.right &&
+      p.y > inset.top &&
+      p.y < vp.height - inset.bottom
+    );
+  });
+  const owned = [...store.all()].filter((c) => c.owned);
+  if (seen || owned.length === 0) {
+    return;
+  }
+  const xs = owned.map((c) => c.cx);
+  const ys = owned.map((c) => c.cy);
+  camera.fit(
+    {
+      minX: (Math.min(...xs) - 1) * CHUNK_SIDE,
+      minY: (Math.min(...ys) - 1) * CHUNK_SIDE,
+      maxX: (Math.max(...xs) + 2) * CHUNK_SIDE,
+      maxY: (Math.max(...ys) + 2) * CHUNK_SIDE,
+    },
+    vp,
+    inset,
+  );
+}
+
 function updatePreview(): void {
   let geometry: Geometry | null = null;
   let info = "";
@@ -1499,6 +1558,16 @@ function updatePreview(): void {
   if (holdsBusStreet()) {
     geometry = new Geometry(cursor ?? { x: 0, y: 0 });
     drawBusStreets(geometry);
+  }
+  const land = showLandMarks();
+  if (land.length > 0) {
+    geometry = new Geometry(chunkMin(land[0] ?? { cx: 0, cy: 0 }));
+    for (const c of land) {
+      const min = chunkMin(c);
+      const max = { x: min.x + CHUNK_SIDE, y: min.y + CHUNK_SIDE };
+      const color = canBuyLand() ? HINT_EDGE_COLOR : LAND_WAIT_COLOR;
+      geometry.outline(min.x, min.y, max.x, max.y, color, BUY_EDGE_PX, DASH_PX);
+    }
   }
   if (tool.kind === "upgrade") {
     const line = upgradeLine();
@@ -1906,12 +1975,12 @@ function updatePreview(): void {
   } else if (tool.kind === "buy" && cursor !== null) {
     const c = buyChunkCommand(cursor);
     if (c.kind === "BuyChunk") {
-      const min = { x: c.cx * CHUNK_SIDE, y: c.cy * CHUNK_SIDE };
+      const min = chunkMin(c);
       const offer = landOffer((cx, cy) => store.get(cx, cy)?.owned ?? null, c, overview, money);
       // 買ってある土地は、断る印も買う印も付けない
       if (offer.state !== "owned") {
         const ok = offer.state === "ok";
-        geometry = new Geometry(min);
+        geometry ??= new Geometry(min);
         geometry.rect(
           min,
           { x: min.x + CHUNK_SIDE - 1, y: min.y + CHUNK_SIDE - 1 },
@@ -2322,6 +2391,9 @@ function selectTool(next: Tool, button: HTMLButtonElement): void {
   cursor = null;
   if (holdsBusStreet()) {
     askDayWaiting();
+  }
+  if (next.kind === "buy") {
+    frameLand();
   }
   bulldozeSent = "";
   bulldozeShown = null;

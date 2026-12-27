@@ -1,9 +1,29 @@
-// 土地を買う道具で、指した土地が買えるかと値段を、押す前に見せる。
+// 土地を買う道具で、買える土地を挙げ、指した土地が買えるかと値段を、押す前に見せる。
 
 import type { Overview } from "../overview.ts";
 
 /** 押す前に見せる文と、買ってあるか、買えないか、買えるか。 */
 export type LandOffer = { state: "owned" | "denied" | "ok"; text: string };
+
+type Chunk = { cx: number; cy: number; owned: boolean };
+
+/** 手元のチャンクのうち、買った土地に辺で接していて、まだ買っていないもの。 */
+export function landBeside(chunks: Iterable<Chunk>): { cx: number; cy: number }[] {
+  const all = [...chunks];
+  const beside = new Set(
+    all
+      .filter((c) => c.owned)
+      .flatMap(({ cx, cy }) => [
+        `${cx + 1},${cy}`,
+        `${cx - 1},${cy}`,
+        `${cx},${cy + 1}`,
+        `${cx},${cy - 1}`,
+      ]),
+  );
+  return all
+    .filter((c) => !c.owned && beside.has(`${c.cx},${c.cy}`))
+    .map(({ cx, cy }) => ({ cx, cy }));
+}
 
 const n = (v: number) => v.toLocaleString("ja-JP");
 

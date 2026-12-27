@@ -2818,6 +2818,46 @@
         }
       }
 
+      /* 買える土地の値札 */
+      .land-mark {
+        position: fixed;
+        top: 0;
+        left: 0;
+        display: flex;
+        gap: 4px;
+        align-items: center;
+        padding: 4px 10px;
+        font-size: 14px;
+        font-weight: 700;
+        color: #fff;
+        white-space: nowrap;
+        pointer-events: none;
+        background: var(--accent);
+        border-radius: 999px;
+        box-shadow: var(--shadow);
+      }
+      .land-mark[data-tone="short"] {
+        color: var(--bad);
+        background: #fff;
+      }
+      .land-mark[data-tone="wait"] {
+        color: var(--ink-sub);
+        background: #fff;
+      }
+
+      #land-marks[data-size="brief"] .land-mark {
+        gap: 2px;
+        padding: 3px 4px;
+        font-size: 12px;
+      }
+      #land-marks[data-size="icon"] .land-mark {
+        padding: 4px;
+      }
+      #land-marks:not([data-size="full"]) .full,
+      #land-marks:not([data-size="brief"]) .brief {
+        display: none;
+      }
+
       /* 火事の印。点の真ん中が建物の真ん中に来る */
       .fire-mark {
         position: fixed;
@@ -4021,6 +4061,7 @@
     <canvas id="labels" aria-hidden="true"></canvas>
     <svg id="inspect-links" aria-hidden="true"></svg>
     <div id="fire-marks" aria-hidden="true"></div>
+    <div id="land-marks" aria-hidden="true"></div>
     <div id="first-marker" aria-hidden="true" hidden></div>
     <div id="overlay">
       <div id="hudbar" data-map-panel>
