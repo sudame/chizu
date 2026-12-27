@@ -528,17 +528,20 @@ impl Trips {
                     self.rows[id.slot()]
                         .as_mut()
                         .expect("作った主体がない")
-                        .then = super::parking::Then::Ride(RidePlan {
-                        board: o.board,
-                        line: o.line,
-                        dir: o.dir,
-                        alight: o.alight,
-                        transfer: o.transfer,
-                        to,
-                        walk_estimate: u32::try_from(o.walk_to_board).unwrap_or(u32::MAX),
-                        origin: r.from,
-                        goal: r.to,
-                    });
+                        .then = super::parking::Then::Ride {
+                        leg: 0,
+                        plan: RidePlan {
+                            board: o.board,
+                            line: o.line,
+                            dir: o.dir,
+                            alight: o.alight,
+                            transfer: o.transfer,
+                            to,
+                            walk_estimate: u32::try_from(o.walk_to_board).unwrap_or(u32::MAX),
+                            origin: r.from,
+                            goal: r.to,
+                        },
+                    };
                     out[*i] = Some(id);
                 }
                 // 駅まで歩けなければ、行き先へ歩く。

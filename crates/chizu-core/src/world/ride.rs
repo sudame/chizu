@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::World;
 use crate::id::TripId;
-use crate::movement::{Via, facility_spot};
+use crate::movement::{ResumedWalk, Via, facility_spot};
 use crate::network::LaneMode;
 use crate::rail::ExitFrom;
 use crate::rail::choice::{RailPlanner, RideChoice, WalkTables};
@@ -154,7 +154,8 @@ impl World {
     pub(super) fn board_riders(&mut self) {
         let now = self.tick.0;
         for b in self.trips.take_boarding() {
-            self.rail.add_rider(b.trip, b.started, b.plan, b.door, now);
+            self.rail
+                .add_rider(b.trip, b.started, (b.plan, b.leg), b.door, now);
         }
     }
 
@@ -193,8 +194,20 @@ impl World {
                 ExitFrom::Site(site) => facility_spot(&self.network, &site),
                 ExitFrom::Nowhere => None,
             };
+            // 乗り換える駅の出入口がなければ、行き先まで歩く。
+            let change = e.change.and_then(|plan| {
+                let door = self.rail.stop_door(&self.network, plan.transfer?.board)?;
+                Some((plan, door))
+            });
             match from {
-                Some(from) => walks.push((e.trip, from, e.to, e.started, via)),
+                Some(from) => walks.push(ResumedWalk {
+                    trip: e.trip,
+                    from,
+                    to: change.map_or(e.to, |(_, door)| door),
+                    started: e.started,
+                    via,
+                    change: change.map(|(plan, _)| plan),
+                }),
                 // 歩き出せる駅がない。3.6 の救済と同じく、行き先に着いたことにする。
                 None => {
                     self.trips.finish_suspended(e.trip, true, e.started, via);
@@ -202,15 +215,30 @@ impl World {
                 }
             }
         }
-        let ok = self
-            .trips
-            .resume_walks(&self.network, &mut self.router.router, &walks);
-        for ((trip, _, _, started, via), ok) in walks.iter().zip(ok) {
-            // 行き先へ歩けなければ、途中で消えた移動と同じく、着かずに終える。
-            if !ok && self.trips.is_suspended(*trip) {
-                self.trips.finish_suspended(*trip, false, *started, *via);
-                ended.push(*trip);
+        while !walks.is_empty() {
+            let ok = self
+                .trips
+                .resume_walks(&self.network, &mut self.router.router, &walks);
+            let mut again = Vec::new();
+            for (w, ok) in walks.iter().zip(ok) {
+                if ok || !self.trips.is_suspended(w.trip) {
+                    continue;
+                }
+                match w.change {
+                    // 乗り換える駅へ歩けなければ、行き先まで歩く。
+                    Some(plan) => again.push(ResumedWalk {
+                        to: plan.to,
+                        change: None,
+                        ..*w
+                    }),
+                    // 行き先へ歩けなければ、途中で消えた移動と同じく、着かずに終える。
+                    None => {
+                        self.trips.finish_suspended(w.trip, false, w.started, w.via);
+                        ended.push(w.trip);
+                    }
+                }
             }
+            walks = again;
         }
         ended.sort_unstable();
         self.end_commutes(ended);

@@ -811,7 +811,7 @@ fn riders_left_behind_add_a_headway_to_the_wait() {
             origin: NOWHERE,
             goal: NOWHERE,
         };
-        rail.add_rider(trip, crate::units::Tick(now), plan, door, now);
+        rail.add_rider(trip, crate::units::Tick(now), (plan, 0), door, now);
     }
     rail.serve_departure(train, now);
     assert_eq!(rail.aboard(train).len(), TRAIN_CAPACITY);
