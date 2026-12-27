@@ -17,6 +17,13 @@ export const TWO_STATIONS: Command[] = [
   ...STATIONS_AND_TRACK,
 ];
 
+/** 駅 2 つのあいだの線路が、(34, 30) から (41, 30) まで途切れている街。 */
+export const TWO_STATIONS_WITH_GAP: Command[] = [
+  { type: "BuildRoad", from: [8, 32], to: [56, 32], kind: "Small" },
+  ...STATIONS_AND_TRACK.slice(0, 2),
+  { type: "BuildRail", from: [30, 30], to: [34, 30] },
+];
+
 const ONE_TRAIN: Command[] = [
   { type: "CreateLine", from: first, to: second },
   { type: "SetLineTrains", line: first, trains: 1 },

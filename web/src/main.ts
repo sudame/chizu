@@ -178,7 +178,7 @@ import {
 } from "./map/rail.ts";
 import { type NodeCuts, nodeCuts } from "./map/rail-course.ts";
 import { MapRenderer } from "./map/renderer.ts";
-import { Glide, revealShift } from "./map/reveal.ts";
+import { centerShift, Glide, revealShift } from "./map/reveal.ts";
 import {
   type BuildingMeshes,
   buildingEdgeColor,
@@ -322,6 +322,7 @@ import {
   type ZoneName,
 } from "./protocol/messages.ts";
 import { type SnapshotHeader, SnapshotReader } from "./protocol/snapshot.ts";
+import { breakCenters, parseRailBreaks, type RailBreaks, setupRailBreaks } from "./rail-breaks.ts";
 import { GaveUpWindow, RecentRides, railNotices } from "./rail-notice.ts";
 import { parseRoadProbe, type RoadProbe, RoadProbeGate, roadProbeText } from "./road-probe.ts";
 import { type SaveLook, setupSaves } from "./save/main-side.ts";
@@ -526,6 +527,7 @@ const fireMarks = setupFireMarks(
   (at) => buildingAt(cityBuildings, at) === null,
 );
 const landMarks = setupLandMarks(element<HTMLElement>("#land-marks"));
+const railBreaks = setupRailBreaks(document.querySelector("#rail-breaks") as SVGSVGElement);
 const firstMarker = element<HTMLElement>("#first-marker");
 const coach = setupCoach(document.querySelector<SVGSVGElement>("#coach") as SVGSVGElement);
 // 新しく始めた街では、道路網が届いたら、高速道路の端が見える所へ地図を動かす
@@ -1141,6 +1143,7 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
   const toScreen = (at: Tile) => camera.worldToScreen(at.x, at.y, vp);
   fireMarks.frame(cameraKey, toScreen);
   landMarks.frame(cameraKey, CHUNK_SIDE * camera.zoom, toScreen);
+  railBreaks.frame(cameraKey, toScreen);
   updateScale(camera.zoom);
   zoomInButton.disabled = camera.zoom >= MAX_ZOOM;
   zoomOutButton.disabled = camera.zoom <= MIN_ZOOM;
@@ -2701,6 +2704,24 @@ function revealTapped(opened: boolean): void {
     glide.start(shift, performance.now());
   }
 }
+/** 路線を引けなかった理由になった所を地図に示す。どれも見えていなければ、押した駅にいちばん近い所まで滑らせる。 */
+function showRailBreaks(breaks: RailBreaks): void {
+  railBreaks.show(breaks);
+  const spots = breakCenters(breaks);
+  const vp = viewport();
+  const below = linesPanel.hidden ? element("#toolbar") : linesPanel;
+  const free = {
+    left: 0,
+    top: element("#hudbar").getBoundingClientRect().bottom,
+    right: vp.width,
+    bottom: below.getBoundingClientRect().top,
+  };
+  const shifts = spots.map((at) => centerShift(camera.worldToScreen(at.x, at.y, vp), free));
+  const last = shifts.at(-1);
+  if (last != null && !shifts.includes(null)) {
+    glide.start(last, performance.now());
+  }
+}
 const inspector = setupInspector(
   inspectorPanel,
   () => {
@@ -2872,7 +2893,11 @@ function forgetFinger(event: PointerEvent): void {
 const placesByTouch = (event: PointerEvent): boolean =>
   event.pointerType === "touch" && tool.kind === "service";
 
-function cancelTool(): void {
+/** `keepBreaks` は、線路の途切れた所の印を残すか。つなぎに行くあいだも見えるように、線路の道具へ持ち替えるときに残す。 */
+function cancelTool(keepBreaks = false): void {
+  if (!keepBreaks) {
+    railBreaks.clear();
+  }
   dropGhost();
   cursorTag.clear();
   roadStart = null;
@@ -2933,7 +2958,7 @@ function selectTool(next: Tool, button: HTMLButtonElement): void {
   }
   // 前の道具の結果を、次の道具の結果と取り違えないようにする
   clearToolMessage();
-  cancelTool();
+  cancelTool(next.kind === "rail" || next.kind === "line");
 }
 
 function clickTile(at: Tile): void {
@@ -2984,6 +3009,7 @@ function clickTile(at: Tile): void {
       insertTarget(lineDraft, railLines)?.stations ?? [],
     );
     lineDraft = step.draft;
+    railBreaks.clear();
     if (step.command?.kind === "CreateLine") {
       knownLines = known;
     }
@@ -3699,6 +3725,10 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "rail") {
+    // 線路が変わったら、途切れた所も変わりうる
+    if (String(cityTracks) !== String(message.tracks)) {
+      railBreaks.clear();
+    }
     cityTracks = message.tracks;
     const tracks = parseTracks(message.tracks);
     const stations = parseStations(message.stations);
@@ -3991,6 +4021,10 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     }
     if (command !== undefined && command !== "SetSimSpeed") {
       showOutcome(command, message.outcome, message.reason);
+      const breaks = parseRailBreaks(message.railGaps, message.railTurns);
+      if (breaks !== null && tool.kind === "line") {
+        showRailBreaks(breaks);
+      }
     }
     return;
   }
