@@ -2046,6 +2046,40 @@
         rotate: 45deg;
         content: "";
       }
+      /* 指で仮に置いた施設のそばの、やめる、回す、決めるのボタン */
+      #ghost-bar {
+        position: absolute;
+        top: 0;
+        left: 0;
+        display: flex;
+        gap: 8px;
+      }
+      #ghost-bar[hidden] {
+        display: none;
+      }
+      .ghost-button {
+        display: grid;
+        place-items: center;
+        width: 48px;
+        height: 48px;
+        padding: 0;
+        color: var(--ink);
+        background: var(--panel);
+        border: 0;
+        border-radius: 50%;
+        box-shadow: var(--shadow);
+      }
+      .ghost-button > svg {
+        width: 24px;
+        height: 24px;
+      }
+      #ghost-place {
+        color: #fff;
+        background: var(--accent);
+      }
+      #ghost-place.refused {
+        background: #9aa0a6;
+      }
       /* 判断はカーソルのそばの札でできるので、文は控えめに添える */
       #tool-info {
         font-size: 12px;
@@ -4241,6 +4275,11 @@
       <div id="milestone-notice" data-map-panel role="status" hidden></div>
     </div>
     <div id="cursor-tag" aria-hidden="true" data-refused="" hidden></div>
+    <div id="ghost-bar" role="toolbar" aria-label="仮に置いた施設" hidden>
+      <button type="button" class="ghost-button" id="ghost-cancel" aria-label="やめる" title="やめる"><svg class="icon" aria-hidden="true"><use href="#i-close" /></svg></button>
+      <button type="button" class="ghost-button" id="ghost-rotate" aria-label="回す" title="回す"><svg class="icon" aria-hidden="true"><use href="#i-rotate" /></svg></button>
+      <button type="button" class="ghost-button" id="ghost-place" aria-label="ここに建てる" title="ここに建てる"><svg class="icon" aria-hidden="true"><use href="#i-check" /></svg></button>
+    </div>
     <div id="toolstack" data-map-panel>
       <div id="tool-status" class="panel">
         <span id="tool-info"></span>
