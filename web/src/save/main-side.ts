@@ -622,7 +622,6 @@ export function setupSaves(
       case "save:hello":
         formatVersion = message.formatVersion;
         loadingScreen.advance((p) => p.started());
-        loadingScreen.explain(null);
         void hello();
         break;
       case "save:progress":
@@ -648,6 +647,7 @@ export function setupSaves(
       case "save:started": {
         startDialog.close();
         loadingScreen.advance((p) => p.city());
+        loadingScreen.explain(null);
         // 別の街になるので、余りの減り方の控えは捨てる
         resetUtilityTrends();
         onNewCity(
