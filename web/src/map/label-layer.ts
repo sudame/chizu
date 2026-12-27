@@ -517,16 +517,22 @@ export class LabelLayer {
     const reach = look.radius + SYMBOL_BORDER + 2;
     ctx.setTransform(this.#dpr, 0, 0, this.#dpr, 0, 0);
     for (const s of this.#symbols) {
+      const crowd = this.#crowdOf(s);
+      // 札は記号より広く、上へはみ出すので、記号が画面の外でも札が見えることがある
+      const pill = pillBox(s.sx, s.sy, look.radius, crowd?.missed ?? 0);
+      const [side, below] =
+        crowd !== null && crowd.missed > 0
+          ? [Math.max(reach, pill.x1 - s.sx + 2), Math.max(reach, s.sy - pill.y0 + 2)]
+          : [reach, reach];
       if (
-        s.sx < -reach ||
+        s.sx < -side ||
         s.sy < -reach ||
-        s.sx > viewport.width + reach ||
-        s.sy > viewport.height + reach
+        s.sx > viewport.width + side ||
+        s.sy > viewport.height + below
       ) {
         continue;
       }
       drawSymbol(ctx, s, look);
-      const crowd = this.#crowdOf(s);
       if (crowd !== null) {
         ctx.globalAlpha = s.alpha;
         drawStationCrowd(ctx, s.sx, s.sy, look.radius, crowd, FONT_FAMILY);

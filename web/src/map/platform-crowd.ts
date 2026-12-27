@@ -28,6 +28,9 @@ const DOOR_AT = 0.24;
 /** 来る人が歩き始め、出ていく人が消える、線路の中心からの幅（マス）。ホームの外の側になる。 */
 const OUTSIDE = 1.45;
 
+/** 乗る人の扉から車両の真ん中までの、間口に沿う幅（マス）の上限。これより離れたら、列車はもう動き出している。 */
+const CAR_REACH = 1.25;
+
 /** 1 人が立つ所まで歩いてくる時間と、乗るときに歩く時間、最初の人から最後の人までが歩き出す幅（tick）。 */
 const ENTER_TICKS = 5;
 const BOARD_TICKS = 5;
@@ -130,14 +133,22 @@ const smooth = (t: number) => t * t * (3 - 2 * t);
 const overlaps = (r: TileRect, st: RailStation) =>
   st.max.x + 1 >= r.minX && st.min.x <= r.maxX && st.max.y + 1 >= r.minY && st.min.y <= r.maxY;
 
-/** 位置 `c` の車両が、ホーム `p` に面した線路にいるか。複線の、ホームに近い側の線路に止まる。 */
-function atPlatform(c: { x: number; y: number }, { station: st, front }: Platform): boolean {
-  if (c.x < st.min.x || c.x > st.max.x + 1 || c.y < st.min.y || c.y > st.max.y + 1) {
-    return false;
+type Tiles = readonly { x: number; y: number }[];
+
+/** ホーム `p` に面した線路にいる車両の、間口に沿う位置。列車は、複線のホームに近い側の線路に止まる。 */
+function carsAt(cars: Tiles, { station: st, front }: Platform): number[] {
+  const out: number[] = [];
+  for (const c of cars) {
+    if (c.x < st.min.x || c.x > st.max.x + 1 || c.y < st.min.y || c.y > st.max.y + 1) {
+      continue;
+    }
+    const dx = c.x - (st.min.x + st.max.x + 1) / 2;
+    const dy = c.y - (st.min.y + st.max.y + 1) / 2;
+    if (dx * st.toward.x + dy * st.toward.y > 0 === front) {
+      out.push(dy * st.toward.x - dx * st.toward.y);
+    }
   }
-  const dx = c.x - (st.min.x + st.max.x + 1) / 2;
-  const dy = c.y - (st.min.y + st.max.y + 1) / 2;
-  return dx * st.toward.x + dy * st.toward.y > 0 === front;
+  return out;
 }
 
 export class PlatformCrowd {
@@ -148,6 +159,8 @@ export class PlatformCrowd {
   #lastTick = 0;
   /** 覚えている人を捨てたので、前に渡した並びが古い。 */
   #stale = false;
+  /** 前の枠で見えていた駅。空のホームに来た人を、画面に入ったばかりのホームの人と分ける。 */
+  #visible = new Set<RailStation>();
   /** 並びを作り直した数。動きがなければ増えない。 */
   builds = 0;
 
@@ -158,20 +171,21 @@ export class PlatformCrowd {
 
   #forget(): void {
     this.#platforms.clear();
+    this.#visible.clear();
     this.#stale = true;
   }
 
   /**
    * 見えているホームの人の並び。前と同じなら null を返す。寄りの段より引いているあいだは、何も並べない。
    * 画面に入ったばかりのホームと、時刻が戻った街では、歩いてくるところを見せずに立たせる。
-   * `cars` は、いまの枠の列車の車両の位置を返す。人が減ったときだけ呼ぶ。
+   * `cars` は、いまの枠の列車の車両の位置を返す。人が減ったときと、乗る人が歩いているあいだだけ呼ぶ。
    */
   update(
     records: readonly PlatformRecord[],
     frame: { tick: number; speed: number; paused: boolean; now: number },
     zoom: number,
     view: TileRect,
-    cars: () => readonly { x: number; y: number }[],
+    cars: () => Tiles,
   ): ParkedCars | null {
     const passed = this.#last === null ? 0 : Math.min(frame.now - this.#last, 250);
     this.#last = frame.now;
@@ -207,8 +221,9 @@ export class PlatformCrowd {
         changed = this.#leave(p, p.people.length, cars) || changed;
         p.missed = 0;
       }
-      changed = this.#finish(p) || changed;
+      changed = this.#finish(p, cars) || changed;
     }
+    this.#visible = new Set([...this.#stations.values()].filter((st) => overlaps(view, st)));
     if (!changed) {
       return null;
     }
@@ -217,12 +232,7 @@ export class PlatformCrowd {
   }
 
   /** ホームの人の数を記録にそろえる。変わったか、歩いている人がいれば true。 */
-  #settle(
-    key: string,
-    station: RailStation,
-    r: PlatformRecord,
-    cars: () => readonly { x: number; y: number }[],
-  ): boolean {
+  #settle(key: string, station: RailStation, r: PlatformRecord, cars: () => Tiles): boolean {
     const known = this.#platforms.get(key);
     const p: Platform = known ?? {
       station,
@@ -233,6 +243,7 @@ export class PlatformCrowd {
       next: Math.imul(r.x, 7919) + Math.imul(r.y, 104729),
     };
     this.#platforms.set(key, p);
+    const arrived = known !== undefined || this.#visible.has(station);
     const target = Math.min(r.waiting, r.front ? MAX_DRAWN_FRONT : MAX_DRAWN_BACK);
     const missed = Math.min(r.missed, target);
     const waiting = p.people.filter((q) => !q.leaving).length;
@@ -247,18 +258,18 @@ export class PlatformCrowd {
         slot++;
       }
       p.taken.add(slot);
-      const from = known === undefined ? this.#clock - ENTER_TICKS : this.#clock;
+      const from = arrived ? this.#clock : this.#clock - ENTER_TICKS;
       p.people.push({ slot, id: p.next++ >>> 0, from, leaving: false, boards: false });
     }
     return !same;
   }
 
   /** 先に並んだ人から `count` 人を、少しずつずらして歩かせる。このホームに列車がいれば扉へ、いなければ外へ向かう。 */
-  #leave(p: Platform, count: number, cars: () => readonly { x: number; y: number }[]): boolean {
+  #leave(p: Platform, count: number, cars: () => Tiles): boolean {
     if (p.people.every((q) => q.leaving)) {
       return false;
     }
-    const boards = cars().some((c) => atPlatform(c, p));
+    const boards = carsAt(cars(), p).length > 0;
     let k = 0;
     for (const q of p.people) {
       if (k >= count) {
@@ -274,20 +285,24 @@ export class PlatformCrowd {
     return k > 0;
   }
 
-  /** 列車に乗り終えた人を消す。歩いている人がいれば true。 */
-  #finish(p: Platform): boolean {
+  /** 列車に乗り終えた人と、乗る途中で列車が動き出した人を消す。歩いている人がいれば true。 */
+  #finish(p: Platform, cars: () => Tiles): boolean {
     const before = p.people.length;
+    const at = p.people.some((q) => q.boards) ? carsAt(cars(), p) : [];
+    const hasCar = (q: Person) => {
+      const door = nearestDoor(standingAt(q.slot, p.front).s);
+      return at.some((s) => Math.abs(s - door) <= CAR_REACH);
+    };
     p.people = p.people.filter((q) => {
-      const gone = q.leaving && this.#clock >= q.from + BOARD_TICKS;
+      const gone = q.leaving && (this.#clock >= q.from + BOARD_TICKS || (q.boards && !hasCar(q)));
       if (gone) {
         p.taken.delete(q.slot);
       }
       return !gone;
     });
-    // 立ち止まった次の枠までは、向きと足をそろえるために並べ直す
     return (
       p.people.length !== before ||
-      p.people.some((q) => q.leaving || this.#clock < q.from + ENTER_TICKS + 1)
+      p.people.some((q) => q.leaving || this.#clock < q.from + ENTER_TICKS)
     );
   }
 
@@ -323,6 +338,8 @@ export class PlatformCrowd {
           at = { s: stand.s, d: stand.d + side * (1 - k) * (OUTSIDE - Math.abs(stand.d)) };
           moving = true;
         }
+        // 次の枠までに歩き終えても、立ち止まった姿に並べ直す
+        this.#stale ||= moving;
         const missed = !q.leaving && order < p.missed;
         order += q.leaving ? 0 : 1;
         const [a, b] = [point(at.s, at.d), point(to.s, to.d)];

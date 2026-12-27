@@ -836,8 +836,9 @@ fn riders_left_behind_add_a_headway_to_the_wait() {
         index: 2_000_000,
         generation: 0,
     };
+    // 列車が出たあとの同じ tick に並んだ人も、その列車には乗り損ねていない
     let plan = rail.rider(rail.queues[&key][0]).unwrap().plan;
-    rail.add_rider(trip, crate::units::Tick(now + 1), plan, door, now + 1);
+    rail.add_rider(trip, crate::units::Tick(now), plan, door, now);
     assert_eq!(rail.missed_in(&key), missed);
     rail.serve_departure(train, now + 1);
     assert_eq!(rail.missed_in(&key), missed + 1);

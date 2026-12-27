@@ -20,7 +20,7 @@ const STATION: RailStation = {
 };
 const VIEW = { minX: 0, minY: 0, maxX: 40, maxY: 40 };
 /** 道路の側のホームに面した線路に、列車が止まっている。 */
-const TRAIN = () => [{ x: 15, y: 21.7 }];
+const TRAIN = () => [11.25, 13.75, 16.25, 18.75].map((x) => ({ x, y: 21.7 }));
 const record = (over: Partial<PlatformRecord> = {}): PlatformRecord => ({
   x: 10,
   y: 20,
@@ -138,6 +138,50 @@ describe("PlatformCrowd", () => {
       expect(Math.min(...walking)).toBeGreaterThan(22);
       expect(Math.max(...walking)).toBeGreaterThan(22.6);
     }
+  });
+
+  it("どの速さでも、歩いて来た人は立つ所で立ち止まる", () => {
+    for (const speed of [1, 6, 48, 288]) {
+      const c = crowd();
+      const step = (now: number, waiting: number) =>
+        c.update(
+          [record({ waiting })],
+          { tick: Math.floor((now * speed) / 200), speed, paused: false, now },
+          20,
+          VIEW,
+          TRAIN,
+        );
+      step(0, 10);
+      let last = step(16, 12);
+      for (let now = 32; now < 2000; now += 16) {
+        last = step(now, 12) ?? last;
+      }
+      const got = people(last);
+      expect(got.every((p) => p.still)).toBe(true);
+      const spots = got.map((_, k) => 21.5 + standingAt(k, true).d);
+      got.forEach((p, k) => {
+        expect(p.y).toBeCloseTo(spots[k] ?? 0, 4);
+      });
+    }
+  });
+
+  it("空のホームに最初に来た人も、歩いて来る", () => {
+    const c = crowd();
+    c.update([], at(0), 20, VIEW, TRAIN);
+    const got = people(c.update([record({ waiting: 1 })], at(100), 20, VIEW, TRAIN));
+    expect(got.map((p) => p.still)).toEqual([false]);
+  });
+
+  it("乗る途中で列車が動き出したら、車両のない線路へは歩かない", () => {
+    const c = crowd();
+    c.update([record({ waiting: 60 })], at(0), 20, VIEW, TRAIN);
+    c.update([], at(100), 20, VIEW, TRAIN);
+    const gone = () => [{ x: 11.25, y: 21.7 }];
+    const left = people(c.update([], at(200), 20, VIEW, gone));
+    expect(left.length).toBeGreaterThan(0);
+    expect(left.length).toBeLessThan(60);
+    expect(left.every((p) => p.x < 13.5)).toBe(true);
+    expect(c.update([], at(300), 20, VIEW, () => [])?.count).toBe(0);
   });
 
   it("引いているあいだに人がいなくなった駅へ、寄り直しても前の人を残さない", () => {

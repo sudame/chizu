@@ -1114,7 +1114,7 @@ function rebuildCrowd(
     stationCrowdAt = now;
     const crowds = stationCrowds(railStations, records);
     labels.setCrowds(crowds);
-    // test:wasm が読む
+    // 手元で見た目を確かめるときに読む。輪の段と、乗り損ねた人の数
     mapCanvas.dataset.stationCrowds = [...crowds.values()]
       .map((c) => `${c.fill}/${c.missed}`)
       .join(",");
