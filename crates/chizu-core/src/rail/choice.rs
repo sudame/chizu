@@ -1,8 +1,9 @@
 //! 鉄道の候補の見積もり（設計 3.10 の 4 と 7）。
 //!
 //! 移動の出発と行き先の建物の正面のマスから [`STATION_WALK_RADIUS`] マス以内の駅を、それぞれ歩く時間の短い順に
-//! [`NEAR_STATIONS`] つ選び、9 つの組のうちいちばん費用の小さいものを鉄道の候補にする。費用は移動の秒で、
-//! 駅まで歩く時間、待ち、乗る時間、駅から歩く時間に、運賃を [`FARE_SECONDS`] 倍して足す。
+//! [`NEAR_STATIONS`] つと、それぞれの路線にとっていちばん近い駅を選び、その組のうちいちばん費用の小さいものを
+//! 鉄道の候補にする。費用は移動の秒で、駅まで歩く時間、待ち、乗る時間、駅から歩く時間に、運賃を
+//! [`FARE_SECONDS`] 倍して足す。
 //!
 //! - 駅の空間索引（[`RailPlanner`]）は、駅の出入口のマスを [`STATION_WALK_RADIUS`] マス四方の区切りごとに並べた表である。
 //! - 駅まで歩く時間と駅から歩く時間は、駅ごとに出入口から歩道のグラフを [`STATION_WALK_LIMIT_MM`] の道のりまで
@@ -64,7 +65,9 @@ fn walk_limit_mm(id: StationId) -> u64 {
     walk_radius(id).unsigned_abs() * TILE_MM.unsigned_abs() * 3 / 2
 }
 
-/// 出発の側と行き先の側で、それぞれ候補にする駅の数。バス停も、駅とは別にこの数まで候補にする。
+/// 出発の側と行き先の側で、路線を問わずに候補にする駅の数。バス停も、駅とは別にこの数だけ候補にする。これより遠い
+/// 駅も、そこに止まる路線のどれかにとっていちばん近ければ候補にする。そうしないと、近くに別の路線のバス停が
+/// 並ぶ建物から、行き先まで 1 本で行ける路線が見えない。
 pub const NEAR_STATIONS: usize = 3;
 
 /// 駅の出入口から歩道のグラフを広げる道のりの上限（mm）。徒歩圏（直線で [`STATION_WALK_RADIUS`] マス）の 1.5 倍で
@@ -370,6 +373,8 @@ impl WalkTables {
 pub struct RailPlanner {
     /// 出入口のある駅。ID の順に並べ、出入口のマスと位置を添える。
     doors: Vec<(StationId, TilePos, SidewalkPos)>,
+    /// `doors` の順の、駅に止まる路線。ID の順に並べる。
+    serves: Vec<SmallVec<[LineId; 2]>>,
     /// [`STATION_WALK_RADIUS`] マス四方の区切りごとの、`doors` の添え字。
     cells: BTreeMap<(i64, i64), Vec<u32>>,
     /// （乗る駅、降りる駅）の順に並べた、駅の組の表。
@@ -519,8 +524,19 @@ impl RailPlanner {
             let i = u32::try_from(i).expect("駅が多すぎる");
             cells.entry(cell_of(*t)).or_default().push(i);
         }
+        let mut serves: Vec<SmallVec<[LineId; 2]>> = vec![SmallVec::new(); doors.len()];
+        for l in lines {
+            for s in &l.stops {
+                if let Ok(i) = doors.binary_search_by_key(&s.station, |(id, _, _)| *id)
+                    && serves[i].last() != Some(&l.line)
+                {
+                    serves[i].push(l.line);
+                }
+            }
+        }
         RailPlanner {
             doors,
+            serves,
             cells,
             table: build_table(lines),
             walks: None,
@@ -550,7 +566,8 @@ impl RailPlanner {
     }
 
     /// 建物の出入口 `at` の正面のマスから [`STATION_WALK_RADIUS`] マス以内の出入口の駅を、歩く時間の短い順
-    /// （同じなら ID の順）に [`NEAR_STATIONS`] つまで返す。値は `doors` の添え字と、歩く時間（移動の秒）である。
+    /// （同じなら ID の順）に [`NEAR_STATIONS`] つと、それより遠くても、止まる路線のどれかにとっていちばん近い駅を
+    /// 返す。値は `doors` の添え字と、歩く時間（移動の秒）である。
     /// 歩く表を持てば、`side` の向きに歩道を歩く時間で、歩いて着けないか、[`STATION_WALK_LIMIT_MM`] を歩く時間より
     /// 長くかかる駅は除く。表を持たなければ、直線の距離からの見積もり（[`walk_seconds`]）である。
     fn near(&self, at: &WalkEnd, side: Side) -> SmallVec<[(u32, u64); 2 * NEAR_STATIONS]> {
@@ -588,12 +605,20 @@ impl RailPlanner {
         found.sort_unstable();
         // 駅とバス停を別に数える。近くのバス停が多くても、駅が候補から外れないようにする。
         let mut taken = [0; 2];
+        let mut reached: SmallVec<[LineId; 8]> = SmallVec::new();
         found
             .into_iter()
-            .filter(|(_, id, _)| {
+            .filter(|(_, id, i)| {
                 let n = &mut taken[usize::from(id.is_bus())];
                 *n += 1;
-                *n <= NEAR_STATIONS
+                let mut first = false;
+                for l in &self.serves[*i as usize] {
+                    if !reached.contains(l) {
+                        reached.push(*l);
+                        first = true;
+                    }
+                }
+                *n <= NEAR_STATIONS || first
             })
             .map(|(seconds, _, i)| (i, seconds))
             .collect()
@@ -1239,21 +1264,33 @@ impl<'a> RideChoice<'a> {
                 best = Some((key, offer));
             }
         };
+        // `starts` と `goals` は歩く時間の短い順なので、歩く時間と運賃だけで今のいちばんを超えたら、残りは見ない。
+        let mut bound = u64::MAX;
         for (a, wa) in &starts {
+            if goals
+                .first()
+                .is_none_or(|(_, wb)| wa + wb + fare_seconds > bound)
+            {
+                break;
+            }
             let (sa, _, door) = self.planner.doors[*a as usize];
             // 駅に着くころが、いまから何番目の時間帯か。
             let ahead = ((self.now % CROWD_SLOT_TICKS + wa) / CROWD_SLOT_TICKS) as usize;
             for (b, wb) in &goals {
+                let walk = wa + wb + fare_seconds;
+                if walk > bound {
+                    break;
+                }
                 let (sb, _, _) = self.planner.doors[*b as usize];
                 let Some(routes) = self.planner.routes(sa, sb) else {
                     continue;
                 };
-                let walk = wa + wb + fare_seconds;
                 for d in &routes.direct {
                     let Some(leg) = self.leg_cost(sa, d, ahead) else {
                         continue;
                     };
                     let cost = walk + leg;
+                    bound = bound.min(cost);
                     consider(
                         (cost, sa, sb, false, d.line, None, None),
                         RideOffer {
@@ -1278,6 +1315,7 @@ impl<'a> RideChoice<'a> {
                     continue;
                 };
                 let cost = walk + first + TRANSFER_SECONDS + second;
+                bound = bound.min(cost);
                 consider(
                     (
                         cost,
@@ -1389,6 +1427,40 @@ mod tests {
             o.cost,
             (100 + 100) * 2 + TRANSFER_SECONDS + 5 * FARE_SECONDS
         );
+    }
+
+    /// 建物のすぐ前に別の路線の駅が [`NEAR_STATIONS`] つ並んでいても、その先にある、行き先まで行ける路線の駅を
+    /// 見落とさない。乗る側でも降りる側でも同じである。
+    #[test]
+    fn a_line_is_seen_past_nearer_stations_of_other_lines() {
+        let doors = vec![
+            door(0, 1),
+            door(1, 2),
+            door(2, 3),
+            door(3, 10),
+            door(4, 500),
+            door(5, 1_000),
+        ];
+        let lines = [
+            shape(0, &[0, 4], 100),
+            shape(1, &[1, 4], 100),
+            shape(2, &[2, 4], 100),
+            shape(3, &[3, 5], 100),
+        ];
+        let planner = RailPlanner::from_shapes(doors, &lines);
+        let (here, there) = (
+            WalkEnd::at(TilePos::new(0, 0)),
+            WalkEnd::at(TilePos::new(1_000, 0)),
+        );
+        for (from, to, board, alight) in [(&here, &there, 3, 5), (&there, &here, 5, 3)] {
+            let o = choice(&planner, &lines)
+                .offer(from, to)
+                .expect("行き先まで行ける路線を見落とした");
+            assert_eq!(
+                (o.board, o.line, o.alight, o.transfer),
+                (station(board), line(3), station(alight), None)
+            );
+        }
     }
 
     /// 直接行ける路線があっても、乗り換えたほうが安いときだけ乗り換える。
