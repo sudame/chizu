@@ -22,7 +22,8 @@ import {
   trafficColor,
 } from "./traffic.ts";
 
-const segmentsOf = (...s: [number, number, number, number, number][]) => new Float64Array(s.flat());
+const segmentsOf = (...s: [number, number, number, number, number][]) =>
+  new Float64Array(s.flatMap((row) => [...row, 0]));
 const nodesOf = (...tiles: [number, number][]) =>
   new Float64Array(tiles.flatMap(([x, y]) => [x, y, 1, 0, 0]));
 

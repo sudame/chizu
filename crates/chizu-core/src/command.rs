@@ -399,6 +399,12 @@ pub enum Command {
         arm: Heading,
         on: bool,
     },
+    /// 交差点 `node` へ向き `arm` の腕から入る車のために、停止線の手前に右折レーンを足す（`on` が `true`）か、なくす。
+    SetTurnLane {
+        node: NodeId,
+        arm: Heading,
+        on: bool,
+    },
     BuyChunk {
         coord: ChunkCoord,
     },
@@ -420,6 +426,14 @@ pub enum Command {
         from: TilePos,
         to: TilePos,
         kind: RoadKind,
+    },
+    /// `from` から `to` への直線と同じ 1 歩を通る道路の区間を、区間ごと、`from` から `to` への一方通行にする
+    /// （`on` が `true`）か、両方の向きに通すように戻す。道幅と車線の合計の本数は変えず、歩く人はどちらへも歩ける。
+    /// 費用はかからない。高速道路は変えない。
+    SetOneWay {
+        from: TilePos,
+        to: TilePos,
+        on: bool,
     },
     /// `from` から `to` へ、複線の線路を引く。直線の形と長さの上限は道路と同じである。
     BuildRail {
@@ -601,6 +615,7 @@ impl Command {
         match *self {
             Command::BuildRoad { from, to, .. }
             | Command::UpgradeRoad { from, to, .. }
+            | Command::SetOneWay { from, to, .. }
             | Command::BuildRail { from, to }
             | Command::CreateBusLine { from, to } => from.in_world() && to.in_world(),
             Command::Bulldoze { area } | Command::PaintZone { area, .. } => area.in_world(),
@@ -613,6 +628,7 @@ impl Command {
             Command::BuyChunk { coord } => coord.in_world(),
             Command::SetSignal { .. }
             | Command::SetCrosswalk { .. }
+            | Command::SetTurnLane { .. }
             | Command::SetTaxRate { .. }
             | Command::SetParkingFee { .. }
             | Command::SetSimSpeed { .. }
@@ -667,6 +683,7 @@ impl Command {
             }
             Command::BuildRoad { from, to, .. }
             | Command::UpgradeRoad { from, to, .. }
+            | Command::SetOneWay { from, to, .. }
             | Command::BuildRail { from, to } => Line::between(from, to).map(|_| ()),
             Command::PlaceBuilding { rotation, .. } => {
                 if rotation <= 3 {
@@ -703,6 +720,7 @@ impl Command {
             // 種類の enum と `SimSpeed` は、型そのものが範囲の外の値を持てない。ID はどの値も指せる（ないものは断る）。
             Command::SetSignal { .. }
             | Command::SetCrosswalk { .. }
+            | Command::SetTurnLane { .. }
             | Command::BuyChunk { .. }
             | Command::SetSimSpeed { .. }
             | Command::CreateLine { .. }

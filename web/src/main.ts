@@ -55,7 +55,15 @@ import {
 import { setupHudPanel, trackHeight } from "./hud-panel.ts";
 import { burningCard, inspectCard, setupInspectCard } from "./inspect-card.ts";
 import { type InspectDetail, parseInspectDetail } from "./inspect-detail.ts";
-import { parseRoadDetail, type RoadDetail, roadCard } from "./inspect-road.ts";
+import {
+  type FlowWay,
+  flowCommand,
+  parseRoadDetail,
+  type RoadDetail,
+  type RoadFlow,
+  type RoadScope,
+  roadCard,
+} from "./inspect-road.ts";
 import { parseStationDetail, type StationSide, stationCard } from "./inspect-station.ts";
 import { applyInspectReply, type InspectView, setupInspector } from "./inspector.ts";
 import { keyAction, PanKeys } from "./keys.ts";
@@ -288,6 +296,14 @@ import {
   transitMeshes,
   transitTexts,
 } from "./map/transit.ts";
+import {
+  builtTurnLanes,
+  parseTurnLanes,
+  pickTurnLane,
+  type TurnLaneArm,
+  turnLaneCommand,
+  turnLaneMark,
+} from "./map/turn-lanes.ts";
 import { paintableRuns, snapZoneToRoad, type ZoneGround } from "./map/zone-snap.ts";
 import { setupNoticeCenter } from "./notice-center.ts";
 import { BUY_POWER_FIX, CONNECT_TOOL } from "./notice-look.ts";
@@ -314,6 +330,7 @@ import {
   type MainToWorker,
   type Outcome,
   type PolicyName,
+  type RoadEnds,
   type RoadKindName,
   SEGMENT_STRIDE,
   type ServiceName,
@@ -341,6 +358,7 @@ import {
   markIdle,
   markLocked,
   markUnaffordable,
+  priceTurnLane,
   toolPictureOf,
 } from "./tool-pictures.ts";
 import { movedText, setupUndo } from "./undo.ts";
@@ -1396,6 +1414,8 @@ const TARGET_PICKED_PX = 9;
 // 横断歩道の道具で変えられる腕の目印と、いま押すと変わる腕の印。置ける仮の表示の色を使う
 const CROSSWALK_HALF = 0.14;
 const CROSSWALK_PICKED_HALF = 0.24;
+// 右折レーンの道具で、いま押すと変わる腕の縁
+const PICKED_EDGE_COLOR = hex("#202124");
 
 let tool: Tool = { kind: "none" };
 let roadCosts: RoadCostTable | null = null;
@@ -1511,6 +1531,13 @@ let cursorPoint: { x: number; y: number } | null = null;
 let crosswalks: CrosswalkArm[] = [];
 // プレビューで最後に見せた横断歩道の腕。押したときは、これと同じ腕を送る
 let shownCrosswalk: CrosswalkArm | null = null;
+// 右折レーンのある腕と作れる腕。道路網が届くたびに作り直す
+let turnLanes: TurnLaneArm[] = [];
+// 右折レーンの道具のために届いた、腕ごとの待ちの段階。revision は道路網の版である
+let turnLaneWaits: { revision: number; values: Uint8Array } | null = null;
+let turnLaneCost = 0;
+// プレビューで最後に見せた右折レーンの腕の番号
+let shownTurnLane: number | null = null;
 // 押し続けて地図を動かすキー
 const panKeys = new PanKeys();
 let pointer: {
@@ -1644,10 +1671,20 @@ const WAITING_COLORS = [hex("#9aa0a6"), ...[0, 1, 2].map((i) => TRAFFIC_LEVELS[i
 const holdsBusStreet = () =>
   (tool.kind === "road" || tool.kind === "upgrade") && tool.road === "Bus";
 
+/** カーソルに近い、右折レーンの道具で変えられる腕の番号。 */
+function pickTurnLaneArm(on: boolean): number | null {
+  return cursorPoint === null
+    ? null
+    : pickTurnLane(turnLanes, cursorPoint, on, targetReach(camera.zoom, touchScreen.matches));
+}
+
+/** 1 日の待ちの段階を使う道具を持っているか。 */
+const usesDayWaiting = () => holdsBusStreet() || (tool.kind === "turn-lane" && tool.on);
+
 /** 1 日の待ちの段階を問い合わせる。道具を選んだとき、道路網が変わったとき、街の時間が進んだときに呼ぶ。 */
 function askDayWaiting(): void {
   waitingAskedTick = latestProbeTick;
-  send({ kind: "day-waiting" });
+  send({ kind: tool.kind === "turn-lane" ? "turn-lane-waits" : "day-waiting" });
 }
 
 /** バスの路線が通る区間。道路網、待ちの段階、路線のどれかが届き直したときだけ求め直す。 */
@@ -2337,6 +2374,45 @@ function updatePreview(): void {
       : candidates.length === 0
         ? "横断歩道のある交差点がない"
         : "印の腕を押して横断歩道を外す。曲がる車は止まらなくなり、歩く人は交差点を回り込む";
+  } else if (tool.kind === "turn-lane") {
+    // 変えられる腕に、停止線の手前の帯を引く。足す道具では、車が長く待たされる腕に色を付け、足すと効く所を見せる
+    const { on } = tool;
+    const waits = turnLaneWaits?.revision === roadsRevision ? turnLaneWaits.values : null;
+    const level = (i: number) => waits?.[i] ?? 0;
+    const targets = turnLanes.flatMap((arm, i) => (arm.built === on ? [] : [{ arm, i }]));
+    // 待たされる腕の帯が、ほかの腕の帯に隠れないようにする
+    targets.sort((p, q) => level(p.i) - level(q.i));
+    geometry = new Geometry(targets[0]?.arm ?? { x: 0, y: 0 });
+    shownTurnLane = pickTurnLaneArm(on);
+    for (const { arm, i } of targets) {
+      // 足しても効かない腕は、目を引かない細い灰色にする
+      const plain = on && level(i) < 2;
+      const color = plain ? WAITING_COLORS[0] : on ? WAITING_COLORS[level(i)] : undefined;
+      const edge = i === shownTurnLane ? PICKED_EDGE_COLOR : null;
+      turnLaneMark(geometry, arm, color ?? HINT_EDGE_COLOR, edge, plain);
+    }
+    if (shownTurnLane !== null) {
+      const helps = level(shownTurnLane);
+      const chips: Chip[] = on ? [costChip(turnLaneCost, money)] : [];
+      if (on && helps > 0) {
+        // 待たされない腕に足しても、移動は速くならない
+        chips.push(
+          helps > 1
+            ? { icon: "i-clock", text: "▼", tone: "good" }
+            : { icon: "i-clock", text: "±0", tone: "soft" },
+        );
+      }
+      tag = { refused: null, chips };
+    }
+    // test:wasm が読む
+    mapCanvas.dataset.turnLaneTargets = String(targets.length);
+    info = on
+      ? targets.length === 0
+        ? "右折レーンを作れる腕がない"
+        : `色の付いた腕で車が長く待たされている。押すと右折レーンが付く・費用 ${turnLaneCost.toLocaleString("ja-JP")}`
+      : targets.length === 0
+        ? "右折レーンがない"
+        : "印の腕を押して右折レーンを外す。費用は戻らない";
   } else if (tool.kind === "signal") {
     // 押せる交差点に印を付け、カーソルに近い交差点を大きく示す
     const { on } = tool;
@@ -2501,7 +2577,7 @@ function refreshProbe(tick: number): void {
     updatePreview();
   }
   // 取り消しで tick が戻ることがあるので、差の大きさで見る
-  if (holdsBusStreet() && Math.abs(tick - waitingAskedTick) >= PROBE_REFRESH_TICKS) {
+  if (usesDayWaiting() && Math.abs(tick - waitingAskedTick) >= PROBE_REFRESH_TICKS) {
     askDayWaiting();
   }
   if (tool.kind === "service" && cursor !== null) {
@@ -2639,7 +2715,16 @@ let inspected: InspectQuery | null = null;
 let inspectedDetail: Pick<InspectDetail | RoadDetail, "bounds"> | null = null;
 /** 駅の欄で見ている側。 */
 let stationSide: StationSide = "board";
-/** 最後に出した答え。駅の側を切り替えたときに出し直す。 */
+/** 道路の欄で、向きを変える範囲。 */
+let roadScope: RoadScope = "segment";
+/** 道路の欄の、カーソルで指している向き。押す前に、地図の道路に見せる。 */
+let pointedWay: FlowWay | null = null;
+/**
+ * 最後に出した道路の、両端のマス。種類や向きを変えた道路と、取り消しで戻った道路は、別の区間に作り直されて識別子が変わる。
+ * 区間が見つからなくなったら、この両端で引き直す。
+ */
+let roadEnds: RoadEnds | null = null;
+/** 最後に出した答え。駅の側か、道路の向きを変える範囲を切り替えたときに出し直す。 */
 let inspectShown: { view: InspectView | null; data: number[] } = { view: null, data: [] };
 const inspectorPanel = element<HTMLElement>("#inspector");
 const inspectLinks = new InspectLinks(element<SVGSVGElement>("#inspect-links"));
@@ -2663,6 +2748,23 @@ const showCard = setupInspectCard(
       menuToggleOf(name)?.focus();
     }
   },
+  (pick) => {
+    const road = inspectShown.view?.kind === "road" ? parseRoadDetail(inspectShown.data) : null;
+    if (road === null) {
+      return;
+    }
+    if ("scope" in pick) {
+      roadScope = pick.scope;
+      showInspected(inspectShown.view, inspectShown.data);
+      revealRange(road.flows[roadScope]);
+    } else if ("preview" in pick) {
+      pointedWay = pick.preview;
+      showInspected(inspectShown.view, inspectShown.data);
+    } else if (road.flows[roadScope].now !== pick.way) {
+      sendCommand(flowCommand(road.flows[roadScope], pick.way));
+      requestInspect();
+    }
+  },
 );
 const fireHousePicture = toolPictureOf("service-FireHouse").outerHTML;
 /** 行き先を見渡すときに空ける、画面の端の幅。広い画面では、左の欄に隠れない所に収める。 */
@@ -2675,6 +2777,32 @@ function fitInset() {
     top: beside ? 64 : Math.min(box.bottom, viewport().height * 0.65) + 32,
     bottom: 112,
   };
+}
+/** 向きを変える範囲の端が画面の外か欄の下にあれば、押す前にどこまで変わるかが見えるよう、範囲が収まるまで引く。 */
+function revealRange({ line }: RoadFlow): void {
+  const [inset, view] = [fitInset(), viewport()];
+  const hidden = [
+    { x: line.ax, y: line.ay },
+    { x: line.bx, y: line.by },
+  ].some((end) => {
+    const p = camera.worldToScreen(end.x, end.y, view);
+    return (
+      p.x < inset.left ||
+      p.x > view.width - inset.right ||
+      p.y < inset.top ||
+      p.y > view.height - inset.bottom
+    );
+  });
+  if (hidden) {
+    stopGlide();
+    const bounds = {
+      minX: Math.min(line.ax, line.bx) - 1,
+      minY: Math.min(line.ay, line.by) - 1,
+      maxX: Math.max(line.ax, line.bx) + 1,
+      maxY: Math.max(line.ay, line.by) + 1,
+    };
+    camera.fit(bounds, view, inset);
+  }
 }
 /** 押したものの絵と、地図の線を出す。null なら消す。`data` は inspect_detail の数の並び。 */
 function showInspected(view: InspectView | null, data: number[] = []): void {
@@ -2689,8 +2817,8 @@ function showInspected(view: InspectView | null, data: number[] = []): void {
   if (view?.kind === "road") {
     const road = parseRoadDetail(data);
     inspectedDetail = road;
-    showCard(road === null ? "" : roadCard(view, road));
-    inspectLinks.showRoad(road);
+    showCard(road === null ? "" : roadCard(view, road, roadScope));
+    inspectLinks.showRoad(road, roadScope, pointedWay, view.highway);
     return;
   }
   const detail = view === null ? null : parseInspectDetail(data);
@@ -2958,7 +3086,7 @@ function selectTool(next: Tool, button: HTMLButtonElement): void {
   tool = next;
   // 道具は地図の外で選ぶので、前に通ったマスの見積もりを出さない。地図に入れば決まる
   cursor = null;
-  if (holdsBusStreet()) {
+  if (usesDayWaiting()) {
     askDayWaiting();
   }
   if (next.kind === "buy") {
@@ -3087,6 +3215,12 @@ function clickTile(at: Tile): void {
     if (arm !== null) {
       sendCommand(crosswalkCommand(arm, tool.on));
     }
+  } else if (tool.kind === "turn-lane") {
+    // 触って操作する画面では押す前にカーソルが動かないので、押した位置から選び直す
+    const arm = turnLanes[pickTurnLaneArm(tool.on) ?? -1];
+    if (arm !== undefined) {
+      sendCommand(turnLaneCommand(arm, tool.on));
+    }
   } else if (devWalks !== null && mapCanvas.dataset.tool === DEV_WALK_TOOL) {
     devWalks.click(at);
   } else if (tool.kind === "service") {
@@ -3098,6 +3232,9 @@ function clickTile(at: Tile): void {
       stop === null
         ? { kind: "tile", x: at.x, y: at.y }
         : { kind: "target", target: [STATION_TARGET, stop.index, stop.generation] };
+    roadEnds = null;
+    roadScope = "segment";
+    pointedWay = null;
     tapped = cursorPoint;
     requestInspect();
   }
@@ -3303,6 +3440,7 @@ mapCanvas.addEventListener("pointermove", (event) => {
     tool.kind === "upgrade" ||
     (tool.kind === "crosswalk" &&
       pickCrosswalk(crosswalks, cursorPoint, tool.on) !== shownCrosswalk) ||
+    (tool.kind === "turn-lane" && pickTurnLaneArm(tool.on) !== shownTurnLane) ||
     (tool.kind === "signal" && !samePlace(pickJunction()?.min ?? null, shownSignal)) ||
     (tool.kind === "line" && !samePlace(pickStation()?.min ?? null, shownStation)) ||
     (tool.kind === "bus" && !samePlace(busStopAt(), busAsked)) ||
@@ -3543,6 +3681,8 @@ function refreshIdleTools(): void {
       "signal-off": !junctions.some((j) => j.lit),
       "crosswalk-off": crosswalks.every((arm) => arm.removed),
       "crosswalk-on": !crosswalks.some((arm) => arm.removed),
+      "turn-lane-on": turnLanes.every((arm) => arm.built),
+      "turn-lane-off": !turnLanes.some((arm) => arm.built),
     },
     TOOL_NEEDS,
   );
@@ -3579,13 +3719,15 @@ for (const button of toolButtons) {
                 ? { kind: "signal", on: name === "signal-on" }
                 : name === "crosswalk-on" || name === "crosswalk-off"
                   ? { kind: "crosswalk", on: name === "crosswalk-on" }
-                  : name === "bulldoze" ||
-                      name === "buy" ||
-                      name === "rail" ||
-                      name === "line" ||
-                      name === "bus"
-                    ? { kind: name }
-                    : { kind: "none" };
+                  : name === "turn-lane-on" || name === "turn-lane-off"
+                    ? { kind: "turn-lane", on: name === "turn-lane-on" }
+                    : name === "bulldoze" ||
+                        name === "buy" ||
+                        name === "rail" ||
+                        name === "line" ||
+                        name === "bus"
+                      ? { kind: name }
+                      : { kind: "none" };
     selectTool(next, button);
   });
 }
@@ -3604,12 +3746,14 @@ const DONE: Record<CommandMessage["kind"], string> = {
   RemoveLine: "路線を消した",
   SetLineTrains: "本数を変えた",
   UpgradeRoad: "道路の種類を変えた",
+  SetOneWay: "車の通る向きを変えた",
   Bulldoze: "取り壊した",
   BuyChunk: "土地を買った",
   PaintZone: "区画を塗った",
   PlaceBuilding: "施設を置いた",
   SetSignal: "信号を切り替えた",
   SetCrosswalk: "横断歩道を切り替えた",
+  SetTurnLane: "右折レーンを切り替えた",
   SetSimSpeed: "速度を変えた",
   SetTaxRate: "税率を変えた",
   SetParkingFee: "駐車場の料金を変えた",
@@ -3638,6 +3782,7 @@ const MAP_COMMANDS: ReadonlySet<CommandMessage["kind"]> = new Set([
   "PlaceBuilding",
   "SetSignal",
   "SetCrosswalk",
+  "SetTurnLane",
 ]);
 function showOutcome(command: CommandMessage["kind"], outcome: Outcome, reason?: string): void {
   const text: Record<Outcome, string> = {
@@ -3735,16 +3880,18 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "roads") {
-    roads = roadMeshes(message.segments, message.nodes);
+    turnLanes = parseTurnLanes(message.turnLanes);
+    const builtLanes = builtTurnLanes(turnLanes);
+    roads = roadMeshes(message.segments, message.nodes, builtLanes);
     roadIndex = buildRoadIndex(message.segments, message.nodes);
     roadSegments = message.segments;
     roadsRevision = message.revision;
-    if (holdsBusStreet()) {
+    if (usesDayWaiting()) {
       askDayWaiting();
     }
     // 道路網が変わったら、交通の主題図の線も作り直す。新しい網の値が届くまでは描かない
     trafficLines.setRoads(message.revision, message.segments, message.nodes);
-    detail.setRoads(message.segments, message.nodes);
+    detail.setRoads(message.segments, message.nodes, builtLanes);
     crosswalks = crosswalkArms(message.segments, message.nodes);
     roadNodes = message.nodes;
     junctions = signalJunctions(roadNodes, signalLights);
@@ -3762,6 +3909,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     }
     frameCity("roads");
     // test:wasm が読む
+    mapCanvas.dataset.turnLanes = String(builtLanes.size);
     mapCanvas.dataset.removedCrosswalks = String(crosswalks.filter((arm) => arm.removed).length);
     updatePreview();
     renderer?.roads.setRoads(roads);
@@ -3864,6 +4012,13 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   if (message.kind === "day-waiting") {
     dayWaiting = message;
     if (holdsBusStreet()) {
+      updatePreview();
+    }
+    return;
+  }
+  if (message.kind === "turn-lane-waits") {
+    turnLaneWaits = message;
+    if (tool.kind === "turn-lane") {
       updatePreview();
     }
     return;
@@ -4073,6 +4228,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
         showRailBreaks(breaks);
       }
     }
+    if (command === "SetOneWay") {
+      requestInspect();
+    }
     return;
   }
   if (message.kind === "history") {
@@ -4105,7 +4263,23 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     // 押し直したあとに、前の問い合わせの答えが遅れて届くことがある
     const result = applyInspectReply(inspected, message.query, message.info);
     if (!result.stale) {
+      if (result.view === null && roadEnds !== null) {
+        inspected = { kind: "road", ends: roadEnds };
+        roadEnds = null;
+        requestInspect();
+        return;
+      }
       inspected = result.query;
+      const road = result.view?.kind === "road" ? parseRoadDetail(message.detail) : null;
+      roadEnds =
+        road === null
+          ? null
+          : [
+              Math.floor(road.line.ax),
+              Math.floor(road.line.ay),
+              Math.floor(road.line.bx),
+              Math.floor(road.line.by),
+            ];
       inspector.show(result.view);
       showInspected(result.view, message.detail);
       revealTapped(result.view !== null);
@@ -4128,6 +4302,8 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   roadCosts = parseRoadCostTable(message.roadCosts);
   services = parseServiceTable(message.serviceTable);
   drawToolPictures(toolButtons, services);
+  turnLaneCost = message.turnLaneCost;
+  priceTurnLane(toolButtons, turnLaneCost);
   markUnaffordable(toolButtons, money);
   markLocked(toolButtons, milestone);
   labels.setSeed(message.seed);

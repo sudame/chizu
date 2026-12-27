@@ -15,9 +15,9 @@ use chizu_core::world::happiness_causes::HappinessCause;
 use chizu_core::zone::ZONE_DEPTH;
 use chizu_core::{
     ApplyOutcome, BuildingId, CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Command, CommandLog, DenyReason,
-    GameTime, Layer, Line, LineFinance, LineId, NodeControl, RouteBlock, SegmentKind, ServiceKind,
-    SiteBlock, SitePreview, StateHasher, TerrainTiles, Tick, TilePos, TileRect, TileUse, World,
-    Zone, terrain,
+    Dir, GameTime, Heading, Layer, Line, LineFinance, LineId, NodeControl, RouteBlock, SegmentId,
+    SegmentKind, ServiceKind, SiteBlock, SitePreview, StateHasher, TerrainTiles, Tick, TilePos,
+    TileRect, TileUse, World, Zone, terrain,
 };
 
 use crate::rail_course::RailCourse;
@@ -130,6 +130,8 @@ pub struct Sim {
     rail_course_version: u64,
     /// バスの路線が通る道の控え。`(線路と駅の版, 道)` で、版が変わったときだけ求め直す。
     bus_routes: std::cell::RefCell<Option<(u64, crate::buses::Routes)>>,
+    /// 欄を開いている道路の、変えられる向きの控え。`((道路網の版, 区間), 向き)` で、どちらかが変わったときだけ求め直す。
+    road_ways: Cell<Option<((u64, SegmentId), crate::inspect_road::Ways)>>,
     /// 取り消しとやり直しのための控え。状態にも保存データにも入れない。
     history: History,
     /// 取り消しとやり直しで街を差し替えた回数。中核の版は差し替えると前の値に戻りうるので、画面向けの版に混ぜる。
@@ -192,6 +194,7 @@ impl Sim {
             rail_course_key: None,
             rail_course_version: 0,
             bus_routes: std::cell::RefCell::new(None),
+            road_ways: Cell::new(None),
             history: History::default(),
             epoch: 0,
             edge_signatures: BTreeMap::new(),
@@ -260,7 +263,9 @@ impl Sim {
                 command,
                 Command::BuildRoad { .. }
                     | Command::UpgradeRoad { .. }
+                    | Command::SetOneWay { .. }
                     | Command::SetCrosswalk { .. }
+                    | Command::SetTurnLane { .. }
             )
         {
             self.rail_revision += 1;
@@ -560,8 +565,8 @@ impl Sim {
         self.screen_version(self.world.network().version())
     }
 
-    /// 道路の区間を、1 本につき `[a の x, a の y, b の x, b の y, 種類]` の 5 つの数で返す。
-    /// 種類は [`segment_kind_code`] の番号である。
+    /// 道路の区間を、1 本につき `[a の x, a の y, b の x, b の y, 種類, 車の通る向き]` の 6 つの数で返す。
+    /// 種類は [`segment_kind_code`] の番号、車の通る向きは [`flow_code`] の番号である。
     /// 座標はマスの座標で、JS の数で誤差なく表せる範囲にある。
     pub fn road_segments(&self) -> Vec<f64> {
         let network = self.world.network();
@@ -573,7 +578,10 @@ impl Sim {
                 [line.start.x, line.start.y, end.x, end.y]
                     .map(|v| v as f64)
                     .into_iter()
-                    .chain([f64::from(segment_kind_code(segment.kind))]),
+                    .chain([
+                        f64::from(segment_kind_code(segment.kind)),
+                        f64::from(flow_code(network.one_way(id))),
+                    ]),
             );
         }
         out
@@ -581,7 +589,7 @@ impl Sim {
 
     /// 信号の腕を、1 本につき `[ノードの x, ノードの y, 腕の向きの x, 腕の向きの y, 灯火]` の 5 つの数で返す。
     /// 腕の向きはノードから出ていく 1 歩で、灯火は `Light` の値（0 が青、1 が黄、2 が赤）である。
-    /// 灯火は、直前に進めた tick に効いた段階を表す。ノードの ID、区間の ID の順に並べる。
+    /// 車が出ていくだけの一方通行の腕は入れない。灯火は、直前に進めた tick に効いた段階を表す。ノードの ID、区間の ID の順に並べる。
     pub fn signal_lights(&self) -> Vec<f64> {
         let net = self.world.network();
         let lights = self.world.trips().lights();
@@ -592,6 +600,16 @@ impl Sim {
             }
             let t = node.tile();
             for ((dx, dy), light) in lights.arm_lights(net, id) {
+                // 車が出ていくだけの一方通行の腕には、灯火を見る車がいない
+                let leaves = Heading::of_step((dx, dy))
+                    .and_then(|h| net.arm_segment(id, h))
+                    .is_some_and(|s| {
+                        let away = net.segment(s).is_some_and(|row| row.a == id);
+                        net.one_way(s).is_some_and(|d| (d == Dir::Forward) == away)
+                    });
+                if leaves {
+                    continue;
+                }
                 out.extend([t.x, t.y, dx, dy].map(|v| v as f64));
                 out.push(f64::from(light as u8));
             }
@@ -793,9 +811,33 @@ impl Sim {
 
     /// 押したものに関わる人の内訳と線を、[`crate::inspect_detail::encode`] の形の数で返す。消えていたり読めなければ空。
     pub fn inspect_detail(&self, kind: f64, a: f64, b: f64) -> Vec<f64> {
-        crate::inspect::decode_target(kind, a, b)
-            .map(|t| crate::inspect_detail::encode(&self.world, t))
-            .unwrap_or_default()
+        match crate::inspect::decode_target(kind, a, b) {
+            Some(crate::inspect::Target::Road(id)) => {
+                crate::inspect_road::encode(&self.world, id, &self.road_ways(id))
+            }
+            Some(t) => crate::inspect_detail::encode(&self.world, t),
+            None => Vec::new(),
+        }
+    }
+
+    fn road_ways(&self, id: SegmentId) -> crate::inspect_road::Ways {
+        let key = (self.screen_version(self.world.network().version()), id);
+        if let Some((k, ways)) = self.road_ways.get()
+            && k == key
+        {
+            return ways;
+        }
+        let ways = crate::inspect_road::ways(&self.world, id);
+        self.road_ways.set(Some((key, ways)));
+        ways
+    }
+
+    /// 両端のマスが `a` と `b` の道路の様子（[`crate::inspect_road::road_between`]）。なければ空。
+    pub fn inspect_road(&self, a: TilePos, b: TilePos) -> Vec<f64> {
+        let found = crate::inspect_road::road_between(&self.world, a, b).and_then(|id| {
+            crate::inspect::inspect_target(&self.world, crate::inspect::Target::Road(id))
+        });
+        crate::inspect::encode(found)
     }
 
     /// 長方形を取り壊したときに消えるものを、状態を変えずに求める。範囲が世界の外なら空。
@@ -1651,6 +1693,15 @@ pub fn segment_kind_code(kind: SegmentKind) -> u8 {
     }
 }
 
+/// 画面に渡す、区間の車の通る向きの番号。両方の向きに通れば 0、端 a から b への一方通行は 1、b から a へは -1 にする。
+pub fn flow_code(one_way: Option<Dir>) -> i8 {
+    match one_way {
+        None => 0,
+        Some(Dir::Forward) => 1,
+        Some(Dir::Backward) => -1,
+    }
+}
+
 /// 画面に出す、コマンドを受け付けなかった理由。
 pub fn deny_text(reason: DenyReason) -> &'static str {
     match reason {
@@ -1701,8 +1752,14 @@ pub fn deny_text(reason: DenyReason) -> &'static str {
         DenyReason::AlreadyBuilt => "名所は街に 1 つだけで、もう建っている",
         DenyReason::NoBusRoad => "バスは道路に停まる",
         DenyReason::NoBusStopSpace => "交差点か踏切に近く、バスが停まれない",
+        DenyReason::NoTurnLaneArm => {
+            "その向きには、右折レーンを作れない（右へ曲がれる道がないか、手前が短いか、高速道路である）"
+        }
+        DenyReason::TurnLaneUnchanged => "右折レーンはもうその状態になっている",
         DenyReason::NoBusRoute => "バスが走れる道がない",
         DenyReason::TooFewStops => "バスの停留所が 2 つ要る",
+        DenyReason::OneWayUnchanged => "道路はもうその向きになっている",
+        DenyReason::OneWayTraps => "車が出られないか、入れない所ができる",
     }
 }
 
@@ -3005,8 +3062,11 @@ mod tests {
         assert!(sim.world().money() < money);
         // 外部接続の高速道路は最初からあるので、引いた道路はそのあとに並ぶ
         let segments = sim.road_segments();
-        assert_eq!(segments[4], 4.0);
-        assert_eq!(segments[segments.len() - 5..], [0.0, 0.0, 4.0, 0.0, 1.0]);
+        assert_eq!(segments[4..6], [4.0, 0.0]);
+        assert_eq!(
+            segments[segments.len() - 6..],
+            [0.0, 0.0, 4.0, 0.0, 1.0, 0.0]
+        );
         let nodes = sim.road_nodes();
         assert_eq!(
             nodes[nodes.len() - 10..],

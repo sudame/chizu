@@ -674,6 +674,7 @@ fn approach(
         lane: n.link_lanes(f).next().unwrap(),
         to_lane: n.link_lanes(t).nth(lane).unwrap(),
         class: 2,
+        turning: None,
         committed: false,
         room: true,
         waited,

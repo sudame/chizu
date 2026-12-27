@@ -37,8 +37,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::congestion::MS_PER_TICK;
+use crate::command::Heading;
 use crate::command::NodeId;
-use crate::network::{Network, NodeControl};
+use crate::network::{Dir, Network, NodeControl};
 use crate::units::Tick;
 
 /// 1 つの軸を青にする tick 数の上限。
@@ -53,6 +54,14 @@ pub const ALL_RED: u64 = 2;
 /// 1 つの軸の段階の長さ。
 pub const PHASE: u64 = GREEN + YELLOW + ALL_RED;
 
+/// 段階の青に入ってからこの tick 数がたったら、対向の直進を止めて、右折レーンの車だけを通す矢印を出せる。
+/// 矢印は青の終わりまで続きうる。
+const ARROW_FROM: u64 = 18;
+
+/// 矢印を出すのに、右折レーンで待っていなければならない台数。矢印は状態を持たずに tick ごとに決めるので、
+/// 右折の車が抜けて減っていくあいだに消えてまた出ることがないよう、どの tick でも同じ台数にする。
+const ARROW_CARS: u8 = 2;
+
 /// 歩く人は、渡る腕と交わる軸の青が終わるこの tick 数前からは、新しく渡り始めない。渡っている人が
 /// 黄と全方向の赤のうちに渡り終えるようにする。
 pub const WALK_CLEAR: u64 = 8;
@@ -64,6 +73,8 @@ pub enum Light {
     Green = 0,
     Yellow = 1,
     Red = 2,
+    /// 直進と左折は止まり、右折レーンの車だけが進む。腕の灯火（[`arm_lights`]）にだけ使う。
+    Arrow = 3,
 }
 
 /// 信号のある交差点の、軸ごとの様子。
@@ -79,6 +90,8 @@ pub struct AxisDemand {
     pub crossing: bool,
     /// そのうち、[`PED_WAIT`](super::crossing::PED_WAIT) tick 以上待った人がいる。
     pub patient: bool,
+    /// その軸の右折レーンで待つ車の台数。2 つの腕の多いほうである。
+    pub turning: u8,
 }
 
 /// tick を進める前の、信号のある交差点ごとの軸の様子。状態には持たず、tick ごとに作り直す。
@@ -149,9 +162,16 @@ pub struct SignalState {
     pub elapsed: u64,
     /// 軸ごとの、交差点の手前まで来た車がいるか。
     pub cars: [bool; 4],
+    /// 右折の矢印が出ている軸。その軸の灯火は青のまま、右折レーンの車だけが交差点に入る。
+    pub arrow: Option<u8>,
 }
 
 impl SignalState {
+    /// 軸 `axis` の右折レーンの車だけを通しているか。
+    pub fn arrow_for(&self, axis: u8) -> bool {
+        self.arrow == Some(axis)
+    }
+
     /// 軸 `axis` の腕から入る車への灯火。
     pub fn light_for(&self, axis: u8) -> Light {
         self.lights[usize::from(axis)]
@@ -183,6 +203,26 @@ pub fn junction_axes(net: &Network, node: NodeId) -> Option<[bool; 4]> {
 /// 交差点 `node` の、区間 `segment` の腕の軸。
 pub fn arm_axis(net: &Network, node: NodeId, segment: crate::network::SegmentId) -> Option<u8> {
     arm_step(net, node, segment).map(axis)
+}
+
+/// 交差点 `node` の軸 `own` の両側の腕から車が入ってくるか。向かいの腕がないか、出ていくだけの一方通行なら、
+/// 右折を待たせる対向の直進もない。
+fn faced(net: &Network, node: NodeId, own: u8) -> bool {
+    let enters = |s: crate::network::SegmentId| {
+        let to = |seg: &crate::network::Segment| {
+            if seg.b == node {
+                Dir::Forward
+            } else {
+                Dir::Backward
+            }
+        };
+        net.segment(s)
+            .is_some_and(|seg| net.one_way(s).is_none_or(|d| d == to(seg)))
+    };
+    let arms = net.node(node).into_iter().flat_map(|n| &n.segments);
+    arms.filter(|s| arm_axis(net, node, **s) == Some(own) && enters(**s))
+        .count()
+        > 1
 }
 
 /// ノード `node` の信号が順に青にする軸。信号がないか、3 本以上の区間が集まる交差点でなければ `None`。
@@ -250,8 +290,15 @@ pub fn state(net: &Network, node: NodeId, now: Tick, demand: &Demand) -> Option<
         Light::Red
     };
     let d = demand.at(node);
+    let lights = actuate(&order, phase, fixed, &d);
+    let own = order[phase];
+    let arrow = (ARROW_FROM..GREEN).contains(&within)
+        && d[usize::from(own)].turning >= ARROW_CARS
+        && lights[usize::from(own)] == Light::Green
+        && faced(net, node, own);
     Some(SignalState {
-        lights: actuate(&order, phase, fixed, &d),
+        lights,
+        arrow: arrow.then_some(own),
         red_ticks: u32::try_from(cycle - GREEN).expect("赤の長さが u32 に収まらない"),
         elapsed: within,
         cars: d.map(|a| a.cars),
@@ -311,9 +358,17 @@ pub fn arm_lights(
     let (Some(st), Some(n)) = (state(net, node, now, demand), net.node(node)) else {
         return Vec::new();
     };
+    let light = |step| match st.arrow_for(axis(step)) {
+        // 右折の矢印のあいだは、右折レーンのない向かいの腕の車も止まる。
+        true if Heading::of_step(step).is_some_and(|h| net.turn_lane_of(node, h).is_some()) => {
+            Light::Arrow
+        }
+        true => Light::Red,
+        false => st.light_for(axis(step)),
+    };
     n.segments
         .iter()
         .filter_map(|s| arm_step(net, node, *s))
-        .map(|step| (step, st.light_for(axis(step))))
+        .map(|step| (step, light(step)))
         .collect()
 }

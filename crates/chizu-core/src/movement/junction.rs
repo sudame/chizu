@@ -94,6 +94,10 @@ pub(super) fn is_junction(net: &Network, n: NodeId) -> bool {
     net.node(n).is_some_and(|x| x.segments.len() >= 3)
 }
 
+/// 右折レーンにこの台数より少なくない車が並んだら、埋まりかけているとみなす。先頭が待ちきれなくなるまでの長さも、
+/// この数で割る。右折レーンに並べるのは 4 台までなので、あふれて後ろの車線をふさぐ前に通す。
+const FULL: u32 = 3;
+
 /// 1 歩の向きの角度。x の正の向きを 0 とし、y の正の向きへ 45 度ごとに 1 ずつ増える。
 fn heading(step: (i8, i8)) -> u8 {
     match step {
@@ -132,9 +136,9 @@ pub(super) struct Move {
     /// ノードから見た、入ってくる腕と出ていく腕の向きの角度。
     arm_in: u8,
     arm_out: u8,
-    /// 出口を、出ていく腕の向きから戻す量。中央寄りの車線が 1 で、道路の端の車線ほど大きい。
-    /// 車線を決めない動きは 1 にする。
-    back: u8,
+    /// 出口を、出ていく腕の向きから戻す量。中心線の左のいちばん中央寄りの車線が 1 で、道路の左の端の車線ほど大きい。
+    /// 一方通行の道路の、中心線の右の車線では 0 以下になる。車線を決めない動きは 1 にする。
+    back: i8,
 }
 
 impl Move {
@@ -155,9 +159,15 @@ impl Move {
     pub(super) fn into_lane(net: &Network, from: LinkId, to: LinkId, lane: LaneId) -> Move {
         let lanes: Vec<LaneId> = net.link_lanes(to).collect();
         let index = lanes.iter().position(|l| *l == lane).unwrap_or(0);
-        // 車線は片側 3 本までなので、戻す量は 1〜3 に収まり、隣の腕の入口や出口とは重ならない。
-        let back =
-            u8::try_from(lanes.len().saturating_sub(index).clamp(1, 3)).expect("車線が多すぎる");
+        // 車線は片側 3 本までなので、戻す量は -2〜3 に収まり、隣の腕の入口や出口とは重ならない。0 以下になるのは
+        // 一方通行の道路だけで、そこから入ってくる車はいないので、この腕の入口とも重ならない。
+        let left = if net.one_way(to.segment).is_some() {
+            lanes.len() / 2
+        } else {
+            lanes.len()
+        };
+        let side = |n: usize| i8::try_from(n).expect("車線が多すぎる");
+        let back = side(left) - side(index);
         Move {
             back,
             ..Move::new(net, from, to)
@@ -170,7 +180,7 @@ impl Move {
     fn ends(&self) -> (u8, u8) {
         (
             self.arm_in * 8 + 2,
-            (self.arm_out * 8 + 64 - self.back) % 64,
+            (self.arm_out * 8 + 64).wrapping_add_signed(-self.back) % 64,
         )
     }
 
@@ -228,6 +238,8 @@ pub(super) struct Approach {
     pub to_lane: LaneId,
     /// 入ってくるリンクの道路と、バスかどうかで決まる格（[`class`]）。
     pub class: u8,
+    /// 右折レーンの先頭にいれば、右折レーンの車の台数。
+    pub turning: Option<usize>,
     /// 停止線で止めると、減速の上限を破るか。
     pub committed: bool,
     /// 出ていく車線に、交差点を抜けきるだけの空きがありそうか。
@@ -299,12 +311,16 @@ pub(super) fn holds(
             same.iter()
                 .map(|c| (*c, Move::into_lane(net, c.from, c.to, c.to_lane))),
         );
-        let mut patience = PATIENCE;
+        let mut red = 0;
         if let Some(st) = signal::state(net, node, now, signals) {
-            patience = patience.saturating_add(st.red_ticks);
+            red = st.red_ticks;
             // 青でない腕の候補は、止まりきれるかぎり停止線で止め、動きも置かない。
             group.retain(|(c, mv)| {
-                let stop = !c.committed && st.light_for(mv.arm_in % 4) != Light::Green;
+                // 右折の矢印のあいだは、右折レーンの車だけを通す。
+                let axis = mv.arm_in % 4;
+                let go = st.light_for(axis) == Light::Green
+                    && (!st.arrow_for(axis) || c.turning.is_some());
+                let stop = !c.committed && !go;
                 if stop {
                     held.push(c.id);
                 }
@@ -329,11 +345,16 @@ pub(super) fn holds(
             }
             continue;
         }
+        // 赤のあいだに待った分は、右折レーンが埋まりかけていても割らない。
+        let patience = |c: &Approach| {
+            let full = c.turning.is_some_and(|n| n >= FULL as usize);
+            red + if full { PATIENCE / FULL } else { PATIENCE }
+        };
         group.sort_unstable_by_key(|(c, mv)| {
             (
                 !c.committed,
                 !c.in_box,
-                c.waited < patience,
+                c.waited < patience(c),
                 Reverse(c.class),
                 mv.turn(),
                 Reverse(c.waited),

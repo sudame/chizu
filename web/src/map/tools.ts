@@ -4,6 +4,7 @@ import {
   CHUNK_SIDE,
   type CommandMessage,
   type RoadKindName,
+  SEGMENT_STRIDE,
   type ServiceName,
   type ZoneName,
 } from "../protocol/messages.ts";
@@ -32,6 +33,8 @@ export type Tool =
   | { kind: "signal"; on: boolean }
   /** 交差点の腕の横断歩道を戻すか（on が true）、外す。 */
   | { kind: "crosswalk"; on: boolean }
+  /** 交差点の腕の右折レーンを足すか（on が true）、なくす。 */
+  | { kind: "turn-lane"; on: boolean }
   | { kind: "buy" };
 
 /** 画面の点（CSS ピクセル）の下にあるマス。 */
@@ -124,6 +127,7 @@ export function toolHint(tool: Tool, touch = false): string {
       return "値札の付いた土地を押すと買える";
     case "signal":
     case "crosswalk":
+    case "turn-lane":
       return "交差点を押す";
   }
 }
@@ -163,7 +167,7 @@ function along(from: Tile, step: [number, number], t: Tile): number {
 /**
  * 直線 from → to と同じ 1 歩を通る道路の区間を、区間ごと kind に変える見積もり。
  * 中核の plan_road_kind と同じく、高速道路は変えず、上げるときだけ建設費の差額を払う。
- * segments は chizu-wasm の road_segments（1 本につき両端と種類の 5 つの数）である。
+ * segments は chizu-wasm の road_segmentsの並びである。
  */
 export function upgradePlan(
   segments: ArrayLike<number>,
@@ -178,7 +182,7 @@ export function upgradePlan(
     return plan;
   }
   const step: [number, number] = [Math.sign(to.x - from.x), Math.sign(to.y - from.y)];
-  for (let i = 0; i + 4 < segments.length; i += 5) {
+  for (let i = 0; i + SEGMENT_STRIDE <= segments.length; i += SEGMENT_STRIDE) {
     const a = { x: segments[i] ?? 0, y: segments[i + 1] ?? 0 };
     const b = { x: segments[i + 2] ?? 0, y: segments[i + 3] ?? 0 };
     const old = ROAD_KIND_BY_CODE[segments[i + 4] ?? 0];
