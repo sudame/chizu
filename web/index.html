@@ -1073,7 +1073,27 @@
       #demand-factors .effects {
         flex: 1;
       }
-      #demand-paint {
+      /* 住宅は塗るボタンが 2 つあるので、内訳の下に並べる */
+      #demand-factors[data-zone="0"] {
+        flex-direction: column;
+        align-items: stretch;
+      }
+      #demand-factors[data-zone="0"] .paints button {
+        flex: 1;
+      }
+      .paints button[data-wanted="true"] {
+        font-weight: 700;
+        border-color: var(--accent);
+      }
+      #demand-factors .paints {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .paints button[hidden] {
+        display: none;
+      }
+      .paints button {
         display: grid;
         gap: 2px;
         place-items: center;
@@ -1084,7 +1104,7 @@
         border-radius: var(--r-button);
         cursor: pointer;
       }
-      #demand-paint:hover {
+      .paints button:hover {
         border-color: var(--accent);
       }
       #city-numbers {
@@ -2127,7 +2147,7 @@
         margin-left: 0;
         font-size: 15px;
       }
-      /* ホームで待つ人の絵。人の形 1 つが 10 人で、赤は乗り損ねた人、薄い形は空き */
+      /* 駅やバス停で待つ人の絵。人の形 1 つが、駅では 10 人、バス停では 2 人で、赤は乗り損ねた人、薄い形は空き */
       #inspector .platform-crowd {
         display: grid;
         grid-template-columns: repeat(20, 1fr);
@@ -2253,12 +2273,29 @@
         gap: 6px;
         align-items: center;
       }
+      /* バス停の向きと距離が入るだけ、名前の列を広げる。棒の頭はどの行もそろえる */
+      #inspector .flow-body:has(.flow-way) .flow-row {
+        grid-template-columns: 142px 1fr minmax(32px, auto);
+      }
       #inspector .flow-name {
         overflow: hidden;
         text-overflow: ellipsis;
         padding: 1px 6px;
         white-space: nowrap;
         border-radius: 6px;
+      }
+      #inspector .flow-way {
+        display: flex;
+        gap: 2px;
+        align-items: center;
+        color: var(--ink-sub);
+      }
+      #inspector .flow-way i {
+        display: flex;
+      }
+      #inspector .flow-way .icon {
+        width: 12px;
+        height: 12px;
       }
       #inspector .flow-track {
         height: 10px;
@@ -4783,7 +4820,7 @@
         </div>
         <div id="demand-factors" hidden>
           <ul class="effects"></ul>
-          <button type="button" id="demand-paint"><span class="tile"><svg class="icon" aria-hidden="true"><use /></svg></span>塗る</button>
+          <div class="paints"><button type="button" id="demand-paint"><span class="tile"><svg class="icon" aria-hidden="true"><use /></svg></span><span data-paint-text>塗る</span></button><button type="button" id="demand-paint-more" hidden><span class="tile"><svg class="icon" aria-hidden="true"><use /></svg></span><span data-paint-text>塗る</span></button></div>
         </div>
         <p id="city-numbers" class="figures" role="img">
           <span class="figure" title="建物の数"><svg class="icon small" aria-hidden="true"><use href="#i-office" /></svg>建物 <span data-number="buildings">0</span></span>

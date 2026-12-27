@@ -674,6 +674,7 @@ mod car_place_tests {
     use crate::tile::TilePos;
     use crate::world::ApplyOutcome;
     use crate::world::World;
+    use crate::world::economy::TICKS_PER_HOUR;
     use crate::world::people::tests::city;
 
     /// 建物ごとの、自宅の枠を持つ世帯の数。
@@ -724,7 +725,14 @@ mod car_place_tests {
                 .parking_spaces(*id)
                 .min(super::home_spaces_limit().unwrap_or(u64::MAX));
             let got = held.get(id).copied().unwrap_or(0);
-            assert_eq!(got, (*n).min(spaces), "建物 {id:?} の枠の数");
+            let all = (*n).min(spaces);
+            // 1 時間ごとの転出と死去は枠を配るあとに来るので、空いた枠は次に配るまで空いたままになる。
+            let left_just_now =
+                w.tick.0 % TICKS_PER_HOUR <= crate::world::people::MIGRATION_INTERVAL;
+            assert!(
+                got == all || left_just_now && got < all,
+                "建物 {id:?} の枠の数が {got}（{all} のはず）"
+            );
         }
         for (id, b) in w.buildings().iter() {
             if b.zone.kind() != ZoneKind::Residential {

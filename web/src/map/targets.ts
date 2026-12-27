@@ -68,8 +68,8 @@ export function nearestTarget<T extends TileBox>(
 // chizu-wasm の segment_kind_code の高速道路。種類を変えられない
 const HIGHWAY = 4;
 
-/** 選んだ区間の両端と、その上で押した点にいちばん近いマス。 */
-export type PickedSegment = { from: Tile; to: Tile; near: Tile };
+/** 選んだ区間の両端と種類の番号と、その上で押した点にいちばん近いマス。 */
+export type PickedSegment = { from: Tile; to: Tile; near: Tile; kind: number };
 
 /**
  * 点（マスの座標）にいちばん近い道路の区間。reach マスより離れたものは選ばず、なければ null。
@@ -95,7 +95,8 @@ export function segmentAt(
       const steps = Math.max(1, Math.abs(dx), Math.abs(dy));
       const k = Math.round(t * steps);
       const near = { x: from.x + (dx / steps) * k, y: from.y + (dy / steps) * k };
-      best = segments[i + 4] === HIGHWAY ? null : { from, to, near };
+      const kind = segments[i + 4] ?? HIGHWAY;
+      best = kind === HIGHWAY ? null : { from, to, near, kind };
       bestGap = gap;
     }
   }

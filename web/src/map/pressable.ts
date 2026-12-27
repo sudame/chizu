@@ -42,16 +42,53 @@ export type PressableCity = {
   roads: RoadIndex;
 };
 
-/** 押せるもの。建物、施設、駅、道路の順に探す（chizu-wasm の `inspect` と同じ順）。道路は指しているマスだけを返す。何もなければ null。 */
-export function pressableAt(at: Tile, city: PressableCity): TileBox | null {
+/** マスにある建物、施設、駅の範囲。なければ null。 */
+export function siteAt(at: Tile, city: Omit<PressableCity, "roads">): TileBox | null {
   return (
     buildingAt(city.buildings, at) ??
     boxAt(city.facilities, FACILITY_STRIDE, at) ??
     city.stations.find(
       ({ min, max }) => at.x >= min.x && at.x <= max.x && at.y >= min.y && at.y <= max.y,
     ) ??
-    (isRoadTile(city.roads, at) ? { min: at, max: at } : null)
+    null
   );
+}
+
+/** 押せるもの。建物、施設、駅、道路の順に探す（chizu-wasm の `inspect` と同じ順）。道路は指しているマスだけを返す。何もなければ null。 */
+export function pressableAt(at: Tile, city: PressableCity): TileBox | null {
+  return siteAt(at, city) ?? (isRoadTile(city.roads, at) ? { min: at, max: at } : null);
+}
+
+/** 停留所から離れていても選ぶ距離の上限（マス）。標識は道路の幅に収まる。 */
+const STOP_REACH_MAX = 3;
+
+/** 点からマスの範囲の縁までの距離（マス）。中なら 0。 */
+const gapTo = ({ min, max }: TileBox, { x, y }: Point): number =>
+  Math.hypot(Math.max(min.x - x, 0, x - max.x - 1), Math.max(min.y - y, 0, y - max.y - 1));
+
+/**
+ * 「見る」で点 `point`（マスの座標）を押したときに選ぶ、いちばん近いバス停。`reach` は指やカーソルの寄せ幅、
+ * `drawn` は主題図に出ている停留所の丸の半径（どちらもマス。丸が出ていなければ 0）である。丸の中を押せば、丸が建物に
+ * 重なっていても選ぶ。丸の外では、`site`（押した所か、指を寄せた先の建物、施設、駅）のほうが近ければ譲る。
+ */
+export function stopNear<S extends { at: Tile }>(
+  stops: readonly S[],
+  point: Point,
+  view: { reach: number; drawn: (stop: S) => number; site: TileBox | null },
+): S | null {
+  const siteGap = view.site === null ? Number.POSITIVE_INFINITY : gapTo(view.site, point);
+  const near = siteGap === 0 ? 0 : Math.min(view.reach, STOP_REACH_MAX);
+  let best = Number.POSITIVE_INFINITY;
+  let found: S | null = null;
+  for (const stop of stops) {
+    const gap = Math.hypot(stop.at.x + 0.5 - point.x, stop.at.y + 0.5 - point.y);
+    const edge = gapTo({ min: stop.at, max: stop.at }, point);
+    if (gap < best && (gap <= view.drawn(stop) || (gap <= near && edge <= siteGap))) {
+      best = gap;
+      found = stop;
+    }
+  }
+  return found;
 }
 
 /** 指が外れたときに、そばのものを選ぶ、画面での距離（ピクセル）と、引いて見たときの上限（マス）。 */
