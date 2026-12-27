@@ -3118,12 +3118,16 @@ const devWalks = DEV_TOOLS
     })
   : null;
 
+/** これより背の低い画面では、2 段目が地図のほとんどを覆うので、どの道具でも選んだら閉じる（px）。 */
+const SHORT_HEIGHT = 560;
 // 施設の札は、どの 2 段目にあっても、選んだら 2 段目を閉じ、置く所を見せる
 for (const { toggle, menu } of toolGroups) {
   menu.addEventListener("click", (event) => {
     if (
       event.target instanceof Element &&
-      event.target.closest('button[data-tool^="service-"]') !== null
+      event.target.closest(
+        window.innerHeight < SHORT_HEIGHT ? "button[data-tool]" : 'button[data-tool^="service-"]',
+      ) !== null
     ) {
       // キーボードで選んだときは、見えなくなる札のかわりに、入口のボタンへフォーカスを移す。
       // 通知センターもこの札を押すので、フォーカスが札にあったかも見る

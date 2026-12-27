@@ -88,6 +88,7 @@ describe("見始める位置", () => {
     for (const viewport of [
       { width: 1280, height: 720 },
       { width: 390, height: 664 },
+      { width: 1024, height: 768 },
       { width: 844, height: 390 },
     ]) {
       const at = startView({ x: 40, y: 127 }, inside, viewport, 8);
@@ -96,7 +97,7 @@ describe("見始める位置", () => {
       expect(endY).toBeLessThanOrEqual(viewport.height * 0.75);
       // 開いた道具の 2 段目に隠れない
       if (viewport.height > 480) {
-        expect(endY).toBeLessThan(viewport.height - (viewport.width <= 560 ? 345 : 250));
+        expect(endY).toBeLessThan(viewport.height - (viewport.width <= 1200 ? 325 : 250));
       }
     }
   });

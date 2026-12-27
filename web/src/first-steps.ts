@@ -190,6 +190,9 @@ const TOOLS_HEIGHT = 270;
 /** 道具の帯が 2 段になる幅（index.html の 560px の区切り）と、そのときの高さ。 */
 const NARROW_WIDTH = 560;
 const NARROW_TOOLS_HEIGHT = 365;
+/** 道路の 2 段目が 2 行になる幅（index.html の 1200px の区切り）と、そのときの高さ。 */
+const MIDDLE_WIDTH = 1200;
+const MIDDLE_TOOLS_HEIGHT = 345;
 /** 背の低い画面でも、端をこれより上（画面の高さに対する割合）には上げない。街をつくる側が見えなくなる。 */
 const END_HIGHEST = 0.42;
 
@@ -208,7 +211,12 @@ export function startView(end: Tile, inside: Point, viewport: Viewport, zoom: nu
   const shift = Math.min(distance, (Math.min(viewport.width, viewport.height) * END_OFFSET) / zoom);
   const at = { x: from.x + (dx / distance) * shift, y: from.y + (dy / distance) * shift };
   const endY = viewport.height / 2 + (from.y - at.y) * zoom;
-  const tools = viewport.width <= NARROW_WIDTH ? NARROW_TOOLS_HEIGHT : TOOLS_HEIGHT;
+  const tools =
+    viewport.width <= NARROW_WIDTH
+      ? NARROW_TOOLS_HEIGHT
+      : viewport.width <= MIDDLE_WIDTH
+        ? MIDDLE_TOOLS_HEIGHT
+        : TOOLS_HEIGHT;
   const lowest = Math.max(viewport.height - tools, viewport.height * END_HIGHEST);
   return { x: at.x, y: at.y + Math.max(0, endY - lowest) / zoom };
 }
