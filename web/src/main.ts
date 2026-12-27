@@ -191,6 +191,7 @@ import { demolishText, parseServiceSite } from "./map/service-site.ts";
 import {
   buildRoadIndex,
   DISCONNECTED_NOTICE,
+  diagonalFront,
   EMPTY_ROAD_INDEX,
   type FacilitySpot,
   facilitySpot,
@@ -1433,6 +1434,7 @@ const tileByteAt = ({ x, y }: Tile): number | null => {
 const zoneGround: ZoneGround = {
   byteAt: tileByteAt,
   depthFrom: (road, toward) => zoneDepthFrom(roadIndex, road, toward),
+  diagonalFront: (front) => diagonalFront(roadIndex, front),
 };
 /** 引きずった 2 つの角から、区画を塗る長方形を作る。Alt を押していなければ、すぐそばの道路の際まで伸ばす。 */
 function zoneBox(zone: ZoneName, start: Tile, cursor: Tile): TileBox {

@@ -6,7 +6,7 @@ import {
   TILE_ZONE_SHIFT,
 } from "../protocol/messages.ts";
 import type { TileBox } from "./pressable.ts";
-import { buildRoadIndex, isRoadTile, zoneDepthFrom } from "./snap.ts";
+import { buildRoadIndex, diagonalFront, isRoadTile, zoneDepthFrom } from "./snap.ts";
 import { paintableRuns, snapZoneToRoad, type ZoneGround } from "./zone-snap.ts";
 
 const HOME = 5;
@@ -36,6 +36,7 @@ function ground(roads: Road[], over: [TileBox, number][] = []): ZoneGround {
             ([b]) => t.x >= b.min.x && t.x <= b.max.x && t.y >= b.min.y && t.y <= b.max.y,
           )?.[1] ?? TILE_ZONABLE),
     depthFrom: (road, toward) => zoneDepthFrom(index, road, toward),
+    diagonalFront: (front) => diagonalFront(index, front),
   };
 }
 const snap = (b: TileBox, g: ZoneGround, maxSide = 256) => snapZoneToRoad(b, HOME, g, maxSide);
@@ -131,4 +132,27 @@ describe("引きずった範囲のうち、塗れるマス", () => {
     expect(runs(box(3, 0, 9, 0), front(HOMES))).toEqual([box(3, 0, 6, 0)]);
     expect(runs(box(3, 0, 9, 0), front(SHOPS))).toEqual([]);
   });
+
+  test("斜めの道路沿いでは、間口を角にした 2 マス四方まで塗れる", () => {
+    const g = ground([[0, 0, 30, 30, 0]]);
+    // (10, 10) を通る道路の右側の 3 マス
+    expect(runs(box(8, 8, 18, 12), g)).toContainEqual(box(11, 10, 13, 10));
+    // 正方形の残りが範囲の外なら、間口の 1 マスだけ
+    expect(runs(box(12, 11, 13, 11), g)).toEqual([box(12, 11, 12, 11)]);
+  });
+});
+test("斜めの道路の両側では、中核の paint_zone と同じマスになる", () => {
+  const g = ground([[35, 35, 60, 60, 0]]);
+  // 同じ範囲を chizu-cli で塗ると 23 マスになる
+  expect(paintableRuns(box(43, 43, 53, 47), HOME, g)).toEqual([
+    box(44, 43, 46, 43),
+    box(43, 44, 43, 44),
+    box(45, 44, 47, 44),
+    box(43, 45, 44, 45),
+    box(46, 45, 48, 45),
+    box(43, 46, 45, 46),
+    box(47, 46, 49, 46),
+    box(44, 47, 46, 47),
+    box(48, 47, 49, 47),
+  ]);
 });

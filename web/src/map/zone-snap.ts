@@ -8,8 +8,10 @@ import type { Tile } from "./roads.ts";
 
 /** 道路との間に空いていても、埋めて塗るマスの数。区画の奥行きの半分まで。 */
 export const ZONE_SNAP_GAP = 3;
-/** 道路から区画を塗れる奥行きの上限。 */
+/** 道路から区画を塗れる奥行きの上限。縦横の道路はいつもこの奥行きで、斜めの道路は浅い。 */
 const MAX_DEPTH = 6;
+/** 斜めの道路沿いの敷地の 1 辺。chizu-core の DIAGONAL_LOT_SIDE と同じ。 */
+const DIAGONAL_SIDE = 2;
 
 /** 手元の地図。 */
 export type ZoneGround = {
@@ -17,6 +19,8 @@ export type ZoneGround = {
   byteAt: (at: Tile) => number | null;
   /** 道路のマスへ toward の向きに面した間口から、奥へ塗れるマスの数。面せなければ 0（`zoneDepthFrom`）。 */
   depthFrom: (road: Tile, toward: Tile) => number;
+  /** マスが斜めの道路に面した間口になる向き。面していなければ null（`diagonalFront`）。 */
+  diagonalFront: (front: Tile) => Tile | null;
 };
 
 const SIDES: readonly Tile[] = [
@@ -69,6 +73,51 @@ function reachable(t: Tile, box: TileBox, zone: number, { byteAt, depthFrom }: Z
   });
 }
 
+/** 斜めの道路沿いで塗れるマスを mark に渡す。間口を角にした、1 辺 2 マスまでの正方形がすべて空いていれば塗れる。 */
+function markDiagonalLots(
+  box: TileBox,
+  zone: number,
+  { byteAt, depthFrom, diagonalFront }: ZoneGround,
+  mark: (t: Tile) => void,
+): void {
+  const { min, max } = box;
+  const usable = (t: Tile) =>
+    isEmpty(byteAt, t) && (contains(box, t) || zoneOf(byteAt(t) ?? 0) === zone);
+  const blocked = (t: Tile) => !isEmpty(byteAt, t);
+  const margin = DIAGONAL_SIDE - 1;
+  for (let y = min.y - margin; y <= max.y + margin; y++) {
+    for (let x = min.x - margin; x <= max.x + margin; x++) {
+      const front = { x, y };
+      // 道路のマスは空いていないので、横と縦の両方が塞がった所だけを調べる
+      if (
+        !(blocked({ x: x - 1, y }) || blocked({ x: x + 1, y })) ||
+        !(blocked({ x, y: y - 1 }) || blocked({ x, y: y + 1 })) ||
+        !usable(front)
+      ) {
+        continue;
+      }
+      const toward = diagonalFront(front);
+      // 縦横の道路にも面した間口は、そちらを向く
+      if (toward === null || SIDES.some((d) => depthFrom(step(front, d, 1), d) === MAX_DEPTH)) {
+        continue;
+      }
+      for (let side = 1; side <= DIAGONAL_SIDE; side++) {
+        const lot: Tile[] = [];
+        for (let i = 0; i < side * side; i++) {
+          lot.push({ x: x - toward.x * (i % side), y: y - toward.y * Math.floor(i / side) });
+        }
+        if (lot.every(usable)) {
+          for (const t of lot) {
+            if (contains(box, t)) {
+              mark(t);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 /**
  * box を zone で塗ると実際に塗れるマスを、横に続くひとまとまりごとに返す。中核の `paint_zone` と同じ決まりである。
  * 広い範囲を引きずるあいだ何度も呼ぶので、道路から奥へ 1 列ずつなぞり、1 マスを向きごとに 1 回だけ見る。
@@ -86,7 +135,8 @@ export function paintableRuns(box: TileBox, zone: number, ground: ZoneGround): T
       for (let n = MAX_DEPTH; n > -length; n--) {
         const t = step(edge, side, n);
         if (!isEmpty(byteAt, t)) {
-          left = depthFrom(t, side);
+          const depth = depthFrom(t, side);
+          left = depth === MAX_DEPTH ? depth : 0;
           continue;
         }
         const inside = n <= 0;
@@ -97,6 +147,9 @@ export function paintableRuns(box: TileBox, zone: number, ground: ZoneGround): T
       }
     }
   }
+  markDiagonalLots(box, zone, ground, (t) => {
+    can[(t.y - min.y) * width + t.x - min.x] = 1;
+  });
   const runs: TileBox[] = [];
   for (let y = min.y; y <= max.y; y++) {
     let from: number | null = null;
