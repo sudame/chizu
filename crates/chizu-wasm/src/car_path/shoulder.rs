@@ -15,8 +15,11 @@ const PULL_IN: f64 = 8_000.0;
 const PULL_IN_TAIL: f64 = 4_000.0;
 /// 出る車と車線を移る車が、移り終えるまでに進む長さ（mm）。
 const PULL_OUT: f64 = 7_000.0;
-/// 反対の向きへ出る車が、向きを変え終わるまでに進む長さ（mm）。
-const U_TURN: f64 = 9_000.0;
+/// 反対の向きへ出る車が、向きを変え終わるまでに進む長さ（mm）。走り始めの 3 tick ほどで進む長さで、短くすると
+/// 1 tick に大きく回り、向きが跳んで見える。
+const U_TURN: f64 = 14_000.0;
+/// 反対側の路肩から出たとみなす、車道の端とのずれの差（mm）。斜めの道路では、中核が縦と横のずれを切り捨てる分だけ合わない。
+const SAME_SIDE: f64 = 5.0;
 /// 停止線までにこれだけ進めない車は、ここでは描かない（mm）。
 const SHORTEST: f64 = 2_000.0;
 /// 曲線の長さを測るときに分ける数。
@@ -41,7 +44,7 @@ impl Merge {
     /// 左へのずれ `from` の所から出て、ずれ `lane` の車線へ入る曲線。`edge` は車道の端のずれである。
     fn new(from: f64, lane: f64, edge: f64, start: f64, stop: f64) -> Option<Merge> {
         // 車道の外から出る車は駐車場の車で、道路に直角に出てくる。
-        let d0 = if from.abs() > edge + 1.0 {
+        let d0 = if from.abs() > edge + SAME_SIDE {
             (0.0, (lane - from).signum())
         } else {
             (1.0, 0.0)
@@ -142,7 +145,7 @@ pub(super) fn draw(
         .map(|(from, start)| (side(from), f64::from(start.0)))
         .filter(|(_, start)| along >= *start && along < lay.stop);
     if let Some((from, start)) = entering
-        && (from + edge).abs() <= 1.0
+        && (from + edge).abs() <= SAME_SIDE
         && lane > 0.0
         && let Some((p, h)) = u_turn(along, from, lane, start, lay.stop, rear)
     {
@@ -159,7 +162,7 @@ pub(super) fn draw(
     }
     // 折り返し終えたバスは、もう車線の上にいる。
     let merge = entering
-        .filter(|(from, _)| (from + edge).abs() > 1.0 || lane <= 0.0)
+        .filter(|(from, _)| (from + edge).abs() > SAME_SIDE || lane <= 0.0)
         .and_then(|(from, start)| Merge::new(from, lane, edge, start, lay.stop))
         .filter(|m| m.progress(along) < m.marks[SAMPLES] + rear);
     let curb = path
@@ -220,15 +223,16 @@ mod tests {
     fn a_bus_turns_back_without_flipping_or_sweeping_the_buildings() {
         let rear = 4_000.0;
         let mut last = PI;
-        for k in 0..90 {
-            let along = 5_000.0 + f64::from(k) * 100.0;
-            let (p, h) = u_turn(along, -1_760.0, 880.0, 5_000.0, 60_000.0, rear).unwrap();
+        // 走り始めのバスが tick ごとに進む所。
+        for done in [0.0, 2_500.0, 7_500.0, 13_900.0] {
+            let (p, h) = u_turn(5_000.0 + done, -1_760.0, 880.0, 5_000.0, 60_000.0, rear).unwrap();
             let angle = h.1.atan2(h.0);
-            assert!(angle <= last + 1e-9 && last - angle < 0.1, "{along}");
+            assert!(angle <= last + 1e-9 && last - angle < 0.6 * PI, "{done}");
             last = angle;
             let middle = sub(p, scale(h, rear / 2.0));
             assert!((-1_761.0..=881.0).contains(&middle.1), "{middle:?}");
         }
-        assert!(u_turn(14_000.0, -1_760.0, 880.0, 5_000.0, 60_000.0, rear).is_none());
+        assert!(last < 0.01);
+        assert!(u_turn(19_000.0, -1_760.0, 880.0, 5_000.0, 60_000.0, rear).is_none());
     }
 }

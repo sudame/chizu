@@ -319,7 +319,9 @@ impl Trips {
                 let at = SidewalkPos::on_any_link(net, link, along)?;
                 let (_, step, len) = pos::link_geometry(net, link)?;
                 let mm = |(x, y): (i64, i64)| (Mm(x), Mm(y));
-                let lane = lane_shift::target(net, link, step, 0);
+                // 走ってきた車線は控えていないので、走れるいちばん端の車線とみなす。バス通りの端はバスだけが走る。
+                let index = usize::from(net.has_bus_lane(link) && s.user != CurbUser::Bus);
+                let lane = lane_shift::target(net, link, step, index);
                 let curb = lane_shift::curb(net, link, step);
                 Some(Mover {
                     id: *id,

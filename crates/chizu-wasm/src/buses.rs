@@ -329,6 +329,48 @@ mod tests {
         assert!(rest.2.abs() < 0.1, "斜めに止まった：{rest:?}");
     }
 
+    /// 終点で反対の向きへ出るバスは、どの幅の道路でも、斜めの道路でも、向きが一瞬で入れ替わらない。
+    #[test]
+    fn a_bus_turns_back_step_by_step_on_every_road() {
+        use crate::movers::{Before, KIND_BUS, Memory, visible_movers};
+        for kind in [RoadKind::Small, RoadKind::Medium, RoadKind::Large] {
+            for slope in [0, 1] {
+                let mut w = chizu_core::World::new(1);
+                let (from, to) = (at(0, 0), at(40, 40 * slope));
+                w.apply_recorded(0, &Command::BuildRoad { from, to, kind });
+                let (from, to) = (at(8, 8 * slope), at(32, 32 * slope));
+                w.apply_recorded(1, &Command::CreateBusLine { from, to });
+                let view = chizu_core::TileRect {
+                    min: at(0, -8),
+                    max: at(48, 48),
+                };
+                let (mut memory, mut out) = (Memory::default(), Vec::new());
+                let mut last = std::collections::BTreeMap::new();
+                let (mut total, mut buses) = (0, 0);
+                for _ in 0..120 {
+                    w.step();
+                    let before = Before {
+                        out: &[],
+                        base: Default::default(),
+                    };
+                    visible_movers(&w, view, &mut out, &mut memory, before);
+                    for m in out.iter().filter(|m| m.kind >= KIND_BUS) {
+                        buses += 1;
+                        if let Some(h) = last.insert(m.id, m.heading) {
+                            let turn = i32::from(m.heading.wrapping_sub(h) as i16).abs();
+                            assert!(turn < 20_000, "{kind:?} {slope}: {h} → {}", m.heading);
+                            total += turn;
+                        }
+                    }
+                }
+                assert!(
+                    buses > 0 && total > 32_000,
+                    "折り返していない：{kind:?} {slope}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_way_there_and_back_is_one_set_of_lines() {
         let sim = town();
