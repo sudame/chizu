@@ -104,7 +104,7 @@ import {
   type RailLineInfo,
 } from "./map/lines.ts";
 import { homeCount, lotKey, parseLots, siteOf } from "./map/lots.ts";
-import { MoverPaths } from "./map/mover-interpolation.ts";
+import { MoverPaths, TrainPaths } from "./map/mover-interpolation.ts";
 import { KIND_CAR, KIND_WALK, moverArea } from "./map/movers.ts";
 import {
   BULLDOZE_EDGE_COLOR,
@@ -130,6 +130,7 @@ import {
   closedCrossingMeshes,
   crossingMeshes,
   parseCrossings,
+  parseCrossovers,
   parseStations,
   parseTracks,
   RAIL_MID_COLOR,
@@ -138,6 +139,7 @@ import {
   type RailStation,
   railMeshes,
 } from "./map/rail.ts";
+import { type NodeCuts, nodeCuts } from "./map/rail-course.ts";
 import { MapRenderer } from "./map/renderer.ts";
 import {
   type BuildingMeshes,
@@ -468,6 +470,9 @@ const CITY_INSET = { left: 32, right: 64, top: 110, bottom: 112 };
 const store = new ChunkStore();
 // Worker から届いた、車を描く道筋
 const moverPaths = new MoverPaths();
+const trainPaths = new TrainPaths();
+/** 線路の折れるノードごとの、円弧の長さ。路線の線を線路の曲線に沿わせる。 */
+let railCuts: NodeCuts = new Map();
 // WebGL2 を使えないと、読み込み画面が失敗の印を出す
 let mapError: string | null = null;
 function createRenderer(): MapRenderer | null {
@@ -743,10 +748,13 @@ function rebuildTransit(): void {
     renderer.transit = on;
     renderer.roads.setTransit(
       on
-        ? transitMeshes([...railLines, ...busNetwork.lines], railStations, railStats, {
-            stops: busNetwork.stops,
-            stats: busStats,
-          })
+        ? transitMeshes(
+            [...railLines, ...busNetwork.lines],
+            railStations,
+            railStats,
+            { stops: busNetwork.stops, stats: busStats },
+            railCuts,
+          )
         : null,
     );
   }
@@ -907,7 +915,7 @@ function drawShot(shot: Shot, reader: SnapshotReader, header: SnapshotHeader | n
   if (header !== null) {
     const now = performance.now();
     renderer.movers.draw(cam, vp, header, reader.movers(header.moverCount), now, moverPaths);
-    renderer.trains.draw(cam, vp, header, reader.cars(header.trainCarCount), now);
+    renderer.trains.draw(cam, vp, header, reader.cars(header.trainCarCount), now, trainPaths);
   }
   return composeImage(mapCanvas, labels.image(cam, vp, dpr), SHARE_ADDRESS);
 }
@@ -985,6 +993,7 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
           header,
           reader.cars(header.trainCarCount),
           performance.now(),
+          trainPaths,
         ) ?? 0);
   // test:wasm が読む。列車を描くのにかかった時間（ミリ秒）と、地図を描くのにかかった時間を、指数移動平均で均す
   trainDrawMs += (performance.now() - trainStart - trainDrawMs) * 0.1;
@@ -2972,7 +2981,9 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     cityTracks = message.tracks;
     const tracks = parseTracks(message.tracks);
     const stations = parseStations(message.stations);
-    rail = railMeshes(tracks, stations);
+    trainPaths.receive(message.trainPaths);
+    railCuts = nodeCuts(tracks);
+    rail = railMeshes(tracks, stations, parseCrossovers(message.crossovers));
     renderer?.roads.setRail(rail);
     railStations = stations;
     if (tool.kind === "none" && cursor !== null) {
@@ -2985,7 +2996,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     crossingInfo = new Map(crossings.map((c) => [`${c.at.x},${c.at.y}`, c]));
     closedKey = null;
     railLines = parseLines(message.lines);
-    lineMeshesLast = lineMeshes(railLines);
+    lineMeshesLast = lineMeshes(railLines, railCuts);
     busNetwork = parseBusNetwork(message.buses);
     renderer?.roads.setBusStops(busStopMesh(busNetwork));
     busDraft = adoptBusLines(busDraft, busNetwork.lines, knownBusLines);
