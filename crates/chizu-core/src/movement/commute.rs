@@ -629,12 +629,20 @@ impl Trips {
         self.commuters.dropped(trip)
     }
 
-    /// 世帯の車をなくしたまま、車で走っている移動のある世帯。その車は着いても停めずに消えるので、
-    /// 走っているあいだに新しい車を置くと、同じ世帯の車が 2 台に見える。
-    pub fn households_with_dropped_drive(&self) -> BTreeSet<HouseholdId> {
-        self.iter()
-            .filter(|(id, t)| t.parking_lot().is_some() && self.commuters.dropped(*id))
-            .filter_map(|(id, _)| Some(self.commuters.by_trip.get(&id)?.household))
+    /// 世帯 `among`（ID の順）のうち、世帯の車をなくしたまま、車で走っている移動のあるもの。その車は着いても停めずに
+    /// 消えるので、走っているあいだに新しい車を置くと、同じ世帯の車が 2 台に見える。
+    pub fn with_dropped_drive(&self, among: &[HouseholdId]) -> BTreeSet<HouseholdId> {
+        debug_assert!(among.is_sorted());
+        if among.is_empty() {
+            return BTreeSet::new();
+        }
+        self.commuters
+            .by_trip
+            .iter()
+            .filter(|(_, c)| among.binary_search(&c.household).is_ok())
+            .filter(|(id, _)| self.get(**id).is_some_and(|t| t.parking_lot().is_some()))
+            .filter(|(id, _)| self.commuters.dropped(**id))
+            .map(|(_, c)| c.household)
             .collect()
     }
 

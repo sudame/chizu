@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use super::World;
 use super::economy::TICKS_PER_HOUR;
 use super::freight::Depot;
-use crate::building::{Building, BuildingCounts};
+use crate::building::Building;
 use crate::clock::TICKS_PER_DAY;
 use crate::command::ZoneKind;
 use crate::id::{BuildingId, TripId};
@@ -151,11 +151,7 @@ impl World {
 
     /// これからの 1 時間に出る車と、回る家を決める。
     fn plan_rounds(&mut self) {
-        let mut lived = BuildingCounts::new(&self.buildings);
-        let p = &self.population;
-        for home in p.household_ids().filter_map(|h| p.home(h).flatten()) {
-            lived.add(home);
-        }
+        let lived = self.population.households_by_building(&self.buildings);
         // 人の住む家を、建物の並びの順に見る。
         let homes: Vec<(BuildingId, TilePos, u64)> = self
             .buildings

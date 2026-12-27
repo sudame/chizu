@@ -33,6 +33,9 @@ const POLICIES_AT = 21;
 /** 公共サービスの施設の維持費が始まる位置。政策の数のあとにある。 */
 const PUBLIC_AT = POLICIES_AT + 3 * POLICIES.length;
 
+/** 住宅の税収のうち、学校で増えた分の位置。公共サービスの維持費のあとにある。 */
+const SCHOOLED_AT = PUBLIC_AT + PUBLIC_SERVICES.length;
+
 /** 街の政策 1 つの状態。 */
 export type PolicyState = {
   on: boolean;
@@ -50,6 +53,8 @@ export type Finance = {
   permille: number[];
   /** 同じ順の税収。 */
   taxes: number[];
+  /** 住宅の税収のうち、学校で増えた分。taxes に含まれている。 */
+  schooledTaxes: number;
   roadUpkeep: number;
   powerUpkeep: number;
   waterUpkeep: number;
@@ -100,6 +105,7 @@ export function parseFinance(values: ArrayLike<number>): Finance | null {
     maxPermille: at(0),
     permille: [at(1), at(2), at(3), at(4)],
     taxes,
+    schooledTaxes: at(SCHOOLED_AT),
     roadUpkeep: at(9),
     powerUpkeep: at(10),
     waterUpkeep: at(11),
@@ -449,6 +455,17 @@ export function setupFinance(
   const amounts: HTMLElement[] = [];
   const expenseValues: HTMLElement[] = [];
 
+  // 学校で増えた分は住宅の税収に入っているので、そのすぐ下に内訳として出す
+  const schooled = make("div", "", "finance-row");
+  schooled.dataset.schooled = "";
+  schooled.title =
+    "住宅の税収のうち、学校で増えた分。教育が満足に届く家の人は、まったく届かない家の人の 1.5 倍を稼ぐ。";
+  const schooledAmount = make("span", "", "finance-amount");
+  schooled.append(
+    icon("i-school"),
+    make("span", "うち学校で増えた分", "finance-name"),
+    schooledAmount,
+  );
   TAX_ZONES.forEach(({ zone, label }, i) => {
     const row = make("div", "", "finance-row");
     row.dataset.zone = zone;
@@ -476,6 +493,9 @@ export function setupFinance(
     plus.addEventListener("click", () => change(1));
     row.append(icon(TAX_ICONS[i] ?? "i-coin"), name, minus, rate, plus, amount);
     taxList.append(row);
+    if (zone === "Residential") {
+      taxList.append(schooled);
+    }
     rateLabels.push(rate);
     amounts.push(amount);
   });
@@ -639,6 +659,8 @@ export function setupFinance(
     root.dataset.net = String(finance.net);
     root.dataset.income = String(finance.income);
     root.dataset.deficit = String(isDeficit(finance));
+    schooled.hidden = finance.schooledTaxes === 0;
+    showAmount(schooledAmount, formatSigned(finance.schooledTaxes), finance.schooledTaxes, most);
     TAX_ZONES.forEach(({ zone }, i) => {
       const rate = rateLabels[i];
       if (rate !== undefined) {

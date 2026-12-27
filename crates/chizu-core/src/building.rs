@@ -186,6 +186,11 @@ pub struct Buildings {
     seed: u64,
 }
 
+/// 数えるのをスレッドに分けるときの、1 つの仕事の行の数。分けるたびに建物の数だけの並びを作って足し合わせるので、
+/// 小さくしすぎない。単体テストでは、小さな街でも分けて回るように小さくする。
+#[cfg(feature = "parallel")]
+const TALLY_CHUNK: usize = if cfg!(test) { 16 } else { 16_384 };
+
 /// 建物ごとの数。建物の添え字で引ける並びで持つ。住民や世帯を何万回も数えるときに、`BTreeMap` の代わりに使う。
 #[derive(Clone, Debug)]
 pub struct BuildingCounts<'a> {
@@ -193,13 +198,38 @@ pub struct BuildingCounts<'a> {
     counts: Vec<u64>,
 }
 
-impl BuildingCounts<'_> {
+impl<'a> BuildingCounts<'a> {
     /// `buildings` のどの建物も 0 から数え始める。
-    pub fn new(buildings: &Buildings) -> BuildingCounts<'_> {
+    pub fn new(buildings: &'a Buildings) -> Self {
         BuildingCounts {
             buildings,
             counts: vec![0; buildings.slots.len()],
         }
+    }
+
+    /// 行 `0..len` が指す建物 `of` を数える。行が多ければスレッドに分ける。整数の和なので、分け方で結果は変わらない。
+    pub(crate) fn tally(
+        buildings: &'a Buildings,
+        len: usize,
+        of: impl Fn(usize) -> Option<BuildingId> + Sync,
+    ) -> Self {
+        let count = |mut out: Self, row: usize| {
+            if let Some(id) = of(row) {
+                out.add(id);
+            }
+            out
+        };
+        #[cfg(feature = "parallel")]
+        if len > TALLY_CHUNK {
+            use rayon::prelude::*;
+            return (0..len)
+                .into_par_iter()
+                .with_min_len(TALLY_CHUNK)
+                .fold(|| BuildingCounts::new(buildings), count)
+                .reduce_with(Self::plus)
+                .expect("行がない");
+        }
+        (0..len).fold(BuildingCounts::new(buildings), count)
     }
 
     /// 建物 `id` に 1 を足す。消えた建物は数えない。
@@ -207,6 +237,14 @@ impl BuildingCounts<'_> {
         if self.buildings.slots.contains(id.index, id.generation) {
             self.counts[id.slot()] += 1;
         }
+    }
+
+    /// 同じ街の建物の数を足し合わせる。
+    pub(crate) fn plus(mut self, other: Self) -> Self {
+        for (a, b) in self.counts.iter_mut().zip(other.counts) {
+            *a += b;
+        }
+        self
     }
 
     /// 建物 `id` の数。消えた建物は 0 である。

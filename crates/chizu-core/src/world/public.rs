@@ -323,6 +323,37 @@ mod tests {
         assert!((1..100).contains(&some), "{some}");
     }
 
+    /// 学校を置くと、教育の届く割合に応じて住宅の税収だけが増える。
+    #[test]
+    fn a_school_raises_the_wages_of_the_homes_it_reaches() {
+        const EDUCATION: usize = PublicService::Education.index();
+        let mut w = grown();
+        let before = w.finances();
+        assert_eq!(before.schooled_taxes, Money::ZERO);
+        place(&mut w, ServiceKind::SmallSchool, 20);
+        // 施設を置いて建物が消えても比べられるよう、教育の届き方だけを変えて見る
+        let taxes_at = |w: &mut World, quality: u8| {
+            let ids: Vec<_> = w.buildings.iter().map(|(id, _)| id).collect();
+            for id in ids {
+                w.buildings.get_mut(id).unwrap().public[EDUCATION] = quality;
+            }
+            w.finances()
+        };
+        assert!(w.finances().schooled_taxes > Money::ZERO, "学校が届かない");
+        let (none, half, full) = (
+            taxes_at(&mut w, 0),
+            taxes_at(&mut w, 50),
+            taxes_at(&mut w, 100),
+        );
+        assert_eq!(none.schooled_taxes, Money::ZERO);
+        let homes = |f: &crate::world::economy::Finances| f.taxes[0].0;
+        for (f, percent) in [(half, 125), (full, 150)] {
+            assert!((homes(&f) - homes(&none) * percent / 100).abs() <= 2);
+            assert!((homes(&f) - homes(&none) - f.schooled_taxes.0).abs() <= 2);
+            assert_eq!(f.taxes[1..], none.taxes[1..]);
+        }
+    }
+
     /// 借金がかさむほど、公共サービスの届き方が落ちる。返せば戻る。
     #[test]
     fn debt_starves_the_public_services() {

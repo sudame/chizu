@@ -8,6 +8,8 @@
 //! 主体のいまの位置は状態に持たず、要るとき（画面に描くとき、網を変えるとき、細かい計算へ戻すとき）に、
 //! リンクを抜ける tick から按分して求める。
 
+#[cfg(feature = "parallel")]
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::congestion::QUEUE_MS_PER_CAR;
@@ -262,12 +264,27 @@ impl Trips {
     /// 網を変える前に呼ぶ。粗い計算の主体を、いまの位置まで進めておく。網が変わったあとでは、
     /// 通ってきたリンクが消えていて位置を求められないことがあるためである。
     pub(crate) fn catch_up(&mut self, net: &Network) {
-        for i in 0..self.rows.len() {
-            let Some(mut t) = self.rows[i].take() else {
-                continue;
-            };
-            self.place(net, &mut t);
-            self.rows[i] = Some(t);
+        // 列で待つ車の位置は前の車の車線で決まるので、行を動かす前に求めておく。列の車は、進めてもリンクと車線が
+        // 変わらないので、先に求めても同じである。そのあとは主体ごとに決まるので、並列に進められる。
+        let limits: Vec<(usize, LaneOffset)> = self
+            .iter()
+            .filter(|(_, t)| t.queue_place().is_some())
+            .map(|(id, t)| (id.slot(), self.behind_queue(t, LaneOffset(u32::MAX))))
+            .collect();
+        let now = self.clock;
+        #[cfg(feature = "parallel")]
+        self.rows
+            .par_iter_mut()
+            .with_min_len(256)
+            .flatten()
+            .for_each(|t| t.catch_up(net, now));
+        #[cfg(not(feature = "parallel"))]
+        for t in self.rows.iter_mut().flatten() {
+            t.catch_up(net, now);
+        }
+        for (i, limit) in limits {
+            let t = self.rows[i].as_mut().expect("列の車がいない");
+            t.offset = t.offset.min(limit);
         }
     }
 
