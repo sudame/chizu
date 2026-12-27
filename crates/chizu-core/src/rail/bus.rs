@@ -495,7 +495,8 @@ impl Rail {
     }
 
     /// 路線 `id` の最初の停留所から、いま新しいバスを出せるなら、その停留所を返す。台数に足りず、最初の停留所にこの路線の
-    /// バスがいなく、前のバスが出てから運転間隔がたっているときである。
+    /// バスがいなく、前のバスが出てから運転間隔の 2/5 がたっているときである。運転間隔がまるごとたつのを待つと、その前に次の
+    /// バスが着くので、台数を増やしてもいつまでも出せない。間隔は、出したバスを停留所で待たせてならす。
     pub(crate) fn wants_bus(&self, id: LineId, now: u64) -> Option<StationId> {
         let line = self.bus.lines.get(id)?;
         let home = line.home();
@@ -507,7 +508,7 @@ impl Rail {
         let spaced = line
             .departed
             .get(&home)
-            .is_none_or(|t| now.saturating_sub(*t) >= line.headway_ticks().unwrap_or(0));
+            .is_none_or(|t| now.saturating_sub(*t) >= line.headway_ticks().unwrap_or(0) * 2 / 5);
         (running < usize::from(line.buses) && !busy && spaced).then(|| line.stops[0])
     }
 

@@ -338,3 +338,23 @@ fn pressing_the_answered_spot_gives_the_same_answer() {
         assert_eq!(w.call_spot(again).unwrap().tile, spot, "{x}");
     }
 }
+
+/// 短い路線でも、台数を増やせば、いつ増やしてもバスが出てくる。
+#[test]
+fn added_buses_come_out_on_a_short_line() {
+    for start in (0..400).step_by(37) {
+        let mut w = World::new(1);
+        let (from, to, kind) = (at(0, 32), at(40, 32), RoadKind::Small);
+        ok(w.apply(&Command::BuildRoad { from, to, kind }));
+        let (from, to) = (at(4, 32), at(32, 32));
+        ok(w.apply(&Command::CreateBusLine { from, to }));
+        run(&mut w, start);
+        let (line, _) = w.rail().bus_lines().next().unwrap();
+        for trains in 2..=5 {
+            ok(w.apply(&Command::SetLineTrains { line, trains }));
+            run(&mut w, 300);
+            let running = w.rail().buses().count();
+            assert_eq!(running, usize::from(trains), "{start} tick 走らせたあと");
+        }
+    }
+}
