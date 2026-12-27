@@ -83,8 +83,8 @@ export function crossSection(kindCode: number): Strip[] {
   return strips;
 }
 
-const CENTER_LINE_HALF = 0.02;
-const DIVIDER_HALF = 0.012;
+export const CENTER_LINE_HALF = 0.02;
+export const DIVIDER_HALF = 0.012;
 
 /**
  * 車線の中心の、中心線からの横のずれ（マス）。進む向きの左を正とし、番号 0 が道路の端にいちばん近い。

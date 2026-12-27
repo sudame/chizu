@@ -271,6 +271,7 @@ impl Curbside {
                     };
                     if end_node(net, from) == start {
                         before.extend(net.link_lanes(from));
+                        before.extend(net.turn_lane(from));
                     }
                 }
             }
@@ -527,6 +528,16 @@ impl LaneState {
     /// 車線 `lane` の車。通り抜けの区間に入ってこの車線へ向かう車も含める。
     fn tail(&self, lane: LaneId) -> Option<Tail<'_>> {
         Some(Tail(&self.cars[self.get(lane)?.cars.clone()]))
+    }
+
+    /// 車線 `lane` の車のうち、位置 `at` より先でいちばん近い車。
+    fn next_ahead(&self, lane: LaneId, at: LaneOffset) -> Option<(LaneOffset, MmPerTick)> {
+        let cars = self.tail(lane)?.0;
+        let (at, v) = *cars.iter().find(|c| c.0 > i64::from(at.0))?;
+        Some((
+            LaneOffset(u32::try_from(at).expect("位置が u32 に収まらない")),
+            MmPerTick(i32::try_from(v).expect("速さが i32 に収まらない")),
+        ))
     }
 
     /// 車線 `lane` の上にいる車の最後尾。
@@ -1016,8 +1027,12 @@ pub(super) fn gate(
         let axis = net
             .segment_line(link.segment)
             .map_or(0, |l| signal::axis(l.step));
-        let light = signal::state(net, node, now, &g.signals).map(|st| st.light_for(axis));
-        if light.is_some_and(|l| l != signal::Light::Green) {
+        let state = signal::state(net, node, now, &g.signals);
+        let light = state.map(|st| st.light_for(axis));
+        // 右折の矢印のあいだは、右折レーンの車だけが入る。
+        let held =
+            state.is_some_and(|st| st.arrow_for(axis)) && net.turn_lane(link) != Some(t.lane);
+        if held || light.is_some_and(|l| l != signal::Light::Green) {
             continue;
         }
         // 信号のある交差点では、先の車線の最後尾が止まっていて、交差点を抜けきるだけの空きがない車も数えない。
@@ -1319,6 +1334,10 @@ fn look(
         lane,
         to_lane,
         class: junction::class(seg.kind, t.is_bus()),
+        turning: net
+            .turn_lane(t.link())
+            .filter(|l| *l == lane)
+            .map(|l| st.count(l)),
         committed: committed(net, t),
         room,
         waited: t.waited,
@@ -1591,6 +1610,7 @@ fn near_end(net: &Network, t: &Trip) -> bool {
 /// 腕の横断歩道を渡り始めようと待つ人を、腕の軸ごとに集める。tick を進める前の行だけを読む。
 pub(super) fn signal_demand(rows: &[Option<Trip>], net: &Network) -> signal::Demand {
     let mut d = signal::Demand::default();
+    let mut turning = BTreeMap::<LaneId, (NodeId, u8, u8)>::new();
     let signalled = |node: NodeId| {
         net.node(node)
             .is_some_and(|n| n.control == crate::network::NodeControl::Signal)
@@ -1641,11 +1661,20 @@ pub(super) fn signal_demand(rows: &[Option<Trip>], net: &Network) -> signal::Dem
                 continue;
             };
             let committed = committed(net, t);
+            if net.turn_lane(t.link()) == Some(t.lane) {
+                let count = turning
+                    .entry(t.lane)
+                    .or_insert((node, signal::axis(l.step), 0));
+                count.2 = count.2.saturating_add(1);
+            }
             d.note(node, signal::axis(l.step), |a| {
                 a.cars = true;
                 a.committed |= committed;
             });
         }
+    }
+    for (node, axis, n) in turning.into_values() {
+        d.note(node, axis, |a| a.turning = a.turning.max(n));
     }
     d
 }
@@ -1751,6 +1780,12 @@ pub(super) fn step(
                 let l = rows_ro[p.2].as_ref().expect("車の主体がない");
                 (l.offset, l.speed)
             });
+        // 右折レーンへ移る車は、右折レーンの最後尾にも追従し、その後ろへ入れる間を空ける。
+        let beside = super::turn_lane::wanted(net, t).and_then(|l| st.next_ahead(l, t.offset));
+        let ahead = match (ahead, beside) {
+            (Some(a), Some(b)) => Some(if b.0 < a.0 { b } else { a }),
+            (a, b) => a.or(b),
+        };
         // 前に車がなく、リンクの先へ進むなら、次に入る車線の最後尾を前の車とみなす。
         // 次の車線の最後尾がこの tick の速さに効くのは、リンクの終わりが止まれる距離より近いときだけである。
         // 停止線をまだ越えていない車は、ほかのリンクから停止線を越えてその車線へ向かう車も前の車とみなす。
@@ -1986,6 +2021,7 @@ pub(super) fn step(
         t.stalled = t.stalled.saturating_add(1);
     }
     rescue_stalled(rows, &was, &mut arrived, rescues);
+    super::turn_lane::shift(rows, net);
     arrived
 }
 

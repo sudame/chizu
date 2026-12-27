@@ -18,6 +18,8 @@ pub mod snapshot;
 #[cfg(test)]
 mod test_town;
 pub mod trains;
+pub mod turn_lanes;
+pub mod turn_zones;
 pub mod undo;
 pub mod walk_path;
 

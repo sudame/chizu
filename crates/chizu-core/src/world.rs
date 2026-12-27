@@ -11,11 +11,11 @@ use crate::service::Facility;
 
 use crate::chunk::{Chunk, Layer, TileUse};
 use crate::citizens::{CitizenChange, CitizenRow, Population};
-use crate::command::{Command, Detail, RoadKind, SimSpeed, Zone, ZoneKind};
+use crate::command::{Command, Detail, Heading, NodeId, RoadKind, SimSpeed, Zone, ZoneKind};
 use crate::happiness::{CitizenContext, update_citizen};
 use crate::id::{BuildingId, CitizenId, TripId};
 use crate::movement::{Mover, SidewalkPos, Trips};
-use crate::network::{FlowChange, Line, Network, TILE_MM, road_cost};
+use crate::network::{FlowChange, Line, Network, TILE_MM, TURN_LANE_COST, road_cost};
 use crate::policy::{Policies, Policy};
 use crate::public_service::PublicState;
 use crate::rail::{LineId, Rail, StationId, rail_cost};
@@ -159,10 +159,14 @@ pub enum DenyReason {
     OneWayUnchanged = 41,
     /// 一方通行にすると、車が出られないか、入れない所ができる（行き止まりや、街でただ 1 本の高速道路への道など）。
     OneWayTraps = 42,
+    /// 交差点の、その向きの腕に、右折レーンを作れない。右へ曲がれる道がないか、腕が短いか、高速道路である。
+    NoTurnLaneArm = 43,
+    /// 腕の右折レーンが、もうその状態になっている。
+    TurnLaneUnchanged = 44,
 }
 
 impl DenyReason {
-    pub const ALL: [DenyReason; 43] = [
+    pub const ALL: [DenyReason; 45] = [
         DenyReason::NotOwned,
         DenyReason::Water,
         DenyReason::NotEnoughMoney,
@@ -206,6 +210,8 @@ impl DenyReason {
         DenyReason::TooFewStops,
         DenyReason::OneWayUnchanged,
         DenyReason::OneWayTraps,
+        DenyReason::NoTurnLaneArm,
+        DenyReason::TurnLaneUnchanged,
     ];
 
     pub fn index(self) -> usize {
@@ -730,6 +736,7 @@ impl World {
         self.network
             .build_road(&line, kind)
             .expect("引けると確かめた道路が引けない");
+        self.trips.leave_turn_lanes(&self.network);
         self.money = self.money - cost;
         for c in crossings {
             self.rail.split_for_crossing(c);
@@ -869,6 +876,7 @@ impl World {
             Err(_) if cleared > 0 || !rail.is_empty() => Vec::new(),
             Err(reason) => return ApplyOutcome::Denied(reason),
         };
+        self.trips.leave_turn_lanes(&self.network);
         self.sync_road_tiles(
             removed
                 .iter()
@@ -1142,7 +1150,8 @@ impl World {
             | Command::UpgradeFacility { .. }
             | Command::SetPolicy { .. }
             | Command::SetSignal { .. }
-            | Command::SetCrosswalk { .. } => {}
+            | Command::SetCrosswalk { .. }
+            | Command::SetTurnLane { .. } => {}
             Command::BuyChunk { .. }
             | Command::BuildRoad { .. }
             | Command::UpgradeRoad { .. }
@@ -1246,11 +1255,33 @@ impl World {
             },
             Command::SetCrosswalk { node, arm, on } => {
                 match self.network.set_crosswalk(node, arm, on) {
-                    Ok(()) => ApplyOutcome::Applied,
+                    Ok(()) => {
+                        self.trips.leave_turn_lanes(&self.network);
+                        ApplyOutcome::Applied
+                    }
                     Err(reason) => ApplyOutcome::Denied(reason),
                 }
             }
+            Command::SetTurnLane { node, arm, on } => self.set_turn_lane(node, arm, on),
         }
+    }
+
+    /// 右折レーンを足すか、なくす。足すときだけ費用がかかり、なくしても払い戻さない。
+    fn set_turn_lane(&mut self, node: NodeId, arm: Heading, on: bool) -> ApplyOutcome {
+        if let Err(reason) = self.network.check_turn_lane(node, arm, on) {
+            return ApplyOutcome::Denied(reason);
+        }
+        if on {
+            if self.money < TURN_LANE_COST {
+                return ApplyOutcome::Denied(DenyReason::NotEnoughMoney);
+            }
+            self.money = self.money - TURN_LANE_COST;
+        }
+        self.network.set_turn_lane(node, arm, on);
+        if !on {
+            self.trips.leave_turn_lanes(&self.network);
+        }
+        ApplyOutcome::Applied
     }
 
     /// 1 tick 進める。
@@ -1605,10 +1636,12 @@ mod tests {
             | DenyReason::NoBusRoute
             | DenyReason::TooFewStops
             | DenyReason::OneWayUnchanged
-            | DenyReason::OneWayTraps => DenyReason::ALL.contains(&r),
+            | DenyReason::OneWayTraps
+            | DenyReason::NoTurnLaneArm
+            | DenyReason::TurnLaneUnchanged => DenyReason::ALL.contains(&r),
         };
         assert!(DenyReason::ALL.into_iter().all(listed));
-        assert_eq!(DenyReason::ALL.len(), 43);
+        assert_eq!(DenyReason::ALL.len(), 45);
     }
     use crate::command::MAX_TAX_PERMILLE;
 

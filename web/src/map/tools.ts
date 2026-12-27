@@ -33,6 +33,8 @@ export type Tool =
   | { kind: "signal"; on: boolean }
   /** 交差点の腕の横断歩道を戻すか（on が true）、外す。 */
   | { kind: "crosswalk"; on: boolean }
+  /** 交差点の腕の右折レーンを足すか（on が true）、なくす。 */
+  | { kind: "turn-lane"; on: boolean }
   | { kind: "buy" };
 
 /** 画面の点（CSS ピクセル）の下にあるマス。 */
@@ -125,6 +127,7 @@ export function toolHint(tool: Tool, touch = false): string {
       return "値札の付いた土地を押すと買える";
     case "signal":
     case "crosswalk":
+    case "turn-lane":
       return "交差点を押す";
   }
 }

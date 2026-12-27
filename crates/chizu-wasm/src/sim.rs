@@ -265,6 +265,7 @@ impl Sim {
                     | Command::UpgradeRoad { .. }
                     | Command::SetOneWay { .. }
                     | Command::SetCrosswalk { .. }
+                    | Command::SetTurnLane { .. }
             )
         {
             self.rail_revision += 1;
@@ -1751,6 +1752,10 @@ pub fn deny_text(reason: DenyReason) -> &'static str {
         DenyReason::AlreadyBuilt => "名所は街に 1 つだけで、もう建っている",
         DenyReason::NoBusRoad => "バスは道路に停まる",
         DenyReason::NoBusStopSpace => "交差点か踏切に近く、バスが停まれない",
+        DenyReason::NoTurnLaneArm => {
+            "その向きには、右折レーンを作れない（右へ曲がれる道がないか、手前が短いか、高速道路である）"
+        }
+        DenyReason::TurnLaneUnchanged => "右折レーンはもうその状態になっている",
         DenyReason::NoBusRoute => "バスが走れる道がない",
         DenyReason::TooFewStops => "バスの停留所が 2 つ要る",
         DenyReason::OneWayUnchanged => "道路はもうその向きになっている",

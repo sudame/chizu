@@ -175,7 +175,9 @@ export type CommandMessage =
    * マス (x, y) の交差点の、(dx, dy) の向きの腕の横断歩道を戻すか（on が true）、外す。
    * 向きは交差点から出ていく 1 歩で、chizu-wasm がマスのノードと腕の向きを引く。
    */
-  | { kind: "SetCrosswalk"; x: number; y: number; dx: number; dy: number; on: boolean };
+  | { kind: "SetCrosswalk"; x: number; y: number; dx: number; dy: number; on: boolean }
+  /** 交差点 (x, y) へ向き (dx, dy) の腕から入る車の右折レーンを足すか（on が true）、なくす。 */
+  | { kind: "SetTurnLane"; x: number; y: number; dx: number; dy: number; on: boolean };
 
 /** コマンドを適用した結果。Rejected は、Worker が受け付けずに記録しなかったときも含む。 */
 export type Outcome = "Applied" | "AppliedPartly" | "Denied" | "Rejected" | "NotImplemented";
@@ -321,6 +323,8 @@ export type MainToWorker =
   | { kind: "probe-bus"; x: number; y: number; moving: number[] }
   /** 区間ごとの、1 日のうち混むときに車が待たされる長さの段階を求める。 */
   | { kind: "day-waiting" }
+  /** 右折レーンのある腕と作れる腕ごとの、交差点の手前で車が待たされる長さの段階を求める。 */
+  | { kind: "turn-lane-waits" }
   /** 道路のコマンドを適用したときの踏切と路線の上限への響きを、状態を変えずに中核に問い合わせる。key は答えの写しで返る。 */
   | { kind: "probe-road"; key: string; command: CommandMessage }
   /** 長方形 (x0, y0)-(x1, y1) を取り壊したときに消えるものを、状態を変えずに中核に問い合わせる。 */
@@ -357,6 +361,8 @@ export type WorkerToMain =
       sum: bigint;
       /** chizu-wasm の road_cost_table。 */
       roadCosts: number[];
+      /** 右折レーンを 1 本足す費用。 */
+      turnLaneCost: number;
       /** chizu-wasm の service_table。 */
       serviceTable: number[];
       /** 街の種（10 進の文字列）。地図の名前を作るのに使う。 */
@@ -372,6 +378,8 @@ export type WorkerToMain =
   | { kind: "traffic"; revision: number; values: ArrayBuffer }
   /** day-waiting の答え。並びは revision の道路網の road_segments と同じで、値は chizu-wasm の day_waiting の段階である。 */
   | { kind: "day-waiting"; revision: number; values: Uint8Array }
+  /** turn-lane-waits の答え。並びは revision の道路網の turnLanes と同じで、段階は day-waiting と同じである。 */
+  | { kind: "turn-lane-waits"; revision: number; values: Uint8Array }
   /** state は chizu-wasm の feedback_state の JSON、commands は記録を encode したもの。 */
   | { kind: "feedback"; state: string; commands: ArrayBuffer }
   /** probe-service の答え。results は向き 0〜3 の順に、置けるなら null、置けないなら理由の文。 */
@@ -462,8 +470,14 @@ export type WorkerToMain =
    * 腕 1 本は [ノードの x, ノードの y, 腕の向きの x, 腕の向きの y, 灯火（0 青、1 黄、2 赤）] である。
    */
   | { kind: "signals"; lights: Float64Array }
-  /** 道路網の形。網が変わったときだけ、全体を送り直す。配列は移譲して送る。 */
-  | { kind: "roads"; revision: number; segments: Float64Array; nodes: Float64Array }
+  /** 道路網の形。網が変わったときだけ、全体を送り直す。turnLanes は chizu-wasm の turn_lane_arms。配列は移譲して送る。 */
+  | {
+      kind: "roads";
+      revision: number;
+      segments: Float64Array;
+      nodes: Float64Array;
+      turnLanes: Float64Array;
+    }
   /**
    * 車を描く道筋（chizu-wasm の take_mover_paths）。新しく求めた道筋と、忘れた道筋の番号だけを、枠より先に送る。
    * 先頭は前の道筋をすべて忘れるか（1 なら忘れる）、忘れる道筋の数とその番号、新しい道筋の数で、新しい道筋
@@ -611,6 +625,7 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
         typeof v.n === "number" &&
         typeof v.sum === "bigint" &&
         Array.isArray(v.roadCosts) &&
+        typeof v.turnLaneCost === "number" &&
         Array.isArray(v.serviceTable) &&
         typeof v.seed === "string"
       );
@@ -619,6 +634,7 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
     case "traffic":
       return typeof v.revision === "number" && v.values instanceof ArrayBuffer;
     case "day-waiting":
+    case "turn-lane-waits":
       return typeof v.revision === "number" && v.values instanceof Uint8Array;
     case "layer-chunks":
       return (

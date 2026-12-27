@@ -149,6 +149,13 @@ fn scenarios() -> Vec<Scenario> {
             money: None,
         },
         Scenario {
+            name: "turn_lanes",
+            seed: 42,
+            ticks: COMMUTE_TICKS,
+            log: turn_lanes(),
+            money: None,
+        },
+        Scenario {
             name: "road_upgrade",
             seed: 42,
             ticks: UPGRADE_TICK + 900,
@@ -1015,6 +1022,65 @@ fn crosswalks_scenario_removes_and_restores() {
     };
     assert_eq!(mask(0), 1 << Heading::N as u8);
     assert_eq!(mask(20), 1 << Heading::E as u8);
+}
+
+/// 右折レーンのシナリオで、右折レーンをなくす tick。
+const TURN_LANE_OFF_TICK: u64 = 2_100;
+
+/// 信号のシナリオの街の 2 つの十字路に右折レーンを足し、朝の通勤のさなかに 1 本をなくす記録。
+fn turn_lanes() -> CommandLog {
+    let mut log = signals();
+    let mut world = World::new(42);
+    replay(&mut world, &log, 6);
+    let node = |y| world.network().node_at(TilePos::new(40, y)).unwrap();
+    let (south, north) = (node(0), node(20));
+    for (node, arm) in [
+        (south, Heading::E),
+        (south, Heading::W),
+        (south, Heading::S),
+        (north, Heading::N),
+        (north, Heading::W),
+    ] {
+        log.record(
+            Tick(6),
+            Command::SetTurnLane {
+                node,
+                arm,
+                on: true,
+            },
+        )
+        .unwrap();
+    }
+    log.record(
+        Tick(TURN_LANE_OFF_TICK),
+        Command::SetTurnLane {
+            node: south,
+            arm: Heading::W,
+            on: false,
+        },
+    )
+    .unwrap();
+    log
+}
+
+/// 右折レーンのシナリオで、足すのとなくすのがどれも適用され、右折レーンを車が使う。
+#[test]
+fn turn_lanes_scenario_uses_the_lanes() {
+    let log = turn_lanes();
+    let mut world = World::new(42);
+    let stats = replay(&mut world, &log, TURN_LANE_OFF_TICK + 1);
+    assert_eq!(stats.denied, 0);
+    let mut used = 0;
+    for _ in TURN_LANE_OFF_TICK..COMMUTE_TICKS + TICKS_PER_DAY {
+        world.step();
+        let net = world.network();
+        used += world
+            .trips()
+            .iter()
+            .filter(|(_, t)| net.turn_lane(t.link()) == Some(t.lane()))
+            .count();
+    }
+    assert!(used > 0, "右折レーンに入った車がいない");
 }
 
 /// 信号のシナリオで、信号が 2 つとも置けていて、車が赤の信号の手前で止まることを確かめる。
@@ -2479,4 +2545,57 @@ fn upgrading_a_busy_street_keeps_buildings_and_moving_cars() {
         .map(|(id, _)| id)
         .collect();
     assert!(stuck.is_empty(), "止まったままの車 {stuck:?}");
+}
+
+/// 右折レーンに車がいるあいだに、レーンのある腕の先を取り壊すか、腕に道をつないだら、直後の街を書き出して
+/// 読み戻せて、続きも同じになる。
+#[test]
+fn changing_roads_around_a_busy_turn_lane_survives_a_snapshot() {
+    let mut w = World::new(42);
+    replay(&mut w, &turn_lanes(), 1_500);
+    let area = |x, y| TileRect::from_corners(TilePos::new(x, y), TilePos::new(x, y));
+    let side = |x| Command::BuildRoad {
+        from: TilePos::new(x, 0),
+        to: TilePos::new(x, 3),
+        kind: RoadKind::Small,
+    };
+    let changes = [
+        Command::Bulldoze { area: area(45, 0) },
+        Command::Bulldoze { area: area(40, 10) },
+        Command::Bulldoze { area: area(40, -5) },
+        side(20),
+        side(30),
+        side(43),
+    ];
+    let mut busy = 0;
+    for _ in 0..590 {
+        w.step();
+        let net = w.network();
+        let on = w
+            .trips()
+            .iter()
+            .filter(|(_, t)| net.turn_lane(t.link()) == Some(t.lane()))
+            .count();
+        if on == 0 {
+            continue;
+        }
+        busy += 1;
+        for c in &changes {
+            // 読み戻した街は停止線の控えが空だが、変更の結果は同じになる。
+            let mut live = w.clone();
+            live.step();
+            let mut fresh = World::from_snapshot(&live.to_snapshot()).expect("読み戻せる");
+            for v in [&mut live, &mut fresh] {
+                v.apply_recorded(9_999, c);
+            }
+            let mut back = World::from_snapshot(&live.to_snapshot())
+                .unwrap_or_else(|e| panic!("{c:?} のあとの街が読み戻せない: {e:?}"));
+            live.step();
+            fresh.step();
+            back.step();
+            assert_eq!(live.state_hash(), fresh.state_hash(), "{c:?}");
+            assert_eq!(live.state_hash(), back.state_hash(), "{c:?}");
+        }
+    }
+    assert!(busy > 5, "右折レーンに車のいる tick が少ない：{busy}");
 }

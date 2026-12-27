@@ -60,11 +60,12 @@
 //! | 26 | `InsertBusStop` | line の index `u32`、generation `u16`、after_index `u8`、at `TilePos` |
 //! | 27 | `RemoveBusStop` | stop の index `u32`、generation `u16` |
 //! | 28 | `SetOneWay` | from `TilePos`、to `TilePos`、on `u8`（0 か 1） |
+//! | 29 | `SetTurnLane` | index `u32`、generation `u16`、arm `u8`（`Heading` の値）、on `u8`（0 か 1） |
 //!
 //! 形式を変えるときは版を上げる。種類の番号は使い回さない。種類を足すだけなら、古い記録はそのまま
 //! 読めるので版は上げない。`PaintZone` の区画に低密度の住宅（5）を足したときも、同じ理由で版を上げていない。
 //! 1 は前から住宅で、いまは高密度の住宅と読む。`BuildRail`（12）と、`PlaceBuilding` の駅（施設の種類 5）を足したときも
-//! 同じ理由で版を上げていない。路線のコマンド（13〜17）、運賃（18）、施設の改良（19）、政策（20）、駐車場ごとの料金（21）、バスの路線（22、23、25〜27）、路線ごとの運賃（24）、一方通行（28）も同じである。
+//! 同じ理由で版を上げていない。路線のコマンド（13〜17）、運賃（18）、施設の改良（19）、政策（20）、駐車場ごとの料金（21）、バスの路線（22、23、25〜27）、路線ごとの運賃（24）、一方通行（28）、右折レーン（29）も同じである。
 
 use core::fmt;
 
@@ -463,6 +464,13 @@ fn encode_command(w: &mut Writer, c: &Command) {
             w.u8(arm as u8);
             w.u8(u8::from(on));
         }
+        Command::SetTurnLane { node, arm, on } => {
+            w.u8(29);
+            w.u32(node.index);
+            w.u16(node.generation);
+            w.u8(arm as u8);
+            w.u8(u8::from(on));
+        }
         Command::SetParkingFee { fee } => {
             w.u8(11);
             w.u16(fee);
@@ -732,6 +740,16 @@ fn decode_command(r: &mut Reader<'_>) -> Result<Command, DecodeError> {
             },
             at: r.tile()?,
         },
+        29 => {
+            let node = NodeId {
+                index: r.u32()?,
+                generation: r.u16()?,
+            };
+            let arm = r.code("Heading", Heading::from_code)?;
+            let on = r.u8()?;
+            let on = r.check(on <= 1, "SetTurnLane の on", on == 1)?;
+            Command::SetTurnLane { node, arm, on }
+        }
         25 => Command::MoveBusStop {
             stop: StationId {
                 index: r.u32()?,
@@ -883,6 +901,14 @@ mod tests {
                 },
                 arm: Heading::NE,
                 on: false,
+            },
+            Command::SetTurnLane {
+                node: NodeId {
+                    index: 42,
+                    generation: 2,
+                },
+                arm: Heading::W,
+                on: true,
             },
             Command::SetParkingFee {
                 fee: MAX_PARKING_FEE,
@@ -1116,8 +1142,8 @@ mod tests {
         assert!(invalid_command(&[18, 21, 0])); // 運賃 21
         assert!(CommandLog::decode(&single(0, 0, &[18, 20, 0])).is_ok());
         assert_eq!(
-            CommandLog::decode(&single(0, 0, &[29])),
-            Err(DecodeError::UnknownCommand(29))
+            CommandLog::decode(&single(0, 0, &[30])),
+            Err(DecodeError::UnknownCommand(30))
         );
         // 路線ごとの運賃の own は 0 か 1 で、0 なら運賃も 0 だけを読む。
         let line_fare = |own: u8, fare: u8| [24, 0, 0, 0, 0, 0, 0, own, fare, 0];
@@ -1175,15 +1201,17 @@ mod tests {
         assert!(invalid_command(&rail((2, 1))));
         assert!(invalid_command(&rail((0, 0))));
         // 腕の向きは 0〜7、on は 0 か 1 だけを読む。
-        let crosswalk = |arm: u8, on: u8| {
-            let mut c = vec![10];
-            c.extend_from_slice(&[0; 6]);
-            c.extend_from_slice(&[arm, on]);
-            c
-        };
-        assert!(CommandLog::decode(&single(0, 0, &crosswalk(7, 1))).is_ok());
-        assert!(invalid(&crosswalk(8, 0)));
-        assert!(invalid(&crosswalk(0, 2)));
+        for kind in [10, 29] {
+            let arm = |arm: u8, on: u8| {
+                let mut c = vec![kind];
+                c.extend_from_slice(&[0; 6]);
+                c.extend_from_slice(&[arm, on]);
+                c
+            };
+            assert!(CommandLog::decode(&single(0, 0, &arm(7, 1))).is_ok());
+            assert!(invalid(&arm(8, 0)));
+            assert!(invalid(&arm(0, 2)));
+        }
     }
 
     #[test]
@@ -1406,13 +1434,13 @@ mod tests {
                 applied: 9,
                 not_implemented: 0,
                 rejected: 0,
-                denied: 22,
+                denied: 23,
                 denied_by: {
                     let mut by = [0; DenyReason::ALL.len()];
                     by[DenyReason::NoFacilityToUpgrade.index()] = 1;
                     by[DenyReason::NotUnlocked.index()] = 1;
                     by[DenyReason::NoSharedLot.index()] = 2;
-                    by[DenyReason::NotJunction.index()] = 2;
+                    by[DenyReason::NotJunction.index()] = 3;
                     by[DenyReason::NoRoadAccess.index()] = 2;
                     by[DenyReason::NothingToBulldoze.index()] = 1;
                     by[DenyReason::NotAdjacent.index()] = 1;
@@ -1510,6 +1538,13 @@ mod tests {
                 }),
             (any::<u32>(), any::<u16>(), 0_u8..8, any::<bool>()).prop_map(
                 |(index, generation, arm, on)| Command::SetCrosswalk {
+                    node: NodeId { index, generation },
+                    arm: Heading::from_code(arm).unwrap(),
+                    on,
+                }
+            ),
+            (any::<u32>(), any::<u16>(), 0_u8..8, any::<bool>()).prop_map(
+                |(index, generation, arm, on)| Command::SetTurnLane {
                     node: NodeId { index, generation },
                     arm: Heading::from_code(arm).unwrap(),
                     on,

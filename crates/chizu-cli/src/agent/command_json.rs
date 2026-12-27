@@ -173,6 +173,11 @@ enum CommandJson {
         arm: HeadingJson,
         on: bool,
     },
+    SetTurnLane {
+        node: NodeJson,
+        arm: HeadingJson,
+        on: bool,
+    },
     BuyChunk {
         chunk: [i32; 2],
     },
@@ -265,13 +270,13 @@ enum CommandJson {
     },
 }
 
-/// `SetSignal` と `SetCrosswalk` をマス `at` で書いたものを、そのマスのノードの ID で書いた形に直す。
+/// `SetSignal`、`SetCrosswalk`、`SetTurnLane` をマス `at` で書いたものを、そのマスのノードの ID で書いた形に直す。
 /// ほかのコマンドはそのまま返す。マスで指せるのは act の入力だけで、記録と出力はノードの ID の形にそろえる。
 pub fn resolve_node_at(
     value: &Value,
     node_at: impl Fn(TilePos) -> Option<NodeId>,
 ) -> Result<Value, String> {
-    let (Some(kind @ ("SetSignal" | "SetCrosswalk")), Some(at)) =
+    let (Some(kind @ ("SetSignal" | "SetCrosswalk" | "SetTurnLane")), Some(at)) =
         (value.get("type").and_then(Value::as_str), value.get("at"))
     else {
         return Ok(value.clone());
@@ -342,6 +347,15 @@ impl From<Command> for CommandJson {
                 arm,
                 on,
             } => CommandJson::SetCrosswalk {
+                node: NodeJson { index, generation },
+                arm: arm.into(),
+                on,
+            },
+            Command::SetTurnLane {
+                node: NodeId { index, generation },
+                arm,
+                on,
+            } => CommandJson::SetTurnLane {
                 node: NodeJson { index, generation },
                 arm: arm.into(),
                 on,
@@ -471,6 +485,15 @@ impl CommandJson {
                 arm,
                 on,
             } => Command::SetCrosswalk {
+                node: NodeId { index, generation },
+                arm: arm.into(),
+                on,
+            },
+            CommandJson::SetTurnLane {
+                node: NodeJson { index, generation },
+                arm,
+                on,
+            } => Command::SetTurnLane {
                 node: NodeId { index, generation },
                 arm: arm.into(),
                 on,
@@ -673,6 +696,7 @@ mod tests {
             json!({"type":"UpgradeRoad","from":[0,1],"to":[5,1],"kind":"Large"}),
             json!({"type":"SetOneWay","from":[5,1],"to":[0,1],"on":true}),
             json!({"type":"SetCrosswalk","node":{"index":3,"generation":1},"arm":"SW","on":false}),
+            json!({"type":"SetTurnLane","node":{"index":3,"generation":1},"arm":"W","on":true}),
             json!({"type":"BuildRail","from":[0,1],"to":[5,6]}),
             json!({"type":"PlaceBuilding","kind":"Station","at":[4,4],"rotation":2}),
             json!({"type":"CreateLine","from":{"index":0,"generation":0},"to":{"index":1,"generation":0}}),
@@ -798,6 +822,14 @@ mod tests {
                 },
                 arm: Heading::NW,
                 on: false,
+            },
+            Command::SetTurnLane {
+                node: NodeId {
+                    index: 4,
+                    generation: 0,
+                },
+                arm: Heading::S,
+                on: true,
             },
             Command::SetParkingFee { fee: 50 },
             Command::BuildRail {
@@ -949,9 +981,10 @@ mod tests {
                 Command::RemoveBusStop { .. } => 25,
                 Command::SetLineFare { .. } => 26,
                 Command::SetOneWay { .. } => 27,
+                Command::SetTurnLane { .. } => 28,
             }
         }
-        let mut seen = [false; 28];
+        let mut seen = [false; 29];
         for c in commands {
             seen[kind(&c)] = true;
             let json = to_json(c);
@@ -1044,6 +1077,7 @@ mod tests {
             json!({"type":"SetLineFare","line":{"index":0,"generation":0}}),
             json!({"type":"SetLotFee","at":[0,0],"fee":51}),
             json!({"type":"SetCrosswalk","node":{"index":3,"generation":1},"arm":"Up","on":false}),
+            json!({"type":"SetTurnLane","node":{"index":3,"generation":1},"on":true}),
             json!({"type":"BuildRail","from":[0,1]}),
             json!({"type":"BuildRail","from":[0,1],"to":[5,1],"kind":"Small"}),
             json!({"type":"CreateLine","from":{"index":0,"generation":0}}),

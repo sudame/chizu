@@ -270,6 +270,7 @@ pub fn command_name(command: &Command) -> &'static str {
         Command::PlaceBuilding { .. } => "PlaceBuilding",
         Command::SetSignal { .. } => "SetSignal",
         Command::SetCrosswalk { .. } => "SetCrosswalk",
+        Command::SetTurnLane { .. } => "SetTurnLane",
         Command::BuyChunk { .. } => "BuyChunk",
         Command::SetTaxRate { .. } => "SetTaxRate",
         Command::SetSimSpeed { .. } => "SetSimSpeed",

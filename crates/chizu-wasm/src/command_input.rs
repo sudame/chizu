@@ -376,6 +376,16 @@ pub fn parse(
             let node = node_at(tile(&field, "x", "y")?).ok_or(InputError::NoNode)?;
             Ok(Command::SetCrosswalk { node, arm, on })
         }
+        "SetTurnLane" => {
+            let on = match field("on") {
+                Field::Bool(b) => b,
+                _ => return Err(InputError::BadBool("on")),
+            };
+            let step = (integer(&field, "dx")?, integer(&field, "dy")?);
+            let arm = Heading::of_step(step).ok_or(InputError::BadArm)?;
+            let node = node_at(tile(&field, "x", "y")?).ok_or(InputError::NoNode)?;
+            Ok(Command::SetTurnLane { node, arm, on })
+        }
         _ => Err(InputError::UnknownKind(kind)),
     }
 }
@@ -531,6 +541,38 @@ mod tests {
         assert_eq!(crosswalk(5.0, 1.0, 0.0), Err(InputError::NoNode));
         assert_eq!(crosswalk(3.0, 0.0, 0.0), Err(InputError::BadArm));
         assert_eq!(crosswalk(3.0, 2.0, 0.0), Err(InputError::BadArm));
+    }
+
+    #[test]
+    fn set_turn_lane_finds_the_node_and_the_arm() {
+        let turn_lane = |x: f64, dx: f64, on: Field| {
+            object(&[
+                ("kind", Field::Text("SetTurnLane".into())),
+                ("x", Field::Number(x)),
+                ("y", Field::Number(4.0)),
+                ("dx", Field::Number(dx)),
+                ("dy", Field::Number(1.0)),
+                ("on", on),
+            ])
+        };
+        assert_eq!(
+            turn_lane(3.0, -1.0, Field::Bool(true)),
+            Ok(Command::SetTurnLane {
+                node: NodeId {
+                    index: 7,
+                    generation: 2
+                },
+                arm: Heading::SW,
+                on: true
+            })
+        );
+        let on = || Field::Bool(true);
+        assert_eq!(turn_lane(5.0, -1.0, on()), Err(InputError::NoNode));
+        assert_eq!(turn_lane(3.0, 2.0, on()), Err(InputError::BadArm));
+        assert_eq!(
+            turn_lane(3.0, -1.0, Field::Number(1.0)),
+            Err(InputError::BadBool("on"))
+        );
     }
 
     #[test]

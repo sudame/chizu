@@ -28,6 +28,7 @@ export const EMPTY_TAG: CursorTag = { refused: null, chips: [] };
  */
 const REASON_ICONS: readonly (readonly [string, string])[] = [
   ["バス", "i-bus"],
+  ["右折レーン", "i-turn-lane"],
   ["まだ調べていない", "i-clock"],
   ["所持金", "i-coin"],
   ["名所", "i-flag"],

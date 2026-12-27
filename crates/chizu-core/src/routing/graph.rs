@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use crate::command::{NodeId, RoadKind};
 use crate::movement::crossing::{self, JAYWALK_DETOUR_MM};
 use crate::movement::signal;
+use crate::movement::turn_lane;
 use crate::network::{
     Dir, FlowChange, LaneId, LaneMode, Line, LinkId, Network, NodeControl, SegmentId, SegmentKind,
 };
@@ -779,11 +780,27 @@ pub fn try_connectors(net: &Network) -> Result<Vec<Connector>, GraphError> {
             let node = link_ends(net, from)?.1;
             let next = departures(net, node, mode)?;
             let from_lanes: Vec<LaneId> = net.link_lanes(from).collect();
+            let turn = net.turn_lane(from);
             for to in &next {
                 if !may_turn(net, node, from, *to, next.len())? {
                     continue;
                 }
                 let to_lanes: Vec<LaneId> = net.link_lanes(*to).collect();
+                // 右折レーンのある腕では、右折レーンと、そこへ移る中央寄りの車線からだけ右へ曲がる。
+                let side = turn.filter(|_| turn_lane::is_right(net, from, *to));
+                let from_lanes = match side {
+                    // バスだけの車線からは、バスがそのまま曲がる。
+                    Some(_) if !net.has_bus_lane(from) => &from_lanes[from_lanes.len() - 1..],
+                    _ => &from_lanes[..],
+                };
+                out.extend(side.into_iter().flat_map(|l| {
+                    to_lanes.iter().map(move |j| Connector {
+                        node,
+                        from: l,
+                        to: *j,
+                        signal_group: 0,
+                    })
+                }));
                 let last_from = from_lanes.len() - 1;
                 let last_to = to_lanes.len() - 1;
                 let pairs = (0..to_lanes.len())
