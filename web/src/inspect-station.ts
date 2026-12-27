@@ -8,8 +8,8 @@ import { lineColorCode, lineName } from "./map/lines.ts";
 import type { Tile } from "./map/roads.ts";
 
 /** 数の個数。chizu-wasm の inspect_station の HEADER、FLOW_HEADER、STOP と同じ。 */
-export const STATION_HEADER = 5;
-export const FLOW_HEADER = 15;
+export const STATION_HEADER = 4;
+export const FLOW_HEADER = 16;
 export const STOP_LENGTH = 6;
 const ZONES = 6;
 /** 欄に 1 つずつ並べる駅の数の上限。残りは 1 行にまとめる。 */
@@ -27,6 +27,8 @@ export type StationStop = {
 /** 駅で乗った人か降りた人の流れ。 */
 export type StationFlow = {
   people: number;
+  /** そのうち、この駅で乗り換えた人。建物とのあいだは歩かない。 */
+  changed: number;
   /** 区画の番号ごとの人数。乗った人では出てきた建物、降りた人では行き先で、0 は消えた建物。 */
   zones: number[];
   /** 人数の多い順の建物と駅。多いときは、はじめのものだけが届く。 */
@@ -39,8 +41,6 @@ export type StationFlow = {
 export type StationSide = "board" | "alight";
 export type StationDetail = {
   area: Rect;
-  /** この駅で乗り換えた人。 */
-  changed: number;
 } & Record<StationSide, StationFlow>;
 
 /** 数の並びを読む。空か、長さが合わなければ null。 */
@@ -54,13 +54,14 @@ export function parseStationDetail(data: ArrayLike<number>): StationDetail | nul
   });
   let i = STATION_HEADER;
   const flow = (): StationFlow => {
-    const [head, places, stops] = [i, at(i + 7), at(i + 9)];
+    const [head, places, stops] = [i, at(i + 8), at(i + 10)];
     const placesAt = head + FLOW_HEADER;
     const stopsAt = placesAt + places * LINK_LENGTH;
     i = stopsAt + stops * STOP_LENGTH;
     return {
       people: at(head),
-      zones: Array.from({ length: ZONES }, (_, z) => at(head + 1 + z)),
+      changed: at(head + 1),
+      zones: Array.from({ length: ZONES }, (_, z) => at(head + 2 + z)),
       places: parseLinks(data, placesAt, places),
       stops: Array.from({ length: stops }, (_, k) => {
         const s = stopsAt + k * STOP_LENGTH;
@@ -71,14 +72,14 @@ export function parseStationDetail(data: ArrayLike<number>): StationDetail | nul
           count: at(s + 5),
         };
       }),
-      stopTotal: at(head + 10),
-      bounds: rect(head + 11),
+      stopTotal: at(head + 11),
+      bounds: rect(head + 12),
     };
   };
   if (data.length < STATION_HEADER + 2 * FLOW_HEADER) {
     return null;
   }
-  const detail = { area: rect(0), changed: at(4), board: flow(), alight: flow() };
+  const detail = { area: rect(0), board: flow(), alight: flow() };
   return i === data.length ? detail : null;
 }
 
@@ -100,17 +101,16 @@ const PLACE_NAMES: [string, number[]][] = [
 ];
 
 function placeRows(f: StationFlow): string {
-  const rows = PLACE_NAMES.map(([label, zones]) => ({
+  const places = PLACE_NAMES.map(([label, zones]) => ({
     label,
-    zone: zones[0] ?? 0,
+    icon: zones[0] === 0 ? "flag" : zoneIcon(zones[0] ?? 0),
+    cls: `zone-${zones[0]}`,
     count: zones.reduce((sum, z) => sum + (f.zones[z] ?? 0), 0),
-  }))
+  }));
+  return [...places, { label: "乗り換え", icon: "rotate", cls: "", count: f.changed }]
     .filter((r) => r.count > 0)
-    .sort((a, b) => b.count - a.count);
-  return rows
-    .map((r) =>
-      bar(r.zone === 0 ? "flag" : zoneIcon(r.zone), r.label, r.count, f.people, `zone-${r.zone}`),
-    )
+    .sort((a, b) => b.count - a.count)
+    .map((r) => bar(r.icon, r.label, r.count, f.people, r.cls))
     .join("");
 }
 
@@ -174,7 +174,7 @@ export function stationCard(
     view.households === null
       ? `<p class="bad flow-none">道路に面していないので、歩いて来られない</p>`
       : fact("home", "住んでいる世帯", n(view.households), " 世帯") +
-        fact("briefcase", "通勤して来る人", n(view.workers), " 人") +
+        fact("briefcase", "近くで働く人", n(view.workers), " 人") +
         (view.walkSeconds === null
           ? ""
           : fact("walk", "駅まで歩く時間（平均）", formatDuration(view.walkSeconds), ""));
@@ -183,7 +183,6 @@ export function stationCard(
     fact("people", "いま待っている人", n(view.waiting), " 人", view.leftBehind ? "bad" : ""),
     view.leftBehind ? `<p class="bad flow-none">満員で、列車に乗れない人がいる</p>` : "",
     flowCard(d, side, nameOf),
-    d.changed === 0 ? "" : fact("rotate", "ここで乗り換えた人", n(d.changed), " 人"),
     `<section><h3>駅から歩ける範囲</h3>${around}</section>`,
   ].join("");
 }

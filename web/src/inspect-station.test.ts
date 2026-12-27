@@ -10,14 +10,14 @@ import {
 import type { StationView } from "./inspector.ts";
 
 const AREA = [10, 20, 20, 23];
-/** 家から 3 人、消えた建物から 1 人が乗り、駅とバス停で降りた。降りた人はいない。 */
+/** 家から 3 人、消えた建物から 1 人が来て乗り、2 人が乗り換え、駅とバス停で降りた。降りた人はいない。 */
 const DATA = [
-  ...[...AREA, 2],
-  ...[4, 1, 3, 0, 0, 0, 0, 1, 1, 2, 2, 0, 0, 40, 40],
+  ...AREA,
+  ...[6, 2, 1, 3, 0, 0, 0, 0, 1, 1, 2, 2, 0, 0, 40, 40],
   ...[5, 6, 1, 5, 3],
-  ...[30, 20, 39, 22, 0, 3],
+  ...[30, 20, 39, 22, 0, 5],
   ...[25, 25, 25, 25, 1, 1],
-  ...[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...AREA],
+  ...[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...AREA],
 ];
 const parsed = () => parseStationDetail(DATA) as StationDetail;
 
@@ -41,12 +41,12 @@ const nameOf = ({ x }: { x: number }) => (x === 10 ? "西<駅" : "東駅");
 describe("parseStationDetail", () => {
   it("乗った人と降りた人の流れを読む", () => {
     const d = parsed();
-    expect(d.changed).toBe(2);
-    expect(d.board.people).toBe(4);
+    expect(d.board.changed).toBe(2);
+    expect(d.board.people).toBe(6);
     expect(d.board.zones).toEqual([1, 3, 0, 0, 0, 0]);
     expect(d.board.places).toEqual([{ x: 5, y: 6, zone: 1, role: "travel", count: 3 }]);
     expect(d.board.stops.map((s) => [s.kind, s.count])).toEqual([
-      ["station", 3],
+      ["station", 5],
       ["bus", 1],
     ]);
     expect(d.board.bounds).toEqual({ minX: 0, minY: 0, maxX: 40, maxY: 40 });
@@ -67,8 +67,9 @@ describe("stationCard", () => {
     expect(html).toMatch(/いま待っている人<\/span><b>12<small> 人/);
     expect(html).toContain("満員で、列車に乗れない人がいる");
     expect(html.split("line-pill").length - 1).toBe(2);
-    expect(html).toMatch(/どこから来たか.*家.*今はない建物.*どの駅で降りたか.*東駅.*バス停/);
-    expect(html).toMatch(/ここで乗り換えた人<\/span><b>2/);
+    expect(html).toMatch(
+      /どこから来たか.*家.*乗り換え.*今はない建物.*どの駅で降りたか.*東駅.*バス停/,
+    );
   });
 
   it("使った人がいなければ、まだいないと出す", () => {

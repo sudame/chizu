@@ -1,8 +1,8 @@
-//! 鉄道で着いた人の、出てきた建物、乗った駅、降りた駅、行き先の建物の控え。
+//! 駅を使って着いた人の、出てきた建物、乗った駅、降りた駅、行き先の建物の控え。
 //!
 //! 駅ごとの乗り降りの数だけでは、どこから来てどこへ行く人なのかが分からない。降りる駅に着いた人を 1 人ずつ控え、
 //! 直近 24 時間のぶんから、駅に来る人と駅から出る人の流れを求める。読み取り用で、状態ハッシュには入れない。
-//! バスだけの移動は、駅を通らないので控えない。
+//! 駅に停まるバスだけを使った人も控える。バス停だけを使った人は、駅を通らないので控えない。
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -54,33 +54,39 @@ impl JourneyLog {
     }
 }
 
-/// 駅で乗ったか降りた人の、駅の外でつながる建物と、鉄道でつながる駅。消えた建物と駅も残る。
+/// 駅で乗ったか降りた人の、駅の外でつながる建物と、つながる駅。消えた建物と駅も残る。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StationFlow {
     pub people: u64,
     /// 乗った人では出てきた建物、降りた人では行き先の建物。
     pub places: BTreeMap<BuildingId, u64>,
-    /// 乗った人では最後に降りた駅、降りた人では最初に乗った駅。バス停のこともある。
+    /// 建物とのあいだを歩かず、この駅で乗り換えた人。`people` は、`places` の和とこの数を足したものになる。
+    pub changed: u64,
+    /// 乗った人では最後に降りた駅、降りた人では最初に乗った駅。その先がバス停なら、バスと乗り換えた駅にする。
+    /// 駅に停まるバスで直接来たか行った人では、バス停になる。
     pub stations: BTreeMap<StationId, u64>,
 }
 
 impl StationFlow {
-    fn add(&mut self, place: BuildingId, station: StationId) {
+    /// `place` は、乗り換えた人では `None` である。
+    fn add(&mut self, place: Option<BuildingId>, station: StationId) {
         self.people += 1;
-        *self.places.entry(place).or_default() += 1;
+        match place {
+            Some(b) => *self.places.entry(b).or_default() += 1,
+            None => self.changed += 1,
+        }
         *self.stations.entry(station).or_default() += 1;
     }
 }
 
-/// 駅を通った人の流れ。降りる駅に着いた人だけを数えるので、いま乗っている人は入らない。
+/// 駅を通った人の流れ。最後の駅に着いた人だけを数えるので、いま乗っている人は入らない。この駅で乗り換えた人は、
+/// 降りて乗ったので両方に入る。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StationFlows {
-    /// この駅で最初に乗った人。
+    /// この駅で乗った人。
     pub boarded: StationFlow,
-    /// この駅で降りて、行き先へ向かった人。
+    /// この駅で降りた人。
     pub alighted: StationFlow,
-    /// この駅で乗り換えた人。
-    pub changed: u64,
 }
 
 impl Rail {
@@ -91,14 +97,71 @@ impl Rail {
             if j.at.saturating_add(TICKS_PER_DAY) <= now.0 {
                 continue;
             }
+            // 乗り換えた先がバス停なら、乗り換えた駅までを駅の流れとする。
+            let rail_end = |end: StationId| j.change.filter(|_| end.is_bus()).unwrap_or(end);
             if j.board == id {
-                out.boarded.add(j.origin, j.alight);
+                out.boarded.add(Some(j.origin), rail_end(j.alight));
             }
             if j.alight == id {
-                out.alighted.add(j.goal, j.board);
+                out.alighted.add(Some(j.goal), rail_end(j.board));
             }
-            out.changed += u64::from(j.change == Some(id));
+            if j.change == Some(id) {
+                out.boarded.add(None, j.alight);
+                out.alighted.add(None, j.board);
+            }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::bus::BUS_ID;
+    use super::*;
+
+    fn stop(index: u32) -> StationId {
+        StationId {
+            index,
+            generation: 0,
+        }
+    }
+
+    fn building(index: u32) -> BuildingId {
+        BuildingId {
+            index,
+            generation: 0,
+        }
+    }
+
+    /// バスで来て駅で乗り換え、列車で着いた人は、乗り換えた駅では降りた人と乗った人の両方に入る。
+    #[test]
+    fn changing_counts_as_alighting_and_boarding() {
+        let (bus, middle, end) = (stop(BUS_ID | 1), stop(1), stop(2));
+        let mut rail = Rail::default();
+        rail.journeys.0.push_back(Journey {
+            at: 0,
+            origin: building(3),
+            board: bus,
+            change: Some(middle),
+            alight: end,
+            goal: building(4),
+        });
+        let at = |s| rail.station_flows(s, Tick(1));
+        let changed = |station| StationFlow {
+            people: 1,
+            places: BTreeMap::new(),
+            changed: 1,
+            stations: [(station, 1)].into(),
+        };
+        assert_eq!(
+            at(middle),
+            StationFlows {
+                boarded: changed(end),
+                alighted: changed(bus),
+            }
+        );
+        // 着いた駅からは、バス停でなく、列車に乗った駅が見える。
+        assert_eq!(at(end).alighted.stations, [(middle, 1)].into());
+        assert_eq!(at(end).alighted.places, [(building(4), 1)].into());
     }
 }

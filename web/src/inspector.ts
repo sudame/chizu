@@ -408,8 +408,6 @@ export function describeInspect(view: InspectView): InspectText {
   if (view.kind === "station") {
     const rows: InspectRow[] = [
       { label: "待っている人", value: `${n(view.waiting)} 人` },
-      { label: "乗った人（24 時間）", value: `${n(view.boarded)} 人` },
-      { label: "降りた人（24 時間）", value: `${n(view.alighted)} 人` },
       {
         label: "徒歩圏の世帯",
         value:

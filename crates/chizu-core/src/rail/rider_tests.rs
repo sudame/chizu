@@ -141,7 +141,7 @@ fn flows_tell_where_riders_come_from_and_go() {
     assert_eq!(a.boarded.stations, [(east, a.boarded.people)].into());
     assert_eq!(b.alighted.stations, [(west, a.boarded.people)].into());
     assert_eq!(b.boarded.people, a.alighted.people);
-    assert_eq!(a.changed, 0);
+    assert_eq!(a.boarded.changed + a.alighted.changed, 0);
     let zones = |f: &crate::rail::StationFlow| {
         let kinds = f.places.keys().filter_map(|b| w.buildings().get(*b));
         kinds.map(|b| b.zone.kind()).collect::<BTreeSet<_>>()

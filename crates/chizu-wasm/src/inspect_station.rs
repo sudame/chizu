@@ -11,9 +11,9 @@ use crate::inspect_detail::{LINK, MAX_LINKS, Role, center, spread};
 /// つながる駅の数の上限。人数の多い駅から残す。
 pub const MAX_STOPS: usize = 40;
 /// [`encode`] の見出しの数の個数。
-pub const HEADER: usize = 5;
+pub const HEADER: usize = 4;
 /// 乗った人と降りた人の、それぞれの見出しの数の個数。
-pub const FLOW_HEADER: usize = 15;
+pub const FLOW_HEADER: usize = 16;
 /// つながる駅 1 つの数の個数。
 pub const STOP: usize = 6;
 /// 区画ごとの人数の個数。添え字は [`chizu_core::Zone`] の値で、0 は消えた建物である。
@@ -21,10 +21,10 @@ const ZONES: usize = 6;
 
 /// 画面に渡す数の並び。駅がなければ空。
 ///
-/// 見出し（[`HEADER`] 個）：`[駅の敷地を囲む長方形の min の x, y, max の x, y（max のマスの右下の角）, 乗り換えた人の数]`。
+/// 見出し（[`HEADER`] 個）：`[駅の敷地を囲む長方形の min の x, y, max の x, y（max のマスの右下の角）]`。
 /// 続いて、この駅から乗った人、この駅で降りた人の順に、次が並ぶ。
 ///
-/// - 見出し（[`FLOW_HEADER`] 個）：`[人数, 区画ごとの人数 × 6（乗った人では出てきた建物、降りた人では行き先。先頭は消えた建物）,
+/// - 見出し（[`FLOW_HEADER`] 個）：`[人数, そのうち乗り換えた人, 区画ごとの人数 × 6（乗った人では出てきた建物、降りた人では行き先。先頭は消えた建物）,
 ///   送る建物の数, 削る前の建物の数, 送る駅の数, 削る前の駅の数, 駅と建物とつながる駅をすべて囲む長方形の min の x, y, max の x, y]`
 /// - 建物ごとに `[x, y（建物の中心）, 区画, 役割, 人数]`（[`LINK`] 個）
 /// - つながる駅ごとに `[敷地の min の x, y, max のマスの x, y, 種類（駅は 0、バス停は 1、消えた駅は 2）, 人数]`（[`STOP`] 個）。
@@ -42,7 +42,6 @@ pub fn encode(world: &World, id: StationId) -> Vec<f64> {
     ];
     let flows = world.rail().station_flows(id, world.tick());
     let mut out = Vec::from(area);
-    out.push(flows.changed as f64);
     debug_assert_eq!(out.len(), HEADER);
     for f in [&flows.boarded, &flows.alighted] {
         encode_flow(world, f, area, &mut out);
@@ -67,7 +66,7 @@ fn encode_flow(world: &World, f: &StationFlow, area: [f64; 4], out: &mut Vec<f64
     }
     let shown = (places.len().min(MAX_LINKS), stops.len().min(MAX_STOPS));
     let from = out.len();
-    out.push(f.people as f64);
+    out.extend([f.people, f.changed].map(|n| n as f64));
     out.extend(zones.map(|n| n as f64));
     out.extend([shown.0, places.len(), shown.1, stops.len()].map(|n| n as f64));
     out.extend(bounds);
@@ -136,22 +135,23 @@ mod tests {
             generation: 0,
         };
         let flow = StationFlow {
-            people: 5,
+            people: 6,
+            changed: 1,
             places: [(home, 3), (gone, 2)].into(),
-            stations: [(away, 5)].into(),
+            stations: [(away, 6)].into(),
         };
         let area = [0.0, 0.0, 1.0, 1.0];
         let mut v = Vec::new();
         encode_flow(world, &flow, area, &mut v);
         assert_eq!(v.len(), FLOW_HEADER + LINK + STOP);
-        assert_eq!(v[0], 5.0);
-        assert_eq!(v[1..7].iter().sum::<f64>(), 5.0);
-        assert_eq!((v[1], v[1 + b.zone as usize]), (2.0, 3.0));
-        assert_eq!(v[7..11], [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(v[..2], [6.0, 1.0]);
+        assert_eq!(v[1..8].iter().sum::<f64>(), 6.0);
+        assert_eq!((v[2], v[2 + b.zone as usize]), (2.0, 3.0));
+        assert_eq!(v[8..12], [1.0, 1.0, 1.0, 1.0]);
         let [x, y] = center(b.area);
-        assert!(v[11] <= x && x <= v[13] && v[12] <= y && y <= v[14]);
+        assert!(v[12] <= x && x <= v[14] && v[13] <= y && y <= v[15]);
         // 消えた駅
-        assert_eq!(v[FLOW_HEADER + LINK + 4..], [2.0, 5.0]);
+        assert_eq!(v[FLOW_HEADER + LINK + 4..], [2.0, 6.0]);
         assert!(encode(world, away).is_empty());
     }
 }
