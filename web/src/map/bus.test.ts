@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   adoptBusLines,
   type BusDraft,
+  busPreview,
   busStopMesh,
   busTarget,
   EMPTY_BUS_DRAFT,
   parseBusNetwork,
   parseBusStats,
+  parseChanges,
   pressBusStop,
 } from "./bus.ts";
 import { BUS_ID, lineColorIndex, lineName } from "./lines.ts";
@@ -102,5 +104,38 @@ describe("道路を押して引く", () => {
     const looped = net.lines.map((l) => ({ ...l, looped: true }));
     expect(adoptBusLines(draft, looped, new Set())).toBe(EMPTY_BUS_DRAFT);
     expect(adoptBusLines(draft, [], new Set())).toBe(EMPTY_BUS_DRAFT);
+  });
+});
+
+describe("歩いて乗り換えられる所", () => {
+  const net = parseBusNetwork(NETWORK);
+  const other = { ...EMPTY_BUS_DRAFT, first: { x: 100, y: 100 } };
+  const preview = (x: number, doors: { x: number; y: number }[] = []) =>
+    busPreview(net, other, { at: { x, y: 0 }, ok: true }, doors).vertexCount;
+
+  it("届いた組を読み、主題図で点につなぐ", () => {
+    const changes = parseChanges([8, 0, 20, 0]);
+    expect(changes).toEqual([{ a: { x: 8, y: 0 }, b: { x: 20, y: 0 } }]);
+    const draw = (list: typeof changes) =>
+      transitMeshes(net.lines, [], null, { stops: net.stops, stats: null }, new Map(), list)
+        .stations.vertexCount;
+    expect(draw(changes)).toBeGreaterThan(draw([]));
+  });
+
+  it("置く前に、200m 以内の停留所と駅へだけ点を出す", () => {
+    const alone = preview(-40);
+    expect(preview(-10)).toBeGreaterThan(alone);
+    expect(preview(-40, [{ x: -40, y: 20 }])).toBeGreaterThan(alone);
+    expect(preview(-40, [{ x: -40, y: 30 }])).toBe(alone);
+  });
+
+  it("延ばしている路線だけが停まる所には点を出さず、ほかの路線も停まる所には出す", () => {
+    const extend = { index: BUS_ID, generation: 3 };
+    const draw = (lines: typeof net.lines, x: number) =>
+      busPreview({ ...net, lines }, { ...EMPTY_BUS_DRAFT, extend }, { at: { x, y: 0 }, ok: true })
+        .vertexCount;
+    expect(draw(net.lines, -10)).toBe(draw(net.lines, -40));
+    const both = net.lines.flatMap((l) => [l, { ...l, index: BUS_ID + 1 }]);
+    expect(draw(both, -10)).toBeGreaterThan(draw(both, -40));
   });
 });

@@ -114,6 +114,7 @@ let sentRailRevision = -1;
 let sentCourseVersion = -1;
 let checkedNetworkRevision = -1;
 let sentCrossings = "";
+let sentChanges = "";
 function sendRail(sim: Simulation): void {
   const revision = sim.rail_revision();
   const networkRevision = sim.network_version();
@@ -124,10 +125,14 @@ function sendRail(sim: Simulation): void {
   }
   const crossings = sim.rail_crossings();
   const crossingsKey = crossings.join(",");
+  // 歩いて乗り換えられる組は、駅のあいだの歩道がつながっても変わる
+  const changes = sim.change_walks();
+  const changesKey = changes.join(",");
   checkedNetworkRevision = networkRevision;
-  if (!railChanged && crossingsKey === sentCrossings) {
+  if (!railChanged && crossingsKey === sentCrossings && changesKey === sentChanges) {
     return;
   }
+  sentChanges = changesKey;
   sentRailRevision = revision;
   sentCourseVersion = courseVersion;
   sentCrossings = crossingsKey;
@@ -137,7 +142,7 @@ function sendRail(sim: Simulation): void {
   const trainPaths = sim.train_paths();
   const crossovers = sim.rail_crossovers();
   const buses = sim.bus_network();
-  const data = { tracks, stations, lines, crossings, trainPaths, crossovers, buses };
+  const data = { tracks, stations, lines, crossings, trainPaths, crossovers, buses, changes };
   reply(
     { kind: "rail", revision, ...data },
     Object.values(data).map((v) => v.buffer),

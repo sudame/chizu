@@ -2,11 +2,14 @@ import { pickSpeed, pickTool } from "../scripts/ui.ts";
 import { ROAD } from "./cities.ts";
 import type { Command } from "./city.ts";
 import { expect, test } from "./fixtures.ts";
+import { TWO_STATIONS } from "./rail-cities.ts";
 
 const BUS_LINE: Command[] = [{ type: "CreateBusLine", from: [16, 32], to: [48, 32] }];
 const BUS_RUNNING: Command[] = [ROAD, ...BUS_LINE];
 // ROAD と並ぶ、バスの通らない道
 const OTHER_ROAD: Command = { type: "BuildRoad", from: [16, 24], to: [48, 24], kind: "Small" };
+
+const id = (index: number) => ({ index, generation: 0 });
 
 test("道路を 2 か所押すとバスの路線ができ、続けて押すと延びる", async ({ page, game }) => {
   await game.open([ROAD], 16);
@@ -69,4 +72,48 @@ test("バス通りの道具を持つと、バスの通る道が地図に出て�
   await expect(tag.locator('.tag-item[data-tone="soft"] use')).toHaveAttribute("href", "#i-clock");
   await game.hoverTile(30, 24);
   await expect(tag.locator('.tag-item[data-tone="bad"] use')).toHaveAttribute("href", "#i-bus");
+});
+
+test("別の路線の停留所を近くに置くと、歩いて乗り換えられる所としてつながる", async ({
+  page,
+  game,
+}) => {
+  const cross: Command = { type: "BuildRoad", from: [32, 16], to: [32, 48], kind: "Small" };
+  await game.open([ROAD, cross, ...BUS_LINE], 16);
+  await expect(game.map).toHaveAttribute("data-change-walks", "0");
+  await pickTool(page, "bus");
+  for (const y of [20, 38]) {
+    await game.hoverTile(32, y);
+    await expect(game.map).toHaveAttribute("data-bus-at", `32,${y}`);
+    await game.clickTile(32, y);
+  }
+  // 端の 2 つと、新しい 2 つの停留所が、どれも 200m 以内に入る
+  await expect(game.map).toHaveAttribute("data-change-walks", "4");
+});
+
+test("離れた駅のあいだに道をつなぐと、歩いて乗り換えられる所としてつながる", async ({
+  page,
+  game,
+}) => {
+  // 上の街の路線と、16 マス南に写した路線。2 つの駅前の道路はつながっていない
+  const south = (at: [number, number]): [number, number] => [at[0], at[1] + 16];
+  await game.open(
+    [
+      ...TWO_STATIONS,
+      { type: "BuildRoad", from: south([8, 32]), to: south([56, 32]), kind: "Small" },
+      { type: "PlaceBuilding", kind: "Station", at: south([30, 31]), rotation: 2 },
+      { type: "PlaceBuilding", kind: "Station", at: south([50, 31]), rotation: 2 },
+      { type: "BuildRail", from: south([30, 30]), to: south([41, 30]) },
+      { type: "CreateLine", from: id(0), to: id(1) },
+      { type: "CreateLine", from: id(2), to: id(3) },
+      { type: "SetLineTrains", line: id(0), trains: 1 },
+      { type: "SetLineTrains", line: id(1), trains: 1 },
+    ],
+    10,
+  );
+  await expect(game.map).toHaveAttribute("data-change-walks", "0");
+  await pickTool(page, "road-Small");
+  await game.clickTile(20, 32);
+  await game.clickTile(20, 48);
+  await expect(game.map).not.toHaveAttribute("data-change-walks", "0");
 });
