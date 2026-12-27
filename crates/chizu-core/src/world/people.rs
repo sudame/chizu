@@ -239,6 +239,8 @@ pub struct MigrationOutlook {
     pub newcomer_parking: u8,
     /// 越してくる人が見込む環境の点数（[`World::newcomer_environment`]）。
     pub newcomer_environment: u8,
+    /// 越してくる人が見込む、家賃で下がる暮らし向きの点（[`World::newcomer_rent`]）。
+    pub newcomer_rent: u8,
     /// 越してくる人が見込む公共サービスの点数（[`World::newcomer_public`]）。
     pub newcomer_public: u8,
 }
@@ -279,22 +281,27 @@ const FAMILY_MOVES: usize = 8;
 pub(super) struct FreeHomes {
     low: VecDeque<BuildingId>,
     high: VecDeque<BuildingId>,
+    /// 低密度の住宅のうち、蓄えのない世帯に、家賃が集合住宅の手狭さ以上に重いもの。
+    dear: VecDeque<BuildingId>,
 }
 
 impl FreeHomes {
     fn count(&self) -> u64 {
-        (self.low.len() + self.high.len()) as u64
+        (self.low.len() + self.high.len() + self.dear.len()) as u64
     }
 
     /// 次に移り住む家。子どものいる世帯（`family`）は低密度の住宅から、ほかの世帯は集合住宅から選び、
-    /// なければもう一方にする。
+    /// なければもう一方にする。家賃の重い一軒家は、どちらの世帯も最後に選ぶ。
     pub(super) fn take(&mut self, family: bool) -> Option<BuildingId> {
         let (first, second) = if family {
             (&mut self.low, &mut self.high)
         } else {
             (&mut self.high, &mut self.low)
         };
-        first.pop_front().or_else(|| second.pop_front())
+        first
+            .pop_front()
+            .or_else(|| second.pop_front())
+            .or_else(|| self.dear.pop_front())
     }
 }
 
@@ -484,9 +491,27 @@ impl World {
         }
     }
 
+    /// 越してくる人が見込む、家賃で下がる暮らし向きの点。家のある世帯の分（[`happiness::rent_penalty`]）を平均して
+    /// 端数を切り捨てる。家のある世帯がいなければ 0 にする。
+    pub fn newcomer_rent(&self) -> u8 {
+        let p = &self.population;
+        let [sum, housed] = p.sum_households(|h| {
+            let home = p.home(h).flatten().and_then(|b| self.buildings.get(b));
+            home.map_or([0; 2], |home| {
+                let savings = p.household_money(h).unwrap_or(Money::ZERO);
+                let at = self.environment.at(home.front);
+                [
+                    u64::from(happiness::rent_penalty(home.zone, at, savings)),
+                    1,
+                ]
+            })
+        });
+        sum.checked_div(housed).map_or(0, |v| v as u8)
+    }
+
     /// 越してくる人の見込みの幸福度（[`happiness::newcomer_happiness`]）。住宅の税率と
     /// [`Self::newcomer_savings`]、[`Self::newcomer_commute`]、[`Self::newcomer_parking`]、[`Self::newcomer_environment`]、
-    /// [`Self::newcomer_public`] で決まる。
+    /// [`Self::newcomer_public`]、[`Self::newcomer_rent`] で決まる。
     pub fn newcomer_happiness(&self) -> u8 {
         let tax = self.tax_permille[ZoneKind::Residential.index()];
         happiness::newcomer_happiness(
@@ -496,6 +521,7 @@ impl World {
             self.newcomer_parking(),
             self.newcomer_environment(),
             self.newcomer_public(),
+            self.newcomer_rent(),
         )
     }
 
@@ -710,11 +736,13 @@ impl World {
     pub(super) fn free_homes(&self) -> FreeHomes {
         let mut out = FreeHomes::default();
         for (id, free) in self.vacant_homes() {
-            let low = self
-                .buildings
-                .get(id)
-                .is_some_and(|b| b.zone.density() == Density::Low);
-            let list = if low { &mut out.low } else { &mut out.high };
+            let b = self.buildings.get(id).expect("空き家の建物がない");
+            let rent = happiness::rent_penalty(b.zone, self.environment.at(b.front), Money::ZERO);
+            let list = match b.zone.density() {
+                Density::High => &mut out.high,
+                Density::Low if rent >= happiness::CRAMPED_PENALTY => &mut out.dear,
+                Density::Low => &mut out.low,
+            };
             list.extend((0..free).map(|_| id));
         }
         out
@@ -905,6 +933,7 @@ impl World {
             newcomer_commute: self.newcomer_commute(),
             newcomer_parking: self.newcomer_parking(),
             newcomer_environment: self.newcomer_environment(),
+            newcomer_rent: self.newcomer_rent(),
             newcomer_public: self.newcomer_public(),
         }
     }
@@ -1094,6 +1123,7 @@ pub(crate) mod tests {
     }
 
     /// 子どものいる世帯は低密度の住宅から、ほかの世帯は集合住宅から家を選び、なければもう一方に入る。
+    /// 家賃の重い一軒家は最後になる。
     #[test]
     fn families_take_houses_first() {
         let mut w = city(&[ZoneKind::Residential]);
@@ -1102,14 +1132,15 @@ pub(crate) mod tests {
         let [a, b, c] = ids.try_into().unwrap();
         let homes = || FreeHomes {
             low: [a].into(),
-            high: [b, c].into(),
+            high: [b].into(),
+            dear: [c].into(),
         };
         let take = |family: bool| {
             let mut h = homes();
             [(); 4].map(|()| h.take(family))
         };
         assert_eq!(take(true), [Some(a), Some(b), Some(c), None]);
-        assert_eq!(take(false), [Some(b), Some(c), Some(a), None]);
+        assert_eq!(take(false), [Some(b), Some(a), Some(c), None]);
         assert_eq!(homes().count(), 3);
     }
 
@@ -1182,7 +1213,7 @@ pub(crate) mod tests {
         let before = homes(&w);
         let free = FreeHomes {
             low: low.into(),
-            high: VecDeque::new(),
+            ..FreeHomes::default()
         };
         w.move_families(free);
         assert_eq!(homes(&w), before);

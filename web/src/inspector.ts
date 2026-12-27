@@ -16,7 +16,7 @@ import {
 import { PUBLIC_SERVICES } from "./public-services.ts";
 
 /** chizu-wasm の inspect が返す数の個数。 */
-export const INSPECT_LENGTH = 31 + PUBLIC_SERVICES.length;
+export const INSPECT_LENGTH = 32 + PUBLIC_SERVICES.length;
 
 /** 駅の欄に並べる、止まる路線の数の上限。chizu-wasm の inspect::STATION_LINES と同じ。 */
 export const STATION_LINES = 10;
@@ -89,6 +89,8 @@ export type BuildingView = {
   nextLevelHappiness: number | null;
   /** 地価（0〜100）と、地価と一軒家の上乗せで決まる稼ぎの割合（%）。工業の稼ぎは地価によらないので null になる。 */
   land: { value: number; earnings: number | null };
+  /** 家賃で下がる暮らし向きの点。住宅でなければ null。 */
+  rent: number | null;
   lot: LotInfo;
 };
 
@@ -317,6 +319,7 @@ export function parseInspect(numbers: ArrayLike<number>): InspectView | null {
       value: at(27 + PUBLIC_SERVICES.length),
       earnings: at(28 + PUBLIC_SERVICES.length) >= 0 ? at(28 + PUBLIC_SERVICES.length) : null,
     },
+    rent: at(29 + PUBLIC_SERVICES.length) >= 0 ? at(29 + PUBLIC_SERVICES.length) : null,
     lot: {
       surface: Math.max(at(18), 0),
       indoor: Math.max(at(19), 0),
@@ -546,6 +549,9 @@ export function describeInspect(view: InspectView): InspectText {
           : `${view.land.value} / ${HAPPINESS_MAX}（稼ぎ ${view.land.earnings}%）`,
     },
   );
+  if (view.rent !== null && view.rent > 0) {
+    rows.push({ label: "　家賃", value: `暮らし向き −${view.rent}` });
+  }
   const c = view.carPlaces;
   if (c !== null) {
     // 枠がなくても困らない世帯。自宅の枠に入っている世帯は、車を持たなくても上の行に数える

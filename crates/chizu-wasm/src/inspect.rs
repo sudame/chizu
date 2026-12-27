@@ -4,13 +4,13 @@
 
 use chizu_core::building::Building;
 use chizu_core::clock::GAME_SECONDS_PER_TICK;
-use chizu_core::happiness::{commute_time, total};
+use chizu_core::happiness::{commute_time, rent_penalty, total};
 use chizu_core::public_service::{PublicLevels, PublicService};
 use chizu_core::rail::choice::walk_radius;
 use chizu_core::service::FacilityLevel;
 use chizu_core::world::economy::{earnings_percent, milestone_population};
 use chizu_core::{
-    BuildingId, CarPlace, Congestion, Reading, SegmentId, SegmentKind, StationId, TilePos,
+    BuildingId, CarPlace, Congestion, Money, Reading, SegmentId, SegmentKind, StationId, TilePos,
     TileRect, World, Zone, ZoneKind,
 };
 
@@ -54,6 +54,8 @@ pub struct BuildingInfo {
     pub public: Option<PublicLevels>,
     /// 次の段階に上がるのに要る、住む人の幸福度の平均。住宅でないか、上がりきっていれば `None`。
     pub next_level_happiness: Option<u8>,
+    /// 家賃で下がる暮らし向きの点の、住む世帯の平均。だれも住んでいなければ、蓄えのない世帯で求める。住宅でなければ `None`。
+    pub rent: Option<u8>,
     pub lot: LotInfo,
 }
 
@@ -393,6 +395,7 @@ fn building_info(world: &World, id: BuildingId) -> Option<BuildingInfo> {
         environment: world.environment().at(b.front),
         public: (b.zone.kind() == ZoneKind::Residential).then_some(b.public),
         next_level_happiness: b.next_level_happiness(),
+        rent: None,
         lot: LotInfo::of(world, id, b),
     };
     if b.zone.kind() != ZoneKind::Residential {
@@ -410,6 +413,8 @@ fn building_info(world: &World, id: BuildingId) -> Option<BuildingInfo> {
     let mut sums = [0u64; 3];
     let mut parking = 0u64;
     let mut happiness = 0u64;
+    let rent = |savings| rent_penalty(b.zone, info.environment, savings);
+    let mut rents = 0u64;
     let (mut commute_total, mut commuters) = (0u64, 0u64);
     let mut places = CarPlaceInfo {
         home_spaces: b.parking_spaces(world.seed()),
@@ -422,6 +427,7 @@ fn building_info(world: &World, id: BuildingId) -> Option<BuildingInfo> {
             continue;
         }
         info.occupied += 1;
+        rents += u64::from(rent(pop.household_money(household).unwrap_or(Money::ZERO)));
         match world.car_places().get(household) {
             Some(CarPlace::Home) => places.home += 1,
             Some(CarPlace::Shared(_)) => places.shared += 1,
@@ -445,6 +451,10 @@ fn building_info(world: &World, id: BuildingId) -> Option<BuildingInfo> {
             }
         }
     }
+    info.rent = Some(match info.occupied {
+        0 => rent(Money::ZERO),
+        n => (rents / n) as u8,
+    });
     info.car_places = Some(places);
     if count > 0 {
         info.residents = Some(Residents {
@@ -460,7 +470,7 @@ fn building_info(world: &World, id: BuildingId) -> Option<BuildingInfo> {
 }
 
 /// 画面に渡す数の個数。
-pub const INSPECT_LENGTH: usize = 31 + PublicService::ALL.len();
+pub const INSPECT_LENGTH: usize = 32 + PublicService::ALL.len();
 
 /// 駅の欄に並べる、止まる路線の数の上限。
 pub const STATION_LINES: usize = 10;
@@ -474,12 +484,13 @@ const STATION_WALK_AT: usize = 8 + STATION_LINES;
 /// 生活サービスの点数, 暮らし向きの点数, 通勤の所要時間（時計の秒）, 自宅の枠の数, 自宅の枠を持つ世帯,
 /// 共同の駐車場の枠を借りている世帯, 車を持つ世帯のうち枠を持たない世帯, 駐車場の点数, 駐車場の平面の台数,
 /// 建物の中の台数, 平面に停めてある台数, 建物の中に停めてある台数, 環境の点数, 騒音, 汚染, 公園の緑, 医療の届き方の質, ゴミ処理の届き方の質, 教育の届き方の質, 消防の届き方の質, 警察の届き方の質,
-/// 次の段階に上がるのに要る幸福度, 地価, 地価と一軒家の上乗せで決まる稼ぎの割合（%）]`。自宅の枠の数から枠を持たない世帯までの 4 つは
+/// 次の段階に上がるのに要る幸福度, 地価, 地価と一軒家の上乗せで決まる稼ぎの割合（%）, 家賃で下がる暮らし向きの点]`。自宅の枠の数から枠を持たない世帯までの 4 つは
 /// 住宅だけで、ほかは -1 である。駐車場の点数は、住民のいる住宅だけで、ほかは -1 である。
 /// 環境の点数からあとの 4 つ（22〜25 番目）は、その建物の場所のいまの値（どれも 0〜100）で、住民がいなくても、住宅でなくても入る。
 /// サービスの届き方の質（26〜30 番目）は住宅だけで、ほかは -1 である。
 /// 次の段階に上がるのに要る幸福度（31 番目）は、上がりきっていない住宅だけで、ほかは -1 である。
 /// 地価（32 番目）はどの建物にも入り、稼ぎの割合（33 番目）は、地価が稼ぎに効かない工業では -1 である。
+/// 家賃の分（34 番目）は住宅だけで、ほかは -1 である。
 /// 施設：`[2, 施設の種類, 供給量, 1 日の維持費, 台数, 貸した枠, 停まっている台数, 外来の車,
 /// 段, 次の段に上げる費用, その供給量, その維持費, その騒音と汚染の割合（%）, 上げられるようになる人口（もう上げられるなら 0）,
 /// 料金（借りた枠 1 つの 1 日の額）, 自分の料金を決めているか（0 か 1）, 料金の上限,
@@ -584,6 +595,9 @@ pub fn encode(found: Option<Found>) -> Vec<f64> {
             if b.zone.kind() != ZoneKind::Industrial {
                 out[28 + PublicService::ALL.len()] =
                     f64::from(earnings_percent(b.zone, b.environment));
+            }
+            if let Some(rent) = b.rent {
+                out[29 + PublicService::ALL.len()] = f64::from(rent);
             }
             out[..7].copy_from_slice(&[
                 1.0,

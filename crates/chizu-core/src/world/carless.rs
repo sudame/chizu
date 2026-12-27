@@ -692,6 +692,7 @@ mod tests {
                 parking,
                 w.newcomer_environment(),
                 w.newcomer_public(),
+                w.newcomer_rent(),
             )
         };
         assert_eq!(w.newcomer_happiness(), with(w.newcomer_parking()));
