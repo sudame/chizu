@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use super::World;
 use crate::rail::StationId;
-use crate::rail::choice::{STATION_WALK_RADIUS, in_walk_range};
+use crate::rail::choice::{STATION_WALK_RADIUS, within};
 use crate::tile::TilePos;
 
 /// 駅の徒歩圏の世帯の数と、徒歩圏に職場のある住民の数。
@@ -36,6 +36,17 @@ impl World {
     /// 徒歩圏に入れば、その駅の徒歩圏に 1 回だけ数える。
     /// 家のある世帯は、家の建物の正面のマスで数える。車を置く枠の有無は [`World::carless_households`] と同じ決まりである。
     pub fn catchments<D: AsRef<[TilePos]>>(&self, stations: &[D]) -> Vec<Catchment> {
+        self.catchments_within(stations, STATION_WALK_RADIUS)
+    }
+
+    /// [`World::catchments`] を、直線で `radius` マス以内を徒歩圏として求める。`radius` は [`STATION_WALK_RADIUS`]
+    /// までである。バス停は駅より狭い（[`crate::rail::choice::walk_radius`]）。
+    pub fn catchments_within<D: AsRef<[TilePos]>>(
+        &self,
+        stations: &[D],
+        radius: i64,
+    ) -> Vec<Catchment> {
+        assert!(radius <= STATION_WALK_RADIUS, "徒歩圏が区切りより広い");
         let mut out = vec![Catchment::default(); stations.len()];
         if stations.is_empty() {
             return out;
@@ -60,7 +71,7 @@ impl World {
             for x in cx - 1..=cx + 1 {
                 for y in cy - 1..=cy + 1 {
                     for (i, d) in cells.get(&(x, y)).into_iter().flatten() {
-                        if in_walk_range(front, *d) && !hits.contains(i) {
+                        if within(front, *d, radius) && !hits.contains(i) {
                             hits.push(*i);
                         }
                     }

@@ -1,6 +1,6 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import { BUILDING_STRIDE, FACILITY_STRIDE } from "../protocol/messages.ts";
-import { pressableAt } from "./pressable.ts";
+import { pressableAt, stopNear } from "./pressable.ts";
 import { EMPTY_ROAD_INDEX, type RoadTileKind } from "./snap.ts";
 
 const row = (stride: number, box: number[]) => [...box, ...Array(stride - box.length).fill(0)];
@@ -43,5 +43,27 @@ describe("pressableAt", () => {
     ]) {
       expect(pressableAt(at, city)).toBeNull();
     }
+  });
+});
+
+describe("stopNear", () => {
+  const stops = [{ at: { x: 10, y: 10 } }, { at: { x: 13, y: 10 } }];
+  const view = { zoom: 8, reach: 2, transit: false, onSite: false };
+
+  it("寄せ幅の中でいちばん近いバス停を選ぶ", () => {
+    expect(stopNear(stops, { x: 12.2, y: 10.5 }, view)).toBe(stops[1]);
+    expect(stopNear(stops, { x: 10.5, y: 13 }, view)).toBeNull();
+  });
+
+  it("引いた地図でも、ふだんは離れたバス停を選ばず、主題図では丸の大きさまで選ぶ", () => {
+    const far = { ...view, zoom: 1, reach: 20 };
+    expect(stopNear(stops, { x: 10.5, y: 15 }, far)).toBeNull();
+    expect(stopNear(stops, { x: 10.5, y: 15 }, { ...far, transit: true })).toBe(stops[0]);
+  });
+
+  it("ふだんは建物に譲り、主題図では丸を選ぶ", () => {
+    const on = { ...view, onSite: true };
+    expect(stopNear(stops, { x: 10.5, y: 11 }, on)).toBeNull();
+    expect(stopNear(stops, { x: 10.5, y: 11 }, { ...on, transit: true })).toBe(stops[0]);
   });
 });

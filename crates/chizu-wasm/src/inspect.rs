@@ -6,6 +6,7 @@ use chizu_core::building::Building;
 use chizu_core::clock::GAME_SECONDS_PER_TICK;
 use chizu_core::happiness::{commute_time, total};
 use chizu_core::public_service::{PublicLevels, PublicService};
+use chizu_core::rail::choice::walk_radius;
 use chizu_core::service::FacilityLevel;
 use chizu_core::world::economy::milestone_population;
 use chizu_core::{
@@ -141,7 +142,7 @@ pub struct ParkingInfo {
     pub own_fee: bool,
 }
 
-/// 押された駅の様子。
+/// 押された駅かバス停の様子。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StationInfo {
     /// 駅で待っている人。
@@ -154,7 +155,7 @@ pub struct StationInfo {
     /// 待っている人のうち、直前の列車に乗り損ねた人と、直近 24 時間に乗り損ねた人の数。
     pub missed: u64,
     pub missed_day: u64,
-    /// 駅に止まる路線の添え字。
+    /// 止まる鉄道の路線とバスの路線の添え字。
     pub lines: Vec<u32>,
     /// 始まりからこの駅まで歩いて着いた人と、その人たちが駅まで歩いた時間の平均と、見積もりの平均とのずれ
     /// （実際 − 見積もり）。時間は時計の秒である。歩いて着いた人がいなければ時間は `None`。
@@ -189,7 +190,7 @@ pub enum Target {
     Building(BuildingId),
     /// 施設には ID がないので、占めるマスの min で見分ける。
     Facility(TilePos),
-    /// 駅。世代つきの ID で、置き直された駅とは区別できる。
+    /// 駅かバス停。世代つきの ID で、置き直された駅とは区別できる。
     Station(StationId),
     /// 道路の区間。世代つきの ID で、交差点を足して分けると別の区間になる。
     Road(SegmentId),
@@ -249,11 +250,15 @@ fn facility_info(world: &World, f: &chizu_core::service::Facility) -> Found {
 
 fn station_info(world: &World, id: StationId) -> Option<Found> {
     let rail = world.rail();
-    rail.station(id)?;
+    if id.is_bus() {
+        rail.bus_stops().find(|(s, _)| *s == id)?;
+    } else {
+        rail.station(id)?;
+    }
     let (boarded, alighted) = rail.ride_tally().station_last_day(id, world.tick());
     let doors = world.station_doors(id);
     let catchment = (!doors.is_empty())
-        .then(|| world.catchments(&[doors])[0])
+        .then(|| world.catchments_within(&[doors], walk_radius(id))[0])
         .map(|c| (c.households, c.carless, c.workers));
     let walks = rail
         .ride_tally()
@@ -261,6 +266,7 @@ fn station_info(world: &World, id: StationId) -> Option<Found> {
         .get(&id)
         .copied()
         .unwrap_or_default();
+    let bus_lines = rail.bus_lines().filter(|(_, l)| l.stops.contains(&id));
     let clock = u64::from(GAME_SECONDS_PER_TICK);
     let walk = walks
         .average_walked()
@@ -284,6 +290,7 @@ fn station_info(world: &World, id: StationId) -> Option<Found> {
                 .lines()
                 .filter(|(_, l)| l.stations.contains(&id))
                 .map(|(lid, _)| lid.index)
+                .chain(bus_lines.map(|(lid, _)| lid.index))
                 .collect(),
             walked_in: walks.walks,
             walk,
@@ -313,7 +320,13 @@ fn road_info(world: &World, id: SegmentId) -> Option<Found> {
     })
 }
 
-/// マス `at` にある建物、施設、駅、道路を、この順に調べる。何もなければ `None`。
+/// マス `at` にバスの停まるバス停。
+fn bus_stop_at(world: &World, at: TilePos) -> Option<StationId> {
+    let mut stops = world.rail().bus_stops();
+    stops.find(|(_, p)| p.tile == at).map(|(id, _)| id)
+}
+
+/// マス `at` にある建物、施設、駅かバス停、道路を、この順に調べる。何もなければ `None`。
 pub fn inspect(world: &World, at: TilePos) -> Option<Found> {
     if let Some((id, _)) = world.buildings().iter().find(|(_, b)| contains(b.area, at)) {
         return found_building(world, id);
@@ -324,6 +337,7 @@ pub fn inspect(world: &World, at: TilePos) -> Option<Found> {
     world
         .rail()
         .station_at(at)
+        .or_else(|| bus_stop_at(world, at))
         .and_then(|id| station_info(world, id))
         .or_else(|| road_info(world, crate::inspect_road::road_at(world, at)?))
 }
@@ -471,7 +485,7 @@ const STATION_WALK_AT: usize = 8 + STATION_LINES;
 /// 料金（借りた枠 1 つの 1 日の額）, 自分の料金を決めているか（0 か 1）, 料金の上限,
 /// 受け持っている住民の数, 受け持てる住民の数, 届く範囲, -1, ...]`。受け持ちの 3 つ（17〜19 番目）は公共サービスの施設だけである。
 /// 台数からの 4 つと料金からの 3 つは共同の駐車場だけ、段からの 6 つは改良できる施設だけで、ほかの施設は -1 である。上げきった施設は段だけを持つ。
-/// 駅：`[3, 待っている人, 乗った人（積み上げ）, 降りた人（積み上げ）, 徒歩圏の世帯（出入口がなければ -1）, そのうち車を持てない世帯,
+/// 駅かバス停：`[3, 待っている人, 乗った人（積み上げ）, 降りた人（積み上げ）, 徒歩圏の世帯（出入口がなければ -1）, そのうち車を持てない世帯,
 /// 待っている人のうち直前の列車に乗り損ねた人, 止まる路線の数 n（最大 [`STATION_LINES`]）, 路線の添え字 × n, -1, ...,
 /// 歩いて着いた人（18 番目）, 駅まで歩いた時間の平均（時計の秒。着いた人がいなければ -1）, 見積もりとのずれ（時計の秒。
 /// 実際 − 見積もりで、負にもなる。着いた人がいなければ 0）, 徒歩圏で働く人, 直近 24 時間に乗り損ねた人]`。
@@ -1132,5 +1146,28 @@ pub(crate) mod tests {
         assert_eq!(again, found);
         // 駅のない所は空
         assert!(sim.inspect(TilePos::new(40, 30)).is_empty());
+    }
+
+    /// バス停は、駅と同じ数を出す。停まるマスを押しても、識別子でも引ける。
+    #[test]
+    fn a_bus_stop_is_inspected_like_a_station() {
+        let mut sim = Sim::new(0);
+        sim.submit(road((0, 10), (70, 10))).unwrap();
+        let (from, to) = (TilePos::new(8, 10), TilePos::new(50, 10));
+        sim.submit(Command::CreateBusLine { from, to }).unwrap();
+        let (stop, _) = sim.world().rail().bus_stops().next().unwrap();
+        let line = sim.world().rail().bus_lines().next().unwrap().0;
+        let found = sim.inspect(from);
+        assert_eq!((found[0], found[4]), (3.0, 0.0));
+        assert_eq!(found[7..10], [1.0, f64::from(line.index), -1.0]);
+        let id = [stop.index.into(), stop.generation.into()];
+        assert_eq!(found[INSPECT_LENGTH - 2..], id);
+        assert_eq!(sim.inspect_target(3.0, id[0], id[1]), found);
+        let detail = crate::inspect_station::encode(sim.world(), stop);
+        assert_eq!(detail[..4], [8.0, 10.0, 9.0, 11.0]);
+        // となりのマスは道路である
+        assert_eq!(sim.inspect(TilePos::new(12, 10))[0], 4.0);
+        sim.submit(Command::RemoveLine { line }).unwrap();
+        assert!(sim.inspect_target(3.0, id[0], id[1]).is_empty());
     }
 }

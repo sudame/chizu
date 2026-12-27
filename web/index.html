@@ -2031,7 +2031,7 @@
         margin-left: 0;
         font-size: 15px;
       }
-      /* ホームで待つ人の絵。人の形 1 つが 10 人で、赤は乗り損ねた人、薄い形は空き */
+      /* 駅やバス停で待つ人の絵。人の形 1 つが、駅では 10 人、バス停では 2 人で、赤は乗り損ねた人、薄い形は空き */
       #inspector .platform-crowd {
         display: grid;
         grid-template-columns: repeat(20, 1fr);
@@ -2157,12 +2157,29 @@
         gap: 6px;
         align-items: center;
       }
+      /* バス停の向きと距離が入るだけ、名前の列を広げる。棒の頭はどの行もそろえる */
+      #inspector .flow-body:has(.flow-way) .flow-row {
+        grid-template-columns: 142px 1fr minmax(32px, auto);
+      }
       #inspector .flow-name {
         overflow: hidden;
         text-overflow: ellipsis;
         padding: 1px 6px;
         white-space: nowrap;
         border-radius: 6px;
+      }
+      #inspector .flow-way {
+        display: flex;
+        gap: 2px;
+        align-items: center;
+        color: var(--ink-sub);
+      }
+      #inspector .flow-way i {
+        display: flex;
+      }
+      #inspector .flow-way .icon {
+        width: 12px;
+        height: 12px;
       }
       #inspector .flow-track {
         height: 10px;

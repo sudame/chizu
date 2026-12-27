@@ -141,7 +141,7 @@ import {
 import { ParkedCache, parseIndoorParked, parseParked } from "./map/parked.ts";
 import { Fingers } from "./map/pinch.ts";
 import { PlatformCrowd, parsePlatforms } from "./map/platform-crowd.ts";
-import { buildingAt, pressableAt, type TileBox } from "./map/pressable.ts";
+import { buildingAt, pressableAt, siteAt, stopNear, type TileBox } from "./map/pressable.ts";
 import {
   type CrossingMeshes,
   closedCrossingMeshes,
@@ -1659,6 +1659,22 @@ const HANDLE_GAP_REACHES = 6;
 const busHandles = () =>
   insertHandles(openLines(busNetwork, busDraft), HANDLE_GAP_REACHES * busReach());
 
+/** 駅とバス停の識別子の種類。chizu-wasm の decode_target と同じ。 */
+const STATION_TARGET = 3;
+/** 「見る」で押したバス停。 */
+function pressedBusStop(at: Tile): (typeof busNetwork.stops)[number] | null {
+  if (cursorPoint === null) {
+    return null;
+  }
+  const sites = { buildings: cityBuildings, facilities: cityFacilities, stations: railStations };
+  return stopNear(busNetwork.stops, cursorPoint, {
+    zoom: camera.zoom,
+    reach: targetReach(camera.zoom, touchScreen.matches),
+    transit: theme === "transit",
+    onSite: siteAt(at, sites) !== null,
+  });
+}
+
 /** 地図の位置 `point` でつまめる、バスの停留所か路線の途中。 */
 const busGripAt = (point: { x: number; y: number }): BusGrip | null =>
   camera.zoom < GRIP_MIN_ZOOM
@@ -2262,12 +2278,16 @@ function updatePreview(): void {
   }
   let pressable: TileBox | null = null;
   if (tool.kind === "none" && cursor !== null && pointer?.mode !== "pan") {
-    pressable = pressableAt(cursor, {
-      buildings: cityBuildings,
-      facilities: cityFacilities,
-      stations: railStations,
-      roads: roadIndex,
-    });
+    const stop = pressedBusStop(cursor);
+    pressable =
+      stop === null
+        ? pressableAt(cursor, {
+            buildings: cityBuildings,
+            facilities: cityFacilities,
+            stations: railStations,
+            roads: roadIndex,
+          })
+        : { min: stop.at, max: stop.at };
     if (pressable !== null) {
       // 押せるものを薄く縁取り、押しているあいだは濃くする
       const { min, max } = pressable;
@@ -2517,7 +2537,7 @@ function showInspected(view: InspectView | null, data: number[] = []): void {
   if (view?.kind === "station") {
     const station = parseStationDetail(data);
     inspectedDetail = station?.[stationSide] ?? null;
-    showCard(station === null ? "" : stationCard(view, station, stationSide, stationLabel));
+    showCard(station === null ? "" : stationCard(view, station, stationSide, stopLabel));
     inspectLinks.showStation(station, stationSide);
     return;
   }
@@ -2609,6 +2629,12 @@ let lineListShown = "";
 function stationLabel(min: Tile): string {
   const st = railStations.find((s) => s.min.x === min.x && s.min.y === min.y);
   return st === undefined ? "駅" : (labels.stationName(st.min, st.max) ?? "駅");
+}
+/** 駅の名前か、バス停のある通りの名前。 */
+function stopLabel(min: Tile): string {
+  return railStations.some((s) => samePlace(s.min, min))
+    ? stationLabel(min)
+    : (labels.roadNameAt(min) ?? "道路");
 }
 /** 路線の一覧を書き直す。中身が変わっていないときは、押している途中のボタンを作り直さない。 */
 function showLines(): void {
@@ -2884,7 +2910,11 @@ function clickTile(at: Tile): void {
     placeService(tool.service, at);
   } else if (tool.kind === "none") {
     // 何もないところを押すと、答えが空で返ってきてパネルが閉じる
-    inspected = { kind: "tile", x: at.x, y: at.y };
+    const stop = pressedBusStop(at);
+    inspected =
+      stop === null
+        ? { kind: "tile", x: at.x, y: at.y }
+        : { kind: "target", target: [STATION_TARGET, stop.index, stop.generation] };
     tapped = cursorPoint;
     requestInspect();
   }

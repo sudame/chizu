@@ -1,8 +1,7 @@
-//! 駅を使って着いた人の、出てきた建物、乗った駅、降りた駅、行き先の建物の控え。
+//! 列車かバスで着いた人の、出てきた建物、乗った駅、降りた駅、行き先の建物の控え。
 //!
 //! 駅ごとの乗り降りの数だけでは、どこから来てどこへ行く人なのかが分からない。降りる駅に着いた人を 1 人ずつ控え、
 //! 直近 24 時間のぶんから、駅に来る人と駅から出る人の流れを求める。読み取り用で、状態ハッシュには入れない。
-//! 駅に停まるバスだけを使った人も控える。バス停だけを使った人は、駅を通らないので控えない。
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -40,18 +39,14 @@ impl JourneyLog {
         {
             self.0.pop_front();
         }
-        let j = Journey {
+        self.0.push_back(Journey {
             at: now,
             origin: plan.origin,
             board: plan.board,
             change: plan.transfer.map(|t| (plan.alight, t.board)),
             alight: plan.transfer.map_or(plan.alight, |t| t.alight),
             goal: plan.goal,
-        };
-        let (off, on) = j.change.unwrap_or((j.board, j.alight));
-        if [j.board, off, on, j.alight].iter().any(|s| !s.is_bus()) {
-            self.0.push_back(j);
-        }
+        });
     }
 }
 
@@ -63,7 +58,7 @@ pub struct StationFlow {
     pub places: BTreeMap<BuildingId, u64>,
     /// 建物とのあいだを歩かず、この駅か、歩いて行ける別の駅で乗り換えた人。`people` は、`places` の和とこの数を足したものになる。
     pub changed: u64,
-    /// 乗った人では最後に降りた駅、降りた人では最初に乗った駅。その先がバス停なら、バスと乗り換えた駅にする。
+    /// 乗った人では最後に降りた駅、降りた人では最初に乗った駅。駅の流れでは、その先がバス停なら、バスと乗り換えた駅にする。
     /// 駅に停まるバスで直接来たか行った人では、バス停になる。
     pub stations: BTreeMap<StationId, u64>,
 }
@@ -98,9 +93,10 @@ impl Rail {
             if j.at.saturating_add(TICKS_PER_DAY) <= now.0 {
                 continue;
             }
-            // 乗り換えた先がバス停なら、乗り換えた駅までを駅の流れとする。
-            let last = j.change.map(|(off, _)| off).filter(|_| j.alight.is_bus());
-            let first = j.change.map(|(_, on)| on).filter(|_| j.board.is_bus());
+            // 駅の流れでは、乗り換えた先がバス停なら、乗り換えた駅までとする。
+            let short = |end: StationId| !id.is_bus() && end.is_bus();
+            let last = j.change.map(|(off, _)| off).filter(|_| short(j.alight));
+            let first = j.change.map(|(_, on)| on).filter(|_| short(j.board));
             if j.board == id {
                 out.boarded.add(Some(j.origin), last.unwrap_or(j.alight));
             }
@@ -169,5 +165,7 @@ mod tests {
         // 着いた駅からは、バス停でなく、列車に乗った駅が見える。
         assert_eq!(at(end).alighted.stations, [(middle, 1)].into());
         assert_eq!(at(end).alighted.places, [(building(4), 1)].into());
+        // バス停からは、最後に降りた駅が見える。
+        assert_eq!(at(bus).boarded.stations, [(end, 1)].into());
     }
 }
