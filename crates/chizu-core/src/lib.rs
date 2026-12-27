@@ -49,15 +49,15 @@ pub use movement::{
     Trips, VehicleKind, WalkAhead, WalkPath, crowd_level,
 };
 pub use network::{
-    Dir, KindChange, Lane, LaneId, LaneMode, Line, LinkId, Network, Node, NodeControl, Segment,
-    SegmentId, SegmentKind, TILE_MM, road_change_cost,
+    Dir, FlowChange, KindChange, Lane, LaneId, LaneMode, Line, LinkId, Network, Node, NodeControl,
+    Segment, SegmentId, SegmentKind, TILE_MM, road_change_cost,
 };
 pub use public_service::{PublicFacility, PublicLevels, PublicService};
 pub use rail::{
     Block, CapLimit, Fares, LineCapacity, LineFinance, LineId, RAIL_BLOCK_MAX_TILES, Rail,
-    RailLine, RailNode, RailNodeId, RailTally, RouteBlock, ShortSpan, Station, StationFlow,
-    StationFlows, StationId, Step, StepKind, TRAIN_BLOCK_LEN_MM, Track, TrackId, Train, TrainId,
-    TrainState, ZoneShare, rail_cost,
+    RailLine, RailNode, RailNodeId, RailPlan, RailTally, RouteBlock, ShortSpan, Station,
+    StationFlow, StationFlows, StationId, Step, StepKind, TRAIN_BLOCK_LEN_MM, Track, TrackId,
+    Train, TrainId, TrainState, ZoneShare, rail_cost, ramp_steps,
 };
 pub use record::{CommandLog, DecodeError, RecordedCommand, ReplayStats, SeqGap, replay};
 pub use rng::{Pcg32, RngPurpose, mix_words, rng};

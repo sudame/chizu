@@ -183,7 +183,7 @@ describe("道路の名前", () => {
     const runs = roadRuns(
       0,
       // 横の中の道路 0→10→20 と、離れた 30→40、同じ直線の大の道路
-      [0, 5, 10, 5, 2, 20, 5, 10, 5, 2, 30, 5, 40, 5, 2, 40, 5, 50, 5, 3],
+      [0, 5, 10, 5, 2, 0, 20, 5, 10, 5, 2, 0, 30, 5, 40, 5, 2, 0, 40, 5, 50, 5, 3, 0],
     );
     const medium = runs.filter((r) => r.kind === 2).map((r) => [r.ax, r.bx]);
     expect(medium).toEqual([
@@ -197,7 +197,7 @@ describe("道路の名前", () => {
   test("縦の道路は縦書き、斜めの道路は字が逆さにならない角度で置く", () => {
     const camera = { x: 20, y: 20, zoom: 10 };
     const vertical = roadCandidates(
-      roadRuns(0, [20, 0, 20, 40, 2]),
+      roadRuns(0, [20, 0, 20, 40, 2, 0]),
       camera,
       vp,
       STAGE_STANDARD,
@@ -207,7 +207,7 @@ describe("道路の名前", () => {
     expect(vertical.every((c) => c.vertical && c.angle === 0)).toBe(true);
     // 右上がりの斜め。左下から右上へ向かうので -45 度
     const angled = roadCandidates(
-      roadRuns(0, [40, 0, 0, 40, 2]),
+      roadRuns(0, [40, 0, 0, 40, 2, 0]),
       camera,
       vp,
       STAGE_STANDARD,
@@ -224,14 +224,26 @@ describe("道路の名前", () => {
   test("見えている長さが字の長さ + 40px より短い区間には置かない", () => {
     const camera = { x: 0, y: 0, zoom: 10 };
     // 「〇〇通り」は多くて 4 字で 44px、要るのは 84px。6 マス（60px）では置かない
-    const short = roadCandidates(roadRuns(0, [0, 0, 6, 0, 2]), camera, vp, STAGE_STANDARD, measure);
+    const short = roadCandidates(
+      roadRuns(0, [0, 0, 6, 0, 2, 0]),
+      camera,
+      vp,
+      STAGE_STANDARD,
+      measure,
+    );
     expect(short).toEqual([]);
-    const long = roadCandidates(roadRuns(0, [0, 0, 12, 0, 2]), camera, vp, STAGE_STANDARD, measure);
+    const long = roadCandidates(
+      roadRuns(0, [0, 0, 12, 0, 2, 0]),
+      camera,
+      vp,
+      STAGE_STANDARD,
+      measure,
+    );
     expect(long).toHaveLength(1);
   });
 
   test("長い区間は 360px ごとに繰り返し、位置は地図と一緒に動く", () => {
-    const runs = roadRuns(0, [-200, 0, 200, 0, 3]);
+    const runs = roadRuns(0, [-200, 0, 200, 0, 3, 0]);
     const at = (x: number) => roadCandidates(runs, { x, y: 0, zoom: 4 }, vp, STAGE_FAR, measure);
     const a = at(0);
     expect(a.length).toBeGreaterThanOrEqual(2);
@@ -247,9 +259,9 @@ describe("道路の名前", () => {
 
   test("道路を延ばしても、同じ位置のラベルは同じ識別子のまま残る", () => {
     const camera = { x: 0, y: 0, zoom: 4 };
-    const before = roadCandidates(roadRuns(0, [-200, 0, 100, 0, 3]), camera, vp, 0, measure);
+    const before = roadCandidates(roadRuns(0, [-200, 0, 100, 0, 3, 0]), camera, vp, 0, measure);
     const after = roadCandidates(
-      roadRuns(0, [-200, 0, 100, 0, 3, 100, 0, 300, 0, 3]),
+      roadRuns(0, [-200, 0, 100, 0, 3, 0, 100, 0, 300, 0, 3, 0]),
       camera,
       vp,
       0,
@@ -263,7 +275,7 @@ describe("道路の名前", () => {
   });
 
   test("画面の端にかかって字が収まらない位置には置かず、見えている部分の真ん中にずらさない", () => {
-    const runs = roadRuns(0, [-200, 0, 200, 0, 3]);
+    const runs = roadRuns(0, [-200, 0, 200, 0, 3, 0]);
     // 倍率 4 では、繰り返す位置は x = (k + 0.5) × 90 マスにある。x = 45 が画面の右端に来るときは出さない
     const camera = { x: 45 - 400 / 4, y: 0, zoom: 4 };
     const xs = roadCandidates(runs, camera, vp, STAGE_FAR, measure).map((c) => c.wx);
@@ -276,7 +288,7 @@ describe("道路の名前", () => {
   });
 
   test("段で出さない種類の道路には置かない", () => {
-    const runs = roadRuns(0, [0, 0, 100, 0, 1]);
+    const runs = roadRuns(0, [0, 0, 100, 0, 1, 0]);
     const camera = { x: 50, y: 0, zoom: 6 };
     expect(roadCandidates(runs, camera, vp, STAGE_STANDARD, measure)).toEqual([]);
     expect(roadCandidates(runs, camera, vp, STAGE_NEAR, measure).length).toBeGreaterThan(0);

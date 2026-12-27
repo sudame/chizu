@@ -102,6 +102,9 @@ impl SidewalkPos {
     }
 
     /// いまの網の上で、この位置を通る `mode` のリンクと、その始まりからの距離。
+    ///
+    /// 一方通行の道路では、`step` がどちらを向いていても、車を通す向きの車のリンクの上の同じ所を返す。
+    /// 建物の出入口は道路の両側にあり、`step` はその側の歩道の向きだからである。
     pub fn resolve_on(&self, net: &Network, mode: LaneMode) -> Option<(LinkId, LaneOffset)> {
         let next = shift(self.tile, self.step, 1);
         let per = step_mm(self.step);
@@ -120,6 +123,10 @@ impl SidewalkPos {
             } else {
                 return None;
             };
+            let dir = match mode {
+                LaneMode::Car => net.one_way(*s).unwrap_or(dir),
+                LaneMode::Sidewalk => dir,
+            };
             let link = LinkId {
                 segment: *s,
                 dir,
@@ -131,7 +138,13 @@ impl SidewalkPos {
                 Dir::Backward => line.len - k,
             };
             let steps = u32::try_from(steps).ok()?;
-            let offset = steps.checked_mul(per)?.checked_add(self.along.0)?;
+            let start = steps.checked_mul(per)?;
+            // 進む向きが `step` と逆のリンクでは、`along` だけ手前にある。
+            let offset = if (dir == Dir::Forward) == (n == k + 1) {
+                start.checked_add(self.along.0)?
+            } else {
+                start.checked_sub(self.along.0)?
+            };
             Some((link, LaneOffset(offset)))
         })
     }

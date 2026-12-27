@@ -57,3 +57,17 @@ export const CROSSING_WITHOUT_TRAIN: Command[] = [
   ...STATIONS_AND_TRACK,
   CROSSING_ROAD,
 ];
+
+/**
+ * 駅 2 つを高架でつなぎ、列車を走らせる街。線路は y = 30 で、x 30〜39 が上る坂、x 39〜52 が高架、x 52〜61 が下る坂である。
+ * 高架の下を、x = 42 の小さい道路と x = 48 の大きい道路が通る。
+ */
+export const VIADUCT_OVER_ROADS: Command[] = [
+  { type: "BuildRoad", from: [8, 32], to: [80, 32], kind: "Small" },
+  { type: "BuildRoad", from: [42, 20], to: [42, 44], kind: "Small" },
+  { type: "BuildRoad", from: [48, 20], to: [48, 44], kind: "Large" },
+  { type: "PlaceBuilding", kind: "Station", at: [30, 31], rotation: 2 },
+  { type: "PlaceBuilding", kind: "Station", at: [70, 31], rotation: 2 },
+  { type: "BuildElevatedRail", from: [30, 30], to: [61, 30] },
+  ...ONE_TRAIN,
+];

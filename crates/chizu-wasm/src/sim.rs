@@ -15,9 +15,9 @@ use chizu_core::world::happiness_causes::HappinessCause;
 use chizu_core::zone::ZONE_DEPTH;
 use chizu_core::{
     ApplyOutcome, BuildingId, CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Command, CommandLog, DenyReason,
-    GameTime, Layer, Line, LineFinance, LineId, NodeControl, RouteBlock, SegmentKind, ServiceKind,
-    SiteBlock, SitePreview, StateHasher, TerrainTiles, Tick, TilePos, TileRect, TileUse, World,
-    Zone, terrain,
+    Dir, GameTime, Heading, Layer, Line, LineFinance, LineId, NodeControl, RouteBlock, SegmentId,
+    SegmentKind, ServiceKind, SiteBlock, SitePreview, StateHasher, TerrainTiles, Tick, TilePos,
+    TileRect, TileUse, World, Zone, terrain,
 };
 
 use crate::rail_course::RailCourse;
@@ -130,6 +130,8 @@ pub struct Sim {
     rail_course_version: u64,
     /// バスの路線が通る道の控え。`(線路と駅の版, 道)` で、版が変わったときだけ求め直す。
     bus_routes: std::cell::RefCell<Option<(u64, crate::buses::Routes)>>,
+    /// 欄を開いている道路の、変えられる向きの控え。`((道路網の版, 区間), 向き)` で、どちらかが変わったときだけ求め直す。
+    road_ways: Cell<Option<((u64, SegmentId), crate::inspect_road::Ways)>>,
     /// 取り消しとやり直しのための控え。状態にも保存データにも入れない。
     history: History,
     /// 取り消しとやり直しで街を差し替えた回数。中核の版は差し替えると前の値に戻りうるので、画面向けの版に混ぜる。
@@ -192,6 +194,7 @@ impl Sim {
             rail_course_key: None,
             rail_course_version: 0,
             bus_routes: std::cell::RefCell::new(None),
+            road_ways: Cell::new(None),
             history: History::default(),
             epoch: 0,
             edge_signatures: BTreeMap::new(),
@@ -243,6 +246,7 @@ impl Sim {
         if matches!(
             command,
             Command::BuildRail { .. }
+                | Command::BuildElevatedRail { .. }
                 | Command::Bulldoze { .. }
                 | Command::PlaceBuilding { .. }
                 | Command::CreateLine { .. }
@@ -260,7 +264,9 @@ impl Sim {
                 command,
                 Command::BuildRoad { .. }
                     | Command::UpgradeRoad { .. }
+                    | Command::SetOneWay { .. }
                     | Command::SetCrosswalk { .. }
+                    | Command::SetTurnLane { .. }
             )
         {
             self.rail_revision += 1;
@@ -560,8 +566,8 @@ impl Sim {
         self.screen_version(self.world.network().version())
     }
 
-    /// 道路の区間を、1 本につき `[a の x, a の y, b の x, b の y, 種類]` の 5 つの数で返す。
-    /// 種類は [`segment_kind_code`] の番号である。
+    /// 道路の区間を、1 本につき `[a の x, a の y, b の x, b の y, 種類, 車の通る向き]` の 6 つの数で返す。
+    /// 種類は [`segment_kind_code`] の番号、車の通る向きは [`flow_code`] の番号である。
     /// 座標はマスの座標で、JS の数で誤差なく表せる範囲にある。
     pub fn road_segments(&self) -> Vec<f64> {
         let network = self.world.network();
@@ -573,7 +579,10 @@ impl Sim {
                 [line.start.x, line.start.y, end.x, end.y]
                     .map(|v| v as f64)
                     .into_iter()
-                    .chain([f64::from(segment_kind_code(segment.kind))]),
+                    .chain([
+                        f64::from(segment_kind_code(segment.kind)),
+                        f64::from(flow_code(network.one_way(id))),
+                    ]),
             );
         }
         out
@@ -581,7 +590,7 @@ impl Sim {
 
     /// 信号の腕を、1 本につき `[ノードの x, ノードの y, 腕の向きの x, 腕の向きの y, 灯火]` の 5 つの数で返す。
     /// 腕の向きはノードから出ていく 1 歩で、灯火は `Light` の値（0 が青、1 が黄、2 が赤）である。
-    /// 灯火は、直前に進めた tick に効いた段階を表す。ノードの ID、区間の ID の順に並べる。
+    /// 車が出ていくだけの一方通行の腕は入れない。灯火は、直前に進めた tick に効いた段階を表す。ノードの ID、区間の ID の順に並べる。
     pub fn signal_lights(&self) -> Vec<f64> {
         let net = self.world.network();
         let lights = self.world.trips().lights();
@@ -592,6 +601,16 @@ impl Sim {
             }
             let t = node.tile();
             for ((dx, dy), light) in lights.arm_lights(net, id) {
+                // 車が出ていくだけの一方通行の腕には、灯火を見る車がいない
+                let leaves = Heading::of_step((dx, dy))
+                    .and_then(|h| net.arm_segment(id, h))
+                    .is_some_and(|s| {
+                        let away = net.segment(s).is_some_and(|row| row.a == id);
+                        net.one_way(s).is_some_and(|d| (d == Dir::Forward) == away)
+                    });
+                if leaves {
+                    continue;
+                }
                 out.extend([t.x, t.y, dx, dy].map(|v| v as f64));
                 out.push(f64::from(light as u8));
             }
@@ -793,9 +812,33 @@ impl Sim {
 
     /// 押したものに関わる人の内訳と線を、[`crate::inspect_detail::encode`] の形の数で返す。消えていたり読めなければ空。
     pub fn inspect_detail(&self, kind: f64, a: f64, b: f64) -> Vec<f64> {
-        crate::inspect::decode_target(kind, a, b)
-            .map(|t| crate::inspect_detail::encode(&self.world, t))
-            .unwrap_or_default()
+        match crate::inspect::decode_target(kind, a, b) {
+            Some(crate::inspect::Target::Road(id)) => {
+                crate::inspect_road::encode(&self.world, id, &self.road_ways(id))
+            }
+            Some(t) => crate::inspect_detail::encode(&self.world, t),
+            None => Vec::new(),
+        }
+    }
+
+    fn road_ways(&self, id: SegmentId) -> crate::inspect_road::Ways {
+        let key = (self.screen_version(self.world.network().version()), id);
+        if let Some((k, ways)) = self.road_ways.get()
+            && k == key
+        {
+            return ways;
+        }
+        let ways = crate::inspect_road::ways(&self.world, id);
+        self.road_ways.set(Some((key, ways)));
+        ways
+    }
+
+    /// 両端のマスが `a` と `b` の道路の様子（[`crate::inspect_road::road_between`]）。なければ空。
+    pub fn inspect_road(&self, a: TilePos, b: TilePos) -> Vec<f64> {
+        let found = crate::inspect_road::road_between(&self.world, a, b).and_then(|id| {
+            crate::inspect::inspect_target(&self.world, crate::inspect::Target::Road(id))
+        });
+        crate::inspect::encode(found)
     }
 
     /// 長方形を取り壊したときに消えるものを、状態を変えずに求める。範囲が世界の外なら空。
@@ -891,7 +934,8 @@ impl Sim {
     }
 
     /// 線路を、1 本につき `[a の x, a の y, b の x, b の y, 駅の線路か（0 か 1）, a の端で円弧に譲る長さ, b の端で円弧に
-    /// 譲る長さ]` の 7 つの数で返す。座標は端のノードのマスで、線路は複線の 1 組である。
+    /// 譲る長さ, 高さの番号]` の 8 つの数で返す。座標は端のノードのマスで、線路は複線の 1 組である。
+    /// 高さの番号は [`level_code`] にある。
     pub fn rail_tracks(&mut self) -> Vec<f64> {
         self.rail_course();
         let rail = self.world.rail();
@@ -902,6 +946,7 @@ impl Sim {
             out.extend([line.start.x, line.start.y, end.x, end.y].map(|v| v as f64));
             out.push(f64::from(u8::from(track.station.is_some())));
             out.extend(self.rail_course.cut(rail, id));
+            out.push(f64::from(level_code(rail, id)));
         }
         out
     }
@@ -958,7 +1003,7 @@ impl Sim {
     /// 2 のとき、区画の枠, 路線の分, 枠を分けるほかの路線の数,
     /// 折り返せる本数を区画の分け直しで抑えているか（0 か 1）, 1 のとき、区画の枠, 路線の分, 枠を分けるほかの路線の数]`
     /// の 26 個の数に、駅ごとの `[敷地の min の x, y]` と、
-    /// 線路ごとの `[a の x, y, b の x, y]` と、理由に挙げる路線ごとの `[添え字, 世代]` を続けて返す。
+    /// 線路ごとの `[a の x, y, b の x, y, 高さの番号]` と、理由に挙げる路線ごとの `[添え字, 世代]` を続けて返す。
     /// 理由に挙げる路線は、上限が 0 の路線が進路を共有するほかの路線である。上限が 0 でなければ 0 本にする。
     /// 線路は進路に出てくるものを、重ならないよう最初に出てきた順に並べる。駅は路線の順である。
     /// 路線の添え字と世代は、路線のコマンドで路線を指すのにそのまま使う。
@@ -973,7 +1018,8 @@ impl Sim {
                     && let Some(l) = rail.track_line(step.track)
                 {
                     let e = l.end();
-                    tracks.push([l.start.x, l.start.y, e.x, e.y]);
+                    let level = i64::from(level_code(rail, step.track));
+                    tracks.push([l.start.x, l.start.y, e.x, e.y, level]);
                 }
             }
             let stations: Vec<[i64; 2]> = line
@@ -1224,25 +1270,36 @@ impl Sim {
         crate::buses::probe(&self.world, at, moving)
     }
 
-    /// 線路を `from` から `to` に引けるかを、状態を変えずに調べる。引けないときは理由の文を、
-    /// 引けるなら `None` を返し、どちらも建設費を添える。直線の形が正しくないときの建設費は 0 である。
-    pub fn rail_probe(&self, from: TilePos, to: TilePos) -> (Option<String>, i64) {
+    /// 線路を `from` から `to` に、地上か高架（`high`）で引けるかを、状態を変えずに調べる。引けないときは理由の文を、
+    /// 引けるなら `None` を返し、どちらも建設費と、始点の側と終点の側の坂の長さ（歩数。坂にならなければ 0）を添える。
+    /// 線が坂より短くても、要る長さを返す。直線の形が正しくないときは、どれも 0 である。
+    pub fn rail_probe(
+        &self,
+        from: TilePos,
+        to: TilePos,
+        high: bool,
+    ) -> (Option<String>, i64, [u32; 2]) {
         let Ok(line) = Line::between(from, to) else {
             return (
                 Some("線路は縦横か 45 度の直線で、1,024 マスまで引ける".to_string()),
                 0,
+                [0; 2],
             );
         };
-        let cost = chizu_core::rail::rail_cost(&line).0;
-        match self.world.check_build_rail(&line) {
-            Ok(_) => (None, cost),
+        let layer = if high { Layer::Elevated } else { Layer::Ground };
+        let plan = self.world.rail().plan_rail(&line, layer);
+        let steps = chizu_core::ramp_steps(line.is_diagonal()) as u32;
+        let ramps = plan.ramps.map(|r| if r { steps } else { 0 });
+        let cost = plan.cost().0;
+        match self.world.check_rail_plan(&plan) {
+            Ok(_) => (None, cost, ramps),
             Err(reason) => {
                 let command = chizu_core::Command::BuildRail { from, to };
                 let detail = self
                     .world
                     .crossing_denial(&command)
                     .filter(|d| d.reason == reason);
-                (Some(deny_text_at(reason, detail)), cost)
+                (Some(deny_text_at(reason, detail)), cost, ramps)
             }
         }
     }
@@ -1640,6 +1697,14 @@ impl Sim {
     }
 }
 
+/// 画面に渡す、線路 `id` の高さの番号。a の端が高架なら 1、b の端が高架なら 2 を足す。坂は片方だけが立つ。
+fn level_code(rail: &chizu_core::Rail, id: chizu_core::rail::TrackId) -> u8 {
+    rail.track(id).map_or(0, |t| {
+        let high = |n| rail.node(n).is_some_and(|n| n.layer == Layer::Elevated);
+        u8::from(high(t.a)) | u8::from(high(t.b)) << 1
+    })
+}
+
 /// 画面に渡す区間の種類の番号。小、中、大の道路は 1〜3、高速道路は 4、バス通りは 5 にする。
 pub fn segment_kind_code(kind: SegmentKind) -> u8 {
     match kind {
@@ -1648,6 +1713,15 @@ pub fn segment_kind_code(kind: SegmentKind) -> u8 {
         SegmentKind::Road(chizu_core::RoadKind::Large) => 3,
         SegmentKind::Highway => 4,
         SegmentKind::Road(chizu_core::RoadKind::Bus) => 5,
+    }
+}
+
+/// 画面に渡す、区間の車の通る向きの番号。両方の向きに通れば 0、端 a から b への一方通行は 1、b から a へは -1 にする。
+pub fn flow_code(one_way: Option<Dir>) -> i8 {
+    match one_way {
+        None => 0,
+        Some(Dir::Forward) => 1,
+        Some(Dir::Backward) => -1,
     }
 }
 
@@ -1701,8 +1775,16 @@ pub fn deny_text(reason: DenyReason) -> &'static str {
         DenyReason::AlreadyBuilt => "名所は街に 1 つだけで、もう建っている",
         DenyReason::NoBusRoad => "バスは道路に停まる",
         DenyReason::NoBusStopSpace => "交差点か踏切に近く、バスが停まれない",
+        DenyReason::NoTurnLaneArm => {
+            "その向きには、右折レーンを作れない（右へ曲がれる道がないか、手前が短いか、高速道路である）"
+        }
+        DenyReason::TurnLaneUnchanged => "右折レーンはもうその状態になっている",
         DenyReason::NoBusRoute => "バスが走れる道がない",
         DenyReason::TooFewStops => "バスの停留所が 2 つ要る",
+        DenyReason::RampTooShort => "坂の長さが足りない",
+        DenyReason::RampBlocked => "坂に道路か線路がかかる",
+        DenyReason::OneWayUnchanged => "道路はもうその向きになっている",
+        DenyReason::OneWayTraps => "車が出られないか、入れない所ができる",
     }
 }
 
@@ -1747,6 +1829,7 @@ pub fn deny_text_on(reason: DenyReason, site: &SitePreview) -> String {
             SiteBlock::Crossing => Some("踏切"),
             SiteBlock::Facility => Some("ほかの施設"),
             SiteBlock::Station => Some("駅"),
+            SiteBlock::Viaduct => Some("高架"),
         })
         .collect();
     if reason != DenyReason::Occupied || names.is_empty() {
@@ -2405,7 +2488,7 @@ mod tests {
         sim.submit(road((0, 10), (30, 10))).unwrap();
         let money = sim.world().money();
         // 空き地に引ける線路は、理由がなく、中核の建設費と同じ額になる
-        let (reason, cost) = sim.rail_probe(TilePos::new(2, 4), TilePos::new(12, 4));
+        let (reason, cost, _) = sim.rail_probe(TilePos::new(2, 4), TilePos::new(12, 4), false);
         assert_eq!(reason, None);
         assert_eq!(
             cost,
@@ -2415,22 +2498,50 @@ mod tests {
             .0
         );
         // 道路に沿う線路は断る。道路の区間の途中を横切る線路は踏切になる
-        let (reason, _) = sim.rail_probe(TilePos::new(5, 10), TilePos::new(15, 10));
+        let (reason, _, _) = sim.rail_probe(TilePos::new(5, 10), TilePos::new(15, 10), false);
         assert_eq!(reason.as_deref(), Some(deny_text(DenyReason::Occupied)));
-        let (reason, _) = sim.rail_probe(TilePos::new(5, 6), TilePos::new(5, 14));
+        let (reason, _, _) = sim.rail_probe(TilePos::new(5, 6), TilePos::new(5, 14), false);
         assert_eq!(reason, None);
         // 道路の端（ノード）で始まる線路は、踏切のマスにノードを置くので断る
-        let (reason, _) = sim.rail_probe(TilePos::new(0, 10), TilePos::new(0, 14));
+        let (reason, _, _) = sim.rail_probe(TilePos::new(0, 10), TilePos::new(0, 14), false);
         assert_eq!(
             reason.as_deref(),
             Some(deny_text(DenyReason::NodeOnCrossing))
         );
         // 直線でない指定は形の誤りとして断り、建設費は 0
-        let (reason, cost) = sim.rail_probe(TilePos::new(0, 0), TilePos::new(5, 2));
+        let (reason, cost, _) = sim.rail_probe(TilePos::new(0, 0), TilePos::new(5, 2), false);
         assert!(reason.is_some());
         assert_eq!(cost, 0);
         assert_eq!(sim.world().money(), money);
         assert_eq!(sim.world().rail().tracks().count(), 0);
+    }
+
+    /// 高架の線路は、坂になる端と、地上より高い建設費を引く前に示し、引いたあとは高さの番号が付く。
+    #[test]
+    fn elevated_rails_carry_their_ramps_and_levels() {
+        let mut sim = Sim::new(0);
+        let t = TilePos::new;
+        sim.submit(road((16, 0), (16, 20))).unwrap();
+        sim.submit(Command::BuildRail {
+            from: t(0, 8),
+            to: t(4, 8),
+        })
+        .unwrap();
+        let (from, to) = (t(4, 8), t(24, 8));
+        let (reason, cost, ramps) = sim.rail_probe(from, to, true);
+        assert_eq!((reason, cost, ramps), (None, 20 * 1500, [9, 0]));
+        let (reason, _, ramps) = sim.rail_probe(from, t(10, 8), true);
+        assert_eq!(reason.as_deref(), Some(deny_text(DenyReason::RampTooShort)));
+        assert_eq!(ramps, [9, 0]);
+        let before = sim.rail_revision();
+        sim.submit(Command::BuildElevatedRail { from, to }).unwrap();
+        assert!(sim.rail_revision() > before);
+        let levels: Vec<f64> = sim
+            .rail_tracks()
+            .chunks(8)
+            .map(|c| if c[0] > c[2] { -c[7] } else { c[7] })
+            .collect();
+        assert_eq!(levels, [0.0, 2.0, 3.0]);
     }
 
     #[test]
@@ -2439,7 +2550,7 @@ mod tests {
         sim.submit(road((0, 10), (30, 10))).unwrap();
         sim.submit(road((20, 0), (20, 20))).unwrap();
         // 交差点 (20, 10) の隣の踏切になる線路は、近い交差点のマスを文に添えて断る
-        let (reason, _) = sim.rail_probe(TilePos::new(10, 11), TilePos::new(30, 11));
+        let (reason, _, _) = sim.rail_probe(TilePos::new(10, 11), TilePos::new(30, 11), false);
         let reason = reason.expect("断る");
         assert!(
             reason.starts_with(deny_text(DenyReason::CrossingNearJunction)),
@@ -2450,7 +2561,7 @@ mod tests {
             "{reason}"
         );
         // 1 マス挟めば引ける
-        let (reason, _) = sim.rail_probe(TilePos::new(10, 12), TilePos::new(30, 12));
+        let (reason, _, _) = sim.rail_probe(TilePos::new(10, 12), TilePos::new(30, 12), false);
         assert_eq!(reason, None);
     }
 
@@ -2497,7 +2608,7 @@ mod tests {
         assert_eq!(data[18], 1.0);
         assert_eq!(&data[19..26], &[0.0; 7]);
         // 見出し 26 個、駅 2 つ、線路 n 本のあとに理由の路線が続かない
-        assert_eq!(data.len(), 26 + 4 + data[10] as usize * 4);
+        assert_eq!(data.len(), 26 + 4 + data[10] as usize * 5);
     }
 
     #[test]
@@ -2521,8 +2632,8 @@ mod tests {
         assert!(sim.rail_revision() > before);
         // 駅の線路と外の線路の 2 本で、駅の線路だけ印が立つ
         let tracks = sim.rail_tracks();
-        assert_eq!(tracks.len(), 14);
-        assert_eq!(tracks.iter().skip(4).step_by(7).sum::<f64>(), 1.0);
+        assert_eq!(tracks.len(), 16);
+        assert_eq!(tracks.iter().skip(4).step_by(8).sum::<f64>(), 1.0);
         // 駅の敷地と道路へ向かう向き
         let stations = sim.rail_stations();
         assert_eq!(&stations[..6], &[3.0, 7.0, 12.0, 9.0, 0.0, 1.0]);
@@ -3005,8 +3116,11 @@ mod tests {
         assert!(sim.world().money() < money);
         // 外部接続の高速道路は最初からあるので、引いた道路はそのあとに並ぶ
         let segments = sim.road_segments();
-        assert_eq!(segments[4], 4.0);
-        assert_eq!(segments[segments.len() - 5..], [0.0, 0.0, 4.0, 0.0, 1.0]);
+        assert_eq!(segments[4..6], [4.0, 0.0]);
+        assert_eq!(
+            segments[segments.len() - 6..],
+            [0.0, 0.0, 4.0, 0.0, 1.0, 0.0]
+        );
         let nodes = sim.road_nodes();
         assert_eq!(
             nodes[nodes.len() - 10..],

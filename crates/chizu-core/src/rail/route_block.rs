@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BinaryHeap};
 
 use super::line::Vertex;
 use super::{Rail, RailNodeId};
+use crate::chunk::Layer;
 use crate::command::Command;
 use crate::network::Dir;
 use crate::tile::TilePos;
@@ -150,12 +151,17 @@ impl Rail {
 
     /// マス `end` が線路の行き止まりで、45 度までの曲がりで `toward` のほうへ延ばせるか。
     fn opens_toward(&self, end: TilePos, toward: TilePos) -> bool {
-        let Some(n) = self.node_at(end) else {
-            return false;
-        };
+        [Layer::Ground, Layer::Elevated]
+            .into_iter()
+            .filter_map(|layer| self.node_on(layer, end))
+            .any(|n| self.node_opens_toward(n, toward))
+    }
+
+    fn node_opens_toward(&self, n: RailNodeId, toward: TilePos) -> bool {
         let [only] = self.nodes[n].tracks[..] else {
             return false;
         };
+        let end = self.nodes[n].tile;
         let track = &self.tracks[only];
         let other = self.nodes[if track.a == n { track.b } else { track.a }].tile;
         let (ox, oy) = ((end.x - other.x).signum(), (end.y - other.y).signum());

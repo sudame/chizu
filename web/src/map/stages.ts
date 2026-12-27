@@ -17,6 +17,8 @@ export const BLOCK_BAND: Band = [3, 5];
 export const DETAIL_BAND: Band = [10, 14];
 /** 低い段階の住宅の、屋根の棟の線が現れる幅。 */
 export const RIDGE_BAND: Band = [16, 20];
+/** 一方通行の矢印が現れる幅。矢印は画面で 10px を下回らないので、道路が細い引きでは描かない。 */
+export const ONE_WAY_BAND: Band = [5, 8];
 /** 車と人が現れる幅。 */
 export const MOVER_BAND: Band = [12, 16];
 /**
@@ -57,6 +59,8 @@ export type StageWeights = {
   nearTrees: number;
   /** 低い段階の住宅の、棟の線の濃さ。16 から現れ、細部がそろうと寄棟の屋根の線に替わって 0 になる。 */
   ridges: number;
+  /** 一方通行の矢印の濃さ。 */
+  oneWay: number;
   /** 車と人の濃さ。 */
   movers: number;
   /** 電気や水道が届いていない印の濃さ。引きでは描かない。 */
@@ -81,6 +85,7 @@ export function stageWeights(zoom: number): StageWeights {
     detail,
     nearTrees: showsNear(zoom) ? detail : 0,
     ridges: showsNear(zoom) ? weight(RIDGE_BAND, zoom) : 0,
+    oneWay: weight(ONE_WAY_BAND, zoom),
     movers: showsMovers(zoom) ? weight(MOVER_BAND, zoom) : 0,
     marks: block,
     trafficFree: weight(TRAFFIC_FREE_BAND, zoom),

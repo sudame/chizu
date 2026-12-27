@@ -19,7 +19,7 @@ import { Geometry, roadDrawOrder, VERTEX_FLOATS } from "./roads.ts";
 
 describe("線路と駅の数の並び", () => {
   test("線路は両端のマスと駅の線路かと、円弧に譲る長さを読む", () => {
-    expect(parseTracks([3, 8, 12, 8, 1, 0, 0, 12, 8, 20, 8, 0, 0, 2])).toEqual([
+    expect(parseTracks([3, 8, 12, 8, 1, 0, 0, 0, 12, 8, 20, 8, 0, 0, 2, 0])).toEqual([
       { a: { x: 3, y: 8 }, b: { x: 12, y: 8 }, station: true, cutA: 0, cutB: 0 },
       { a: { x: 12, y: 8 }, b: { x: 20, y: 8 }, station: false, cutA: 0, cutB: 2 },
     ]);
@@ -119,14 +119,52 @@ describe("駅の敷地の座標", () => {
 });
 
 describe("線路と駅の頂点", () => {
-  const tracks = parseTracks([3, 8, 12, 8, 1, 0, 0, 12, 8, 20, 8, 0, 0, 0]);
+  const tracks = parseTracks([3, 8, 12, 8, 1, 0, 0, 0, 12, 8, 20, 8, 0, 0, 0, 0]);
   const stations = parseStations([3, 7, 12, 9, 0, 1, 10, 10, 1, 0, 0, 0]);
 
   test("線路も駅もなければ、どれも空である", () => {
     const empty = railMeshes([], []);
-    for (const mesh of Object.values(empty)) {
+    const { high, ...ground } = empty;
+    for (const mesh of [...Object.values(ground), ...Object.values(high)]) {
       expect(mesh.vertexCount).toBe(0);
     }
+  });
+
+  test("高架と坂は、地上と分けたメッシュに、下を途切れさせる縁を付けて描く", () => {
+    // 地上 (0,0)〜(4,0)、上る坂 (4,0)〜(13,0)、高架 (13,0)〜(30,0)
+    const m = railMeshes(
+      parseTracks([
+        ...[0, 0, 4, 0, 0, 0, 0, 0],
+        ...[4, 0, 13, 0, 0, 0, 0, 2],
+        ...[13, 0, 30, 0, 0, 0, 0, 3],
+      ]),
+      [],
+    );
+    const ground = railMeshes(parseTracks([0, 0, 4, 0, 0, 0, 0, 0]), []);
+    expect(m.rails.vertexCount).toBe(ground.rails.vertexCount);
+    expect(m.high.rails.vertexCount).toBe(2 * ground.rails.vertexCount);
+    // 縁の張り出しは、坂の下の端で 0、高架で最大になる
+    const data = m.high.mid.build();
+    const extra = (x: number) => {
+      const out: number[] = [];
+      for (let i = 0; i + VERTEX_FLOATS <= data.length; i += VERTEX_FLOATS) {
+        if (Math.abs((data[i] ?? 0) - x) < 1e-6) {
+          out.push(data[i + 10] ?? 0);
+        }
+      }
+      return Math.max(...out);
+    };
+    expect(extra(4.5)).toBe(0);
+    expect(extra(13.5)).toBeGreaterThan(1);
+    expect(extra(30.5)).toBeCloseTo(extra(13.5), 6);
+  });
+
+  test("同じマスの地上と高架の端は、つながらない", () => {
+    // (10,0) で地上の行き止まりと高架の行き止まりが重なっても、どちらも行き止まりとして伸ばす
+    const ground = [0, 0, 10, 0, 0, 0, 0, 0];
+    const alone = railMeshes(parseTracks(ground), []);
+    const both = railMeshes(parseTracks([...ground, 10, 0, 10, 9, 0, 0, 0, 3]), []);
+    expect(both.bed.vertexCount).toBe(alone.bed.vertexCount);
   });
 
   test("線路があれば、段ごとの頂点が作られ、駅がなければ駅の頂点はない", () => {
@@ -190,14 +228,14 @@ describe("曲がり角と分岐のつなぎ目", () => {
 
   test("曲がり角の中心線は、角の内側を通る", () => {
     // (0,0) から東へ (8,0)、そこから南東へ (14,6) の 45 度の曲がり
-    const m = railMeshes(parseTracks([0, 0, 8, 0, 0, 0, 3, 8, 0, 14, 6, 0, 3, 0]), []);
+    const m = railMeshes(parseTracks([0, 0, 8, 0, 0, 0, 3, 0, 8, 0, 14, 6, 0, 3, 0, 0]), []);
     const near = points(m.bed).map(([x, y]) => Math.hypot(x - 8.5, y - 0.5));
     // 角から円弧までの距離は、譲る長さ × tan(22.5 度の半分)
     expect(Math.min(...near)).toBeCloseTo(3 * Math.tan(Math.PI / 16), 3);
   });
 
   test("まっすぐにつながる 2 本には、丸みを足さない", () => {
-    const straight = parseTracks([0, 0, 5, 0, 0, 0, 0, 5, 0, 9, 0, 0, 0, 0]);
+    const straight = parseTracks([0, 0, 5, 0, 0, 0, 0, 0, 5, 0, 9, 0, 0, 0, 0, 0]);
     for (const [, y] of points(railMeshes(straight, []).bed)) {
       expect(y).toBeCloseTo(0.5, 6);
     }
@@ -207,6 +245,22 @@ describe("曲がり角と分岐のつなぎ目", () => {
     const line = parseCrossovers([3, 0, 0, 2, 0.2, 4, 0.4]);
     expect(line).toHaveLength(1);
     expect(railMeshes([], [], line).rails.vertexCount).toBe(2 * 2 * 6);
+  });
+
+  test("坂の上のわたり線は、床版に隠れないよう高架のレールと一緒に描く", () => {
+    const line = parseCrossovers([3, 1, 0.3, 2, 0.5, 4, 0.7]);
+    const ramp = parseTracks([0, 0, 9, 0, 0, 0, 0, 2]);
+    const [plain, crossed] = [railMeshes(ramp, []), railMeshes(ramp, [], line)];
+    expect(crossed.rails.vertexCount).toBe(0);
+    expect(crossed.high.rails.vertexCount).toBe(plain.high.rails.vertexCount + 2 * 2 * 6);
+  });
+
+  test("地上のわたり線は、上を斜めに横切る高架には描かない", () => {
+    const line = parseCrossovers([3, 1, 5.3, 3, 5.5, 5, 5.7]);
+    const above = parseTracks([-7, -5, 13, 15, 0, 0, 0, 3]);
+    const [plain, crossed] = [railMeshes(above, []), railMeshes(above, [], line)];
+    expect(crossed.high.rails.vertexCount).toBe(plain.high.rails.vertexCount);
+    expect(crossed.rails.vertexCount).toBe(2 * 2 * 6);
   });
 });
 
