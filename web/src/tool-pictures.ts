@@ -15,7 +15,7 @@ import {
   roadStyle,
   zoneGroundColor,
 } from "./map/roads.ts";
-import type { ServiceInfo } from "./map/tools.ts";
+import { earningsNote, landmarkEarnings, type ServiceInfo } from "./map/tools.ts";
 import { SERVICE_NAMES, type ServiceName, serviceCode } from "./protocol/messages.ts";
 import { lockedUntil } from "./unlocks.ts";
 
@@ -369,6 +369,16 @@ export function drawToolPictures(
     const known = SERVICE_NAMES.find((s) => tool === `service-${s}`);
     if (services === null || known === undefined) {
       continue;
+    }
+    const effect = landmarkEarnings(known);
+    if (effect !== null && button.querySelector(".tool-effect") === null) {
+      // 街じゅうの稼ぎを増やす名所は、建物の絵だけでは効き目が分からないので、何が何倍になるかを添える
+      const mark = document.createElement("span");
+      mark.className = "tool-effect";
+      mark.role = "img";
+      mark.ariaLabel = earningsNote(effect);
+      mark.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#${effect.icon}" /></svg>×${effect.times}`;
+      button.append(mark);
     }
     let price = button.querySelector<HTMLElement>(".tool-price");
     if (price === null) {
