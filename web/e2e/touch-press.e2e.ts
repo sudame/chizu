@@ -1,7 +1,8 @@
 // 指で押したときの選び方。細い道路のそばを押しても、その道路を選ぶ。
 
-import { pickTool } from "../scripts/ui.ts";
-import { ROAD } from "./cities.ts";
+import type { Page } from "@playwright/test";
+import { openHudDetails, pickTool } from "../scripts/ui.ts";
+import { ROAD, WITH_UTILITIES } from "./cities.ts";
 import { expect, test } from "./fixtures.ts";
 
 test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
@@ -57,4 +58,36 @@ test("見る道具で道路のそばを押すと、道路の欄が開く", async
   const road = await game.screenOf(32.5, 32.5);
   await page.touchscreen.tap(road.x, road.y - 14);
   await expect(page.locator("#inspector")).toBeVisible();
+});
+
+/** 36px に足りないボタン。 */
+const smallButtons = (page: Page, area: string) =>
+  page.locator(`${area} :is(button, summary):visible`).evaluateAll((all) =>
+    all.flatMap((el) => {
+      const { width, height } = el.getBoundingClientRect();
+      return Math.min(width, height) < 36
+        ? [`${el.ariaLabel ?? el.textContent} ${width}×${height}`]
+        : [];
+    }),
+  );
+
+test("指では、欄の中の閉じるボタンと上げ下げのボタンも、押しやすい大きさになる", async ({
+  page,
+  game,
+}) => {
+  await game.open(
+    [...WITH_UTILITIES, { type: "PlaceBuilding", kind: "ParkingLot", at: [55, 31], rotation: 2 }],
+    1,
+  );
+  await game.clickTile(55, 31);
+  await expect(page.locator("[data-lot-fee-value]")).toBeVisible();
+  expect(await smallButtons(page, "#inspector")).toEqual([]);
+  await page.locator("#inspector-close").tap();
+  await expect(page.locator("#inspector")).toBeHidden();
+  await openHudDetails(page);
+  await expect(page.locator("#hud-details #save-open")).toBeVisible();
+  expect(await smallButtons(page, "#hud-details")).toEqual([]);
+  await page.locator("#layers-open").tap();
+  await expect(page.locator("#legend summary")).toBeVisible();
+  expect(await smallButtons(page, "#layer-panel")).toEqual([]);
 });
