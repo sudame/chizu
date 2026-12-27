@@ -1,5 +1,5 @@
 import { pickNext, pickStall } from "./growth-notice.ts";
-import { BUY_POWER_FIX, fixTarget, type NoticeLook, noticeLook } from "./notice-look.ts";
+import { BUY_POWER_FIX, fixTarget, foldCut, type NoticeLook, noticeLook } from "./notice-look.ts";
 import { toolName, toolPictureOf } from "./tool-pictures.ts";
 
 // 通知センター。警告の知らせを、画面の隅の鐘の印と数の印、押すと開く一覧にまとめる。
@@ -17,6 +17,8 @@ export type Notice = {
   key: string;
   headline: string;
   details: string[];
+  /** 絵の並びでは勧めるが、いまは出さない道具（data-tool の名前）。ほかの知らせの手で直るとき。 */
+  without?: string[];
   jump: {
     label: string;
     targets: Target[];
@@ -337,7 +339,11 @@ export function setupNoticeCenter(
   };
 
   const refresh = () => {
-    const all = [...sources.values()].flat();
+    const given = [...sources.values()].flat();
+    // つなぐ知らせを閉じていたら、まとめた知らせまで見えなくならないよう、まとめない
+    const cut = given.find((n) => n.id === "cut");
+    const closed = cut !== undefined && memory.dismissed.get("cut")?.key === cut.key;
+    const all = closed ? given : foldCut(given);
     const result = reconcile(memory, all, now());
     memory = result.memory;
     const ids = new Set(result.visible.map((n) => n.id));

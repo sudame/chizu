@@ -39,11 +39,16 @@ const RAIL: Readonly<Record<string, NoticeLook>> = {
 };
 
 /** 知らせの種類と状態から、見た目を決める。key の形は、知らせを作る側（growth-notice.ts など）が決める。 */
-export function noticeLook({ id, key, details }: Pick<Notice, "id" | "key" | "details">) {
+export function noticeLook({
+  id,
+  key,
+  details,
+  without = [],
+}: Pick<Notice, "id" | "key" | "details" | "without">) {
   const look = (level: NoticeLook["level"], icons: string[], tools: string[]): NoticeLook => ({
     level,
     icons,
-    tools,
+    tools: tools.filter((t) => !without.includes(t)),
   });
   switch (id) {
     case "utility": {
@@ -78,11 +83,47 @@ export function noticeLook({ id, key, details }: Pick<Notice, "id" | "key" | "de
       return look("bad", ["i-coin"], []);
     case "fire":
       return look("low", ["i-fire"], ["service-FireHouse"]);
-    case "cut":
-      return look("bad", ["i-road"], ["road-Small"]);
+    case "cut": {
+      // 道路につなげば、切れている施設の分の電気や水道が届く
+      const kinds = key.split(",");
+      const { icons } = supply(kinds.includes("1"), kinds.includes("2"));
+      return look("bad", ["i-road", ...icons], ["road-Small"]);
+    }
     default:
       return RAIL[id] ?? look("low", ["i-bell"], []);
   }
+}
+
+/**
+ * 道路から切れた施設があるときは、つなぐ知らせを先頭に出し、足りない資源の施設を建てる手をほかの知らせから外す。
+ * 切れた施設をつなげば足りるのに、新しい施設を建てさせないためである。外して手がなくなる知らせは、
+ * 切れたことの結果なので、つなぐ知らせの詳しい文に見出しを移してまとめる。
+ */
+export function foldCut(notices: readonly Notice[]): Notice[] {
+  const cut = notices.find((n) => n.id === "cut");
+  if (cut === undefined) {
+    return [...notices];
+  }
+  const kinds = cut.key.split(",");
+  const without = [
+    ...(kinds.includes("1") ? ["service-PowerPlant", BUY_POWER_FIX] : []),
+    ...(kinds.includes("2") ? ["service-WaterPump"] : []),
+  ];
+  const folded: string[] = [];
+  const rest = notices.flatMap((n): Notice[] => {
+    if (n.id === "cut") {
+      return [];
+    }
+    if (n.id !== "utility" && n.id !== "stall") {
+      return [n];
+    }
+    if (noticeLook(n).tools.every((t) => without.includes(t))) {
+      folded.push(n.headline);
+      return [];
+    }
+    return [{ ...n, without }];
+  });
+  return [{ ...cut, details: [...cut.details, ...folded] }, ...rest];
 }
 
 /** 直す道具で移る先。前に移った先がその道具で直せるなら留まり、なければ直せる最初の所にする。 */

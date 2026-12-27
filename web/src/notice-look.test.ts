@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { BUY_POWER_REASON } from "./city-panel.ts";
 import { growthNotices, type Isolated } from "./growth-notice.ts";
-import { BUY_POWER_FIX, fixTarget, noticeLook } from "./notice-look.ts";
+import { BUY_POWER_FIX, fixTarget, foldCut, noticeLook } from "./notice-look.ts";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const block = (blocked: number, noPower: number, noWater: number) => ({
@@ -86,4 +86,42 @@ test("電気を買う政策を勧める知らせには、政策へ移るボタ�
     "service-PowerPlant",
     BUY_POWER_FIX,
   ]);
+});
+
+describe("foldCut", () => {
+  const n = (id: string, key: string, headline = id, details: string[] = []) => ({
+    id,
+    key,
+    headline,
+    details,
+    jump: null,
+  });
+  const dark = n("utility", "short:x", "届いていない建物", [
+    "電気が 5 足りない。発電所を足す",
+    "水道が 5 足りない。浄水場を足す",
+    BUY_POWER_REASON,
+  ]);
+  const stall = n("stall", "true:true:1");
+  const lot = n("lot", "0");
+
+  test("発電所と浄水場が切れていれば、つなぐ知らせに 1 つにまとめて先頭に出す", () => {
+    const out = foldCut([dark, stall, lot, n("cut", "1,2", "切れている", ["つなぐ"])]);
+    expect(out.map((x) => x.id)).toEqual(["cut", "lot"]);
+    expect(out[0]?.details).toEqual(["つなぐ", "届いていない建物", "stall"]);
+    expect(out[0] && noticeLook(out[0])).toEqual({
+      level: "bad",
+      icons: ["i-road", "i-bolt", "i-drop"],
+      tools: ["road-Small"],
+    });
+  });
+
+  test("切れていないほうの施設は、建てる手を残す", () => {
+    const out = foldCut([dark, n("cut", "1")]);
+    expect(out.map((x) => x.id)).toEqual(["cut", "utility"]);
+    expect(out[1] && noticeLook(out[1]).tools).toEqual(["service-WaterPump"]);
+  });
+
+  test("切れた施設がなければ、そのまま返す", () => {
+    expect(foldCut([dark, stall])).toEqual([dark, stall]);
+  });
 });

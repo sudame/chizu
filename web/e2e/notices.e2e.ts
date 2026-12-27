@@ -112,6 +112,27 @@ test("道路を失って孤立した浄水場を知らせ、押すとそこへ�
     .toBeLessThan(8);
 });
 
+test("発電所と浄水場が道路から切れているときは、建てる代わりに、つなぐ手だけを勧める", async ({
+  page,
+  game,
+}) => {
+  const cutOff: Command[] = [
+    { type: "BuildRoad", from: [52, 12], to: [62, 12], kind: "Small" },
+    { type: "PlaceBuilding", kind: "WaterPump", at: [53, 13], rotation: 0 },
+    { type: "PlaceBuilding", kind: "PowerPlant", at: [57, 13], rotation: 0 },
+  ];
+  await game.open([...WITHOUT_UTILITIES, ...cutOff], 1, UNTIL_HOMES);
+  await expect(notice(page, "cut")).toBeAttached();
+  await expect(notice(page, "stall")).toHaveCount(0);
+  await expect(notice(page, "utility")).toHaveCount(0);
+  await page.locator("#notice-bell").click();
+  await notice(page, "cut")
+    .getByRole("button", { name: /道具を持つ/ })
+    .click();
+  await expect(game.map).toHaveAttribute("data-tool", "road-Small");
+  await expect.poll(async () => (await game.camera()).y).toBeLessThan(20);
+});
+
 test("人口の節目に届くと、もらえるものが絵で出て、土地の枠を押すと土地の道具を持つ", async ({
   page,
   game,

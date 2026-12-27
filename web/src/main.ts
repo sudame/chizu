@@ -32,6 +32,7 @@ import { setupGhostBar } from "./ghost-bar.ts";
 import {
   carlessByFee,
   growthNotices,
+  type Isolated,
   type LotShortageSince,
   parseCarless,
   parseGrowthBlocks,
@@ -275,11 +276,13 @@ import { paintableRuns, snapZoneToRoad, type ZoneGround } from "./map/zone-snap.
 import { setupNoticeCenter } from "./notice-center.ts";
 import { BUY_POWER_FIX } from "./notice-look.ts";
 import {
+  CONNECT_TOOL,
   type Overview,
   parseOverview,
   renderHappinessCauses,
   renderOverview,
   setCarlessByFee,
+  setCutFacilities,
   setupHappinessParts,
   watchOverview,
 } from "./overview.ts";
@@ -706,17 +709,30 @@ function showPolicy(policy: PolicyName, byKeyboard: boolean): void {
     row?.querySelector("button")?.focus({ preventScroll: true });
   }
 }
+/** 街の道路網から切れている施設。 */
+let isolated: Isolated[] = [];
+/** マスの真ん中へカメラを動かす。拡大率は変えない。 */
+function centerOn(x: number, y: number): void {
+  stopGlide();
+  camera.x = x + 0.5;
+  camera.y = y + 0.5;
+}
 setupHappinessParts((fix) => {
   const byKeyboard = document.activeElement?.matches(":focus-visible") === true;
   if (narrowScreen.matches) {
     // 詳細の欄は狭い画面で地図を覆うので、道具や収支に移ったら閉じる
     element<HTMLElement>("#hud-toggle").click();
   }
-  if (fix.kind === "tool") {
-    pickToolByName(fix.tool);
+  if (fix.kind === "tool" || fix.kind === "connect") {
+    const name = fix.kind === "tool" ? fix.tool : CONNECT_TOOL;
+    const at = fix.kind === "connect" ? isolated.find((f) => f.kind === fix.facility) : undefined;
+    if (at !== undefined) {
+      centerOn(at.x, at.y);
+    }
+    pickToolByName(name);
     if (narrowScreen.matches && byKeyboard) {
       // 閉じた欄の中にあったフォーカスを、道具の帯へ移す
-      menuToggleOf(fix.tool)?.focus();
+      menuToggleOf(name)?.focus();
     }
   } else if (fix.kind === "finance" && element<HTMLElement>("#finance").hidden) {
     element<HTMLElement>("#finance-toggle").click();
@@ -737,7 +753,7 @@ for (const toggle of document.querySelectorAll<HTMLButtonElement>("button[data-m
 }
 popovers.add(element<HTMLElement>("#layers-open"), element<HTMLElement>("#layer-panel"));
 popovers.add(element<HTMLElement>("#finance-toggle"), element<HTMLElement>("#finance"));
-// 警告の知らせは通知センターにまとめる。「移る」を押すと、止まっている区画のマスの真ん中へカメラを動かす。拡大率は変えない
+// 警告の知らせは通知センターにまとめる。
 const noticePopover = popovers.add(
   element<HTMLElement>("#notice-bell"),
   element<HTMLElement>("#notice-panel"),
@@ -748,11 +764,7 @@ let milestone = 0;
 // 知らせの覚えに使う、overview で届いた最後のゲームの tick
 let latestTick = 0;
 const noticeCenter = setupNoticeCenter(
-  (x, y) => {
-    stopGlide();
-    camera.x = x + 0.5;
-    camera.y = y + 0.5;
-  },
+  centerOn,
   () => noticePopover.open(),
   () => noticePopover.isOpen(),
   () => latestTick,
@@ -3828,12 +3840,14 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     refreshProbe(message.tick);
     const carless = parseCarless(message.carless);
     setCarlessByFee(carlessByFee(carless));
+    isolated = parseIsolated(message.isolated);
+    setCutFacilities(isolated.map((f) => f.kind));
     noticeCenter.set(
       "growth",
       growthNotices(
         parseGrowthBlocks(message.overview),
         parseStalls(message.stalls),
-        parseIsolated(message.isolated),
+        isolated,
         persistedLotShortage(lotShortageSince, message.tick),
         parseParkingShortage(message.parkingShortage),
         carless,

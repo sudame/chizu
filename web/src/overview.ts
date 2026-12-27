@@ -300,15 +300,24 @@ function causeRow(c: CauseRow, widest: number): HTMLLIElement {
 /** 理由の手立てを押したときにすること。 */
 let applyFix: (fix: CauseFix) => void = () => {};
 
+/** 切れた施設をつなぐのに持つ道具。 */
+export const CONNECT_TOOL = "road-Small";
+
 let feeTooHigh = false;
 /** 車を持てない理由が料金かどうかを受け取る。手立ての絵が変わる。 */
 export function setCarlessByFee(byFee: boolean): void {
   feeTooHigh = byFee;
 }
 
+let cutKinds: readonly number[] = [];
+/** 道路から切れている施設の種類の値を受け取る。電気と水道の手立ての絵が変わる。 */
+export function setCutFacilities(kinds: readonly number[]): void {
+  cutKinds = [...new Set(kinds)].sort();
+}
+
 /** 行の終わりに置く手立ての絵。道具と収支は押せるボタンにし、手立てがなければ空けておく。 */
 function fixButton(c: CauseRow): HTMLElement {
-  const fix = causeFix(c.name, c.effect, feeTooHigh);
+  const fix = causeFix(c.name, c.effect, feeTooHigh, cutKinds);
   if (fix === null || fix.kind === "jobs") {
     const mark = document.createElement("span");
     mark.className = "cause-fix";
@@ -324,9 +333,18 @@ function fixButton(c: CauseRow): HTMLElement {
   button.type = "button";
   button.className = "cause-fix";
   button.dataset.fix = c.name;
-  button.title = fix.kind === "finance" ? "収支を開く" : `${toolName(fix.tool)}の道具を持つ`;
+  button.title =
+    fix.kind === "finance"
+      ? "収支を開く"
+      : fix.kind === "connect"
+        ? "道路から切れた施設へ移り、つなぐ道路の道具を持つ"
+        : `${toolName(fix.tool)}の道具を持つ`;
   button.ariaLabel = button.title;
-  button.append(fix.kind === "finance" ? smallIcon("coin") : toolPictureOf(fix.tool));
+  button.append(
+    fix.kind === "finance"
+      ? smallIcon("coin")
+      : toolPictureOf(fix.kind === "connect" ? CONNECT_TOOL : fix.tool),
+  );
   button.addEventListener("click", () => applyFix(fix));
   return button;
 }
@@ -348,6 +366,7 @@ function renderCauses(): void {
   const key = JSON.stringify([
     openPart,
     feeTooHigh,
+    cutKinds,
     rows.map((r) => [r.label, signedPoints(r.effect), r.citizens, r.change?.toFixed(1)]),
   ]);
   if (key === causesShown) {
