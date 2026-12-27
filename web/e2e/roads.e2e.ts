@@ -100,7 +100,7 @@ test("交差点に信号を置くと、腕ごとの灯火が描かれる", async
   await game.open(T_JUNCTION, 1);
   await pickTool(page, "signal-on");
   const result = await game.outcomeOf(() => game.clickTile(30, 32));
-  expect(result).toMatchObject({ command: "SetSignal", outcome: "Applied" });
+  expect(result).toMatchObject({ command: "SetSignal", outcome: "Applied", text: "信号を置いた" });
   await expect(game.map).toHaveAttribute("data-signal-arms", "3");
 });
 
@@ -122,7 +122,7 @@ test("信号を外すと、灯火が描かれなくなる", async ({ page, game 
   await expect(game.map).toHaveAttribute("data-signal-arms", "3");
   await pickTool(page, "signal-off");
   const result = await game.outcomeOf(() => game.clickTile(30, 32));
-  expect(result.outcome).toBe("Applied");
+  expect(result).toMatchObject({ outcome: "Applied", text: "信号を外した" });
   await expect(game.map).toHaveAttribute("data-signal-arms", "0");
 });
 
@@ -146,7 +146,11 @@ test("交差点の腕の横断歩道を外せる", async ({ page, game }) => {
   await expect(game.map).toHaveAttribute("data-removed-crosswalks", "0");
   await pickTool(page, "crosswalk-off");
   const result = await game.outcomeOf(() => clickNorthCrosswalk(game));
-  expect(result).toMatchObject({ command: "SetCrosswalk", outcome: "Applied" });
+  expect(result).toMatchObject({
+    command: "SetCrosswalk",
+    outcome: "Applied",
+    text: "横断歩道を外した",
+  });
   await expect(game.map).toHaveAttribute("data-removed-crosswalks", "1");
 });
 
@@ -155,7 +159,7 @@ test("外した横断歩道を戻せる", async ({ page, game }) => {
   await expect(game.map).toHaveAttribute("data-removed-crosswalks", "1");
   await pickTool(page, "crosswalk-on");
   const result = await game.outcomeOf(() => clickNorthCrosswalk(game));
-  expect(result.outcome).toBe("Applied");
+  expect(result).toMatchObject({ outcome: "Applied", text: "横断歩道を戻した" });
   await expect(game.map).toHaveAttribute("data-removed-crosswalks", "0");
 });
 
@@ -173,7 +177,11 @@ test("交差点の腕を押すと、費用を払って右折レーンが付き�
   // 西の腕の右には道がなく、作れるのは東と北の腕だけである
   await expect(game.map).toHaveAttribute("data-turn-lane-targets", "2");
   const result = await game.outcomeOf(() => clickEastTurnLane(game));
-  expect(result).toMatchObject({ command: "SetTurnLane", outcome: "Applied" });
+  expect(result).toMatchObject({
+    command: "SetTurnLane",
+    outcome: "Applied",
+    text: "右折レーンを足した",
+  });
   await expect(game.map).toHaveAttribute("data-turn-lanes", "1");
   await expect(game.map).toHaveAttribute("data-turn-lane-targets", "1");
   await expect(page.locator("#hud")).toHaveAttribute("data-money", String(money - 1500));
@@ -184,7 +192,7 @@ test("右折レーンを外せる", async ({ page, game }) => {
   await expect(game.map).toHaveAttribute("data-turn-lanes", "1");
   await pickTool(page, "turn-lane-off");
   const result = await game.outcomeOf(() => clickEastTurnLane(game));
-  expect(result.outcome).toBe("Applied");
+  expect(result).toMatchObject({ outcome: "Applied", text: "右折レーンを外した" });
   await expect(game.map).toHaveAttribute("data-turn-lanes", "0");
 });
 
