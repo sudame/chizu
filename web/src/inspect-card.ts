@@ -13,7 +13,7 @@ import {
 import { GLYPH_PATHS } from "./map/facility-symbols.ts";
 import { facilityStyle } from "./map/palette.ts";
 import { patchMarkup } from "./patch-dom.ts";
-import { SERVICE_NAMES } from "./protocol/messages.ts";
+import { isPark, SERVICE_NAMES } from "./protocol/messages.ts";
 
 export const n = (v: number) => v.toLocaleString("ja-JP");
 const percent = (v: number, max: number) =>
@@ -259,6 +259,9 @@ function facilityCard(view: FacilityView, d: InspectDetail | null): string {
     body.push(
       `<div class="places">${stat(name as string, n(view.capacity), `${title}の供給量`)}</div>`,
     );
+  }
+  if (d !== null && isPark(view.service)) {
+    body.push(`<div class="places">${stat("walk", n(d.customers), "いま遊びに来ている人")}</div>`);
   }
   if (d !== null && d.links.length > 0) {
     body.push(
