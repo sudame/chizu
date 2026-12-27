@@ -81,13 +81,20 @@ function submit(sim: Simulation, id: number, command: CommandMessage): void {
   }
 }
 
+type Report = {
+  seq: number;
+  outcome: Outcome;
+  reason?: string;
+  railGaps?: number[];
+  railTurns?: number[];
+};
+
 function sendOutcomes(sim: Simulation): void {
-  for (const report of sim.take_reports() as { seq: number; outcome: Outcome; reason?: string }[]) {
+  for (const report of sim.take_reports() as Report[]) {
     const id = pending.get(report.seq);
     pending.delete(report.seq);
     if (id !== undefined) {
-      const { seq, outcome, reason } = report;
-      reply({ kind: "outcome", id, seq, outcome, reason });
+      reply({ kind: "outcome", id, ...report });
     }
   }
 }
@@ -340,6 +347,7 @@ function moveInHistory(sim: Simulation, action: "undo" | "redo"): void {
     | undefined;
   if (command !== undefined) {
     sendHistory(sim, { action, command, from, to: sim.current_tick() });
+    sendRailStats(sim, performance.now(), true);
   }
   sendAfterChange(sim);
 }
@@ -463,6 +471,10 @@ self.addEventListener("message", async (event: MessageEvent<MainToWorker>) => {
         // 適用はその場で済むので、止めているときも結果と道路をすぐ返す
         submit(sim, message.id, message.command);
         sendAfterChange(sim);
+        if (message.command.kind === "SetLineFare") {
+          // 押した運賃を、間引きを待たずに路線の一覧へ返す
+          sendRailStats(sim, performance.now(), true);
+        }
         break;
       case "undo":
       case "redo":

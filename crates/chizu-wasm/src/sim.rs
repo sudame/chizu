@@ -15,8 +15,9 @@ use chizu_core::world::happiness_causes::HappinessCause;
 use chizu_core::zone::ZONE_DEPTH;
 use chizu_core::{
     ApplyOutcome, BuildingId, CHUNK_AREA, CHUNK_SIDE, ChunkCoord, Command, CommandLog, DenyReason,
-    GameTime, Layer, Line, NodeControl, SegmentKind, ServiceKind, SiteBlock, SitePreview,
-    StateHasher, TerrainTiles, Tick, TilePos, TileRect, TileUse, World, Zone, terrain,
+    GameTime, Layer, Line, LineFinance, LineId, NodeControl, RouteBlock, SegmentKind, ServiceKind,
+    SiteBlock, SitePreview, StateHasher, TerrainTiles, Tick, TilePos, TileRect, TileUse, World,
+    Zone, terrain,
 };
 
 use crate::rail_course::RailCourse;
@@ -39,7 +40,7 @@ pub const CARLESS_AREAS: usize = 10;
 /// [`Sim::rail_stats`] の先頭の見出しの数と、駅 1 つ、路線 1 本の数の個数。画面の側の `RAIL_STATS_*` と合わせる。
 pub const RAIL_STATS_HEADER: usize = 4;
 pub const RAIL_STATS_STATION: usize = 18;
-pub const RAIL_STATS_LINE: usize = 9;
+pub const RAIL_STATS_LINE: usize = 14;
 
 /// [`Sim::city_stats`] が返す数のうち、固定の並びの個数。そのあとに需要の内訳が続く。
 /// 画面の側は `city-stats-layout.json` から読むので、変えたら `CHIZU_UPDATE_LAYOUT=1 cargo test -p chizu-wasm` で書き直す。
@@ -142,6 +143,22 @@ pub struct Report {
     pub outcome: ApplyOutcome,
     /// 画面に添える文。断った理由か、塗り残しの理由か、施設を置いて消えた建物の数。
     pub note: Option<String>,
+    /// 路線を引けなかったときの、線路が途切れた所か、向きを変えないと通れない所。
+    pub route_block: Option<RouteBlock>,
+}
+
+/// 路線 `id` の `[運賃, 自分の運賃を決めているか（0 か 1）, 直近 24 時間の運賃の収入, 1 日の維持費, 直近 24 時間に乗った人]`。
+pub(crate) fn line_money(world: &World, finances: &[LineFinance], id: LineId) -> [f64; 5] {
+    let rail = world.rail();
+    let money = finances.iter().find(|f| f.line == id);
+    let [fares, upkeep] = money.map_or([0; 2], |f| [f.fares.0, f.upkeep.0]);
+    [
+        f64::from(rail.fares().of(id)),
+        f64::from(u8::from(rail.fares().own(id).is_some())),
+        fares as f64,
+        upkeep as f64,
+        rail.ride_tally().line_last_day(id, world.tick()).0 as f64,
+    ]
 }
 
 impl Sim {
@@ -276,14 +293,25 @@ impl Sim {
             self.history.push(before);
         }
         let site = site.unwrap_or_default();
+        let route_block = (outcome == ApplyOutcome::Denied(DenyReason::RailNoRoute))
+            .then(|| self.world.rail().route_block(&command))
+            .flatten();
         let note = match outcome {
             ApplyOutcome::Applied => demolished_text(&site),
+            ApplyOutcome::Denied(DenyReason::RailNoRoute) => {
+                Some(route_block_text(route_block.as_ref()).to_string())
+            }
             ApplyOutcome::Denied(reason) | ApplyOutcome::AppliedPartly(reason) => {
                 Some(deny_text_on(reason, &site))
             }
             ApplyOutcome::Rejected | ApplyOutcome::NotImplemented => None,
         };
-        self.reports.push(Report { seq, outcome, note });
+        self.reports.push(Report {
+            seq,
+            outcome,
+            note,
+            route_block,
+        });
         Ok(seq)
     }
 
@@ -1028,7 +1056,8 @@ impl Sim {
     /// 徒歩圏の世帯のうち、ほかの駅の徒歩圏にも入る世帯]`、
     /// 路線ごとに [`RAIL_STATS_LINE`] 個の
     /// `[添え字, 世代, いちばん混んだ列車の乗車率（‰）, 乗った人（積み上げ）, 待っている人, 乗りきれず人が残った（駅、向き）の数,
-    /// 列車に乗っている人, 走っている列車, 通る線路の数]` を並べ、最後に、路線ごとに、通る線路ごとのいまの時間帯の
+    /// 列車に乗っている人, 走っている列車, 通る線路の数, 運賃, 自分の運賃を決めているか（0 か 1）,
+    /// 直近 24 時間の運賃の収入, 1 日の維持費, 直近 24 時間に乗った人]` を並べ、最後に、路線ごとに、通る線路ごとのいまの時間帯の
     /// ふだんの乗車率（‰。乗りきれない人がいれば 1,000 を超える）を並べる。線路の順は [`Sim::rail_lines`] と同じである。
     /// 状態は変えない。
     pub fn rail_stats(&self) -> Vec<f64> {
@@ -1069,6 +1098,7 @@ impl Sim {
             ]);
         }
         let mut crowds = Vec::new();
+        let finances = rail.line_finances(self.world.tick());
         for (id, _) in rail.lines() {
             let running = rail.trains().filter(|(_, t)| t.line == id).count();
             let tracks = rail.track_crowds(id, self.world.tick());
@@ -1099,6 +1129,7 @@ impl Sim {
                 running as f64,
                 tracks.len() as f64,
             ]);
+            out.extend(line_money(&self.world, &finances, id));
         }
         out.extend(crowds);
         out
@@ -1412,7 +1443,7 @@ impl Sim {
         out.push(f64::from(chizu_core::command::MAX_PARKING_FEE));
         out.push(f.parking_fees.0 as f64);
         out.push(f.rail_upkeep.0 as f64);
-        out.push(f64::from(self.world.rail().fare()));
+        out.push(f64::from(self.world.rail().fares().city()));
         out.push(f64::from(chizu_core::rail::MAX_FARE));
         out.push(f.fares.0 as f64);
         out.push(f.park_upkeep.0 as f64);
@@ -1693,6 +1724,15 @@ pub fn deny_text_at(reason: DenyReason, detail: Option<chizu_core::CrossingDenia
         "{text}（踏切になるマス ({}, {})、{what} ({}, {})）",
         crossing.x, crossing.y, near.x, near.y
     )
+}
+
+/// 路線を引けなかった理由の文。線路が途切れているのか、向きを変えないと通れないのかを分ける。
+fn route_block_text(block: Option<&RouteBlock>) -> &'static str {
+    match block {
+        Some(RouteBlock::Gaps(_)) => "線路が途切れている",
+        Some(RouteBlock::Turns(_)) => "線路の途中で折り返すか、急に曲がらないと届かない",
+        None => deny_text(DenyReason::RailNoRoute),
+    }
 }
 
 /// `deny_text` を、施設の敷地で何に重なったかまで書いた文にする。重なりで断ったのでなければ `deny_text` と同じである。

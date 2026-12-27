@@ -919,6 +919,30 @@ fn act_creates_a_bus_line_and_observe_and_map_show_it() {
     );
 }
 
+/// 線路が途切れていて路線を引けないと、途切れた所の両端を返す。
+#[test]
+fn act_reports_where_the_rail_is_broken() {
+    let dir = session("agent-rail-gap");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "0"]);
+    let cmds = write(
+        &dir.join("g.json"),
+        r#"[{"type":"BuildRoad","from":[0,10],"to":[70,10],"kind":"Small"},
+            {"type":"PlaceBuilding","kind":"Station","at":[12,9],"rotation":2},
+            {"type":"PlaceBuilding","kind":"Station","at":[62,9],"rotation":2},
+            {"type":"BuildRail","from":[12,8],"to":[40,8]},
+            {"type":"CreateLine","from":{"index":0,"generation":0},"to":{"index":1,"generation":0}}]"#,
+    );
+    let acted = json(&cli(&["agent", "act", d, &cmds]));
+    let denied = &acted["results"][4];
+    assert_eq!(denied["reason"], "RailNoRoute", "{acted}");
+    assert_eq!(
+        denied["railGaps"],
+        serde_json::json!([{"from": [40, 8], "to": [53, 8]}]),
+        "{acted}"
+    );
+}
+
 /// ほかの路線を走れなくする路線は断る。上限が 0 の路線は observe の capReason に理由が出て、
 /// 線路を取り壊して走れなくなった路線は act の haltedLines に出る。
 #[test]
@@ -2831,6 +2855,45 @@ fn act_sets_the_fare() {
     let seen = json(&cli(&["agent", "observe", d]));
     assert_eq!(seen["rail"]["fare"], 12);
     assert_eq!(seen["sinceLastObserve"]["changes"]["rail.fare"]["delta"], 7);
+}
+
+/// act で路線ごとの運賃を決め、observe に路線の運賃と収支が出る。null で街の運賃に戻る。
+#[test]
+fn act_sets_the_fare_of_a_line() {
+    let dir = session("agent-line-fare");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "8"]);
+    let act = |name: &str, commands: &str| {
+        let file = write(&dir.join(name), commands);
+        json(&cli(&["agent", "act", d, &file]))
+    };
+    let built = act(
+        "build.json",
+        r#"[{"type":"BuildRoad","from":[0,10],"to":[60,10],"kind":"Small"},
+            {"type":"CreateBusLine","from":[8,10],"to":[50,10]}]"#,
+    );
+    assert_eq!(built["results"][1]["outcome"], "Applied", "{built}");
+    let line = || json(&cli(&["agent", "observe", d]))["bus"]["lines"][0].clone();
+    let before = line();
+    assert_eq!(
+        (&before["fare"], &before["ownFare"]),
+        (&5.into(), &serde_json::Value::Null)
+    );
+    assert_eq!(before["fares24h"], 0);
+    // まだ走っていないので、バス停 2 つの分だけである。
+    assert_eq!(before["upkeepPerDay"], 10);
+    assert_eq!(before["netPerDay"], -10);
+    let set = |fare: &str| {
+        format!(
+            r#"[{{"type":"SetLineFare","line":{},"fare":{fare}}}]"#,
+            before["id"]
+        )
+    };
+    assert_eq!(act("a.json", &set("8"))["results"][0]["outcome"], "Applied");
+    let own = line();
+    assert_eq!((&own["fare"], &own["ownFare"]), (&8.into(), &8.into()));
+    act("b.json", &set("null"));
+    assert_eq!(line()["ownFare"], serde_json::Value::Null);
 }
 
 /// 道路を引いて踏切が増え、線路が割れて路線の cap が下がると、その道路の結果の loweredLines に前と後の cap が出る。
