@@ -43,11 +43,17 @@ describe("主題図の絵と物差し", () => {
     }
   });
 
-  test("段は、最初と最後だけに言葉を添える 1 本の物差しになり、ほかの項目は入らない", () => {
+  test("段は、種類ごとに、最初と最後だけに言葉を添える 1 本の物差しになり、ほかの項目は入らない", () => {
     const items = themeLegend("parking", 8, null);
-    expect(items.map((i) => i.scale)).toEqual([undefined, "first", "middle", "middle", "last"]);
+    const [home, lot] = [
+      ["first", "middle", "last"],
+      ["first", "middle", "middle", "last"],
+    ];
+    expect(items.map((i) => i.scale)).toEqual([...home, ...lot]);
     expect(items.map((i) => i.short)).toEqual([
+      "車を持てない 少ない",
       undefined,
+      "とても多い",
       "駐車場 空き",
       undefined,
       undefined,
@@ -193,32 +199,24 @@ describe("主題図の凡例", () => {
 });
 
 describe("駐車場の主題図", () => {
-  test("車を持てない世帯の家と、共同の駐車場の埋まり具合の 4 段を凡例に出す", () => {
+  test("車を持てない世帯の多さの 3 段と、共同の駐車場の埋まり具合の 4 段を凡例に出す", () => {
     const items = themeLegend("parking", 8, null);
     expect(items.map((i) => i.label)).toEqual([
-      "車を持てない世帯の家",
+      "車を持てない世帯：少ない",
+      "車を持てない世帯：多い",
+      "車を持てない世帯：とても多い",
       "共同の駐車場：半分に満たない",
       "共同の駐車場：半分以上",
       "共同の駐車場：8 割以上",
       "共同の駐車場：満車",
     ]);
-    expect(items[0]?.kind).toBe("hatch");
-    expect(items.slice(1).every((i) => i.kind === "fill")).toBe(true);
-    // 埋まり具合は色の違いだけでなく、段ごとに濃くなる
-    const colors = items.slice(1).map((i) => i.color);
-    expect(new Set(colors).size).toBe(4);
+    expect(items.every((i) => i.kind === "fill")).toBe(true);
+    expect(new Set(items.map((i) => i.color)).size).toBe(7);
   });
 
   test("駐車場の値の塗り方は chizu-wasm の値の並びと同じ", () => {
     const layer = DATA_LAYERS.find((l) => l.code === PARKING_LAYER);
-    expect(layer?.styles.map((s) => s.kind)).toEqual([
-      "none",
-      "hatch",
-      "fill",
-      "fill",
-      "fill",
-      "fill",
-    ]);
+    expect(layer?.styles.map((s) => s.kind)).toEqual(["none", ...Array(7).fill("fill")]);
     // 色の表の長さに収まる
     expect(layer?.styles.length ?? 0).toBeLessThanOrEqual(PALETTE_SIZE);
   });
