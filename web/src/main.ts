@@ -2909,7 +2909,12 @@ for (const button of toolButtons) {
     const name = button.dataset.tool ?? "none";
     const need = TOOL_NEEDS[name];
     if (need !== undefined && button.hasAttribute("data-idle")) {
+      const byKeyboard = button.matches(":focus-visible");
       pickToolByName(need);
+      if (byKeyboard) {
+        // 2 段目が閉じるので、中にあったフォーカスを、代わりの道具の入口へ移す
+        element<HTMLElement>('button[data-menu="service"]').focus();
+      }
       showToolMessage(button.title);
       return;
     }
