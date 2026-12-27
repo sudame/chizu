@@ -1,7 +1,7 @@
 import { chooseLayer, pickSpeed, pickTool } from "../scripts/ui.ts";
 import { ROAD } from "./cities.ts";
 import { expect, test } from "./fixtures.ts";
-import { TRAIN_RUNNING, TWO_STATIONS } from "./rail-cities.ts";
+import { TRAIN_RUNNING, TWO_STATIONS, TWO_STATIONS_WITH_GAP } from "./rail-cities.ts";
 
 test("駅のない街で路線の道具を押すと、先に置く駅の道具を持つ", async ({ page, game }) => {
   await game.open([ROAD], 16);
@@ -20,6 +20,32 @@ test("駅を 2 つ押すと、本数 0 の路線ができる", async ({ page, ga
   await expect(game.map).toHaveAttribute("data-rail-lines", "1");
   await expect(page.locator("#line-list li")).toHaveAttribute("data-trains", "0");
   await expect(game.map).toHaveAttribute("data-drawn-train-cars", "0");
+});
+
+test("線路が途切れていて路線を引けないと、途切れた所を地図に示し、つなぐと消える", async ({
+  page,
+  game,
+}) => {
+  await game.open(TWO_STATIONS_WITH_GAP, 16);
+  await pickTool(page, "line");
+  await game.clickTile(25, 30);
+  await game.hoverTile(45, 30);
+  await game.clickTile(45, 30);
+  const breaks = page.locator("#rail-breaks");
+  await expect(breaks).toHaveAttribute("data-gaps", "34,30,41,30");
+  await expect(game.map).toHaveAttribute("data-rail-lines", "0");
+  // つなぎに行くあいだも残り、つなぐと消える
+  await pickTool(page, "rail");
+  await expect(breaks).toHaveAttribute("data-gaps", "34,30,41,30");
+  await game.clickTile(34, 30);
+  await game.hoverTile(41, 30);
+  await game.clickTile(41, 30);
+  await expect(breaks).toHaveAttribute("data-gaps", "");
+  await pickTool(page, "line");
+  await game.clickTile(25, 30);
+  await game.hoverTile(45, 30);
+  await game.clickTile(45, 30);
+  await expect(game.map).toHaveAttribute("data-rail-lines", "1");
 });
 
 test("＋を押すと本数が増え、4 両の列車が走る", async ({ page, game }) => {

@@ -2,7 +2,7 @@
 // 数の読み方と文言は Vitest で確かめられる。
 
 import { formatFee, PendingFee } from "./finance.ts";
-import { lineName } from "./map/lines.ts";
+import { BUS_ID, lineName } from "./map/lines.ts";
 import { landmarkEarnings, PARK_RADIUS } from "./map/tools.ts";
 import {
   type InspectQuery,
@@ -436,7 +436,7 @@ export function describeInspect(view: InspectView): InspectText {
     if (view.missed > 0) {
       rows.push({ label: "乗り損ねた人", value: `${n(view.missed)} 人` });
     }
-    return { title: SERVICE_LABEL.Station, rows };
+    return { title: view.target[1] >= BUS_ID ? "バス停" : SERVICE_LABEL.Station, rows };
   }
   if (view.kind === "facility") {
     const upkeep = { label: "維持費", value: `${n(view.upkeepPerDay)} / 日` };

@@ -151,6 +151,8 @@ import {
   fingerTile,
   type PressableCity,
   pressableAt,
+  siteAt,
+  stopNear,
   type TileBox,
 } from "./map/pressable.ts";
 import {
@@ -171,7 +173,7 @@ import {
 import { type NodeCuts, nodeCuts } from "./map/rail-course.ts";
 import { type Ramps, railHeightMarks, rampReach, rampsFit } from "./map/rail-preview.ts";
 import { MapRenderer } from "./map/renderer.ts";
-import { Glide, revealShift } from "./map/reveal.ts";
+import { centerShift, Glide, revealShift } from "./map/reveal.ts";
 import {
   type BuildingMeshes,
   buildingEdgeColor,
@@ -268,10 +270,13 @@ import {
 import { TrafficLines } from "./map/traffic.ts";
 import { trainCarTiles } from "./map/trains.ts";
 import {
+  BUS_STOP_PX,
+  busStopRadius,
   householdsText,
   parseRailStats,
   parseStationProbe,
   type RailStats,
+  stationKey,
   tileCenter,
   transitMeshes,
   transitTexts,
@@ -315,6 +320,7 @@ import {
   type ZoneName,
 } from "./protocol/messages.ts";
 import { type SnapshotHeader, SnapshotReader } from "./protocol/snapshot.ts";
+import { breakCenters, parseRailBreaks, type RailBreaks, setupRailBreaks } from "./rail-breaks.ts";
 import { GaveUpWindow, RecentRides, railNotices } from "./rail-notice.ts";
 import { parseRoadProbe, RoadProbeGate, roadProbeText } from "./road-probe.ts";
 import { type SaveLook, setupSaves } from "./save/main-side.ts";
@@ -519,6 +525,7 @@ const fireMarks = setupFireMarks(
   (at) => buildingAt(cityBuildings, at) === null,
 );
 const landMarks = setupLandMarks(element<HTMLElement>("#land-marks"));
+const railBreaks = setupRailBreaks(document.querySelector("#rail-breaks") as SVGSVGElement);
 const firstMarker = element<HTMLElement>("#first-marker");
 const coach = setupCoach(document.querySelector<SVGSVGElement>("#coach") as SVGSVGElement);
 // 新しく始めた街では、道路網が届いたら、高速道路の端が見える所へ地図を動かす
@@ -1138,6 +1145,7 @@ function drawMap(reader: SnapshotReader, header: SnapshotHeader | null): void {
   const toScreen = (at: Tile) => camera.worldToScreen(at.x, at.y, vp);
   fireMarks.frame(cameraKey, toScreen);
   landMarks.frame(cameraKey, CHUNK_SIDE * camera.zoom, toScreen);
+  railBreaks.frame(cameraKey, toScreen);
   updateScale(camera.zoom);
   zoomInButton.disabled = camera.zoom >= MAX_ZOOM;
   zoomOutButton.disabled = camera.zoom <= MIN_ZOOM;
@@ -1710,6 +1718,31 @@ const HANDLE_GAP_REACHES = 6;
 /** 路線の途中をつまむ所。 */
 const busHandles = () =>
   insertHandles(openLines(busNetwork, busDraft), HANDLE_GAP_REACHES * busReach());
+
+/** 駅とバス停の識別子の種類。chizu-wasm の decode_target と同じ。 */
+const STATION_TARGET = 3;
+
+/** 「見る」で `at` のマスを押したときに選ぶバス停。`at` は、指ではそばのものに寄せてある。 */
+function pressedBusStop(at: Tile): (typeof busNetwork.stops)[number] | null {
+  if (cursorPoint === null) {
+    return null;
+  }
+  // 駅の丸はバス停の丸の上に描くので、駅の敷地の中では駅を選ぶ
+  const under = { x: Math.floor(cursorPoint.x), y: Math.floor(cursorPoint.y) };
+  if (siteAt(under, { ...pressableCity(), buildings: [], facilities: [] }) !== null) {
+    return null;
+  }
+  const drawn = theme === "transit";
+  const stats = new Map(drawn ? busStats?.stops.map((s) => [stationKey(s), s]) : []);
+  return stopNear(busNetwork.stops, cursorPoint, {
+    reach: targetReach(camera.zoom, touchScreen.matches),
+    drawn: (stop) =>
+      drawn ? Math.max(busStopRadius(stats.get(stationKey(stop))), BUS_STOP_PX / camera.zoom) : 0,
+    site: siteAt(at, pressableCity()),
+  });
+}
+/** いま縁取っているバス停のマス。 */
+let shownStop: Tile | null = null;
 
 /** 地図の位置 `point` でつまめる、バスの停留所か路線の途中。 */
 const busGripAt = (point: { x: number; y: number }): BusGrip | null =>
@@ -2339,7 +2372,10 @@ function updatePreview(): void {
   }
   let pressable: TileBox | null = null;
   if (tool.kind === "none" && cursor !== null && pointer?.mode !== "pan") {
-    pressable = pressableAt(cursor, pressableCity());
+    const stop = pressedBusStop(cursor);
+    shownStop = stop?.at ?? null;
+    pressable =
+      stop === null ? pressableAt(cursor, pressableCity()) : { min: stop.at, max: stop.at };
     if (pressable !== null) {
       // 押せるものを薄く縁取り、押しているあいだは濃くする
       const { min, max } = pressable;
@@ -2592,7 +2628,7 @@ function showInspected(view: InspectView | null, data: number[] = []): void {
   if (view?.kind === "station") {
     const station = parseStationDetail(data);
     inspectedDetail = station?.[stationSide] ?? null;
-    showCard(station === null ? "" : stationCard(view, station, stationSide, stationLabel));
+    showCard(station === null ? "" : stationCard(view, station, stationSide, stopLabel));
     inspectLinks.showStation(station, stationSide);
     return;
   }
@@ -2647,6 +2683,24 @@ function revealTapped(opened: boolean): void {
     glide.start(shift, performance.now());
   }
 }
+/** 路線を引けなかった理由になった所を地図に示す。どれも見えていなければ、押した駅にいちばん近い所まで滑らせる。 */
+function showRailBreaks(breaks: RailBreaks): void {
+  railBreaks.show(breaks);
+  const spots = breakCenters(breaks);
+  const vp = viewport();
+  const below = linesPanel.hidden ? element("#toolbar") : linesPanel;
+  const free = {
+    left: 0,
+    top: element("#hudbar").getBoundingClientRect().bottom,
+    right: vp.width,
+    bottom: below.getBoundingClientRect().top,
+  };
+  const shifts = spots.map((at) => centerShift(camera.worldToScreen(at.x, at.y, vp), free));
+  const last = shifts.at(-1);
+  if (last != null && !shifts.includes(null)) {
+    glide.start(last, performance.now());
+  }
+}
 const inspector = setupInspector(
   inspectorPanel,
   () => {
@@ -2685,6 +2739,12 @@ const lineMoney = new LineMoney(sendCommand);
 function stationLabel(min: Tile): string {
   const st = railStations.find((s) => s.min.x === min.x && s.min.y === min.y);
   return st === undefined ? "駅" : (labels.stationName(st.min, st.max) ?? "駅");
+}
+/** 駅の名前か、バス停のある通りの名前。 */
+function stopLabel(min: Tile): string {
+  return railStations.some((s) => samePlace(s.min, min))
+    ? stationLabel(min)
+    : (labels.roadNameAt(min) ?? "道路");
 }
 /** 路線の一覧を書き直す。中身が変わっていないときは、押している途中のボタンを作り直さない。 */
 function showLines(): void {
@@ -2818,7 +2878,11 @@ function forgetFinger(event: PointerEvent): void {
 const placesByTouch = (event: PointerEvent): boolean =>
   event.pointerType === "touch" && tool.kind === "service";
 
-function cancelTool(): void {
+/** `keepBreaks` は、線路の途切れた所の印を残すか。つなぎに行くあいだも見えるように、線路の道具へ持ち替えるときに残す。 */
+function cancelTool(keepBreaks = false): void {
+  if (!keepBreaks) {
+    railBreaks.clear();
+  }
   dropGhost();
   cursorTag.clear();
   roadStart = null;
@@ -2879,7 +2943,7 @@ function selectTool(next: Tool, button: HTMLButtonElement): void {
   }
   // 前の道具の結果を、次の道具の結果と取り違えないようにする
   clearToolMessage();
-  cancelTool();
+  cancelTool(next.kind === "rail" || next.kind === "line");
 }
 
 function clickTile(at: Tile): void {
@@ -2933,6 +2997,7 @@ function clickTile(at: Tile): void {
       insertTarget(lineDraft, railLines)?.stations ?? [],
     );
     lineDraft = step.draft;
+    railBreaks.clear();
     if (step.command?.kind === "CreateLine") {
       knownLines = known;
     }
@@ -2977,7 +3042,11 @@ function clickTile(at: Tile): void {
     placeService(tool.service, at);
   } else if (tool.kind === "none") {
     // 何もないところを押すと、答えが空で返ってきてパネルが閉じる
-    inspected = { kind: "tile", x: at.x, y: at.y };
+    const stop = pressedBusStop(at);
+    inspected =
+      stop === null
+        ? { kind: "tile", x: at.x, y: at.y }
+        : { kind: "target", target: [STATION_TARGET, stop.index, stop.generation] };
     tapped = cursorPoint;
     requestInspect();
   }
@@ -3185,7 +3254,11 @@ mapCanvas.addEventListener("pointermove", (event) => {
       pickCrosswalk(crosswalks, cursorPoint, tool.on) !== shownCrosswalk) ||
     (tool.kind === "signal" && !samePlace(pickJunction()?.min ?? null, shownSignal)) ||
     (tool.kind === "line" && !samePlace(pickStation()?.min ?? null, shownStation)) ||
-    (tool.kind === "bus" && !samePlace(busStopAt(), busAsked));
+    (tool.kind === "bus" && !samePlace(busStopAt(), busAsked)) ||
+    (tool.kind === "none" &&
+      pointer === null &&
+      at !== null &&
+      !samePlace(pressedBusStop(at)?.at ?? null, shownStop));
   if (cursor?.x !== at?.x || cursor?.y !== at?.y || noSnap !== event.altKey || picked) {
     noSnap = event.altKey;
     cursor = at;
@@ -3648,6 +3721,10 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     return;
   }
   if (message.kind === "rail") {
+    // 線路が変わったら、途切れた所も変わりうる
+    if (String(cityTracks) !== String(message.tracks)) {
+      railBreaks.clear();
+    }
     cityTracks = message.tracks;
     const tracks = parseTracks(message.tracks);
     const stations = parseStations(message.stations);
@@ -3941,6 +4018,10 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     }
     if (command !== undefined && command !== "SetSimSpeed") {
       showOutcome(command, message.outcome, message.reason);
+      const breaks = parseRailBreaks(message.railGaps, message.railTurns);
+      if (breaks !== null && tool.kind === "line") {
+        showRailBreaks(breaks);
+      }
     }
     return;
   }

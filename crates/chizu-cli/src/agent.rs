@@ -38,8 +38,8 @@ use chizu_core::{
     CitizenPlaces, Command, CommandLog, CommuteDistances, CommuteTimes, DailyLotMisses, DayTraffic,
     DenyReason, GameTime, HappinessParts, Heading, Layer, Line, LotMisses, MigrationOutlook,
     MigrationTotals, NodeControl, NodeId, ParkingTally, PublicService, Reading, Rescues,
-    ServiceKind, SharedLot, SiteBlock, SitePreview, TICKS_PER_DAY, TILE_MM, TilePos, TileRect,
-    TileUse, Traffic, World, Zone, ZoneKind, carless_areas, replay,
+    RouteBlock, ServiceKind, SharedLot, SiteBlock, SitePreview, TICKS_PER_DAY, TILE_MM, TilePos,
+    TileRect, TileUse, Traffic, World, Zone, ZoneKind, carless_areas, replay,
 };
 use serde_json::{Map, Value, json};
 
@@ -515,7 +515,8 @@ observe の rail（線路と駅）:
   overrun 列車の体と車か人が同じ踏切にいた tick の数（ふつうは 0）。
 
 observe の bus（路線バス）:
-  stops バス停ごとの id、at バスの停まるマス、waiting 待っている人、boarded と alighted 始まりからの乗った数と降りた数。
+  stops バス停ごとの id、at バスの停まるマス、waiting 待っている人、boarded と alighted 始まりからの乗った数と降りた数、
+    missed 待っている人のうち直前のバスに乗り損ねた人、missed24h 直近 24 時間に乗り損ねた人、flows24h 駅の同じ欄。
     駅に停まる路線の駅は rail.stations に出て、ここには出ない。
   lines 路線ごとの id、stops 停まるバス停か駅の id の順、looped 環状か、buses 遊ぶ人が決めた台数（SetLineTrains の値）、
     running いま走っている台数、roundTripTicks 測った時間を混ぜた 1 周の時間（tick。道が混むと延びる）、
@@ -843,6 +844,8 @@ act の結果:
   reason が CrossingNearJunction か CrossingTooClose のときは crossingNear も付く。
     crossing 踏切になるはずだったマス、near 近い交差点か曲がり角のマス（nearKind が junction）か、
     近いほかの踏切のマス（nearKind が crossing）。BuildRoad で既にある踏切の近くに交差点を作る場合の crossing は、既にある踏切のマスである。
+  reason が RailNoRoute のときは、線路が途切れていれば railGaps（つなげば届く所の from と to のマス。出発の駅の側から順）、
+    つながっていても途中で向きを変えないと通れなければ railTurns（その所のマス）が付く。
   reason が LineStarvesOther のときは starvedLine も付き、上限が 0 になって走れなくなる路線の id を示す
     （複数あれば id のいちばん小さいもの）。
   reason が LineStarvesSelf のときは loweredLines も付き、受け付けたら cap が下がるはずだったほかの路線ごとに
@@ -1248,6 +1251,21 @@ fn act(world: &mut World, log: &mut CommandLog, commands: &[Value], verbose: boo
                     }
                     if let Some(near) = crossing_near(world, &command, reason) {
                         out["crossingNear"] = near;
+                    }
+                    if reason == DenyReason::RailNoRoute {
+                        match world.rail().route_block(&command) {
+                            Some(RouteBlock::Gaps(gaps)) => {
+                                out["railGaps"] = gaps
+                                    .iter()
+                                    .map(|(a, b)| json!({"from": [a.x, a.y], "to": [b.x, b.y]}))
+                                    .collect();
+                            }
+                            Some(RouteBlock::Turns(turns)) => {
+                                out["railTurns"] =
+                                    turns.iter().map(|t| json!([t.x, t.y])).collect();
+                            }
+                            None => {}
+                        }
                     }
                     if reason == DenyReason::LineStarvesOther
                         && let Some(line) = world.rail().starved_by_command(&command)
@@ -3081,6 +3099,9 @@ fn bus(world: &World) -> Value {
                 "waiting": waiting(&|x, _| x == s),
                 "boarded": boarded,
                 "alighted": alighted,
+                "missed": rail.missed_at(s),
+                "missed24h": rides.missed_last_day(s, world.tick()),
+                "flows24h": station_flows(world, s),
             })
         })
         .collect();

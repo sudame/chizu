@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { BUILDING_STRIDE, FACILITY_STRIDE, RAIL_TRACK_STRIDE } from "../protocol/messages.ts";
-import { fingerTile, pressableAt } from "./pressable.ts";
+import { fingerTile, pressableAt, stopNear } from "./pressable.ts";
 import { EMPTY_ROAD_INDEX, type RoadTileKind } from "./snap.ts";
 
 const row = (stride: number, box: number[]) => [...box, ...Array(stride - box.length).fill(0)];
@@ -43,6 +43,34 @@ describe("pressableAt", () => {
     ]) {
       expect(pressableAt(at, city)).toBeNull();
     }
+  });
+});
+
+describe("stopNear", () => {
+  const stops = [{ at: { x: 10, y: 10 } }, { at: { x: 13, y: 10 } }];
+  const plain = { reach: 2, drawn: () => 0, site: null };
+  const block = (x: number, y: number) => ({ min: { x, y }, max: { x: x + 3, y: y + 3 } });
+
+  test("寄せ幅の中でいちばん近いバス停を選ぶ", () => {
+    expect(stopNear(stops, { x: 12.2, y: 10.5 }, plain)).toBe(stops[1]);
+    expect(stopNear(stops, { x: 10.5, y: 13 }, plain)).toBeNull();
+    // 引いて見て寄せ幅が広がっても、遠いバス停は選ばない
+    expect(stopNear(stops, { x: 10.5, y: 15 }, { ...plain, reach: 20 })).toBeNull();
+  });
+
+  test("主題図では、建物の上でも丸の中なら選び、丸の外では建物に譲る", () => {
+    const site = block(9, 11);
+    const on = (r: number) => ({ ...plain, drawn: () => r, site });
+    expect(stopNear(stops, { x: 10.5, y: 13 }, on(2.8))).toBe(stops[0]);
+    expect(stopNear(stops, { x: 10.5, y: 12 }, on(1.2))).toBeNull();
+    expect(stopNear(stops, { x: 10.5, y: 11.2 }, on(0))).toBeNull();
+  });
+
+  test("指を寄せた先の建物とバス停では、近いほうを選ぶ", () => {
+    const at = { x: 10.5, y: 12.4 };
+    const view = { ...plain, reach: 3 };
+    expect(stopNear(stops, at, { ...view, site: block(9, 13) })).toBeNull();
+    expect(stopNear(stops, at, { ...view, site: block(9, 15) })).toBe(stops[0]);
   });
 });
 

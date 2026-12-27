@@ -422,7 +422,14 @@ fn place_count(path: &[Step], alt: &[bool]) -> usize {
 }
 
 /// （線路、向き）の頂点。
-type Vertex = (TrackId, Dir);
+pub(super) type Vertex = (TrackId, Dir);
+
+/// 進路を探した区間。`starts` のどれかから線路 `goal` へ（`goal_dir` があればその向きで）入る。
+pub(super) struct Leg {
+    pub starts: Vec<Vertex>,
+    pub goal: TrackId,
+    pub goal_dir: Option<Dir>,
+}
 
 fn flip(d: Dir) -> Dir {
     match d {
@@ -1290,30 +1297,18 @@ impl Rail {
             .collect()
     }
 
-    /// 路線のコマンドで変わる路線（新しく作る路線なら、作ったときに付く ID）と、変えたあとの進路と本数。
-    /// 路線のコマンドでないものと、駅か路線がないもの、進路を選べないものは `None`。
-    fn command_change(&self, command: &crate::command::Command) -> Option<LineChange> {
+    /// `CreateLine`、`ExtendLine`、`InsertLineStation` を受け付けたとしたときの、路線の駅の並びと、環状か。
+    /// ほかのコマンドと、駅か路線がないものは `None`。
+    pub(super) fn command_stations(
+        &self,
+        command: &crate::command::Command,
+    ) -> Option<(Vec<StationId>, bool)> {
         use crate::command::Command;
-        let keep = |id: LineId, path: Vec<Step>| {
-            let l = self.lines.get(id).expect("路線がない");
-            LineChange {
-                id,
-                path,
-                stopped: false,
-                trains: l.trains,
-            }
-        };
         match command {
             Command::CreateLine { from, to } => {
                 self.stations.get(*from)?;
                 self.stations.get(*to)?;
-                let path = self.plan(&[*from, *to], false)?;
-                Some(LineChange {
-                    id: self.lines.next_id(),
-                    path,
-                    stopped: false,
-                    trains: 0,
-                })
+                Some((vec![*from, *to], false))
             }
             Command::ExtendLine { line, station } => {
                 let l = self.lines.get(*line)?;
@@ -1323,8 +1318,7 @@ impl Rail {
                 if !closes {
                     stations.push(*station);
                 }
-                let path = self.plan(&stations, closes)?;
-                Some(keep(*line, path))
+                Some((stations, closes))
             }
             Command::InsertLineStation {
                 line,
@@ -1339,8 +1333,38 @@ impl Rail {
                 }
                 let mut stations = l.stations.clone();
                 stations.insert(at, *station);
-                let path = self.plan(&stations, l.looped)?;
-                Some(keep(*line, path))
+                Some((stations, l.looped))
+            }
+            _ => None,
+        }
+    }
+
+    /// 路線のコマンドで変わる路線（新しく作る路線なら、作ったときに付く ID）と、変えたあとの進路と本数。
+    /// 路線のコマンドでないものと、駅か路線がないもの、進路を選べないものは `None`。
+    fn command_change(&self, command: &crate::command::Command) -> Option<LineChange> {
+        use crate::command::Command;
+        let keep = |id: LineId, path: Vec<Step>| {
+            let l = self.lines.get(id).expect("路線がない");
+            LineChange {
+                id,
+                path,
+                stopped: false,
+                trains: l.trains,
+            }
+        };
+        match command {
+            Command::CreateLine { .. } => {
+                let (stations, looped) = self.command_stations(command)?;
+                Some(LineChange {
+                    id: self.lines.next_id(),
+                    path: self.plan(&stations, looped)?,
+                    stopped: false,
+                    trains: 0,
+                })
+            }
+            Command::ExtendLine { line, .. } | Command::InsertLineStation { line, .. } => {
+                let (stations, looped) = self.command_stations(command)?;
+                Some(keep(*line, self.plan(&stations, looped)?))
             }
             Command::SetLineTrains { line, trains } => {
                 let l = self.lines.get(*line)?;
@@ -1516,7 +1540,7 @@ impl Rail {
     }
 
     /// 線路 `t` を向き `d` に進むときに入るノードと出るノード。
-    fn ends(&self, (t, d): Vertex) -> (RailNodeId, RailNodeId) {
+    pub(super) fn ends(&self, (t, d): Vertex) -> (RailNodeId, RailNodeId) {
         let tr = &self.tracks[t];
         match d {
             Dir::Forward => (tr.a, tr.b),
@@ -1533,7 +1557,7 @@ impl Rail {
     }
 
     /// 頂点 `v` の先に続けて進める頂点。出るノードで、45 度までの曲がりで入れる線路である。ID の順に返す。
-    fn successors(&self, v: Vertex) -> Vec<Vertex> {
+    pub(super) fn successors(&self, v: Vertex) -> Vec<Vertex> {
         let (_, n) = self.ends(v);
         let came = self.arm(n, v.0);
         self.nodes[n]
@@ -1552,7 +1576,7 @@ impl Rail {
             .collect()
     }
 
-    fn length(&self, t: TrackId) -> i64 {
+    pub(super) fn length(&self, t: TrackId) -> i64 {
         self.track_line(t).expect("線路がない").length().0
     }
 
@@ -1599,30 +1623,52 @@ impl Rail {
         None
     }
 
-    /// 駅の並びから 1 周の進路を作る。どこかで向きを変えなければ届かなければ `None`。
-    fn plan(&self, stations: &[StationId], looped: bool) -> Option<Vec<Step>> {
-        let track = |s: StationId| self.stations.get(s).map(|st| st.track);
-        let first = track(stations[0])?;
+    /// 駅の並びを順にたどる進路と、駅ごとの着く所（進路の中の番号、最初の駅を除く）。環状なら最初の駅へ戻る所まで
+    /// を含む。途中で進路がなくなったら、そこで探した区間を返す。
+    pub(super) fn legs(
+        &self,
+        stations: &[StationId],
+        looped: bool,
+    ) -> Result<(Vec<Vertex>, Vec<usize>), Leg> {
+        let track = |s: StationId| self.stations.get(s).expect("駅がない").track;
+        let first = track(stations[0]);
         let mut seq: Vec<Vertex> = Vec::new();
         let mut stops: Vec<usize> = Vec::new();
+        let run = |starts: Vec<Vertex>, goal: TrackId, goal_dir: Option<Dir>| {
+            self.search(&starts, goal, goal_dir).ok_or(Leg {
+                starts,
+                goal,
+                goal_dir,
+            })
+        };
         for (i, s) in stations.iter().enumerate().skip(1) {
-            let goal = track(*s)?;
             let starts: Vec<Vertex> = if i == 1 {
                 vec![(first, Dir::Forward), (first, Dir::Backward)]
             } else {
                 vec![*seq.last().expect("進路が空")]
             };
-            let leg = self.search(&starts, goal, None)?;
+            let leg = run(starts, track(*s), None)?;
             if seq.is_empty() {
                 seq.push(leg[0]);
             }
             seq.extend_from_slice(&leg[1..]);
             stops.push(seq.len() - 1);
         }
-        let steps: Vec<(Vertex, StepKind, bool)> = if looped {
-            let start = seq[0];
-            let leg = self.search(&[*seq.last().expect("進路が空")], first, Some(start.1))?;
+        if looped {
+            let last = *seq.last().expect("進路が空");
+            let leg = run(vec![last], first, Some(seq[0].1))?;
             seq.extend_from_slice(&leg[1..]);
+        }
+        Ok((seq, stops))
+    }
+
+    /// 駅の並びから 1 周の進路を作る。どこかで向きを変えなければ届かなければ `None`。
+    fn plan(&self, stations: &[StationId], looped: bool) -> Option<Vec<Step>> {
+        if stations.iter().any(|s| self.stations.get(*s).is_none()) {
+            return None;
+        }
+        let (mut seq, stops) = self.legs(stations, looped).ok()?;
+        let steps: Vec<(Vertex, StepKind, bool)> = if looped {
             // 最後の要素は最初の駅に戻った所で、先頭と同じなので除く。先頭が最初の駅の止まる所になる。
             seq.pop();
             let mut out: Vec<(Vertex, StepKind, bool)> =

@@ -465,3 +465,23 @@ fn random_building_keeps_the_levels_consistent() {
     }
     assert!(applied.iter().all(|n| *n > 50), "{applied:?}");
 }
+
+/// 高架の行き止まりも、まっすぐ延ばしてつなげる端として選ぶ。
+#[test]
+fn a_route_block_joins_the_end_of_a_viaduct() {
+    let mut w = world();
+    ok(&mut w, road((0, 10), (120, 10)));
+    let a = station(&mut w, (12, 8));
+    let b = station(&mut w, (110, 8));
+    ok(&mut w, high((12, 8), (40, 8)));
+    // 高架の途中の近くから、もう片方の駅の近くまで続く地上の線路
+    ok(&mut w, rail((30, 4), (30, -4)));
+    ok(&mut w, rail((30, -4), (38, -12)));
+    ok(&mut w, rail((38, -12), (80, -12)));
+    ok(&mut w, rail((80, -12), (90, -2)));
+    assert_eq!(
+        w.rail()
+            .route_block(&Command::CreateLine { from: a, to: b }),
+        Some(RouteBlock::Gaps(vec![(at(40, 8), at(101, 8))]))
+    );
+}

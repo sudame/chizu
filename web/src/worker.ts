@@ -81,13 +81,20 @@ function submit(sim: Simulation, id: number, command: CommandMessage): void {
   }
 }
 
+type Report = {
+  seq: number;
+  outcome: Outcome;
+  reason?: string;
+  railGaps?: number[];
+  railTurns?: number[];
+};
+
 function sendOutcomes(sim: Simulation): void {
-  for (const report of sim.take_reports() as { seq: number; outcome: Outcome; reason?: string }[]) {
+  for (const report of sim.take_reports() as Report[]) {
     const id = pending.get(report.seq);
     pending.delete(report.seq);
     if (id !== undefined) {
-      const { seq, outcome, reason } = report;
-      reply({ kind: "outcome", id, seq, outcome, reason });
+      reply({ kind: "outcome", id, ...report });
     }
   }
 }

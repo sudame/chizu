@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { Glide, revealShift } from "./reveal.ts";
+import { centerShift, Glide, revealShift } from "./reveal.ts";
+
+describe("centerShift", () => {
+  const free = { left: 0, top: 100, right: 400, bottom: 500 };
+  it("見えていれば動かさず、隠れていれば空いた所の真ん中へ出す", () => {
+    expect(centerShift({ x: 200, y: 450 }, free)).toBeNull();
+    expect(centerShift({ x: 200, y: 600 }, free)).toEqual({ dx: 0, dy: -300 });
+    expect(centerShift({ x: -50, y: 300 }, free)).toEqual({ dx: 250, dy: 0 });
+  });
+});
 
 describe("revealShift", () => {
   const phone = { left: 12, top: 92, right: 276, bottom: 560 };
