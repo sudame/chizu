@@ -1,7 +1,7 @@
 //! 通勤でない用の外出。
 //!
 //! 住民は、買い物や食事、通院などの用事、近所の人に会う、仕事の相手を訪ねるなど、いろいろな用で出かける。
-//! 行き先はどれも建物で、短くいて、ときどき近くの次の用に回ってから、出てきた所へ戻る。
+//! 行き先は建物か公園で、短くいて、ときどき近くの次の用に回ってから、出てきた所へ戻る。
 //!
 //! - 仕事中の住民：昼に、職場の近くの店へ昼食に出るか（[`LUNCH_CHANCE`]）、ほかの職場を訪ねて回り（外回り、[`call_percent`]）、
 //!   職場へ戻る。勤めが終わったら、[`WORKER_SHOP_CHANCE`] の確率で帰りに店へ寄る。
@@ -12,7 +12,8 @@
 //!   帰ったあとも、昼のうちなら [`AGAIN_CHANCE`] の確率でもう一度出かける。
 //!   学校に通う年の子どもは放課後にだけ出かけ、それより小さい子どもは 1 人では出かけない。
 //!
-//! その日に仕事のない住民の行き先は、近い店、遠めの店、オフィス（通院や役所などの用事）、近所の家（人に会う）から選ぶ（[`Aim`]）。
+//! その日に仕事のない住民の行き先は、近い店、遠めの店、オフィス（通院や役所などの用事）、近所の家（人に会う）、
+//! 公園から選ぶ（[`Aim`]）。公園へは、[`park_reach`] の中に住む人が歩いて行く。近くに公園がなければ、近い店にする。子どもは公園へよく行く。
 //! 遠くへ行くのは、使える車が手もとにある住民だけである。移動は通勤と同じもの（`world::commute`）を使う。
 //! 仕事のある住民が家や職場から店へ出るのは、店が開いているあいだ（[`SHOP_OPENS`] から [`SHOP_CLOSES`]）だけである。
 //!
@@ -27,8 +28,9 @@ use super::school_run::SCHOOL_AGES;
 use crate::citizens::{Activity, CitizenRow, ScheduleState};
 use crate::clock::TICKS_PER_DAY;
 use crate::command::ZoneKind;
+use crate::environment::Park;
 use crate::id::{BuildingId, CitizenId};
-use crate::movement::{HouseholdCar, lot_near};
+use crate::movement::{HouseholdCar, Place, lot_near, park_facility};
 use crate::rng::{Pcg32, RngPurpose, rng};
 use crate::state_hash::{StateHash, StateHasher};
 use crate::tile::{TilePos, TileRect};
@@ -128,6 +130,12 @@ pub const SHOP_CANDIDATES: usize = 8;
 /// 行き先を探す、家か職場の正面のマスからの範囲（マス）。近い店は、狭いほうで見つからなければ広いほうで探す。
 pub const SHOP_SEARCH_TILES: [i64; 2] = [32, 128];
 
+/// 住民が歩いて遊びに来る、公園の正面のマスからの範囲（マス）。緑の届く範囲の 2 倍で、広い公園ほど遠くから来る。
+/// いちばん広い公園でも、歩いて 10 分ほどまでにする。
+pub fn park_reach(park: Park) -> u64 {
+    u64::from(park.radius).saturating_mul(2).min(96)
+}
+
 /// 仕事中の住民が外回りに出る確率（%）。職場に着くか戻るたびに引く。職場の区画の種類と、車が職場に停めてあるか（`drives`）で違う。
 /// 外回りの多い人ほど車で通うので、車のある人を多くする。
 pub const fn call_percent(zone: ZoneKind, drives: bool) -> u32 {
@@ -150,6 +158,8 @@ enum Aim {
     Office,
     /// 近所の人の家。
     Neighbor,
+    /// 歩いて行ける公園。
+    Park,
     /// 仕事の相手のいる、ほかの職場。
     Client,
 }
@@ -167,10 +177,10 @@ enum Base {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Errand {
     base: Base,
-    /// 用の行き先に着いているなら、その建物。そこを出て移動しているあいだは、出てきた建物である。
-    here: Option<BuildingId>,
+    /// 用の行き先に着いているなら、その場所。そこを出て移動しているあいだは、出てきた場所である。
+    here: Option<Place>,
     /// 次に向かう行き先。戻るところなら `None`。
-    next: Option<BuildingId>,
+    next: Option<Place>,
 }
 
 impl StateHash for Errand {
@@ -198,7 +208,7 @@ impl StateHash for Errands {
 
 impl Errands {
     /// 住民 `id` が次に向かう行き先。
-    pub(super) fn next(&self, id: CitizenId) -> Option<BuildingId> {
+    pub(super) fn next(&self, id: CitizenId) -> Option<Place> {
         self.by_citizen.get(&id)?.next
     }
 
@@ -210,7 +220,7 @@ impl Errands {
     }
 
     /// 住民 `id` がいる用の行き先。移動しているあいだは、出てきた行き先である。
-    pub(super) fn here(&self, id: CitizenId) -> Option<BuildingId> {
+    pub(super) fn here(&self, id: CitizenId) -> Option<Place> {
         self.by_citizen.get(&id)?.here
     }
 
@@ -288,27 +298,56 @@ fn pick_any(
 
 impl World {
     /// 用で出かける住民と、向かう先か、いる所。戻る途中の住民は入らない。住民の ID の順に並ぶ。
-    pub fn errands(&self) -> impl Iterator<Item = (CitizenId, BuildingId)> + '_ {
+    pub fn errands(&self) -> impl Iterator<Item = (CitizenId, Place)> + '_ {
         self.errands
             .by_citizen
             .iter()
             .filter_map(|(id, e)| Some((*id, e.next.or_else(|| self.errand_place(*id))?)))
     }
 
-    /// 住民 `id` が用の行き先に着いているなら、その建物。移動しているあいだは `None`。
-    pub fn errand_place(&self, id: CitizenId) -> Option<BuildingId> {
+    /// いま公園にいる住民の数を、公園の角のマスごとに数えたもの。1 人もいない公園は載らない。
+    pub fn park_visitors(&self) -> BTreeMap<TilePos, u64> {
+        let mut out = BTreeMap::new();
+        for id in self.errands.by_citizen.keys() {
+            if let Some(Place::Park(at)) = self.errand_place(*id) {
+                *out.entry(at).or_default() += 1;
+            }
+        }
+        out
+    }
+
+    /// 住民 `id` が用の行き先に着いているなら、その場所。移動しているあいだは `None`。
+    pub fn errand_place(&self, id: CitizenId) -> Option<Place> {
         let row = self.population.citizen(id)?;
         self.errands.here(id).filter(|_| row.trip.is_none())
     }
 
-    /// 建物 `from` の正面のマスから `reach` マスまでの範囲にある、区画の種類が `zone` の建物。`from` は入らない。
+    /// 場所 `p` の正面のマス。
+    fn place_front(&self, p: Place) -> Option<TilePos> {
+        match p {
+            Place::Building(b) => self.buildings.get(b).map(|b| b.front),
+            Place::Park(c) => park_facility(&self.facilities, c).map(|f| f.front),
+        }
+    }
+
+    /// 場所 `from` に住む人が歩いて行ける公園。道路につながっていない公園は入らない。
+    fn parks_near(&self, from: Place) -> Option<impl Iterator<Item = TilePos> + '_> {
+        let at = self.place_front(from)?;
+        Some(self.facilities.iter().filter_map(move |f| {
+            let reach = park_reach(f.kind.park()?);
+            let far = f.front.x.abs_diff(at.x).max(f.front.y.abs_diff(at.y));
+            (far <= reach && f.entrance.is_some()).then_some(f.area.min)
+        }))
+    }
+
+    /// 場所 `from` の正面のマスから `reach` マスまでの範囲にある、区画の種類が `zone` の建物。`from` は入らない。
     fn places_near(
         &self,
-        from: BuildingId,
+        from: Place,
         zone: ZoneKind,
         reach: i64,
     ) -> Option<impl Iterator<Item = (BuildingId, TilePos)> + '_> {
-        let at = self.buildings.get(from)?.front;
+        let at = self.place_front(from)?;
         let corner = |s: i64| {
             let x = at.x.checked_add(s.checked_mul(reach)?)?;
             let y = at.y.checked_add(s.checked_mul(reach)?)?;
@@ -318,31 +357,34 @@ impl World {
         Some(
             self.buildings
                 .zone_in(zone, area)
-                .filter(move |(id, _)| *id != from),
+                .filter(move |(id, _)| Some(*id) != from.building()),
         )
     }
 
-    /// 建物 `from` のまわりの店から、近いほど選ばれやすく 1 件を選ぶ。
-    fn near_shop(&self, from: BuildingId, reaches: &[i64], r: &mut Pcg32) -> Option<BuildingId> {
-        let at = self.buildings.get(from)?.front;
+    /// 場所 `from` のまわりの店から、近いほど選ばれやすく 1 件を選ぶ。
+    fn near_shop(&self, from: Place, reaches: &[i64], r: &mut Pcg32) -> Option<BuildingId> {
+        let at = self.place_front(from)?;
         reaches.iter().find_map(|reach| {
             let shops = self.places_near(from, ZoneKind::Commercial, *reach)?;
             pick_shop(shops, at, r)
         })
     }
 
-    /// 建物 `from` から、用 `aim` の行き先を選ぶ。`far` なら車で行く遠さまで探す。
-    fn pick_place(
-        &self,
-        from: BuildingId,
-        aim: Aim,
-        far: bool,
-        r: &mut Pcg32,
-    ) -> Option<BuildingId> {
+    /// 場所 `from` から、用 `aim` の行き先を選ぶ。`far` なら車で行く遠さまで探す。
+    fn pick_place(&self, from: Place, aim: Aim, far: bool, r: &mut Pcg32) -> Option<Place> {
         let [near, wide] = SHOP_SEARCH_TILES;
         let reach = if far { wide } else { near };
         match aim {
             Aim::NearShop => None,
+            Aim::Park => {
+                let parks: Vec<TilePos> = self.parks_near(from)?.collect();
+                if !parks.is_empty() {
+                    let n = u32::try_from(parks.len()).expect("公園の数があふれた");
+                    let at = usize::try_from(r.below(n)).expect("公園の数があふれた");
+                    return Some(Place::Park(parks[at]));
+                }
+                None
+            }
             Aim::FarShop if !far => None,
             Aim::FarShop => pick_any(self.places_near(from, ZoneKind::Commercial, reach)?, r),
             Aim::Office => pick_any(self.places_near(from, ZoneKind::Office, reach)?, r),
@@ -353,10 +395,11 @@ impl World {
                     .into_iter()
                     .filter_map(|z| self.places_near(from, z, reach))
                     .flatten();
-                return pick_any(all, r);
+                return pick_any(all, r).map(Place::Building);
             }
         }
         .or_else(|| self.near_shop(from, &SHOP_SEARCH_TILES, r))
+        .map(Place::Building)
     }
 
     /// 住民 `row` の家。
@@ -391,7 +434,7 @@ impl World {
     }
 
     /// 住民 `id` が `at` に `base` を出て `to` へ向かう予定。行き先を覚える。
-    fn set_out(&mut self, id: CitizenId, base: Base, to: BuildingId, at: Tick) -> ScheduleState {
+    fn set_out(&mut self, id: CitizenId, base: Base, to: Place, at: Tick) -> ScheduleState {
         self.errands.by_citizen.insert(
             id,
             Errand {
@@ -451,7 +494,10 @@ impl World {
             STAY_MIN + u64::from(r.below(STAY_SPREAD))
         };
         let at = self.tick + stay;
-        let drives = working && self.has_car(row, Some((id, place)));
+        let drives = working
+            && place
+                .building()
+                .is_some_and(|b| self.has_car(row, Some((id, b))));
         let (num, den) = if drives {
             NEXT_CALL_CHANCE
         } else {
@@ -466,7 +512,7 @@ impl World {
             let aim = if working { Aim::Client } else { Aim::NearShop };
             // 自分の職場に当たったら、次へは回らずに戻る
             self.pick_place(place, aim, drives, &mut r)
-                .filter(|to| Some(*to) != row.workplace)
+                .filter(|to| to.building() != row.workplace)
         } else {
             None
         };
@@ -512,9 +558,9 @@ impl World {
         }
         let shop = self
             .home_of(row)
-            .and_then(|home| self.near_shop(home, &SHOP_SEARCH_TILES, &mut r));
+            .and_then(|home| self.near_shop(home.into(), &SHOP_SEARCH_TILES, &mut r));
         match shop {
-            Some(shop) => self.set_out(id, Base::Work { until }, shop, until),
+            Some(shop) => self.set_out(id, Base::Work { until }, shop.into(), until),
             None => planned,
         }
     }
@@ -527,7 +573,7 @@ impl World {
         row: &CitizenRow,
         (work, until): (BuildingId, Tick),
         r: &mut Pcg32,
-    ) -> Option<(BuildingId, Tick)> {
+    ) -> Option<(Place, Tick)> {
         let now = self.tick;
         let day = Tick(now.0 - now.0 % TICKS_PER_DAY);
         let last = until.0.checked_sub(OUT_BEFORE_LEAVING)?;
@@ -550,9 +596,10 @@ impl World {
             .filter(|(at, _)| *at > now && at.0 <= last)
             .min()?;
         let to = if eats {
-            self.near_shop(work, &SHOP_SEARCH_TILES[..1], r)
+            self.near_shop(work.into(), &SHOP_SEARCH_TILES[..1], r)
+                .map(Place::Building)
         } else {
-            self.pick_place(work, Aim::Client, drives, r)
+            self.pick_place(work.into(), Aim::Client, drives, r)
         };
         Some((to?, at))
     }
@@ -586,7 +633,7 @@ impl World {
         if hour >= EVENING_FROM || self.works_today(planned) || super::people::daytime_only() {
             return planned;
         }
-        let aim = Self::draw_aim(&mut self.errand_rng(id));
+        let aim = Self::draw_aim(&mut self.errand_rng(id), row.age);
         self.plan_from_home(id, row, planned, (AGAIN_CHANCE, aim))
     }
 
@@ -612,7 +659,7 @@ impl World {
         let far = !SCHOOL_AGES.contains(&row.age) && self.has_car(row, None);
         let to = self
             .home_of(row)
-            .and_then(|home| self.pick_place(home, aim, far, &mut r));
+            .and_then(|home| self.pick_place(home.into(), aim, far, &mut r));
         match to {
             Some(to) => self.set_out(id, Base::Home, to, at),
             None => planned,
@@ -625,13 +672,22 @@ impl World {
         s.next == Activity::Work && s.depart_at.is_some_and(|t| day(t) == day(self.tick))
     }
 
-    /// その日に仕事のない住民の用を引く。
-    fn draw_aim(r: &mut Pcg32) -> Aim {
-        match r.below(100) {
-            0..35 => Aim::NearShop,
-            35..60 => Aim::FarShop,
-            60..80 => Aim::Office,
-            _ => Aim::Neighbor,
+    /// その日に仕事のない、`age` 歳の住民の用を引く。学校に通う年の子どもは、公園と友だちの家が多い。
+    fn draw_aim(r: &mut Pcg32, age: u8) -> Aim {
+        let roll = r.below(100);
+        if SCHOOL_AGES.contains(&age) {
+            return match roll {
+                0..50 => Aim::Park,
+                50..75 => Aim::Neighbor,
+                _ => Aim::NearShop,
+            };
+        }
+        match roll {
+            0..30 => Aim::NearShop,
+            30..50 => Aim::FarShop,
+            50..65 => Aim::Office,
+            65..80 => Aim::Neighbor,
+            _ => Aim::Park,
         }
     }
 
@@ -673,12 +729,12 @@ impl World {
                 (IDLE_LEAVE_FROM, IDLE_LEAVE_SPREAD)
             };
             let at = day + from + u64::from(r.below(spread));
-            let aim = Self::draw_aim(&mut r);
+            let aim = Self::draw_aim(&mut r, row.age);
             let adult = !SCHOOL_AGES.contains(&row.age);
             let far = adult && self.has_car(&row, None);
             let to = self
                 .home_of(&row)
-                .and_then(|home| self.pick_place(home, aim, far, &mut r));
+                .and_then(|home| self.pick_place(home.into(), aim, far, &mut r));
             if let Some(to) = to {
                 plans.push((id, to, at));
             }
@@ -689,17 +745,17 @@ impl World {
         }
     }
 
-    /// 消えた建物 `removed` を行き先にしていた住民の用をやめさせ、予定と合わなくなった用を消す。
+    /// 消えた場所 `removed` を行き先にしていた住民の用をやめさせ、予定と合わなくなった用を消す。
     ///
-    /// 消えた建物へ向かって移動している住民と、消えた建物にいる住民は、出てきた所（家か職場）に着いたものとする。
-    /// 勤めが終わっていれば家とする。消えた建物へ出るのを待っている住民は、寄らずに戻る（職場から出る住民は
+    /// 消えた場所へ向かって移動している住民と、消えた場所にいる住民は、出てきた所（家か職場）に着いたものとする。
+    /// 勤めが終わっていれば家とする。消えた場所へ出るのを待っている住民は、寄らずに戻る（職場から出る住民は
     /// 勤めの終わりに家へ帰り、家から出る住民は次の仕事へ出るのを待つか、家にいるままにする。ほかの行き先に
-    /// いる住民は、同じ時刻に戻る）。消えた建物から移動しているだけの住民は、そのまま行かせる。
+    /// いる住民は、同じ時刻に戻る）。消えた場所から移動しているだけの住民は、そのまま行かせる。
     /// 判定は住民の予定と移動の向かう先だけで決めるので、同じ tick に家や職場が消えて予定が立て直されていても食い違わない。
-    pub(super) fn vacate_errands(&mut self, removed: &[BuildingId]) {
+    pub(super) fn vacate_errands(&mut self, removed: &[Place]) {
         self.drop_stale_errands();
-        let removed: BTreeSet<BuildingId> = removed.iter().copied().collect();
-        let gone = |b: Option<BuildingId>| b.is_some_and(|b| removed.contains(&b));
+        let removed: BTreeSet<Place> = removed.iter().copied().collect();
+        let gone = |p: Option<Place>| p.is_some_and(|p| removed.contains(&p));
         let lost: Vec<(CitizenId, Errand)> = self
             .errands
             .by_citizen
@@ -899,6 +955,74 @@ mod evening_tests {
         w
     }
 
+    /// [`town`] の住宅の近くに、公園を 1 つ置いた街。
+    fn park_town() -> (World, TilePos) {
+        let mut w = town();
+        let kind = crate::command::ServiceKind::SmallPark;
+        let homes = w.buildings.iter();
+        let home = homes.filter(|(_, b)| b.zone.kind() == ZoneKind::Residential);
+        let home = home.map(|(_, b)| b.front).next().expect("住宅がない");
+        let near = |d: i64| (-d..=d).flat_map(move |x| (-d..=d).map(move |y| (x, y)));
+        let (at, rotation) = near(24)
+            .map(|(x, y)| TilePos::new(home.x + x, home.y + y))
+            .flat_map(|at| [0, 1, 2, 3].map(|rotation| (at, rotation)))
+            .find(|(at, r)| w.check_service(kind, *at, *r).is_ok())
+            .expect("公園を置く場所がない");
+        let c = crate::command::Command::PlaceBuilding { kind, at, rotation };
+        assert_eq!(w.apply(&c), crate::world::ApplyOutcome::Applied);
+        let corner = w.facilities.last().unwrap().area.min;
+        (w, corner)
+    }
+
+    /// 近くの住民が、歩いて公園へ行き、しばらくいて、歩いて帰る。
+    #[test]
+    fn neighbors_walk_to_the_park_and_back() {
+        let (mut w, park) = park_town();
+        let front = park_facility(&w.facilities, park).unwrap().front;
+        let mut seen = BTreeSet::new();
+        for _ in 0..TICKS_PER_DAY {
+            w.step();
+            for (id, e) in &w.errands.by_citizen {
+                if e.next != Some(Place::Park(park)) && e.here != Some(Place::Park(park)) {
+                    continue;
+                }
+                assert_eq!(e.base, Base::Home, "公園へは家から出る");
+                let row = w.population.citizen(*id).unwrap();
+                if let Some(t) = row.trip.and_then(|t| w.trips.get(t)) {
+                    assert_eq!(t.mode(), crate::network::LaneMode::Sidewalk);
+                }
+                let home = w.buildings.get(w.home_of(&row).unwrap()).unwrap().front;
+                if w.errand_place(*id) == Some(Place::Park(park)) && e.next.is_none() {
+                    let far = home.x.abs_diff(front.x).max(home.y.abs_diff(front.y));
+                    seen.insert((*id, far));
+                }
+            }
+        }
+        let small = crate::command::ServiceKind::SmallPark.park().unwrap();
+        assert!(seen.len() > 5, "公園に来た住民 {}", seen.len());
+        assert!(seen.iter().all(|(_, far)| *far <= park_reach(small)));
+        assert!(w.check_refs().is_ok());
+    }
+
+    /// 公園を取り壊すと、公園にいる人も向かう人も用をやめ、街の表は食い違わない。
+    #[test]
+    fn a_removed_park_sends_its_visitors_home() {
+        let (mut w, park) = park_town();
+        while w.park_visitors().is_empty() {
+            w.step();
+            assert!(w.tick.0 < 4 * TICKS_PER_DAY, "公園に誰も来ない");
+        }
+        let back = World::from_snapshot(&w.to_snapshot()).unwrap();
+        assert_eq!(back.park_visitors(), w.park_visitors());
+        let area = TileRect::from_corners(park, park);
+        let c = crate::command::Command::Bulldoze { area };
+        assert_eq!(w.apply(&c), crate::world::ApplyOutcome::Applied);
+        assert!(w.errands().all(|(_, p)| p.park().is_none()));
+        assert_eq!(w.check_refs(), Ok(()));
+        let back = World::from_snapshot(&w.to_snapshot()).unwrap();
+        assert_eq!(back.state_hash(), w.state_hash());
+    }
+
     /// 仕事中の住民が職場から用に出て、勤めの終わる前に職場へ戻る。戻った住民の帰りの時刻は、出る前と変わらない。
     /// 用のある住民の予定と行き先は、いつも食い違わない。
     #[test]
@@ -1023,10 +1147,10 @@ mod evening_tests {
             let gone = e.next.or(e.here).unwrap();
             let mut broken = w.clone();
             let errand = broken.errands.by_citizen.get_mut(&id).unwrap();
-            *errand.next.as_mut().or(errand.here.as_mut()).unwrap() = BuildingId {
+            *errand.next.as_mut().or(errand.here.as_mut()).unwrap() = Place::Building(BuildingId {
                 index: u32::MAX,
-                ..gone
-            };
+                ..gone.building().unwrap()
+            });
             assert!(broken.check_refs().is_err(), "{name}：ない建物への用");
             w.vacate_errands(&[gone]);
             let row = w.population.citizen(id).unwrap();
@@ -1072,7 +1196,7 @@ mod evening_tests {
                 id,
                 Errand {
                     base: Base::Work { until },
-                    here: Some(lot),
+                    here: Some(lot.into()),
                     next: None,
                 },
             );

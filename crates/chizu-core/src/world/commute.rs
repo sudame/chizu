@@ -11,7 +11,7 @@ use super::{ApplyOutcome, DenyReason};
 use crate::car_place::{CarPlace, CarPlaces, SHARED_LOT_RADIUS, fee_cap, owns_car};
 use crate::citizens::Activity;
 use crate::id::{CitizenId, HouseholdId, TripId};
-use crate::movement::{CommuteRequest, Commuter, LotId};
+use crate::movement::{CommuteRequest, Commuter, LotId, Place};
 use crate::network::TILE_MM;
 use crate::rail::choice::walk_seconds;
 use crate::rail::money_seconds;
@@ -54,15 +54,17 @@ impl World {
         let row = self.population.citizen(id)?;
         let home = self.population.home(row.household).flatten();
         let here = self.errands.here(id);
+        let at_home = home.map(Place::Building);
+        let work = row.workplace.map(Place::Building);
         let (from, to) = match row.schedule.next {
-            Activity::Work => home.zip(row.workplace),
-            Activity::Home => here.or(row.workplace).zip(home),
-            Activity::Resume => here.zip(row.workplace),
+            Activity::Work => at_home.zip(work),
+            Activity::Home => here.or(work).zip(at_home),
+            Activity::Resume => here.zip(work),
             Activity::Out => {
                 let base = if self.errands.leaves_home(id) {
-                    home
+                    at_home
                 } else {
-                    row.workplace.or(home)
+                    work.or(at_home)
                 };
                 here.or(base).zip(self.errands.next(id))
             }

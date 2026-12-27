@@ -21,6 +21,7 @@ use crate::clock::TICKS_PER_DAY;
 use crate::command::ServiceKind;
 use crate::command::{Density, Zone, ZoneKind};
 use crate::id::BuildingId;
+use crate::movement::Place;
 use crate::network::{DIAGONAL_TILE_MM, Dir, LaneMode, LinkId, SegmentId, TILE_MM};
 use crate::rail::STATION_TRACK_ROW;
 use crate::rng::{RngPurpose, rng};
@@ -956,7 +957,8 @@ impl World {
         }
         self.fires.forget(removed);
         self.vacate(removed);
-        self.vacate_errands(removed);
+        let places: Vec<Place> = removed.iter().map(|b| Place::Building(*b)).collect();
+        self.vacate_errands(&places);
         // 道路と施設の変化は、その場で供給に映す。
         self.update_supply();
     }
@@ -968,6 +970,14 @@ impl World {
         self.facilities = kept;
         for f in gone.iter().filter(|f| f.kind.is_parking()) {
             self.forget_shared_lot(f.area.min);
+        }
+        let parks: Vec<Place> = gone
+            .iter()
+            .filter(|f| f.kind.park().is_some())
+            .map(|f| Place::Park(f.area.min))
+            .collect();
+        if !parks.is_empty() {
+            self.vacate_errands(&parks);
         }
         let freed: Vec<_> = gone
             .iter()

@@ -80,7 +80,7 @@ pub struct Detail {
     pub jobless: u64,
     /// 家、職場、用の行き先、歩き、車、鉄道の順の、いま居る人数。
     pub places: [u64; 6],
-    /// 職場の建物だけ。店の客や仕事の相手など、用で来て、いま中にいる人。
+    /// 職場の建物と公園だけ。店の客、仕事の相手、公園で遊ぶ人など、用で来て、いま中にいる人。
     pub customers: u64,
     /// 幸福度の和と、通勤、電気と水道、駐車場、暮らし向き、環境、公共サービスの点の和。
     happiness: [u64; 7],
@@ -193,6 +193,13 @@ pub fn detail(world: &World, target: Target) -> Detail {
                     }
                 }
             }
+            for (c, place) in world.errands().filter(|(_, p)| p.park() == Some(min)) {
+                out.customers += u64::from(world.errand_place(c) == Some(place));
+                let row = world.population().citizen(c);
+                if let Some(home) = row.and_then(|r| home_of(world, &r)) {
+                    *counts.entry((Role::Errand, home)).or_default() += 1;
+                }
+            }
             out.set_links(counts);
             out
         }
@@ -228,7 +235,9 @@ fn home_detail(world: &World, id: BuildingId) -> Detail {
             out.households.push(members);
         }
     }
-    for (_, place) in world.errands().filter(|(c, _)| residents.contains(c)) {
+    // 公園へは線を引かない
+    let places = world.errands().filter(|(c, _)| residents.contains(c));
+    for place in places.filter_map(|(_, p)| p.building()) {
         *counts.entry((Role::Errand, place)).or_default() += 1;
     }
     out.set_links(counts);
@@ -250,9 +259,9 @@ fn workplace_detail(world: &World, id: BuildingId) -> Detail {
     }
     for (c, place) in world.errands() {
         // 次の行き先を決めてある人も、出るまではここにいる
-        let here = world.errand_place(c) == Some(id);
+        let here = world.errand_place(c) == Some(id.into());
         out.customers += u64::from(here);
-        if !here && place != id {
+        if !here && place != id.into() {
             continue;
         }
         if let Some(home) = pop.citizen(c).and_then(|r| home_of(world, &r)) {
