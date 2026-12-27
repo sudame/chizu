@@ -18,7 +18,7 @@ pub const KIND_TRAIN: u16 = 3;
 /// 画面の `web/src/map/trains.ts` の `LOAD_SHIFT` と同じ。
 pub const LOAD_SHIFT: u16 = 5;
 
-/// 乗車率（‰）を、窓の濃さを決める段階（0〜3）にする。25% ごとに 1 段上がる。
+/// 乗車率（‰）を、屋根の濃さを決める段階（0〜3）にする。25% ごとに 1 段上がる。
 pub fn load_level(permille: u64) -> u16 {
     (permille / 250).min(3) as u16
 }

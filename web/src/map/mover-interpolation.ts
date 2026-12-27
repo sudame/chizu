@@ -37,6 +37,8 @@ const POINT_STRIDE = 4;
 const RELATCH_FRACTION = 0.9;
 /** 前の道筋の終わりと次の道筋の始まりがこれより近ければ（マス）、つながっているとみなす。40mm。 */
 const JOIN_TILES = 0.005;
+/** 1 tick に動いた距離がこれより短ければ（マス）、止まっているとみなす。80mm。 */
+const STILL_TILES = 0.01;
 
 /**
  * 向き `from` から `to` へ、近いほうに `t` の割合だけ回した向き。変わりが MAX_TURN より大きければ
@@ -236,6 +238,8 @@ export class MoverInterpolator {
   #fromH = new Float64Array(0);
   #fromPath = new Float64Array(0);
   #fromS = new Float64Array(0);
+  // 前の tick から動いていないか（1 なら動いていない）。前の位置が分からないものは 0
+  #still = new Uint8Array(0);
   #aligned = false;
   // 今の tick に着いた時刻と、補間にかける時間（ミリ秒）
   #since = 0;
@@ -249,6 +253,11 @@ export class MoverInterpolator {
   routed = 0;
   /** そのうち、道筋に沿って補間した移動体の延べ数。 */
   along = 0;
+
+  /** 最後に apply した枠の `i` 番めの移動体が、前の tick から動いていないか。前の位置が分からないあいだは false。 */
+  isStill(i: number): boolean {
+    return this.#still[i] === 1;
+  }
 
   /** 補間の割合（0 で前の tick の位置、1 で今の tick の位置）。 */
   fraction(now: number, paused: boolean): number {
@@ -310,6 +319,7 @@ export class MoverInterpolator {
         const j = this.#prevIndex.get(this.#keys[i] ?? 0);
         if (j === undefined) {
           // 前の位置がない（新しく出た）移動体は、その場に描く
+          this.#still[i] = 0;
           this.#fromX[i] = this.#x[i] ?? 0;
           this.#fromY[i] = this.#y[i] ?? 0;
           this.#fromH[i] = this.#h[i] ?? 0;
@@ -323,6 +333,9 @@ export class MoverInterpolator {
           this.#fromH[i] = this.#prevH[j] ?? 0;
           this.#fromPath[i] = this.#prevPath[j] ?? 0;
           this.#fromS[i] = this.#prevS[j] ?? 0;
+          const dx = (this.#x[i] ?? 0) - (this.#fromX[i] ?? 0);
+          const dy = (this.#y[i] ?? 0) - (this.#fromY[i] ?? 0);
+          this.#still[i] = Math.abs(dx) + Math.abs(dy) < STILL_TILES ? 1 : 0;
         }
       }
       this.#aligned = true;
@@ -511,6 +524,8 @@ export class MoverInterpolator {
     this.#fromH = widen(this.#fromH);
     this.#fromPath = widen(this.#fromPath);
     this.#fromS = widen(this.#fromS);
+    // 並びを合わせ直すときにすべて書き直すので、前の値は写さない
+    this.#still = new Uint8Array(size);
     this.#aligned = false;
   }
 }
