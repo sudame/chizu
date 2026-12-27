@@ -17,7 +17,10 @@ import {
   formatRate,
   formatSigned,
   isDeficit,
+  loanCommand,
+  loanNote,
   PendingFee,
+  PendingLoan,
   PendingRates,
   parkingFeeCommand,
   parseFinance,
@@ -25,6 +28,7 @@ import {
   policyRow,
   setupFinance,
   steppedFee,
+  steppedLoan,
   steppedRate,
   summaryText,
   TAX_ICONS,
@@ -35,16 +39,17 @@ import { FINANCE_LENGTH, isWorkerToMain } from "./protocol/messages.ts";
 import { POLICY_ICONS } from "./unlocks.ts";
 
 // 税率の上限、税率 4 つ、税収 4 つ、道路、発電所、浄水場、駐車場の維持費、駐車場の料金、料金の上限、料金の収入、公共交通の維持費、
-// 運賃、運賃の上限、運賃の収入、公園の維持費。続けて政策ごとに、入れているか、使えるようになる人口、費用。最後に医療、ゴミ処理、教育、消防、警察の維持費、学校で増えた住宅の税、荷の遅れで減った税
+// 運賃、運賃の上限、運賃の収入、公園の維持費。続けて政策ごとに、入れているか、使えるようになる人口、費用。最後に医療、ゴミ処理、教育、消防、警察の維持費、学校で増えた住宅の税、荷の遅れで減った税、借りている額、借りられる上限、利子
 const SAMPLE = [
   300, 100, 120, 100, 0, 1_000, 400, 300, 0, 180, 1_200, 0, 96, 10, 50, 120, 24, 5, 20, 60, 150, 0,
-  0, 40, 0, 0, 60, 0, 10_000, 60, 0, 2_500, 0, 0, 5_000, 30, 70, 20, 5, 3, 2, 250, 80,
+  0, 40, 0, 0, 60, 0, 10_000, 60, 0, 2_500, 0, 0, 5_000, 30, 70, 20, 5, 3, 2, 250, 80, 40_000,
+  100_000, 90,
 ];
 /** 切っている政策と、公共サービスの維持費。 */
-const NO_POLICIES = Array.from({ length: 22 }, () => 0);
+const NO_POLICIES = Array.from({ length: 25 }, () => 0);
 const DEFICIT = [
   300, 100, 100, 100, 100, 0, 0, 0, 0, 180, 1_200, 0, 96, 10, 50, 0, 0, 5, 20, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
 
 describe("parseFinance", () => {
@@ -81,18 +86,21 @@ describe("parseFinance", () => {
         { on: false, needs: 2_500, cost: 0 },
         { on: false, needs: 5_000, cost: 30 },
       ],
+      loan: 40_000,
+      loanLimit: 100_000,
+      loanInterest: 90,
       income: 1_880,
       // 切っている政策の費用は入れない
-      expenses: 1_750,
-      net: 130,
+      expenses: 1_840,
+      net: 40,
     });
   });
 
   it("入れた政策の費用だけを支出に足す", () => {
     const on = [...SAMPLE];
     on[21] = 1;
-    expect(parseFinance(on)?.expenses).toBe(1_790);
-    expect(parseFinance(on)?.net).toBe(90);
+    expect(parseFinance(on)?.expenses).toBe(1_880);
+    expect(parseFinance(on)?.net).toBe(0);
   });
 
   it("支出が収入を上回れば赤字", () => {
@@ -101,6 +109,45 @@ describe("parseFinance", () => {
     expect(deficit !== null && isDeficit(deficit)).toBe(true);
     const f = parseFinance(SAMPLE);
     expect(f !== null && isDeficit(f)).toBe(false);
+  });
+});
+
+describe("借り入れ", () => {
+  it("上限の 10 分の 1 ずつ動かし、上限が変わっても刻みの倍数にそろえる", () => {
+    expect(steppedLoan(0, 1, 100_000)).toBe(10_000);
+    expect(steppedLoan(0, -1, 100_000)).toBe(0);
+    expect(steppedLoan(100_000, 1, 100_000)).toBe(100_000);
+    expect(steppedLoan(50_000, 1, 120_000)).toBe(60_000);
+    expect(steppedLoan(50_000, -1, 120_000)).toBe(48_000);
+  });
+
+  it("所持金が 1 刻みに足りなければ、ある分だけ返す", () => {
+    const p = new PendingLoan();
+    expect(p.press(-1, 200_000, 2_000_000, 150_000)).toBe(50_000);
+    // 返事が届く前に続けて押しても、所持金を超えて返さない
+    expect(p.press(-1, 200_000, 2_000_000, 150_000)).toBeNull();
+    expect(new PendingLoan().press(-1, 200_000, 2_000_000, -10)).toBeNull();
+  });
+
+  it("押した先を覚え、断られたら中核の値に戻す", () => {
+    const p = new PendingLoan();
+    expect(p.press(1, 0, 100_000, 0)).toBe(10_000);
+    expect(p.press(1, 0, 100_000, 0)).toBe(20_000);
+    p.receive(10_000);
+    expect(p.shown(10_000)).toBe(20_000);
+    p.reject();
+    expect(p.shown(10_000)).toBe(10_000);
+    expect(p.press(-1, 0, 100_000, 0)).toBeNull();
+  });
+
+  it("借りていなければ利率の幅を、借りていればいまの利率を出す", () => {
+    expect(loanNote({ loan: 0, loanLimit: 50_000, loanInterest: 0 })).toContain("3〜10%");
+    const note = loanNote({ loan: 100_000, loanLimit: 200_000, loanInterest: 6_500 });
+    expect(note).toBe("200,000 まで借りられる。いまの利子は 1 日 6.5%。");
+  });
+
+  it("借りる額をまるごと送る", () => {
+    expect(loanCommand(30_000)).toEqual({ kind: "SetLoan", amount: 30_000 });
   });
 });
 
@@ -146,14 +193,14 @@ describe("文言と数字の整形", () => {
   it("見出しと所持金の横の文は、赤字のときだけそれを示す", () => {
     expect(summaryText(null)).toBe("収支");
     const surplus = parseFinance(SAMPLE);
-    expect(summaryText(surplus)).toBe("収支 +130 / 日");
+    expect(summaryText(surplus)).toBe("収支 +40 / 日");
     expect(deficitNote(surplus)).toBe("");
     expect(deficitNote(null)).toBe("");
     const deficit = parseFinance(DEFICIT);
     expect(summaryText(deficit)).toBe("収支 -1,476 / 日（赤字）");
     expect(deficitNote(deficit)).toBe("赤字 -1,476 / 日");
     // 上の帯には、黒字でも 1 日あたりの収支を出す
-    expect(balanceNote(surplus)).toBe("+130 / 日");
+    expect(balanceNote(surplus)).toBe("+40 / 日");
     expect(balanceNote(deficit)).toBe("赤字 -1,476 / 日");
     expect(balanceNote(null)).toBe("");
   });
@@ -437,7 +484,11 @@ describe("政策のボタン", () => {
     };
     root.querySelector = ((s: string) => parts[s] ?? null) as () => FakeElement | null;
     const sent: unknown[] = [];
-    const panel = setupFinance(root as unknown as HTMLElement, (c) => sent.push(c));
+    const panel = setupFinance(
+      root as unknown as HTMLElement,
+      (c) => sent.push(c),
+      () => 0,
+    );
     const row = body.all().find((e) => e.dataset.policy === "QuietRoads");
     const button = row?.children.at(-1);
     if (row === undefined || button === undefined) {

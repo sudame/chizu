@@ -2789,6 +2789,35 @@ fn act_sets_the_fee_of_one_lot() {
     assert_eq!(fees(), (5.into(), serde_json::Value::Null));
 }
 
+/// act でお金を借りると所持金が増え、observe に借りた額と利子が出て、上限を超える額は断られる。
+#[test]
+fn act_borrows_and_observe_shows_the_loan() {
+    let dir = session("agent-loan");
+    let d = dir.to_str().unwrap();
+    cli(&["agent", "new", d, "8"]);
+    let seen = json(&cli(&["agent", "observe", d]));
+    let loan = &seen["financesPerDay"]["loan"];
+    let limit = loan["limit"].as_i64().unwrap();
+    assert_eq!(loan["amount"], 0);
+    let money = seen["money"].as_i64().unwrap();
+    let cmd = write(
+        &dir.join("loan.json"),
+        &format!(
+            r#"[{{"type":"SetLoan","amount":{limit}}},{{"type":"SetLoan","amount":{}}}]"#,
+            limit + 1
+        ),
+    );
+    let acted = json(&cli(&["agent", "act", d, &cmd]));
+    assert_eq!(acted["results"][0]["outcome"], "Applied");
+    assert_eq!(acted["results"][1]["reason"], "LoanLimit");
+    let seen = json(&cli(&["agent", "observe", d]));
+    let finances = &seen["financesPerDay"];
+    assert_eq!(seen["money"], money + limit);
+    assert_eq!(finances["loan"]["amount"], limit);
+    assert_eq!(finances["loanInterest"], limit / 10);
+    assert_eq!(finances["expenses"], limit / 10);
+}
+
 /// act で駐車場の料金を決めると、observe の parking.fee に出て、範囲の外の料金は断られる。
 #[test]
 fn act_sets_the_parking_fee() {

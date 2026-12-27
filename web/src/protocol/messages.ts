@@ -65,7 +65,7 @@ export const serviceCode = (service: ServiceName): number => SERVICE_NAMES.index
 export type PolicyName = "ParkCare" | "QuietRoads" | "CleanIndustry" | "BuyPower" | "HousingAid";
 
 /** chizu-wasm の finance の数の個数。 */
-export const FINANCE_LENGTH = 43;
+export const FINANCE_LENGTH = 46;
 
 /** chizu-wasm の carless の、固定の並びの個数。そのあとに世帯の多い区切りの `[x, y, 世帯の数]` が続く。 */
 export const CARLESS_FIXED = 6;
@@ -130,6 +130,8 @@ export type CommandMessage =
   | { kind: "SetLotFee"; x: number; y: number; own: boolean; fee: number }
   /** マス (x, y) を敷地に含む発電所か浄水場を、同じ敷地のまま段 level に上げる。level はいまの段の 1 つ上で指す。 */
   | { kind: "UpgradeFacility"; x: number; y: number; level: number }
+  /** 街が借りている額を amount にする。いまより多ければ借り、少なければ所持金から返す。上限は中核が検証する。 */
+  | { kind: "SetLoan"; amount: number }
   /** 街の政策を入れるか（on が true）、切る。 */
   | { kind: "SetPolicy"; policy: PolicyName; on: boolean }
   | { kind: "PlaceBuilding"; service: ServiceName; atX: number; atY: number; rotation: number }
