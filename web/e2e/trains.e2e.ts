@@ -28,8 +28,12 @@ test("＋を押すと本数が増え、4 両の列車が走る", async ({ page, 
   await game.clickTile(25, 30);
   await game.hoverTile(45, 30);
   await game.clickTile(45, 30);
-  await page.getByRole("button", { name: /の本数を増やす$/ }).click();
+  // 作ったばかりの路線は 1 本も走らないので、次に押す＋を青く塗る
+  const add = page.getByRole("button", { name: /の本数を増やす$/ });
+  await expect(add).toHaveAttribute("data-next");
+  await add.click();
   await expect(page.locator("#line-list li")).toHaveAttribute("data-trains", "1");
+  await expect(add).not.toHaveAttribute("data-next");
   await game.resume();
   await pickSpeed(page, 6);
   await expect(game.map).toHaveAttribute("data-drawn-train-cars", "4");

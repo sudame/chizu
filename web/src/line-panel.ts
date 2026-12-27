@@ -148,6 +148,79 @@ function element<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
+const SVG = "http://www.w3.org/2000/svg";
+function icon(id: string): SVGSVGElement {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(SVG, "use");
+  use.setAttribute("href", `#${id}`);
+  svg.append(use);
+  return svg;
+}
+
+function iconButton(id: string, label: string, onClick: () => void): HTMLButtonElement {
+  const button = element("button", "line-button");
+  button.type = "button";
+  button.ariaLabel = label;
+  button.title = label;
+  button.append(icon(id));
+  button.addEventListener("click", onClick);
+  return button;
+}
+
+/** 絵だけの部品に、読み上げと title の文を付ける。 */
+function describe(el: HTMLElement, label: string): void {
+  el.role = "img";
+  el.ariaLabel = label;
+  el.title = label;
+}
+
+/** 絵に添える数。読み上げと title には、何の数かの文を置く。 */
+function figure(id: string, text: string, label: string): HTMLElement {
+  const el = element("span", "line-figure");
+  describe(el, label);
+  el.append(icon(id), text);
+  return el;
+}
+
+/** 止まる所を丸で並べるのはこの数まで。超えるぶんは、あいだを省いて数を添える。 */
+const MAX_STOP_DOTS = 8;
+
+/** 並べる丸の数と、省いたときに添える止まる所の数（省かなければ null）。 */
+export function stopDots(stations: number): { dots: number; total: number | null } {
+  return stations <= MAX_STOP_DOTS
+    ? { dots: stations, total: null }
+    : { dots: MAX_STOP_DOTS, total: stations };
+}
+
+/** 路線の形。路線の色の線に、止まる所を丸で並べる。環状なら両端をつなぐ印を添える。 */
+function lineStrip(line: RailLineInfo, row: LineRow, nameOf: (station: Tile) => string) {
+  const strip = element("div", "line-stops");
+  describe(strip, row.stops);
+  const name = (at: Tile | undefined) => {
+    if (at !== undefined && !isBusLine(line)) {
+      strip.append(element("span", "line-end", nameOf(at)));
+    }
+  };
+  name(line.stations[0]);
+  const track = element("span", "line-track");
+  const { dots, total } = stopDots(line.stations.length);
+  for (let i = 0; i < dots; i++) {
+    track.append(element("i"));
+  }
+  strip.append(track);
+  if (total !== null) {
+    strip.append(String(total));
+  }
+  if (line.looped) {
+    strip.append(icon("i-rotate"));
+  } else {
+    name(line.stations[line.stations.length - 1]);
+  }
+  return strip;
+}
+
 /** 一覧を書き直す。`extending` は、いま延ばしている路線。 */
 export function renderLines(
   list: HTMLElement,
@@ -159,62 +232,80 @@ export function renderLines(
 ): void {
   list.replaceChildren();
   list.dataset.count = String(lines.length);
+  const isRef = (at: LineRef | null, ref: LineRef) =>
+    String(at?.index === ref.index && at.generation === ref.generation);
   for (const line of lines) {
     const row = lineRow(line, nameOf);
     const ref: LineRef = { index: line.index, generation: line.generation };
+    const bus = isBusLine(line);
     const item = element("li");
     item.dataset.line = `${line.index}.${line.generation}`;
     item.dataset.stopped = String(line.stopped);
     item.dataset.trains = String(line.trains);
     item.dataset.cap = String(line.cap);
-    const swatch = element("span", "line-swatch");
-    swatch.style.background = lineColorCode(line.index);
-    item.append(swatch, element("span", "line-name", row.name), element("span", "", row.trains));
-    const minus = element("button", "chip", "−");
-    minus.type = "button";
-    minus.ariaLabel = `${row.name}の本数を減らす`;
-    minus.disabled = !row.canSubtract;
-    minus.addEventListener("click", () =>
+    item.style.setProperty("--line-color", lineColorCode(line.index));
+    const badge = element("span", "line-badge");
+    badge.append(icon(bus ? "i-bus" : "i-train"));
+
+    const stepper = element("div", "line-stepper");
+    const minus = iconButton("i-minus", `${row.name}の本数を減らす`, () =>
       handlers.send(setLineTrainsCommand(ref, line.trains - 1)),
     );
-    const plus = element("button", "chip", "＋");
-    plus.type = "button";
-    plus.ariaLabel = `${row.name}の本数を増やす`;
+    minus.disabled = !row.canSubtract;
+    const plus = iconButton("i-plus", `${row.name}の本数を増やす`, () =>
+      handlers.send(setLineTrainsCommand(ref, line.trains + 1)),
+    );
     plus.disabled = !row.canAdd;
-    plus.addEventListener("click", () => handlers.send(setLineTrainsCommand(ref, line.trains + 1)));
-    const extend = element("button", "chip", isBusLine(line) ? "延ばす" : "駅を足す");
-    extend.type = "button";
-    extend.setAttribute(
-      "aria-pressed",
-      String(extending?.index === ref.index && extending.generation === ref.generation),
-    );
-    extend.addEventListener("click", () => handlers.extend(ref));
-    const insert = element("button", "chip", "駅を挿す");
-    insert.type = "button";
-    insert.setAttribute(
-      "aria-pressed",
-      String(inserting?.index === ref.index && inserting.generation === ref.generation),
-    );
-    insert.addEventListener("click", () => handlers.insert(ref));
-    const remove = element("button", "chip", "消す");
-    remove.type = "button";
-    remove.ariaLabel = `${row.name}を消す`;
-    remove.addEventListener("click", () => handlers.send(removeLineCommand(ref)));
+    // 作ったばかりの路線は 1 本も走らないので、次に押す所を示す
+    plus.toggleAttribute("data-next", line.trains === 0 && row.canAdd);
+    const count = element("span", "line-count", String(line.trains));
+    describe(count, row.trains);
+    if (!bus) {
+      count.append(element("small", "", `/${lineLimit(line)}`));
+    }
+    stepper.append(minus, count, plus);
+
+    const actions = element("div", "line-actions");
     // 環状にした路線は延ばせない
-    if (isBusLine(line)) {
-      item.append(minus, plus, ...(line.looped ? [] : [extend]), remove);
-    } else if (line.looped) {
-      item.append(minus, plus, insert, remove);
-    } else {
-      item.append(minus, plus, extend, insert, remove);
+    if (!line.looped) {
+      const extend = iconButton(
+        "i-line-extend",
+        bus ? `${row.name}を延ばす` : `${row.name}の端に駅を足す`,
+        () => handlers.extend(ref),
+      );
+      extend.setAttribute("aria-pressed", isRef(extending, ref));
+      actions.append(extend);
     }
-    item.append(element("span", "line-stops", row.stops));
+    if (!bus) {
+      const insert = iconButton("i-line-insert", `${row.name}の途中に駅を挿す`, () =>
+        handlers.insert(ref),
+      );
+      insert.setAttribute("aria-pressed", isRef(inserting, ref));
+      actions.append(insert);
+    }
+    actions.append(
+      iconButton("i-trash", `${row.name}を消す`, () => handlers.send(removeLineCommand(ref))),
+    );
+    item.append(badge, element("span", "line-name", row.name), stepper, actions);
+
+    const shape = element("div", "line-shape");
+    shape.append(lineStrip(line, row, nameOf));
     if (row.headway !== "") {
-      item.append(element("span", "line-note", row.headway));
+      shape.append(
+        figure(
+          "i-clock",
+          moveMinutes(line.headway),
+          `${row.headway}（来るまでの間と、1 周にかかる時間）`,
+        ),
+      );
     }
+    item.append(shape);
     if (row.warning !== "") {
-      const warning = element("span", "line-warn", row.warning);
+      const warning = element("span", "line-warn");
       warning.dataset.warning = line.stopped ? "stopped" : "limit";
+      const ban = element("span", "line-ban");
+      ban.append(icon(line.stopped ? "i-rail" : bus ? "i-bus" : "i-train"));
+      warning.append(ban, element("span", "", row.warning));
       item.append(warning);
     }
     list.append(item);

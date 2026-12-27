@@ -160,6 +160,166 @@
         border-color: transparent;
         font-weight: 600;
       }
+      /* 鉄道の帯の中の路線の一覧。路線が多いときは縦にスクロールする */
+      .lines {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        max-height: 28vh;
+        padding: 0;
+        margin: 0;
+        overflow-y: auto;
+        list-style: none;
+      }
+      .lines li {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 8px;
+        align-items: center;
+        font-size: 12px;
+      }
+      /* 路線の色の丸に、乗り物の絵 */
+      .line-badge {
+        display: grid;
+        place-items: center;
+        width: 24px;
+        height: 24px;
+        color: #fff;
+        background: var(--line-color);
+        border-radius: 50%;
+      }
+      .line-badge > svg {
+        width: 16px;
+        height: 16px;
+      }
+      .line-name {
+        flex: 1 1 0;
+        min-width: 48px;
+        font-weight: 600;
+      }
+      .line-stepper,
+      .line-actions {
+        display: flex;
+        align-items: center;
+      }
+      .line-stepper {
+        background: var(--hover);
+        border-radius: 16px;
+      }
+      .line-count {
+        min-width: 26px;
+        font-size: 14px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        text-align: center;
+      }
+      .line-count > small {
+        font-weight: 400;
+        color: var(--ink-sub);
+      }
+      .line-button {
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        padding: 0;
+        color: var(--ink);
+        background: none;
+        border: 0;
+        border-radius: 50%;
+      }
+      .line-button:hover:not(:disabled) {
+        background: var(--accent-bg);
+      }
+      .line-button:disabled {
+        opacity: 0.3;
+      }
+      .line-button[aria-pressed="true"] {
+        color: var(--accent);
+        background: var(--accent-bg);
+      }
+      .line-button[data-next] {
+        color: #fff;
+        background: var(--accent);
+      }
+      .line-shape {
+        display: flex;
+        flex: 1 1 100%;
+        gap: 12px;
+        align-items: center;
+        color: var(--ink-sub);
+      }
+      .line-stops {
+        display: flex;
+        flex: 1;
+        gap: 6px;
+        align-items: center;
+        min-width: 0;
+      }
+      .line-end {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      /* 路線の色の線に、止まる所の丸を等間隔に並べる */
+      .line-track {
+        display: flex;
+        flex: 1 0 64px;
+        justify-content: space-between;
+        max-width: 200px;
+        background: linear-gradient(var(--line-color), var(--line-color)) center / 100% 3px no-repeat;
+      }
+      .line-track > i {
+        box-sizing: border-box;
+        width: 9px;
+        height: 9px;
+        background: #fff;
+        border: 2px solid var(--line-color);
+        border-radius: 50%;
+      }
+      .line-figure {
+        display: flex;
+        gap: 3px;
+        align-items: center;
+        white-space: nowrap;
+      }
+      .line-stops > svg,
+      .line-figure > svg {
+        flex: none;
+        width: 14px;
+        height: 14px;
+      }
+      .line-warn {
+        display: flex;
+        flex: 1 1 100%;
+        gap: 6px;
+        align-items: center;
+        color: var(--bad);
+      }
+      .line-ban {
+        position: relative;
+        display: grid;
+        flex: none;
+        place-items: center;
+        box-sizing: border-box;
+        width: 24px;
+        height: 24px;
+        color: var(--ink);
+        border: 2px solid var(--bad);
+        border-radius: 50%;
+      }
+      .line-ban::after {
+        position: absolute;
+        width: 100%;
+        height: 2px;
+        background: var(--bad);
+        rotate: 45deg;
+        content: "";
+      }
+      .line-ban > svg {
+        width: 14px;
+        height: 14px;
+      }
       #map {
         position: fixed;
         inset: 0;
@@ -2336,46 +2496,6 @@
           max-width: calc(100vw - 2 * (var(--edge) + 40px + 2 * var(--gap) + var(--legend-width)));
         }
       }
-      /* 鉄道の帯の中の路線の一覧。路線が多いときは縦にスクロールする */
-      .lines {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        max-height: 28vh;
-        padding: 0;
-        margin: 0;
-        overflow-y: auto;
-        list-style: none;
-      }
-      .lines li {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 4px 6px;
-        align-items: center;
-        font-size: 12px;
-      }
-      .lines .line-swatch {
-        width: 12px;
-        height: 12px;
-        border-radius: 3px;
-      }
-      .lines .line-name {
-        font-weight: 600;
-      }
-      .lines .chip {
-        min-height: 24px;
-        padding: 0 8px;
-      }
-      .lines .line-stops,
-      .lines .line-note,
-      .lines .line-warn {
-        flex: 1 1 100%;
-        color: var(--ink-sub);
-      }
-      .lines .line-warn {
-        color: #d93025;
-      }
-
       /* 右下。拡大縮小と、その上のレイヤーのボタン */
       #map-controls {
         position: fixed;
@@ -4163,6 +4283,10 @@
         <symbol id="i-care" viewBox="0 0 20 20"><path d="M10 2.500l6.500 2.300v5c0 3.700-2.700 6.300-6.500 7.700-3.800-1.400-6.500-4-6.500-7.700v-5zM10 7v6M7 10h6" /></symbol>
         <symbol id="i-tree" viewBox="0 0 20 20"><path d="M10 17.500v-7M10 13.500l2.500-2M6.500 13.500a3.500 3.500 0 01-1.300-6.700 4.900 4.900 0 019.600 0 3.500 3.500 0 01-1.300 6.700z" /></symbol>
         <symbol id="i-rail" viewBox="0 0 20 20"><path d="M7 3l-2.5 14M13 3l2.5 14M5.8 7h8.4M5 11h10M4.3 15h11.4" /></symbol>
+        <symbol id="i-train" viewBox="0 0 20 20"><path d="M5 4.5A1.5 1.5 0 016.5 3h7A1.5 1.5 0 0115 4.5v9H5zM5 9h10M7 13.5L5 17M13 13.5l2 3.5" /><circle cx="7.6" cy="11.2" r=".6" /><circle cx="12.4" cy="11.2" r=".6" /></symbol>
+        <symbol id="i-line-extend" viewBox="0 0 20 20"><path d="M5.5 10h5M15 6.5v7M11.5 10h7" /><circle cx="3.5" cy="10" r="2" /></symbol>
+        <symbol id="i-line-insert" viewBox="0 0 20 20"><path d="M4.8 14.5h10.4M10 3v7M6.5 6.5h7M10 10v2" /><circle cx="3" cy="14.5" r="1.8" /><circle cx="17" cy="14.5" r="1.8" /><circle cx="10" cy="14.5" r="1.8" /></symbol>
+        <symbol id="i-trash" viewBox="0 0 20 20"><path d="M4 5.5h12M8 5.5V3.5h4v2M5.5 5.5l.8 11h7.4l.8-11M8.5 8.5v5M11.5 8.5v5" /></symbol>
         <symbol id="i-bus" viewBox="0 0 20 20"><path d="M4 4.5a1.5 1.5 0 0 1 1.5-1.5h9a1.5 1.5 0 0 1 1.5 1.5v10.5h-12zM4 10.5h12M6 15v2M14 15v2" /><circle cx="7" cy="12.8" r=".6" /><circle cx="13" cy="12.8" r=".6" /></symbol>
         <symbol id="i-signal" viewBox="0 0 20 20"><rect x="6.5" y="2.5" width="7" height="15" rx="3" /><circle cx="10" cy="6.2" r=".8" /><circle cx="10" cy="10" r=".8" /><circle cx="10" cy="13.8" r=".8" /></symbol>
         <symbol id="i-land" viewBox="0 0 20 20"><path d="M3 5.5L7.5 3.5l5 2 4.5-2v11l-4.5 2-5-2-4.5 2zM7.5 3.5v11M12.5 5.5v11" /></symbol>
