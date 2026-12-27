@@ -55,4 +55,8 @@ describe("tagPlace", () => {
     expect(tagPlace({ x: 350, y: 290 }, size, view)).toEqual({ x: 232, y: 242 });
     expect(tagPlace({ x: 50, y: 10 }, size, { width: 120, height: 40 })).toEqual({ x: 0, y: 0 });
   });
+  test("指で触っているときは、指に隠れない真上に置き、入らなければ下に置く", () => {
+    expect(tagPlace({ x: 200, y: 200 }, size, view, true)).toEqual({ x: 150, y: 126 });
+    expect(tagPlace({ x: 390, y: 20 }, size, view, true)).toEqual({ x: 300, y: 64 });
+  });
 });
