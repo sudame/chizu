@@ -36,6 +36,16 @@ fn bus_town(buses: u8) -> (World, LineId) {
     (w, line)
 }
 
+#[test]
+fn only_a_stop_with_running_buses_raises_the_land() {
+    let land_at_the_stop = |buses| {
+        let (mut w, line) = bus_town(buses);
+        w.refresh_environment();
+        w.environment().at(stop_tiles(&w, line)[0]).land_value()
+    };
+    assert!(land_at_the_stop(2) > land_at_the_stop(0));
+}
+
 /// 路線の停留所のマス。
 fn stop_tiles(w: &World, line: LineId) -> Vec<TilePos> {
     let stops = &w.rail().bus_line(line).unwrap().stops;

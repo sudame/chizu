@@ -17,6 +17,7 @@ const HOME: BuildingView = {
   environment: { score: 50, noise: 0, pollution: 0, green: 0 },
   publicQuality: null,
   nextLevelHappiness: null,
+  land: { value: 25, earnings: 95 },
   lot: { surface: 3, indoor: 0, surfaceParked: 1, indoorParked: 0 },
 };
 
