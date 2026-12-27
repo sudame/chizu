@@ -313,6 +313,20 @@ export function setCutFacilities(kinds: readonly number[]): void {
   cutKinds = [...new Set(kinds)].sort();
 }
 
+/** 手立てのボタンの幅に収まらない道具の、短い名前。 */
+const SHORT_NAMES: Readonly<Record<string, string>> = {
+  "zone-ResidentialLow": "低密度",
+  "service-ParkingLot": "駐車場",
+};
+
+/** 手立ての絵の下に添える短い言葉。 */
+function fixWord(text: string): HTMLElement {
+  const el = document.createElement("span");
+  el.className = "fix-word";
+  el.textContent = text;
+  return el;
+}
+
 /** 行の終わりに置く手立ての絵。道具と収支は押せるボタンにし、手立てがなければ空けておく。 */
 function fixButton(c: CauseRow): HTMLElement {
   const fix = causeFix(c.name, c.effect, feeTooHigh, cutKinds);
@@ -323,7 +337,9 @@ function fixButton(c: CauseRow): HTMLElement {
       mark.title = "職場の段階が上がると蓄えが増える。住宅の税率が 10% を超えると減る";
       mark.role = "img";
       mark.ariaLabel = mark.title;
-      mark.append(smallIcon("briefcase"), "▲");
+      const up = document.createElement("span");
+      up.append(smallIcon("briefcase"), "▲");
+      mark.append(up, fixWord("職場の段階"));
     }
     return mark;
   }
@@ -342,6 +358,13 @@ function fixButton(c: CauseRow): HTMLElement {
     fix.kind === "finance"
       ? smallIcon("coin")
       : toolPictureOf(fix.kind === "connect" ? CONNECT_TOOL : fix.tool),
+    fixWord(
+      fix.kind === "finance"
+        ? "収支"
+        : fix.kind === "connect"
+          ? "つなぐ"
+          : (SHORT_NAMES[fix.tool] ?? toolName(fix.tool)),
+    ),
   );
   button.addEventListener("click", () => applyFix(fix));
   return button;
