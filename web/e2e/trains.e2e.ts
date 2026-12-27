@@ -1,6 +1,15 @@
 import { chooseLayer, pickSpeed, pickTool } from "../scripts/ui.ts";
+import { ROAD } from "./cities.ts";
 import { expect, test } from "./fixtures.ts";
 import { TRAIN_RUNNING, TWO_STATIONS } from "./rail-cities.ts";
+
+test("駅のない街で路線の道具を押すと、先に置く駅の道具を持つ", async ({ page, game }) => {
+  await game.open([ROAD], 16);
+  await page.locator('button[data-menu="rail"]').click();
+  await expect(page.locator('[data-tool="line"] .tool-needs')).toBeVisible();
+  await page.locator('[data-tool="line"]').click();
+  await expect(game.map).toHaveAttribute("data-tool", "service-Station");
+});
 
 test("駅を 2 つ押すと、本数 0 の路線ができる", async ({ page, game }) => {
   await game.open(TWO_STATIONS, 16);

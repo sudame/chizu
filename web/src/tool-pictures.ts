@@ -416,6 +416,36 @@ export function markLocked(buttons: Iterable<HTMLButtonElement>, milestone: numb
   }
 }
 
+/**
+ * 使える所が街にない道具の札を薄くする。`idle` は、道具の名前から、使える所がないかを引く。
+ * 先に置く施設がある道具には、その絵を小さく添える。`needs` は、道具の名前から、先に持つ道具の名前を引く。
+ */
+export function markIdle(
+  buttons: Iterable<HTMLButtonElement>,
+  idle: Readonly<Record<string, boolean>>,
+  needs: Readonly<Record<string, string>>,
+): void {
+  for (const button of buttons) {
+    const name = button.dataset.tool ?? "";
+    const now = idle[name];
+    if (now === undefined || button.hasAttribute("data-idle") === now) {
+      continue;
+    }
+    button.toggleAttribute("data-idle", now);
+    button.querySelector(".tool-needs")?.remove();
+    const need = needs[name];
+    if (now && need !== undefined) {
+      const badge = document.createElement("span");
+      badge.className = "tool-needs";
+      badge.append(toolPictureOf(need));
+      button.append(badge);
+      button.title = `先に${toolName(need)}を置く`;
+    } else {
+      button.title = now ? "使える所がない" : "";
+    }
+  }
+}
+
 /** 所持金で買えない札に印を付ける。まだ建てられない札の説明は変えない。 */
 export function markUnaffordable(buttons: Iterable<HTMLButtonElement>, money: number): void {
   for (const button of buttons) {
