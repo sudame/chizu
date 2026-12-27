@@ -84,6 +84,13 @@ function arc(
   });
 }
 
+// 折れるノードから出る線路の端。`out` はノードから遠ざかる向き
+type Arm = { track: number; end: TrackEnd; out: [number, number] };
+
+/** 線路 `from` から入って `to` へ出る向きの内積。列車が通り抜けられるのは、まっすぐか 45 度の曲がりだけである。 */
+const through = (from: Arm, to: Arm) => -from.out[0] * to.out[0] - from.out[1] * to.out[1];
+const PASSABLE = 0.5;
+
 /**
  * 線路の並びを片に分ける。`cuts` にないノードでは、線路をノードの中心まで描く。つなぎは、`tracks` の中の組だけを作る
  * ので、路線が通る線路だけを渡せば、路線が通らない分岐の先へは延びない。
@@ -93,15 +100,41 @@ export function coursePieces(
   cuts: NodeCuts,
 ): CoursePiece[] {
   const pieces: CoursePiece[] = [];
-  const nodes = new Map<string, { track: number; end: TrackEnd; out: [number, number] }[]>();
+  const nodes = new Map<string, Arm[]>();
   tracks.forEach(({ a, b }, track) => {
     const length = Math.hypot(b.x - a.x, b.y - a.y);
     if (length === 0) {
       return;
     }
     const [ux, uy] = [(b.x - a.x) / length, (b.y - a.y) / length];
-    const cutA = cuts.get(tileKey(a)) ?? 0;
-    const cutB = cuts.get(tileKey(b)) ?? 0;
+    for (const [end, tile, sign] of [
+      ["a", a, 1],
+      ["b", b, -1],
+    ] as const) {
+      const key = tileKey(tile);
+      if (cuts.has(key)) {
+        const list = nodes.get(key) ?? [];
+        list.push({ track, end, out: [ux * sign, uy * sign] });
+        nodes.set(key, list);
+      }
+    }
+  });
+  // つなぎの相手が並びの中にない端は、円弧に譲らずにノードの中心まで描く
+  const cutOf = (track: number, tile: Tile): number => {
+    const arms = nodes.get(tileKey(tile)) ?? [];
+    const self = arms.find((arm) => arm.track === track);
+    const joined =
+      self !== undefined && arms.some((arm) => arm !== self && through(self, arm) >= PASSABLE);
+    return joined ? (cuts.get(tileKey(tile)) ?? 0) : 0;
+  };
+  tracks.forEach(({ a, b }, track) => {
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    if (length === 0) {
+      return;
+    }
+    const [ux, uy] = [(b.x - a.x) / length, (b.y - a.y) / length];
+    const cutA = cutOf(track, a);
+    const cutB = cutOf(track, b);
     if (length - cutA - cutB > 1e-6) {
       const points = straight(
         a.x + 0.5 + ux * cutA,
@@ -115,17 +148,6 @@ export function coursePieces(
         tracks: [{ track, forward: true }],
       });
     }
-    for (const [end, tile, sign] of [
-      ["a", a, 1],
-      ["b", b, -1],
-    ] as const) {
-      const key = tileKey(tile);
-      if (cuts.has(key)) {
-        const list = nodes.get(key) ?? [];
-        list.push({ track, end, out: [ux * sign, uy * sign] });
-        nodes.set(key, list);
-      }
-    }
   });
   for (const [key, arms] of nodes) {
     const cut = cuts.get(key) ?? 0;
@@ -133,9 +155,8 @@ export function coursePieces(
     arms.forEach((from, i) => {
       for (const to of arms.slice(i + 1)) {
         const d0 = [-from.out[0], -from.out[1]] as const;
-        const dot = d0[0] * to.out[0] + d0[1] * to.out[1];
-        // 列車が通り抜けられるのは、まっすぐか 45 度の曲がりだけである
-        if (dot < 0.5) {
+        const dot = through(from, to);
+        if (dot < PASSABLE) {
           continue;
         }
         const points =

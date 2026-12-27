@@ -38,6 +38,11 @@ describe("線路の片", () => {
     expect(pieces.length).toBe(3);
   });
 
+  test("つなぎの相手がない端は、ノードの中心まで描く", () => {
+    const pieces = coursePieces(branch.slice(0, 1), nodeCuts(branch));
+    expect(pieces.map((p) => p.length)).toEqual([10]);
+  });
+
   test("横へのずれは、線路の向きが逆ならつなぎの上で符号が変わる", () => {
     const pieces = coursePieces(branch, nodeCuts(branch));
     const join = pieces.find((p) => p.tracks[1]?.track === 2);

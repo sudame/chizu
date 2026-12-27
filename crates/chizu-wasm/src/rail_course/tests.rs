@@ -177,3 +177,18 @@ fn the_same_course_gets_the_same_numbers() {
     let family = |c: &RailCourse| c.paths.values().next().unwrap().family;
     assert_eq!(family(&before), family(&after));
 }
+
+/// 終点のすぐ外の線路を取り壊して止まった路線には、道筋もわたり線も作らない。
+#[test]
+fn a_stopped_line_has_no_course() {
+    let mut w = winding();
+    apply(
+        &mut w,
+        [Command::Bulldoze {
+            area: chizu_core::TileRect::from_corners(at(25, 58), at(25, 58)),
+        }],
+    );
+    assert!(w.rail().lines().next().unwrap().1.stopped);
+    let course = RailCourse::of(&w);
+    assert!(course.paths.is_empty() && course.crossovers.is_empty());
+}

@@ -125,7 +125,7 @@ pub struct Sim {
     /// 線路の曲線と列車の道筋。描画のためだけに求める。`rail_course_key` のどれかが変わったときに求め直し、
     /// 中身が変わったときだけ `rail_course_version` を上げる。
     rail_course: RailCourse,
-    rail_course_key: Option<(u64, u64, u64)>,
+    rail_course_key: Option<((u64, u64), u64)>,
     rail_course_version: u64,
     /// バスの路線が通る道の控え。`(線路と駅の版, 道)` で、版が変わったときだけ求め直す。
     bus_routes: std::cell::RefCell<Option<(u64, crate::buses::Routes)>>,
@@ -822,16 +822,20 @@ impl Sim {
 
     /// 線路の曲線と列車の道筋。線路、道路、建物のどれかが変わっていれば求め直す。
     pub fn rail_course(&mut self) -> &RailCourse {
-        // 建物の版は記録の件数と建つ・育つで変わるので、コマンドで変わるものはすべて含む
-        let key = (
-            self.screen_version(self.rail_revision),
-            self.buildings_version().to_bits(),
-            self.log.len() as u64,
-        );
+        // 線路と路線はコマンドでだけ変わる。建物は建つ・育つでも変わるが、そのときは円弧の長さだけを確かめる
+        let commands = (self.screen_version(0), self.log.len() as u64);
+        let key = (commands, self.growth_runs());
         if self.rail_course_key != Some(key) {
+            let same_rail = self.rail_course_key.is_some_and(|(c, _)| c == commands);
             self.rail_course_key = Some(key);
-            let next = RailCourse::of(&self.world);
-            if next != self.rail_course {
+            let next = if same_rail {
+                self.rail_course.refreshed(&self.world)
+            } else {
+                Some(RailCourse::of(&self.world))
+            };
+            if let Some(next) = next
+                && next != self.rail_course
+            {
                 self.rail_course = next;
                 self.rail_course_version += 1;
             }

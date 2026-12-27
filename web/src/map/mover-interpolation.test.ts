@@ -816,12 +816,12 @@ describe("列車の道筋に沿った補間", () => {
     expect(r?.heading).toBe(0);
   });
 
-  it("同じ進路の別の道筋に替わっても、道のりを引き継ぐ", () => {
+  it("同じ進路の別の道筋に替わると、道のりを引き継いで横へ滑らかに移る", () => {
     const i = new MoverInterpolator();
     run(i, 0, 10, [car(7, 4)], {}, paths);
     const r = arrive(i, 11, [car(8, 6)], TICK_MS / 2, {}, paths).get(1);
     expect(r?.x).toBeCloseTo(5, 4);
-    expect(r?.y).toBeCloseTo(1, 4);
+    expect(r?.y).toBeCloseTo(0.5, 4);
   });
 
   it("折り返して前後が入れ替わるときは、あいだを動かさずに置き換える", () => {

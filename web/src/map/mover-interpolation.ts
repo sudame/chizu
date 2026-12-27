@@ -515,6 +515,14 @@ export class MoverInterpolator {
     seen.x = p.x;
     seen.y = p.y;
     seen.h = angleCode(p.angle);
+    // 終点の手前で待つあいだに着くホームが決まると、わたり線の上の車両は横へ動く。跳ばないよう、前の道筋から移す
+    const before = fromId === id || turned ? undefined : paths.get(fromId);
+    if (before !== undefined) {
+      const q = carAt(before, s, this.#point);
+      seen.h = turnHeading(angleCode(q.angle), seen.h, t);
+      seen.x = q.x + (seen.x - q.x) * t;
+      seen.y = q.y + (seen.y - q.y) * t;
+    }
     seen.path = id;
     seen.s = ((s % total) + total) % total;
     return true;

@@ -262,6 +262,14 @@ fn cut_at(world: &World, node: RailNodeId) -> Option<f64> {
     Some(wide.unwrap_or(CUT_TIGHT.min(limit)))
 }
 
+fn cuts_of(world: &World) -> BTreeMap<RailNodeId, f64> {
+    world
+        .rail()
+        .nodes()
+        .filter_map(|(id, _)| Some((id, cut_at(world, id)?)))
+        .collect()
+}
+
 /// 進路の要素 1 つの、描くための形。
 struct Leg {
     start: V,
@@ -341,8 +349,7 @@ fn legs(world: &World, line: &RailLine, bays: u8, cuts: &BTreeMap<RailNodeId, f6
         let (a, b, node) = match (rail.track(step.track), rail.track_line(step.track)) {
             (Some(t), Some(l)) if step.dir == Dir::Forward => (l.start, l.end(), Some(t.b)),
             (Some(t), Some(l)) => (l.end(), l.start, Some(t.a)),
-            // 止まった路線の進路には、取り壊した線路が残る。列車はその上にいない
-            _ => (TilePos::new(0, 0), TilePos::new(1, 0), None),
+            _ => unreachable!("走っている路線の進路の線路がない"),
         };
         let (from, to) = (center(a), center(b));
         let v = (to.0 - from.0, to.1 - from.1);
@@ -496,18 +503,26 @@ fn hash(words: impl Iterator<Item = u64>) -> u32 {
 
 impl RailCourse {
     pub fn of(world: &World) -> RailCourse {
+        RailCourse::with_cuts(world, cuts_of(world))
+    }
+
+    /// 線路と路線は前と同じで、まわりの建物だけが変わったかもしれないときに求め直す。円弧の長さが変わらなければ
+    /// `None` を返し、道筋を作り直さない。
+    pub fn refreshed(&self, world: &World) -> Option<RailCourse> {
+        let cuts = cuts_of(world);
+        (cuts != self.cuts).then(|| RailCourse::with_cuts(world, cuts))
+    }
+
+    fn with_cuts(world: &World, cuts: BTreeMap<RailNodeId, f64>) -> RailCourse {
         let rail = world.rail();
-        let cuts: BTreeMap<RailNodeId, f64> = rail
-            .nodes()
-            .filter_map(|(id, _)| Some((id, cut_at(world, id)?)))
-            .collect();
         let mut out = RailCourse {
             cuts,
             ..RailCourse::default()
         };
         let mut seen = BTreeSet::new();
         for (id, line) in rail.lines() {
-            if line.path.is_empty() {
+            // 止まった路線の進路には取り壊した線路が残る。列車もいないので、道筋は要らない
+            if line.path.is_empty() || line.stopped {
                 continue;
             }
             let family = hash(

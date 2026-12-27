@@ -40,7 +40,7 @@ pub const LINE_COLOR_COUNT: u32 = 8;
 const DRAW_AHEAD_MM: i64 = TILE_MM / 2;
 
 /// 台車の、車両の真ん中からの距離（マス）。車両は、前後の台車が道筋の上に乗るように置く。
-/// 画面の `web/src/map/trains.ts` の `BOGIE` と同じ。
+/// 画面の `web/src/map/mover-interpolation.ts` の `BOGIE` と同じ。
 const BOGIE: f64 = 0.75;
 
 /// 路線の色の番号。路線の添え字の順に、8 色を回して当てる。
