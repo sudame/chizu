@@ -1,4 +1,4 @@
-import { pickTool } from "../scripts/ui.ts";
+import { chooseLayer, openHudDetails, pickTool } from "../scripts/ui.ts";
 import { ROAD } from "./cities.ts";
 import { expect, test } from "./fixtures.ts";
 
@@ -151,6 +151,41 @@ test("レイヤーのパネルに 17 の主題図と凡例があり、外を押�
   await page.mouse.click(640, 360);
   await expect(panel).toBeHidden();
 });
+
+for (const [name, width, height, closes] of [
+  ["縦向きのスマホ", 390, 844, true],
+  ["横向きのスマホ", 844, 390, true],
+  ["広い画面", 1280, 720, false],
+] as const) {
+  test(`${name}でレイヤーを選ぶと、パネルは${closes ? "閉じて、地図と凡例が見える" : "開いたまま"}`, async ({
+    page,
+    game,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await game.start();
+    await chooseLayer(page, "water");
+    await expect(page.locator("#theme-legend")).toHaveAttribute("data-theme", "water");
+    await expect(page.locator("#layer-panel")).toBeVisible({ visible: !closes });
+    await expect(page.locator("#theme-legend")).toBeVisible({ visible: closes });
+    if (closes) {
+      const legend = await page.locator("#theme-legend").boundingBox();
+      for (const other of ["#map-meta", "#layers-open", "#toolbar", "#hudbar", "#notice-bell"]) {
+        const box = await page.locator(other).boundingBox();
+        const apart =
+          legend !== null &&
+          box !== null &&
+          (legend.x + legend.width <= box.x ||
+            box.x + box.width <= legend.x ||
+            legend.y + legend.height <= box.y ||
+            box.y + box.height <= legend.y);
+        expect.soft(apart, `凡例と ${other} が重ならない`).toBe(true);
+      }
+      // 欄を開いているあいだは、重なるので譲る
+      await openHudDetails(page);
+      await expect(page.locator("#theme-legend")).toBeHidden();
+    }
+  });
+}
 
 test("道具を選ぶと使い方が出て、別の道具に替えると前の結果の文が消える", async ({ page, game }) => {
   await game.open([], 1);

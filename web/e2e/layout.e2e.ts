@@ -1,7 +1,7 @@
 // どの幅でも、帯と地図の部品のボタンが覆われず、開いた欄どうしが重ならないことを確かめる。
 
 import type { Page } from "@playwright/test";
-import { openLines } from "../scripts/ui.ts";
+import { chooseLayer, openLines } from "../scripts/ui.ts";
 import { ROAD } from "./cities.ts";
 import type { Command } from "./city.ts";
 import { afterFrames, expect, test } from "./fixtures.ts";
@@ -26,6 +26,13 @@ const inspector = (page: Page) =>
     rows.innerHTML = "<dt>人口</dt><dd>4</dd><dt>電気</dt><dd>届いている</dd>";
   });
 
+/** 項目の多い主題図を選ぶ。広い画面ではパネルが残るので、閉じて凡例を浮かべる。 */
+const manyItems = async (page: Page) => {
+  await chooseLayer(page, "water");
+  if (await page.locator("#layer-panel").isVisible()) {
+    await page.locator("#layers-open").click();
+  }
+};
 /** 道具の見積もりと結果に、長い文を出す。 */
 const longStatus = (page: Page) =>
   page.evaluate(() => {
@@ -82,6 +89,12 @@ const STATES: {
   },
   { name: "信号の 2 段目", open: [press('button[data-menu="signal"]')], shown: ["#menu-signal"] },
   { name: "長い見積もりと凡例", open: [longStatus], shown: ["#tool-status", "#theme-legend"] },
+  {
+    name: "長い見積もりと、項目の多い凡例",
+    open: [longStatus, manyItems],
+    shown: ["#tool-status", "#theme-legend"],
+  },
+  { name: "項目の多い凡例", open: [manyItems], shown: ["#theme-legend"] },
   { name: "路線のパネル", city: MANY_LINES, open: [openLines], shown: ["#lines-panel"] },
   {
     name: "長い見積もりと路線のパネル",
@@ -228,7 +241,13 @@ for (const { name, city, open, shown } of STATES) {
 }
 
 /** 横向きのスマホで見る並び。2 つを同時に開くものは、この高さには収まらない。 */
-const LANDSCAPE = ["道路の 2 段目", "サービスの 2 段目", "通知センター", "レイヤー"];
+const LANDSCAPE = [
+  "項目の多い凡例",
+  "道路の 2 段目",
+  "サービスの 2 段目",
+  "通知センター",
+  "レイヤー",
+];
 /** 地図の左に開き、中を読む欄。 */
 const READ = ["詳細", "収支", "検査の欄"];
 
