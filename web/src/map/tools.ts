@@ -121,7 +121,7 @@ export function toolHint(tool: Tool): string {
     case "service":
       return "道路の近くを押すと、道路沿いに置く";
     case "buy":
-      return "買った土地の隣を押す";
+      return "値札の付いた土地を押すと買える";
     case "signal":
     case "crosswalk":
       return "交差点を押す";
