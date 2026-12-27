@@ -286,6 +286,8 @@ export type MainToWorker =
   | { kind: "probe-rail"; x0: number; y0: number; x1: number; y1: number }
   /** マス (x, y) を指したときに決まるバスの停留所を中核に問い合わせる。 */
   | { kind: "probe-bus"; x: number; y: number }
+  /** 区間ごとの、1 日のうちいちばん混むときの段階を求める。 */
+  | { kind: "day-crowding" }
   /** 道路のコマンドを適用したときの踏切と路線の上限への響きを、状態を変えずに中核に問い合わせる。key は答えの写しで返る。 */
   | { kind: "probe-road"; key: string; command: CommandMessage }
   /** 長方形 (x0, y0)-(x1, y1) を取り壊したときに消えるものを、状態を変えずに中核に問い合わせる。 */
@@ -335,6 +337,8 @@ export type WorkerToMain =
    * 値か道路網が変わったときだけ送る。
    */
   | { kind: "traffic"; revision: number; values: ArrayBuffer }
+  /** day-crowding の答え。並びは revision の道路網の road_segments と同じで、値は chizu-wasm の day_crowding の段階である。 */
+  | { kind: "day-crowding"; revision: number; values: Uint8Array }
   /** state は chizu-wasm の feedback_state の JSON、commands は記録を encode したもの。 */
   | { kind: "feedback"; state: string; commands: ArrayBuffer }
   /** probe-service の答え。results は向き 0〜3 の順に、置けるなら null、置けないなら理由の文。 */
@@ -558,6 +562,8 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
       return Array.isArray(v.chunks) && v.chunks.every(isChunkData);
     case "traffic":
       return typeof v.revision === "number" && v.values instanceof ArrayBuffer;
+    case "day-crowding":
+      return typeof v.revision === "number" && v.values instanceof Uint8Array;
     case "layer-chunks":
       return (
         Number.isInteger(v.layer) &&

@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { SEGMENT_STRIDE } from "../protocol/messages.ts";
 import { nearestTarget, segmentAt, signalJunctions, targetReach } from "./targets.ts";
 
 const NODES = [
@@ -54,4 +55,13 @@ test("押した位置に近い区間を選び、高速道路を押したら何�
     near: { x: 30, y: 20 },
   });
   expect(segmentAt(segments, { x: 20, y: 25 }, 2)).toBeNull();
+});
+
+test("右上がりの斜めの道路でも、選んだマスは道路の上にある", () => {
+  const segments = new Array(SEGMENT_STRIDE).fill(0);
+  segments.splice(0, 4, 0, 5, 5, 0);
+  for (let x = 0; x < 5; x += 0.25) {
+    const near = segmentAt(segments, { x: x + 0.5, y: 5.5 - x }, 1)?.near;
+    expect((near?.x ?? 0) + (near?.y ?? 0)).toBe(5);
+  }
 });

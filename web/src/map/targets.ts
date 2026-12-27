@@ -91,7 +91,10 @@ export function segmentAt(
     const t = Math.min(1, Math.max(0, (px * dx + py * dy) / Math.max(1, dx * dx + dy * dy)));
     const gap = Math.hypot(px - t * dx, py - t * dy);
     if (gap < bestGap) {
-      const near = { x: Math.round(from.x + t * dx), y: Math.round(from.y + t * dy) };
+      // マスの数で丸める。x と y を別々に丸めると、斜めの道路で外のマスになることがある
+      const steps = Math.max(1, Math.abs(dx), Math.abs(dy));
+      const k = Math.round(t * steps);
+      const near = { x: from.x + (dx / steps) * k, y: from.y + (dy / steps) * k };
       best = segments[i + 4] === HIGHWAY ? null : { from, to, near };
       bestGap = gap;
     }

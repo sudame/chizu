@@ -64,6 +64,7 @@ import {
   parseBusStats,
   pressBusStop,
 } from "./map/bus.ts";
+import { type BusStreetUse, busStreetUses } from "./map/bus-street.ts";
 import {
   Camera,
   type ChunkRange,
@@ -78,6 +79,7 @@ import { InspectLinks } from "./map/inspect-links.ts";
 import { LabelLayer } from "./map/label-layer.ts";
 import { landOffer } from "./map/land.ts";
 import { BUS_STREET_CODE } from "./map/lanes.ts";
+import { TRAFFIC_LEVELS } from "./map/layers.ts";
 import {
   abandonPending,
   adoptCreated,
@@ -540,6 +542,8 @@ let busDraft: BusDraft = EMPTY_BUS_DRAFT;
 /** 指しているマスに決まる停留所。答えが届くまでは null。 */
 let busShown: Extract<WorkerToMain, { kind: "bus-probe" }> | null = null;
 let busSent = "";
+/** 前に描いたときに、バス停を置くものとして選んでいたマス。 */
+let busAsked: Tile | null = null;
 const LOOPED_NOTICE = "環状にした路線は、これ以上駅を足せない";
 let knownLines = new Set<string>();
 /** 路線を作るコマンドを送ったときに、もうあったバスの路線。 */
@@ -561,6 +565,12 @@ let activeLayers: number[] = layersOf(theme);
 const trafficLines = new TrafficLines();
 let trafficBuilds = 0;
 let trafficValues = 0;
+/** 最後に届いた、区間ごとの 1 日の混み具合と、その道路網の版。バス通りの使いどころを示すのに使う。 */
+let dayCrowding: { revision: number; values: Uint8Array } | null = null;
+let crowdingAskedTick = 0;
+let roadsRevision = Number.NaN;
+let busStreetsFrom: readonly unknown[] | null = null;
+let busStreetsLast: BusStreetUse[] = [];
 // 需要の主題図と凡例に使う、住宅・商業・工業・オフィスの需要（街の数字の値）
 let demand: number[] | null = null;
 // 電気か水道が届いていない建物の数。街の数字だけを送り直されたときの表示に使う
@@ -1289,8 +1299,9 @@ function followCursor(): void {
   cursorPoint = camera.screenToWorld(hover.x, hover.y, viewport());
   const at = screenToTile(camera, hover.x, hover.y, viewport());
   // 寄せる範囲は倍率で変わるので、同じマスでも見せ直す
-  if (cursor?.x !== at.x || cursor.y !== at.y || rescaled) {
-    cursor = at;
+  const moved = cursor?.x !== at.x || cursor.y !== at.y;
+  cursor = at;
+  if (moved || rescaled || (tool.kind === "bus" && !samePlace(busStopAt(), busAsked))) {
     updatePreview();
   }
 }
@@ -1345,20 +1356,107 @@ function upgradeLine(): { from: Tile; to: Tile } | null {
   return picked;
 }
 
+/** 混んだ道の印の縁の太さと、バスの通る道の線の、半分の太さ（マス）と下限（ピクセル）。 */
+const BUS_STREET_EDGE_PX = 4;
+const BUS_ROUTE_HALF = 0.3;
+const BUS_ROUTE_PX = 2;
+/** バスの通る道の線の色。1 日の混み具合の段階で、交通の主題図と同じ色を使う。届くまでは灰色にする。 */
+const CROWDING_COLORS = [hex("#9aa0a6"), ...[0, 1, 2].map((i) => TRAFFIC_LEVELS[i]?.color)];
+
+/** 道具がバス通りを引くか、バス通りに変えるものか。 */
+const holdsBusStreet = () =>
+  (tool.kind === "road" || tool.kind === "upgrade") && tool.road === "Bus";
+
+/** 1 日の混み具合を問い合わせる。道具を選んだとき、道路網が変わったとき、街の時間が進んだときに呼ぶ。 */
+function askDayCrowding(): void {
+  crowdingAskedTick = latestProbeTick;
+  send({ kind: "day-crowding" });
+}
+
+/** バスの路線が通る区間。道路網、混み具合、路線のどれかが届き直したときだけ求め直す。 */
+function busStreets(): BusStreetUse[] {
+  const from = [roadSegments, dayCrowding, busNetwork] as const;
+  if (busStreetsFrom === null || from.some((v, i) => v !== busStreetsFrom?.[i])) {
+    busStreetsFrom = from;
+    // 道路網が変わる前の答えは、区間の並びが合わないので使わない
+    const values = dayCrowding?.revision === roadsRevision ? dayCrowding.values : [];
+    busStreetsLast = busStreetUses(roadSegments, values, busNetwork.lines);
+  }
+  return busStreetsLast;
+}
+
+/** バス通りの使いどころを描く。バスの通る道に混み具合の色の線を引き、混む道を、押せる場所の青で囲む。 */
+function drawBusStreets(geometry: Geometry): void {
+  const uses = busStreets();
+  for (const u of uses.filter((u) => u.helps)) {
+    roadFootprint(geometry, u.from, u.to, HINT_FILL_COLOR, 0);
+    footprintOutline(geometry, u.from, u.to, HINT_EDGE_COLOR, BUS_STREET_EDGE_PX);
+  }
+  // 引いて見ても混み具合の色が枠に隠れないよう、線を枠より上に描く
+  for (const u of uses) {
+    const color = CROWDING_COLORS[u.level] ?? HINT_EDGE_COLOR;
+    geometry.segment(u.from, u.to, BUS_ROUTE_HALF, color, BUS_ROUTE_PX);
+  }
+  // test:wasm が読む
+  mapCanvas.dataset.busStreets = `${uses.filter((u) => u.helps).length}/${uses.length}`;
+}
+
+/** 選んだ区間をバス通りにしたときの効き目を、通る路線の数と、移動の時間が縮むかの絵で示す。 */
+function busStreetChips(segments: readonly { from: Tile; to: Tile }[]): Chip[] {
+  const uses = busStreets().filter((u) =>
+    segments.some((s) => samePlace(s.from, u.from) && samePlace(s.to, u.to)),
+  );
+  const lines = Math.max(0, ...uses.map((u) => u.lines));
+  if (lines === 0) {
+    return [{ icon: "i-bus", text: "×", tone: "bad" }];
+  }
+  const chips: Chip[] = [{ icon: "i-bus", text: String(lines) }];
+  if (uses.some((u) => u.level === 0)) {
+    // 混み具合が届くまでは、効くとも効かないとも言わない
+    return chips;
+  }
+  const helps = uses.some((u) => u.helps);
+  return [
+    ...chips,
+    helps
+      ? { icon: "i-clock", text: "▼", tone: "good" }
+      : { icon: "i-clock", text: "±0", tone: "soft" },
+  ];
+}
+
+/** 道路から少し外れても選ぶ、いちばん狭い距離（マス）。寄って見ると、道路はマスより太く見える。 */
+const BUS_REACH_MIN = 0.5;
+
+/** バスの道具で、押したらバス停にするマス。道路のそばなら道路に寄せる。駅の上は駅をそのまま停留所にする。 */
+function busStopAt(): Tile | null {
+  if (cursor === null || cursorPoint === null || nearestTarget(railStations, cursorPoint, 0)) {
+    return cursor;
+  }
+  const reach = Math.max(BUS_REACH_MIN, targetReach(camera.zoom, touchScreen.matches));
+  return segmentAt(roadSegments, cursorPoint, reach)?.near ?? cursor;
+}
+
 function updatePreview(): void {
   let geometry: Geometry | null = null;
   let info = "";
   let infoText = "";
   let tag = EMPTY_TAG;
+  if (holdsBusStreet()) {
+    geometry = new Geometry(cursor ?? { x: 0, y: 0 });
+    drawBusStreets(geometry);
+  }
   if (tool.kind === "upgrade") {
     const line = upgradeLine();
-    info = "道路を押すと、その区間の種類が変わる。なぞると続けて変わる";
+    info =
+      tool.road === "Bus"
+        ? "青い枠の、バスが通る混んだ道をバス通りにすると、バスが速くなる"
+        : "道路を押すと、その区間の種類が変わる。なぞると続けて変わる";
     if (line !== null && roadCosts !== null) {
       const { from, to } = line;
       // 変わるのは直線が通る区間の全体なので、区間ごと塗る
       const plan = upgradePlan(roadSegments, roadCosts, tool.road, from, to);
       const short = plan.cost > 0 && plan.cost > money;
-      geometry = new Geometry(from);
+      geometry ??= new Geometry(from);
       if (isDragging()) {
         roadFootprint(geometry, from, to, PREVIEW_LINE_COLOR, MIN_PX);
       }
@@ -1369,6 +1467,9 @@ function updatePreview(): void {
         info = `区間 ${plan.segments.length} 本・費用 ${plan.cost.toLocaleString("ja-JP")}`;
         info += roadProbeSuffix(upgradeRoadCommand(tool.road, from, to));
         tag = { refused: short ? "所持金が足りない" : null, chips: [costChip(plan.cost, money)] };
+        if (tool.road === "Bus") {
+          tag.chips.push(...busStreetChips(plan.segments));
+        }
       } else {
         info =
           plan.roads === 0
@@ -1454,10 +1555,12 @@ function updatePreview(): void {
         ? "駅がない。先に「施設」から駅を置く"
         : lineToolHint(lineDraft, stationLabel, (line) => lineName(line.index));
   } else if (tool.kind === "bus") {
-    const key = cursor === null ? "" : `${cursor.x},${cursor.y}`;
-    if (cursor !== null && key !== busSent) {
+    const at = busStopAt();
+    busAsked = at;
+    const key = at === null ? "" : `${at.x},${at.y}`;
+    if (at !== null && key !== busSent) {
       busSent = key;
-      send({ kind: "probe-bus", x: cursor.x, y: cursor.y });
+      send({ kind: "probe-bus", x: at.x, y: at.y });
     }
     // 次のマスの答えが届くまでは、前の答えを出したままにして、印をちらつかせない
     const p = cursor === null ? null : busShown;
@@ -1477,7 +1580,7 @@ function updatePreview(): void {
       landAt,
     );
     shownRoad = { start: roadStart, cursor, noSnap, from, to };
-    geometry = new Geometry(from);
+    geometry ??= new Geometry(from);
     // 置いたあとの道路と同じく、通るマスをマスいっぱいに塗る
     if (roadStart !== null && roadCosts !== null) {
       const cost = roadCost(roadCosts, tool.road, from, to);
@@ -1853,6 +1956,10 @@ function refreshProbe(tick: number): void {
     railSent = "";
     updatePreview();
   }
+  // 取り消しで tick が戻ることがあるので、差の大きさで見る
+  if (holdsBusStreet() && Math.abs(tick - crowdingAskedTick) >= PROBE_REFRESH_TICKS) {
+    askDayCrowding();
+  }
   if (tool.kind === "service" && cursor !== null) {
     if (tick - probeAskedTick >= PROBE_REFRESH_TICKS) {
       probeSent = "";
@@ -2129,6 +2236,9 @@ function selectTool(next: Tool, button: HTMLButtonElement): void {
   tool = next;
   // 道具は地図の外で選ぶので、前に通ったマスの見積もりを出さない。地図に入れば決まる
   cursor = null;
+  if (holdsBusStreet()) {
+    askDayCrowding();
+  }
   bulldozeSent = "";
   bulldozeShown = null;
   roadProbe.reset();
@@ -2221,14 +2331,15 @@ function clickTile(at: Tile): void {
     updatePreview();
   } else if (tool.kind === "bus") {
     cursor = at;
+    const stop = busStopAt() ?? at;
     // 停まれない所を押したら、送らずに理由を見せる。答えが届いていなければ、中核に決めさせる
-    const p = busShown?.x === at.x && busShown.y === at.y ? busShown : null;
+    const p = busShown?.x === stop.x && busShown.y === stop.y ? busShown : null;
     if (p?.reason != null) {
       showToolMessage(p.reason);
       cursorTag.settle(p.reason);
       return;
     }
-    const step = pressBusStop(busDraft, p === null ? at : { x: p.atX, y: p.atY });
+    const step = pressBusStop(busDraft, p === null ? stop : { x: p.atX, y: p.atY });
     busDraft = step.draft;
     if (step.command !== null) {
       knownBusLines = new Set(busNetwork.lines.map(lineKey));
@@ -2441,7 +2552,8 @@ mapCanvas.addEventListener("pointermove", (event) => {
     (tool.kind === "crosswalk" &&
       pickCrosswalk(crosswalks, cursorPoint, tool.on) !== shownCrosswalk) ||
     (tool.kind === "signal" && !samePlace(pickJunction()?.min ?? null, shownSignal)) ||
-    (tool.kind === "line" && !samePlace(pickStation()?.min ?? null, shownStation));
+    (tool.kind === "line" && !samePlace(pickStation()?.min ?? null, shownStation)) ||
+    (tool.kind === "bus" && !samePlace(busStopAt(), busAsked));
   if (cursor?.x !== at.x || cursor?.y !== at.y || noSnap !== event.altKey || picked) {
     noSnap = event.altKey;
     cursor = at;
@@ -2769,6 +2881,10 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     roads = roadMeshes(message.segments, message.nodes);
     roadIndex = buildRoadIndex(message.segments, message.nodes);
     roadSegments = message.segments;
+    roadsRevision = message.revision;
+    if (holdsBusStreet()) {
+      askDayCrowding();
+    }
     // 道路網が変わったら、交通の主題図の線も作り直す。新しい網の値が届くまでは描かない
     trafficLines.setRoads(message.revision, message.segments, message.nodes);
     detail.setRoads(message.segments, message.nodes);
@@ -2817,7 +2933,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     busNetwork = parseBusNetwork(message.buses);
     renderer?.roads.setBusStops(busStopMesh(busNetwork));
     busDraft = adoptBusLines(busDraft, busNetwork.lines, knownBusLines);
-    if (tool.kind === "bus") {
+    if (tool.kind === "bus" || holdsBusStreet()) {
       updatePreview();
     }
     renderer?.roads.setRailLines(lineMeshesLast);
@@ -2871,6 +2987,13 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     const { x0, y0, x1, y1, reason, cost } = message;
     railShown = { key: `${x0},${y0},${x1},${y1}`, reason, cost };
     updatePreview();
+    return;
+  }
+  if (message.kind === "day-crowding") {
+    dayCrowding = message;
+    if (holdsBusStreet()) {
+      updatePreview();
+    }
     return;
   }
   if (message.kind === "bus-probe") {
