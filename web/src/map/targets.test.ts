@@ -47,12 +47,14 @@ test("押した位置に近い区間を選び、高速道路を押したら何�
     from: { x: 10, y: 10 },
     to: { x: 30, y: 10 },
     near: { x: 20, y: 10 },
+    kind: 1,
   });
   expect(segmentAt(segments, { x: 20.5, y: 12.5 }, 2)).toBeNull();
   expect(segmentAt(segments, { x: 30.5, y: 20 }, 0)).toEqual({
     from: { x: 30, y: 10 },
     to: { x: 30, y: 30 },
     near: { x: 30, y: 20 },
+    kind: 2,
   });
   expect(segmentAt(segments, { x: 20, y: 25 }, 2)).toBeNull();
 });

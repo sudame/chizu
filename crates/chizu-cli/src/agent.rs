@@ -515,7 +515,8 @@ observe の rail（線路と駅）:
   overrun 列車の体と車か人が同じ踏切にいた tick の数（ふつうは 0）。
 
 observe の bus（路線バス）:
-  stops バス停ごとの id、at バスの停まるマス、waiting 待っている人、boarded と alighted 始まりからの乗った数と降りた数。
+  stops バス停ごとの id、at バスの停まるマス、waiting 待っている人、boarded と alighted 始まりからの乗った数と降りた数、
+    missed 待っている人のうち直前のバスに乗り損ねた人、missed24h 直近 24 時間に乗り損ねた人、flows24h 駅の同じ欄。
     駅に停まる路線の駅は rail.stations に出て、ここには出ない。
   lines 路線ごとの id、stops 停まるバス停か駅の id の順、looped 環状か、buses 遊ぶ人が決めた台数（SetLineTrains の値）、
     running いま走っている台数、roundTripTicks 測った時間を混ぜた 1 周の時間（tick。道が混むと延びる）、
@@ -3090,6 +3091,9 @@ fn bus(world: &World) -> Value {
                 "waiting": waiting(&|x, _| x == s),
                 "boarded": boarded,
                 "alighted": alighted,
+                "missed": rail.missed_at(s),
+                "missed24h": rides.missed_last_day(s, world.tick()),
+                "flows24h": station_flows(world, s),
             })
         })
         .collect();

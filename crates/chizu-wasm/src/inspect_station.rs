@@ -1,10 +1,10 @@
-//! 押された駅の、直近 24 時間の人の流れ。どこから駅へ来て、どの駅へ行き、駅からどこへ向かったか。
+//! 押された駅かバス停の、直近 24 時間の人の流れ。どこから駅へ来て、どの駅へ行き、駅からどこへ向かったか。
 //!
 //! 数えるのは中核の [`Rail::station_flows`](chizu_core::Rail::station_flows) で、ここでは画面に渡す数に並べる。
 
 use std::collections::BTreeMap;
 
-use chizu_core::{BuildingId, StationFlow, StationId, World};
+use chizu_core::{BuildingId, StationFlow, StationId, TileRect, World};
 
 use crate::inspect_detail::{LINK, MAX_LINKS, Role, center, spread};
 
@@ -21,7 +21,7 @@ const ZONES: usize = 6;
 
 /// 画面に渡す数の並び。駅がなければ空。
 ///
-/// 見出し（[`HEADER`] 個）：`[駅の敷地を囲む長方形の min の x, y, max の x, y（max のマスの右下の角）]`。
+/// 見出し（[`HEADER`] 個）：`[駅の敷地（バス停では停まるマス）を囲む長方形の min の x, y, max の x, y（max のマスの右下の角）]`。
 /// 続いて、この駅から乗った人、この駅で降りた人の順に、次が並ぶ。
 ///
 /// - 見出し（[`FLOW_HEADER`] 個）：`[人数, そのうち乗り換えた人, 区画ごとの人数 × 6（乗った人では出てきた建物、降りた人では行き先。先頭は消えた建物）,
@@ -30,10 +30,13 @@ const ZONES: usize = 6;
 /// - つながる駅ごとに `[敷地の min の x, y, max のマスの x, y, 種類（駅は 0、バス停は 1、消えた駅は 2）, 人数]`（[`STOP`] 個）。
 ///   消えた駅の位置は 0 である
 pub fn encode(world: &World, id: StationId) -> Vec<f64> {
-    let Some(station) = world.rail().station(id) else {
+    let rail = world.rail();
+    let stop = || rail.bus_stops().find(|(s, _)| *s == id);
+    let area = rail.station(id).map(|s| s.area);
+    let Some(r) = area.or_else(|| stop().map(|(_, p)| TileRect::from_corners(p.tile, p.tile)))
+    else {
         return Vec::new();
     };
-    let r = station.area;
     let area = [
         r.min.x as f64,
         r.min.y as f64,

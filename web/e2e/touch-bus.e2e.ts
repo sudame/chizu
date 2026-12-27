@@ -68,3 +68,15 @@ test("つまむ途中で 2 本目の指を置くと、バス停を動かさな�
   await touch("touchEnd", []);
   await expect(game.map).toHaveAttribute("data-bus-stops", "20,32 44,32");
 });
+
+test("バス停を指で押すと様子の欄が開き、そのまま動かす道具を持てる", async ({ page, game }) => {
+  await game.open([ROAD, { type: "CreateBusLine", from: [20, 32], to: [44, 32] }], 8);
+  await game.panTo(32, 34);
+  const at = await game.screenOf(21.5, 32.5);
+  await page.touchscreen.tap(at.x, at.y);
+  const panel = page.locator("#inspector");
+  await expect(panel).toHaveAttribute("data-title", "バス停");
+  await expect(panel).toContainText("のバス停");
+  await panel.locator('[data-inspect-tool="bus"]').tap();
+  await expect(game.map).toHaveAttribute("data-tool", "bus");
+});
