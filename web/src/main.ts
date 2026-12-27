@@ -3220,7 +3220,7 @@ function clickTile(at: Tile): void {
       if (end.x !== roadStart.x || end.y !== roadStart.y) {
         const id = sendCommand(buildRoadCommand(tool.road, roadStart, end));
         chained.set(id, { start: roadStart, end });
-        // CS2 と同じく、引いた終点から続けて引ける
+        // 手本のゲームと同じく、引いた終点から続けて引ける
         roadStart = end;
       }
     }

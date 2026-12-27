@@ -129,7 +129,7 @@ uniform float u_block;
 uniform float u_pattern;
 in highp vec2 v_uv;
 out vec4 color;
-// 区画の色（ZONE_PALETTE）。区画の地面は淡い色で塗る。色は CS2 にならう（住宅は緑、商業は青、工業は黄、オフィスは水色）。
+// 区画の色（ZONE_PALETTE）。区画の地面は淡い色で塗る。色は手本のゲームにならう（住宅は緑、商業は青、工業は黄、オフィスは水色）。
 // 低密度の住宅は、高密度より黄に寄せた緑にする
 uniform vec3 u_zone[20];
 // 空き地の模様（高密度の住宅は無地、低密度の住宅は縦線、商業は点、工業は斜線、オフィスは横線）が、この画素にかかるか。
