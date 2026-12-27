@@ -1290,8 +1290,9 @@ function followCursor(): void {
   cursorPoint = camera.screenToWorld(hover.x, hover.y, viewport());
   const at = screenToTile(camera, hover.x, hover.y, viewport());
   // 寄せる範囲は倍率で変わるので、同じマスでも見せ直す
-  if (cursor?.x !== at.x || cursor.y !== at.y || rescaled) {
-    cursor = at;
+  const moved = cursor?.x !== at.x || cursor.y !== at.y;
+  cursor = at;
+  if (moved || rescaled || (tool.kind === "bus" && !samePlace(busStopAt(), busAsked))) {
     updatePreview();
   }
 }
