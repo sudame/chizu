@@ -28,6 +28,9 @@
 use crate::rng::{RngPurpose, mix_words};
 use crate::tile::{CHUNK_SIDE, ChunkCoord, TilePos};
 use crate::world::{START_CHUNK_RADIUS, highway_line};
+#[cfg(feature = "parallel")]
+use rayon::prelude::*;
+use smallvec::SmallVec;
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -298,11 +301,19 @@ fn solve_flow(resist: &[i64], sinks: &[bool]) -> Flow {
     flow
 }
 
+/// 地方のセルごとに `f` を求める。セルごとに独立なので、スレッドに分けても結果は変わらない。
+fn by_cell(f: impl Fn(usize) -> i64 + Send + Sync) -> Vec<i64> {
+    let n = CELLS * CELLS;
+    #[cfg(feature = "parallel")]
+    return (0..n).into_par_iter().with_min_len(CELLS).map(f).collect();
+    #[cfg(not(feature = "parallel"))]
+    return (0..n).map(f).collect();
+}
+
 impl Region {
     fn new(seed: u64, rx: i64, ry: i64) -> Region {
         let min = TilePos::new(rx * REGION - REGION / 2, ry * REGION - REGION / 2);
         let origin = Origin::new(seed);
-        let n = CELLS * CELLS;
         let cell_hash = |i: usize, salt: u64| {
             let (x, y) = ((i % CELLS) as i64, (i / CELLS) as i64);
             hash(
@@ -315,12 +326,10 @@ impl Region {
             (min.x + x * CELL + CELL / 2, min.y + y * CELL + CELL / 2)
         };
 
-        let height: Vec<i64> = (0..n)
-            .map(|i| {
-                let (x, y) = center(i);
-                raw_height(seed, &origin, x, y)
-            })
-            .collect();
+        let height = by_cell(|i| {
+            let (x, y) = center(i);
+            raw_height(seed, &origin, x, y)
+        });
         // 川は海にだけ注ぐ。海が 1 つもない地方には、川も湖もできない
         let (sinks, fill) = find_sea(&Cells {
             seed,
@@ -329,25 +338,23 @@ impl Region {
             height: &height,
         });
 
-        let resist: Vec<i64> = (0..n)
-            .map(|i| {
-                let (x, y) = center(i);
-                let (fx, fy) = (x * ONE, y * ONE);
-                // 谷になりやすい所は安い
-                let valley = noise(seed, 6, 8, fx, fy) + noise(seed, 6, 6, fx, fy) / 2;
-                let mut r = 400 + (valley * 260 / UNIT).clamp(-280, 400);
-                r += (cell_hash(i, 7) % 160) as i64;
-                if origin.distance(x, y) < 64 || rim(i) < RIM {
-                    r *= 4000;
-                } else {
-                    let d = origin.distance(x, y);
-                    if d < 200 {
-                        r += r * (200 - d) / 50;
-                    }
+        let resist = by_cell(|i| {
+            let (x, y) = center(i);
+            let (fx, fy) = (x * ONE, y * ONE);
+            // 谷になりやすい所は安い
+            let valley = noise(seed, 6, 8, fx, fy) + noise(seed, 6, 6, fx, fy) / 2;
+            let mut r = 400 + (valley * 260 / UNIT).clamp(-280, 400);
+            r += (cell_hash(i, 7) % 160) as i64;
+            if origin.distance(x, y) < 64 || rim(i) < RIM {
+                r *= 4000;
+            } else {
+                let d = origin.distance(x, y);
+                if d < 200 {
+                    r += r * (200 - d) / 50;
                 }
-                r
-            })
-            .collect();
+            }
+            r
+        });
         let flow = solve_flow(&resist, &sinks);
         let segments = draw_rivers(seed, &origin, min, &flow, &sinks, &cell_hash);
 
@@ -471,12 +478,20 @@ impl Cells<'_> {
 
     /// `c` と隣の水のセルのうち、真ん中どうしを結ぶ線がずっと水の上にあるもの。
     /// 線は高さを求める点を通るので、点がどれも負なら、あいだのマスもすべて水になる。
-    fn joined(&self, c: (i64, i64)) -> impl Iterator<Item = (i64, i64)> {
+    /// 線の上の高さを求めるのは重いので、`known` が真のセルは調べずに除く。
+    fn joined(
+        &self,
+        c: (i64, i64),
+        known: impl Fn((i64, i64)) -> bool,
+    ) -> impl Iterator<Item = (i64, i64)> {
         let here = self.height(c);
         [(1, 0), (-1, 0), (0, 1), (0, -1)]
             .into_iter()
             .filter_map(move |(dx, dy)| {
                 let next = (c.0 + dx, c.1 + dy);
+                if known(next) {
+                    return None;
+                }
                 let (x, y) = (c.0 * CELL + CELL / 2, c.1 * CELL + CELL / 2);
                 let far = self.height(next);
                 // どちらも深ければ、あいだに陸が顔を出すことはない
@@ -522,13 +537,15 @@ fn find_sea(cells: &Cells) -> (Vec<bool>, Vec<i64>) {
         let mut outside: Vec<(i64, i64)> = Vec::new();
         let mut k = 0;
         while k < inside.len() {
-            for next in cells.joined(at(inside[k])) {
+            let known = |c| cells.index(c).is_some_and(|j| seen[j]);
+            // 隣どうしは別のセルなので、先に集めても、調べる途中で `seen` が変わることはない
+            let found: SmallVec<[(i64, i64); 4]> = cells.joined(at(inside[k]), known).collect();
+            for next in found {
                 match cells.index(next) {
-                    Some(j) if !seen[j] => {
+                    Some(j) => {
                         seen[j] = true;
                         inside.push(j);
                     }
-                    Some(_) => {}
                     None => outside.push(next),
                 }
             }
@@ -542,7 +559,9 @@ fn find_sea(cells: &Cells) -> (Vec<bool>, Vec<i64>) {
                     break;
                 }
                 if found.insert(c) {
-                    outside.extend(cells.joined(c));
+                    let next: SmallVec<[(i64, i64); 4]> =
+                        cells.joined(c, |c| found.contains(&c)).collect();
+                    outside.extend(next);
                 }
             }
             size = found.len();
@@ -896,16 +915,25 @@ static REGIONS: Mutex<Kept> = Mutex::new(VecDeque::new());
 fn region_at(seed: u64, x: i64, y: i64) -> Arc<Region> {
     let index = |v: i64| (v + REGION / 2).div_euclid(REGION);
     let key = (seed, index(x), index(y));
-    let mut kept = REGIONS.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(k) = kept.iter().position(|(other, _)| *other == key) {
+    let recall = || {
+        let mut kept = REGIONS.lock().unwrap_or_else(PoisonError::into_inner);
+        let k = kept.iter().position(|(other, _)| *other == key)?;
         let hit = kept.remove(k).expect("見つけた添え字");
         let region = Arc::clone(&hit.1);
         kept.push_front(hit);
+        Some(region)
+    };
+    if let Some(region) = recall() {
         return region;
     }
+    // 計算はスレッドに分け、待つあいだに同じスレッドがほかの地形の仕事を拾いうるので、鍵を持ったまま計算しない。
+    // 重ねて計算しても同じ地方になる。
     let region = Arc::new(Region::new(seed, key.1, key.2));
-    kept.push_front((key, Arc::clone(&region)));
-    kept.truncate(KEPT_REGIONS);
+    let mut kept = REGIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    if !kept.iter().any(|(other, _)| *other == key) {
+        kept.push_front((key, Arc::clone(&region)));
+        kept.truncate(KEPT_REGIONS);
+    }
     region
 }
 
