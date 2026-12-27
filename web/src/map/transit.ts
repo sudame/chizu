@@ -1,4 +1,4 @@
-// 主題図「公共交通」（docs/map-style.md の「主題図」）。駅まで歩く範囲の円、路線、駅を、薄めた地図の上に重ねる。
+// 主題図「公共交通」（docs/map-style.md の「主題図」）。駅とバス停まで歩ける範囲、路線、駅を、薄めた地図の上に重ねる。
 // 値は chizu-wasm の rail_stats が、1 秒ほどごとに送る。列車ごとの混み具合は、列車の描き方（trains.ts）が屋根の濃さで見せる。
 
 import {
@@ -157,7 +157,7 @@ export function stationKey(s: { index: number; generation: number }): string {
 
 // 色
 const BLUE = "#1a73e8";
-/** 駅の徒歩圏の円の塗りと縁。 */
+/** 歩ける範囲の塗りと縁。 */
 export const CATCHMENT_FILL: Color = hex(BLUE, 0.12);
 export const CATCHMENT_EDGE: Color = hex(BLUE, 0.5);
 /**
@@ -169,7 +169,7 @@ export const STATION_ALERT_COLOR: Color = hex("#ea4335", 0.55);
 /** 止まっている路線の線。 */
 export const STOPPED_LINE_COLOR: Color = hex("#9aa0a6");
 
-/** 徒歩圏の円の縁の太さ（画面のピクセル）。 */
+/** 歩ける範囲の縁の太さ（画面のピクセル）。 */
 const CATCHMENT_EDGE_PX = 1.5;
 
 /** 路線の色の線の半分の太さ（マス）と、画面での下限（ピクセル）。 */
@@ -243,11 +243,12 @@ const center = (st: RailStation): { x: number; y: number } => ({
 
 /**
  * 公共交通の主題図のメッシュを作る。
- * - 円：出入口のマスの真ん中から、駅まで歩く範囲（中核が駅を探す物差しと同じ）。出入口が 2 つなら、合わせた範囲
+ * - 円：駅の出入口とバス停のマスの真ん中から、歩く範囲（中核が駅を探す物差しと同じ）。すべてを合わせた 1 つの範囲にし、
+ *   数が増えても濃くしない。どこから先が届かないかが、外側の縁だけで分かる
  * - 路線：路線の色の線を、駅のあいだごとの混み具合の色で縁取る。混んだ段ほど縁を太くする。上りと下りで同じ線路を
  *   通るなら、混んだほうの色にする。止まっている路線は灰色の細い線にし、列車のいない路線は縁を付けない
  * - 歩いて乗り換えられる所：2 つの停留所か駅を、歩く人の色の点でつなぐ
- * - バス停：歩く範囲の小さい円と、駅より小さい丸。乗り降りの数と乗りきれない印は駅と同じ
+ * - バス停：駅より小さい丸。乗り降りの数と乗りきれない印は駅と同じ
  * - 駅：灰青の丸。大きさは直近 24 時間の乗り降りの数で変え、乗りきれない人がいる駅は赤の輪を重ねる
  */
 export function transitMeshes(
@@ -266,26 +267,18 @@ export function transitMeshes(
     stations: new Geometry(origin),
   };
   const statOf = new Map(stats?.stations.map((s) => [`${s.min.x},${s.min.y}`, s]));
-  for (const s of stats?.stations ?? []) {
-    meshes.circles.reach(
-      s.doors.map(tileCenter),
-      STATION_WALK_RADIUS,
-      CATCHMENT_FILL,
-      CATCHMENT_EDGE,
-      CATCHMENT_EDGE_PX,
-    );
-  }
+  meshes.circles.reach(
+    [
+      ...(stats?.stations ?? []).flatMap((s) =>
+        s.doors.map((d) => ({ ...tileCenter(d), radius: STATION_WALK_RADIUS })),
+      ),
+      ...buses.stops.map((s) => ({ ...tileCenter(s.at), radius: BUS_WALK_RADIUS })),
+    ],
+    CATCHMENT_FILL,
+    CATCHMENT_EDGE,
+    CATCHMENT_EDGE_PX,
+  );
   const busStat = new Map(buses.stats?.stops.map((s) => [stationKey(s), s]));
-  for (const { at } of buses.stops) {
-    meshes.circles.circle(
-      at.x + 0.5,
-      at.y + 0.5,
-      BUS_WALK_RADIUS,
-      CATCHMENT_FILL,
-      CATCHMENT_EDGE,
-      CATCHMENT_EDGE_PX,
-    );
-  }
   const loads = [...(stats?.lines ?? []), ...(buses.stats?.lines ?? [])];
   addLines(meshes, lines, new Map(loads.map((l) => [stationKey(l), l])), cuts);
   for (const change of changes) {
