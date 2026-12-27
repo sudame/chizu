@@ -101,6 +101,11 @@ export type CommandMessage =
       toX: number;
       toY: number;
     }
+  /**
+   * 直線と同じ 1 歩を通る道路の区間を、区間ごと from から to への一方通行にするか（on が true）、
+   * 両方の向きに通れるように戻す。
+   */
+  | { kind: "SetOneWay"; fromX: number; fromY: number; toX: number; toY: number; on: boolean }
   /** 線路を (fromX, fromY) から (toX, toY) の直線に引く。駅の線路は駅を置くと同時にできる。 */
   | { kind: "BuildRail"; fromX: number; fromY: number; toX: number; toY: number }
   | { kind: "Bulldoze"; minX: number; minY: number; maxX: number; maxY: number }
@@ -176,7 +181,7 @@ export type CommandMessage =
 export type Outcome = "Applied" | "AppliedPartly" | "Denied" | "Rejected" | "NotImplemented";
 
 /** 区間 1 本の数の個数。chizu-wasm の road_segments と同じ。 */
-export const SEGMENT_STRIDE = 5;
+export const SEGMENT_STRIDE = 6;
 /** 線路 1 本の数の個数。chizu-wasm の rail_tracks と同じ。 */
 export const RAIL_TRACK_STRIDE = 7;
 /** 踏切 1 つの数の個数。chizu-wasm の rail_crossings と同じ。 */
@@ -263,12 +268,19 @@ export type LayerCode = number;
 /** データレイヤーの、チャンク 1 つの値。values は 1 マス 1 バイトを行ごとに並べたもので、移譲して送る。 */
 export type LayerChunkData = { cx: number; cy: number; version: number; values: ArrayBuffer };
 
+/** 道路の両端のマス `[ax, ay, bx, by]`。 */
+export type RoadEnds = [number, number, number, number];
+
 /** 押したものの識別子 `[種類, a, b]`。chizu-wasm の inspect_target に渡す。建物、駅、道路の区間は添え字と世代、施設は min のマス。 */
 export type InspectTarget = [number, number, number];
 
-/** 建物や施設の問い合わせ。最初はマスで、押したものが決まってからは識別子で引く。 */
+/**
+ * 建物や施設の問い合わせ。最初はマスで、押したものが決まってからは識別子で引く。種類や向きを変えて作り直された道路は、
+ * 識別子が変わるので、両端のマス `[ax, ay, bx, by]` で引き直す。
+ */
 export type InspectQuery =
   | { kind: "tile"; x: number; y: number }
+  | { kind: "road"; ends: RoadEnds }
   | { kind: "target"; target: InspectTarget };
 
 function isInspectQuery(value: unknown): value is InspectQuery {
@@ -278,6 +290,9 @@ function isInspectQuery(value: unknown): value is InspectQuery {
   const v = value as Record<string, unknown>;
   if (v.kind === "tile") {
     return Number.isInteger(v.x) && Number.isInteger(v.y);
+  }
+  if (v.kind === "road") {
+    return Array.isArray(v.ends) && v.ends.length === 4 && v.ends.every(Number.isInteger);
   }
   return (
     v.kind === "target" &&

@@ -131,6 +131,14 @@ pub fn parse(
                 }
             })
         }
+        "SetOneWay" => {
+            let on = match field("on") {
+                Field::Bool(b) => b,
+                _ => return Err(InputError::BadBool("on")),
+            };
+            let (from, to) = (tile(&field, "fromX", "fromY")?, tile(&field, "toX", "toY")?);
+            Ok(Command::SetOneWay { from, to, on })
+        }
         "PaintZone" => {
             let zone = match field("zone") {
                 Field::Text(t) => match t.as_str() {
@@ -472,6 +480,29 @@ mod tests {
             signal(3.0, Field::Number(1.0)),
             Err(InputError::BadBool("on"))
         );
+    }
+
+    #[test]
+    fn set_one_way_keeps_the_direction() {
+        let one_way = |on: Field| {
+            object(&[
+                ("kind", Field::Text("SetOneWay".into())),
+                ("fromX", Field::Number(5.0)),
+                ("fromY", Field::Number(4.0)),
+                ("toX", Field::Number(-1.0)),
+                ("toY", Field::Number(4.0)),
+                ("on", on),
+            ])
+        };
+        assert_eq!(
+            one_way(Field::Bool(true)),
+            Ok(Command::SetOneWay {
+                from: TilePos::new(5, 4),
+                to: TilePos::new(-1, 4),
+                on: true
+            })
+        );
+        assert_eq!(one_way(Field::Number(1.0)), Err(InputError::BadBool("on")));
     }
 
     #[test]

@@ -191,6 +191,11 @@ enum CommandJson {
         to: [i64; 2],
         kind: RoadKindJson,
     },
+    SetOneWay {
+        from: [i64; 2],
+        to: [i64; 2],
+        on: bool,
+    },
     BuildRail {
         from: [i64; 2],
         to: [i64; 2],
@@ -357,6 +362,11 @@ impl From<Command> for CommandJson {
                 to: tile_json(to),
                 kind: kind.into(),
             },
+            Command::SetOneWay { from, to, on } => CommandJson::SetOneWay {
+                from: tile_json(from),
+                to: tile_json(to),
+                on,
+            },
             Command::BuildRail { from, to } => CommandJson::BuildRail {
                 from: tile_json(from),
                 to: tile_json(to),
@@ -486,6 +496,11 @@ impl CommandJson {
                 from: tile(from),
                 to: tile(to),
                 kind: kind.into(),
+            },
+            CommandJson::SetOneWay { from, to, on } => Command::SetOneWay {
+                from: tile(from),
+                to: tile(to),
+                on,
             },
             CommandJson::BuildRail { from, to } => Command::BuildRail {
                 from: tile(from),
@@ -656,6 +671,7 @@ mod tests {
             json!({"type":"SetSimSpeed","speed":4}),
             json!({"type":"SetParkingFee","fee":30}),
             json!({"type":"UpgradeRoad","from":[0,1],"to":[5,1],"kind":"Large"}),
+            json!({"type":"SetOneWay","from":[5,1],"to":[0,1],"on":true}),
             json!({"type":"SetCrosswalk","node":{"index":3,"generation":1},"arm":"SW","on":false}),
             json!({"type":"BuildRail","from":[0,1],"to":[5,6]}),
             json!({"type":"PlaceBuilding","kind":"Station","at":[4,4],"rotation":2}),
@@ -769,6 +785,11 @@ mod tests {
                 from: t(-5, 1),
                 to: t(5, 1),
                 kind: RoadKind::Medium,
+            },
+            Command::SetOneWay {
+                from: t(5, 1),
+                to: t(-5, 1),
+                on: true,
             },
             Command::SetCrosswalk {
                 node: NodeId {
@@ -927,9 +948,10 @@ mod tests {
                 Command::InsertBusStop { .. } => 24,
                 Command::RemoveBusStop { .. } => 25,
                 Command::SetLineFare { .. } => 26,
+                Command::SetOneWay { .. } => 27,
             }
         }
-        let mut seen = [false; 27];
+        let mut seen = [false; 28];
         for c in commands {
             seen[kind(&c)] = true;
             let json = to_json(c);

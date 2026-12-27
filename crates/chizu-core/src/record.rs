@@ -59,11 +59,12 @@
 //! | 25 | `MoveBusStop` | stop の index `u32`、generation `u16`、at `TilePos` |
 //! | 26 | `InsertBusStop` | line の index `u32`、generation `u16`、after_index `u8`、at `TilePos` |
 //! | 27 | `RemoveBusStop` | stop の index `u32`、generation `u16` |
+//! | 28 | `SetOneWay` | from `TilePos`、to `TilePos`、on `u8`（0 か 1） |
 //!
 //! 形式を変えるときは版を上げる。種類の番号は使い回さない。種類を足すだけなら、古い記録はそのまま
 //! 読めるので版は上げない。`PaintZone` の区画に低密度の住宅（5）を足したときも、同じ理由で版を上げていない。
 //! 1 は前から住宅で、いまは高密度の住宅と読む。`BuildRail`（12）と、`PlaceBuilding` の駅（施設の種類 5）を足したときも
-//! 同じ理由で版を上げていない。路線のコマンド（13〜17）、運賃（18）、施設の改良（19）、政策（20）、駐車場ごとの料金（21）、バスの路線（22、23、25〜27）、路線ごとの運賃（24）も同じである。
+//! 同じ理由で版を上げていない。路線のコマンド（13〜17）、運賃（18）、施設の改良（19）、政策（20）、駐車場ごとの料金（21）、バスの路線（22、23、25〜27）、路線ごとの運賃（24）、一方通行（28）も同じである。
 
 use core::fmt;
 
@@ -562,6 +563,12 @@ fn encode_command(w: &mut Writer, c: &Command) {
             w.u8(policy as u8);
             w.u8(u8::from(on));
         }
+        Command::SetOneWay { from, to, on } => {
+            w.u8(28);
+            w.tile(from);
+            w.tile(to);
+            w.u8(u8::from(on));
+        }
         Command::SetLotFee { at, fee } => {
             w.u8(21);
             w.tile(at);
@@ -746,6 +753,12 @@ fn decode_command(r: &mut Reader<'_>) -> Result<Command, DecodeError> {
                 generation: r.u16()?,
             },
         },
+        28 => {
+            let (from, to) = (r.tile()?, r.tile()?);
+            let on = r.u8()?;
+            let on = r.check(on <= 1, "SetOneWay の on", on == 1)?;
+            Command::SetOneWay { from, to, on }
+        }
         other => return Err(DecodeError::UnknownCommand(other)),
     };
     Ok(c)
@@ -1103,8 +1116,8 @@ mod tests {
         assert!(invalid_command(&[18, 21, 0])); // 運賃 21
         assert!(CommandLog::decode(&single(0, 0, &[18, 20, 0])).is_ok());
         assert_eq!(
-            CommandLog::decode(&single(0, 0, &[28])),
-            Err(DecodeError::UnknownCommand(28))
+            CommandLog::decode(&single(0, 0, &[29])),
+            Err(DecodeError::UnknownCommand(29))
         );
         // 路線ごとの運賃の own は 0 か 1 で、0 なら運賃も 0 だけを読む。
         let line_fare = |own: u8, fare: u8| [24, 0, 0, 0, 0, 0, 0, own, fare, 0];
@@ -1513,6 +1526,19 @@ mod tests {
                 .prop_map(|(x, y, sx, sy, n)| Command::BuildRail {
                     from: TilePos::new(x, y),
                     to: TilePos::new(x + sx * n, y + sy * n),
+                }),
+            (
+                -200_i64..200,
+                -200_i64..200,
+                -1_i64..=1,
+                -1_i64..=1,
+                1_i64..=1_100,
+                any::<bool>()
+            )
+                .prop_map(|(x, y, sx, sy, n, on)| Command::SetOneWay {
+                    from: TilePos::new(x, y),
+                    to: TilePos::new(x + sx * n, y + sy * n),
+                    on,
                 }),
             line_command(),
         ]

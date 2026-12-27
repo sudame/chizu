@@ -176,7 +176,7 @@ describe("道路の細部", () => {
   test("歩道の外に、2 マスごとの街路樹と、0.5 マスおきの低木を並べる", () => {
     // 横の小の道路。両端の行き止まりのマスには植え込みがないので、x = 1〜7 に並べる
     const v = vertices(
-      streetGeometry(new Float64Array([0, 4, 8, 4, 1]), nodesOf([0, 4], [8, 4]), WIDE),
+      streetGeometry(new Float64Array([0, 4, 8, 4, 1, 0]), nodesOf([0, 4], [8, 4]), WIDE),
     );
     const discs = (color: readonly number[]) => {
       const centers = v.filter((p) => p.color === f32(color) && p.nx === 0 && p.ny === 0);
@@ -206,23 +206,23 @@ describe("道路の細部", () => {
   test("通り抜けるノードのマスにも、1 度だけ植える。高速道路と斜めの区間には植えない", () => {
     const through = vertices(
       streetGeometry(
-        new Float64Array([0, 0, 4, 0, 2, 4, 0, 8, 0, 2]),
+        new Float64Array([0, 0, 4, 0, 2, 0, 4, 0, 8, 0, 2, 0]),
         nodesOf([0, 0], [4, 0], [8, 0]),
         WIDE,
       ),
     );
     const one = vertices(
-      streetGeometry(new Float64Array([0, 0, 8, 0, 2]), nodesOf([0, 0], [8, 0]), WIDE),
+      streetGeometry(new Float64Array([0, 0, 8, 0, 2, 0]), nodesOf([0, 0], [8, 0]), WIDE),
     );
     expect(through.length).toBe(one.length);
     const highway = streetGeometry(
-      new Float64Array([0, 0, 8, 0, 4]),
+      new Float64Array([0, 0, 8, 0, 4, 0]),
       nodesOf([0, 0], [8, 0]),
       WIDE,
     );
     expect(highway.vertexCount).toBe(0);
     const diagonal = streetGeometry(
-      new Float64Array([0, 0, 6, 6, 2]),
+      new Float64Array([0, 0, 6, 6, 2, 0]),
       nodesOf([0, 0], [6, 6]),
       WIDE,
     );
@@ -231,7 +231,7 @@ describe("道路の細部", () => {
 
   test("交差点の腕ごとに、横断歩道の外に、入ってくる車線の幅だけ停止線を引く", () => {
     // (4, 4) に 3 本が集まる。東の腕だけを見る
-    const segments = new Float64Array([0, 4, 4, 4, 2, 4, 4, 8, 4, 2, 4, 4, 4, 8, 2]);
+    const segments = new Float64Array([0, 4, 4, 4, 2, 0, 4, 4, 8, 4, 2, 0, 4, 4, 4, 8, 2, 0]);
     const nodes = nodesOf([0, 4], [4, 4], [8, 4], [4, 8]);
     const v = vertices(streetGeometry(segments, nodes, WIDE)).filter(
       (p) => p.color === f32(ZEBRA_COLOR),
@@ -249,9 +249,22 @@ describe("道路の細部", () => {
     expect(Math.max(...ys)).toBeCloseTo(4.5 + carriage);
   });
 
+  test("一方通行の腕では、入ってくる腕だけに、車道の幅いっぱいの停止線を引く", () => {
+    // (4, 4) へ西から入り、東へ出る。南の腕は両方の向きに通れる
+    const segments = new Float64Array([0, 4, 4, 4, 2, 1, 8, 4, 4, 4, 2, -1, 4, 4, 4, 8, 2, 0]);
+    const nodes = nodesOf([0, 4], [4, 4], [8, 4], [4, 8]);
+    const v = vertices(streetGeometry(segments, nodes, WIDE)).filter(
+      (p) => p.color === f32(ZEBRA_COLOR),
+    );
+    expect(v.filter((p) => p.x > 5)).toEqual([]);
+    const west = v.filter((p) => p.x < 4).map((p) => p.y + p.ny * p.half);
+    expect(Math.min(...west)).toBeCloseTo(4.5 - carriagewayHalfWidth(2));
+    expect(Math.max(...west)).toBeCloseTo(4.5 + carriagewayHalfWidth(2));
+  });
+
   test("低木を描かないときは、2 マスごとの街路樹だけを並べる", () => {
     const g = streetGeometry(
-      new Float64Array([0, 4, 8, 4, 1]),
+      new Float64Array([0, 4, 8, 4, 1, 0]),
       nodesOf([0, 4], [8, 4]),
       WIDE,
       false,
@@ -263,7 +276,7 @@ describe("道路の細部", () => {
   });
 
   test("横断歩道を外した腕では、停止線を縞の分だけ交差点の側に寄せる", () => {
-    const segments = new Float64Array([0, 4, 4, 4, 2, 4, 4, 8, 4, 2, 4, 4, 4, 8, 2]);
+    const segments = new Float64Array([0, 4, 4, 4, 2, 0, 4, 4, 8, 4, 2, 0, 4, 4, 4, 8, 2, 0]);
     // (4, 4) の 5 つめの値は、横断歩道を外した腕の向きのビット。1 は東の腕
     const nodesWith = (noCrosswalk: number) =>
       new Float64Array([0, 4, 1, 0, 0, 4, 4, 1, 0, noCrosswalk, 8, 4, 1, 0, 0, 4, 8, 1, 0, 0]);
@@ -285,7 +298,7 @@ describe("道路の細部", () => {
   });
 
   test("範囲にかからない道路の細部は作らない", () => {
-    const g = streetGeometry(new Float64Array([0, 4, 8, 4, 1]), nodesOf([0, 4], [8, 4]), {
+    const g = streetGeometry(new Float64Array([0, 4, 8, 4, 1, 0]), nodesOf([0, 4], [8, 4]), {
       minX: 50,
       minY: 50,
       maxX: 60,
@@ -349,7 +362,7 @@ describe("細部の頂点を作るとき", () => {
     const cache = new DetailCache();
     cache.setBuildings(new Float64Array(building(0, 0, 0, 0, 1)));
     cache.setRoads(
-      new Float64Array([0, 2, 8, 2, 1]),
+      new Float64Array([0, 2, 8, 2, 1, 0]),
       new Float64Array([0, 2, 1, 0, 0, 8, 2, 1, 0, 0]),
     );
     cache.setSignals(new Float64Array());
@@ -391,7 +404,7 @@ describe("細部の頂点を作るとき", () => {
     const cache = make();
     cache.update(128, view(0, 0));
     cache.setRoads(
-      new Float64Array([0, 1, 8, 1, 1]),
+      new Float64Array([0, 1, 8, 1, 1, 0]),
       new Float64Array([0, 1, 1, 0, 0, 8, 1, 1, 0, 0]),
     );
     const roads = cache.update(128, view(0, 0));
@@ -458,7 +471,7 @@ describe("寄りの段の描き足し", () => {
   });
 
   test("街路樹は大きい道路だけに、細部の段と同じ位置に立つ", () => {
-    const road = (kind: number) => new Float64Array([0, 4, 8, 4, kind]);
+    const road = (kind: number) => new Float64Array([0, 4, 8, 4, kind, 0]);
     const nodes = new Float64Array([0, 4, 1, 0, 0, 8, 4, 1, 0, 0]);
     const centers = (g: Geometry) =>
       new Set(
@@ -475,7 +488,7 @@ describe("寄りの段の描き足し", () => {
   });
 
   test("街路樹は道路のマスの中に立ち、踏切のマスには立たない", () => {
-    const road = new Float64Array([0, 4, 8, 4, 3]);
+    const road = new Float64Array([0, 4, 8, 4, 3, 0]);
     const nodes = new Float64Array([0, 4, 1, 0, 0, 8, 4, 1, 0, 0]);
     const net = roadNet(road, nodes);
     const crossing = new Set(["4,4"]);
@@ -503,7 +516,7 @@ describe("寄りの段の描き足し", () => {
     const cache = new DetailCache();
     cache.setBuildings(home(3, 1, 1, 1));
     cache.setRoads(
-      new Float64Array([0, 2, 8, 2, 3]),
+      new Float64Array([0, 2, 8, 2, 3, 0]),
       new Float64Array([0, 2, 1, 0, 0, 8, 2, 1, 0, 0]),
     );
     expect(cache.updateNear(10, view)).toBeNull();

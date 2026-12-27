@@ -142,6 +142,13 @@ fn scenarios() -> Vec<Scenario> {
             money: None,
         },
         Scenario {
+            name: "one_way",
+            seed: 42,
+            ticks: COMMUTE_TICKS,
+            log: one_way(),
+            money: None,
+        },
+        Scenario {
             name: "road_upgrade",
             seed: 42,
             ticks: UPGRADE_TICK + 900,
@@ -940,6 +947,58 @@ fn crosswalks() -> CommandLog {
     )
     .unwrap();
     log
+}
+
+/// 一方通行のシナリオで、南の通りを両方の向きに戻す tick。
+const TWO_WAY_AGAIN_TICK: u64 = 2_100;
+
+/// 信号のシナリオの街で、南の通りを東行き、北の通りを西行きの一方通行にし、朝の通勤のさなかに南の通りを戻す記録。
+fn one_way() -> CommandLog {
+    let mut log = signals();
+    let (west, east) = (-40, 100);
+    let mut set = |tick, from: (i64, i64), to: (i64, i64), on| {
+        let command = Command::SetOneWay {
+            from: TilePos::new(from.0, from.1),
+            to: TilePos::new(to.0, to.1),
+            on,
+        };
+        log.record(Tick(tick), command).unwrap();
+    };
+    set(6, (west, 0), (east, 0), true);
+    set(6, (east, 20), (west, 20), true);
+    set(TWO_WAY_AGAIN_TICK, (west, 0), (east, 0), false);
+    log
+}
+
+/// 一方通行のシナリオで、向きを変えるのがどれも適用され、車が決めた向きにだけ走る。
+#[test]
+fn one_way_scenario_sends_cars_one_way() {
+    let log = one_way();
+    let mut world = World::new(42);
+    let stats = replay(&mut world, &log, 7);
+    assert_eq!(stats.denied, 0);
+    let mut seen = 0;
+    while world.tick().0 < COMMUTE_TICKS {
+        let before = world.tick().0;
+        assert_eq!(replay(&mut world, &log, 1).denied, 0);
+        for (_, t) in world.trips().iter() {
+            let line = world.network().segment_line(t.link().segment).unwrap();
+            // 街の外への道は、通りの延長にある。
+            let street = [line.start, line.end()];
+            let street = street.iter().all(|t| (-40..=100).contains(&t.x));
+            if t.mode() != LaneMode::Car || line.step.1 != 0 || !street {
+                continue;
+            }
+            let y = line.start.y;
+            let one = y == 20 || (y == 0 && before + 1 < TWO_WAY_AGAIN_TICK);
+            if one {
+                seen += 1;
+                let east = (t.link().dir == chizu_core::Dir::Forward) == (line.step.0 > 0);
+                assert_eq!(east, y == 0, "一方通行の道路を逆走した");
+            }
+        }
+    }
+    assert!(seen > 0, "一方通行の道路を車が通っていない");
 }
 
 /// 横断歩道のシナリオで、外すのと戻すのがどれも適用され、戻さなかった腕は外したまま残る。

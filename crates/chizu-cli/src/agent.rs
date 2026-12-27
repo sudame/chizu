@@ -37,7 +37,7 @@ use chizu_core::world::public::PublicSummary;
 use chizu_core::{
     ApplyOutcome, BuildingId, CHUNK_SIDE, CarPlace, CarSample, Carless, CarlessReason, ChunkCoord,
     CitizenPlaces, Command, CommandLog, CommuteDistances, CommuteTimes, DailyLotMisses, DayTraffic,
-    DenyReason, GameTime, HappinessParts, Heading, Layer, Line, LotMisses, MigrationOutlook,
+    DenyReason, Dir, GameTime, HappinessParts, Heading, Layer, Line, LotMisses, MigrationOutlook,
     MigrationTotals, NodeControl, NodeId, ParkingTally, PublicService, Reading, Rescues,
     RouteBlock, ServiceKind, SharedLot, SiteBlock, SitePreview, TICKS_PER_DAY, TILE_MM, TilePos,
     TileRect, TileUse, Traffic, World, Zone, ZoneKind, carless_areas, replay,
@@ -538,6 +538,9 @@ observe の bus（路線バス）:
 observe の removedCrosswalks:
   横断歩道を外した腕のある交差点ごとに、at マス、node ノードの ID、arms 外した腕の向き（SetCrosswalk の arm と同じ名前）。
 
+observe の oneWayRoads:
+  一方通行の道路の区間ごとに、from 車が入る端のマス、to 車が出る端のマス。
+
 地図（map）:
   observe と同じく何も書かず、フィードバックのディレクトリにも打てる。角 (x0,y0)〜(x1,y1) は両端を含み、順番は問わない。
   1 文字が 1 マスで、先頭に凡例、上に x、行頭に y の目盛りが付く。座標は act のコマンドと同じである。
@@ -589,6 +592,16 @@ observe の removedCrosswalks:
       形、ノード、信号、区画、建物はそのままで、走っている車と歩く人は、いまの位置から経路を探し直す。
       費用は区間ごとの建設費の差額で、上げるときだけかかり、下げても払い戻さない。高速道路は変えない。
       変える道路がなければ Denied（NoRoadToChange）、どれもすでに kind なら Denied（RoadKindUnchanged）。
+  {"type":"SetOneWay","from":[x,y],"to":[x,y],"on":true|false}
+      直線と同じ 1 歩を通る既存の道路の区間を、区間ごと、from から to への一方通行にする（on が true）か、
+      両方の向きに通れるように戻す（on が false。from と to の順は問わない）。費用はかからない。
+      道幅も車線の合計の本数も変わらず、一方通行では車の車線がすべて同じ向きになる（Medium なら片側 2 本の 2 方向が、
+      1 方向の 4 本になる）。歩道は両側に残り、歩く人はどちらへも歩ける。Bus のバス専用の車線は進む向きの左端の 1 本だけになる。
+      種類を変えても、途中に交差点を足して分けても、向きは残る。高速道路は変えない。
+      変える道路がなければ Denied（NoRoadToChange）、変わらなければ Denied（OneWayUnchanged）、車が出られないか
+      入れない所ができるなら Denied（OneWayTraps。行き止まりや、街の外へ出るただ 1 本の道など）。
+      1 本ずつ変える途中で OneWayTraps になるときは、並行する通りと組にして、環になる順に変える。
+      一方通行の道路は observe の oneWayRoads で分かる。
   {"type":"Bulldoze","area":[[x,y],[x,y]]}
       範囲の道路、線路、施設、駅、建物を取り壊す。道路は、範囲にかかった区間（交差点から交差点まで）ごと消える。
       線路も、範囲にかかった区間（ノードからノードまで）ごと消える。駅は、範囲にかかれば駅の中の線路ごと消え、
@@ -2927,6 +2940,7 @@ fn observe(world: &World, before: &CarSample) -> Value {
         },
         "signals": signals(world),
         "removedCrosswalks": removed_crosswalks(world),
+        "oneWayRoads": one_way_roads(world),
         "rail": rail(world),
         "bus": bus(world),
     })
@@ -3685,6 +3699,25 @@ fn trains(world: &World) -> Value {
             })
         })
         .collect();
+    json!(out)
+}
+
+/// 一方通行の道路の、車が入る端と出る端のマス。
+fn one_way_roads(world: &World) -> Value {
+    let net = world.network();
+    let out = net
+        .segments()
+        .filter_map(|(id, _)| {
+            let dir = net.one_way(id)?;
+            let line = net.segment_line(id)?;
+            let (a, b) = (line.start, line.end());
+            let (from, to) = match dir {
+                Dir::Forward => (a, b),
+                Dir::Backward => (b, a),
+            };
+            Some(json!({"from": [from.x, from.y], "to": [to.x, to.y]}))
+        })
+        .collect::<Vec<_>>();
     json!(out)
 }
 

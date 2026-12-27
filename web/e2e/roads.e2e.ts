@@ -1,6 +1,7 @@
 import { pickTool } from "../scripts/ui.ts";
 import { stageWeights } from "../src/map/stages.ts";
 import { ROAD, T_JUNCTION } from "./cities.ts";
+import type { Command } from "./city.ts";
 import { GROUND, mixHex } from "./colors.ts";
 import { expect, type Game, test } from "./fixtures.ts";
 
@@ -260,4 +261,62 @@ test("細い道をバス通りに変え、続きもバス通りで引ける", as
   await game.clickTile(24, 32);
   const built = await game.outcomeOf(() => game.clickTile(24, 44));
   expect(built).toMatchObject({ command: "BuildRoad", outcome: "Applied" });
+});
+
+/** 縦の道 3 本でつないだ、上下 2 本の通り。どの道も行き止まりにならない。 */
+const LADDER: Command[] = [
+  { type: "BuildRoad", from: [12, 28], to: [52, 28], kind: "Medium" },
+  { type: "BuildRoad", from: [12, 38], to: [52, 38], kind: "Small" },
+  ...[12, 32, 52].map((x) => ({ type: "BuildRoad", from: [x, 28], to: [x, 38], kind: "Small" })),
+];
+
+test("道路を押すと、欄の矢印で、区間か通りの端までを一方通行にし、取り消せる", async ({
+  page,
+  game,
+}) => {
+  await game.open(LADDER, 8);
+  await game.panTo(20, 33);
+  await game.clickTile(20, 28);
+  const inspector = page.locator("#inspector");
+  const way = (name: string) => inspector.locator(`[data-road-way="${name}"]`);
+  const arrows = page.locator("#inspect-links .way-head");
+  await expect(way("both")).toHaveAttribute("aria-pressed", "true");
+  await expect(arrows).toHaveCount(0);
+  // 押す前に、範囲の名前と、指している向きが地図の道路に出る
+  const tag = page.locator("#inspect-links .range-tag");
+  await expect(tag).toHaveText("この区間だけ");
+  await way("along").hover();
+  await expect(arrows).not.toHaveCount(0);
+  await inspector.locator(".card-head").hover();
+  await expect(arrows).toHaveCount(0);
+  const money = await game.money();
+  const result = await game.outcomeOf(() => way("along").click());
+  expect(result).toMatchObject({ command: "SetOneWay", outcome: "Applied" });
+  // 区間が作り直されても欄は開いたままで、向きの山形が出る
+  await expect(way("along")).toHaveAttribute("aria-pressed", "true");
+  await expect(arrows).not.toHaveCount(0);
+  expect(await game.money()).toBe(money);
+  const segment = await arrows.count();
+
+  await inspector.locator('[data-road-scope="street"]').click();
+  await expect(tag).toHaveText("通りの端まで");
+  // 通りの残りは両方の向きのままなので、どれも押した形にならない
+  await expect(inspector.locator('[data-road-way][aria-pressed="true"]')).toHaveCount(0);
+  await game.outcomeOf(() => way("back").click());
+  await expect(way("back")).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => arrows.count()).toBeGreaterThan(segment);
+
+  await page.locator("#undo").click();
+  await expect(way("back")).toHaveAttribute("aria-pressed", "false");
+  await expect(inspector).toBeVisible();
+});
+
+test("行き止まりの道路では、一方通行の矢印を押せない", async ({ page, game }) => {
+  await game.open(T_JUNCTION, 8);
+  await game.panTo(30, 26);
+  await game.clickTile(30, 25);
+  const way = (name: string) => page.locator(`#inspector [data-road-way="${name}"]`);
+  await expect(way("both")).toHaveAttribute("aria-pressed", "true");
+  await expect(way("along")).toBeDisabled();
+  await expect(way("back")).toBeDisabled();
 });

@@ -17,6 +17,7 @@ import {
   MIN_PX,
   markCenter,
   miterTrim,
+  oneWayGeometry,
   ROAD_VISUAL_HALF,
   roadDrawOrder,
   roadFootprint,
@@ -172,7 +173,7 @@ describe("Geometry", () => {
 
   test("縮小したときの道路は、縁の色の帯の上に塗りの帯を重ね、ノードも同じ順に埋める", () => {
     const g = roadGeometry(
-      new Float64Array([0, 0, 4, 0, 1]),
+      new Float64Array([0, 0, 4, 0, 1, 0]),
       new Float64Array([0, 0, 1, 0, 0, 4, 0, 1, 0, 0]),
     );
     // 縁の帯 1、ノードの縁の四角 2、車道の帯 1、ノードの車道の四角 2
@@ -195,7 +196,7 @@ describe("Geometry", () => {
       ) + (data[vertex * VERTEX_FLOATS + 10] ?? 0);
     for (const kind of [1, 2, 3, HIGHWAY_CODE]) {
       const data = roadGeometry(
-        new Float64Array([0, 0, 4, 0, kind]),
+        new Float64Array([0, 0, 4, 0, kind, 0]),
         new Float64Array([0, 0, 1, 0, 4, 0, 1, 0]),
       ).build();
       for (const zoom of [1, 2, 3, 4, 5, 5.9, 6]) {
@@ -212,7 +213,7 @@ describe("Geometry", () => {
   test("縮小したときも、広い道路ほど車道の帯を太く残す", () => {
     const minOf = (kind: number) =>
       roadGeometry(
-        new Float64Array([0, 0, 4, 0, kind]),
+        new Float64Array([0, 0, 4, 0, kind, 0]),
         new Float64Array([0, 0, 1, 0, 0, 4, 0, 1, 0, 0]),
       ).build()[18 * VERTEX_FLOATS + 5] ?? 0;
     const mins = [1, 2, 3, HIGHWAY_CODE].map(minOf);
@@ -241,7 +242,7 @@ describe("道路の見た目", () => {
   test("バス通りは、寄ると両端の車線だけが別の色になる", () => {
     const nodes = new Float64Array([0, 0, 1, 0, 0, 8, 0, 1, 0, 0]);
     const lanesOf = (kind: number) =>
-      roadLaneGeometry(new Float64Array([0, 0, 8, 0, kind]), nodes).vertexCount;
+      roadLaneGeometry(new Float64Array([0, 0, 8, 0, kind, 0]), nodes).vertexCount;
     expect(lanesOf(BUS_STREET_CODE) - lanesOf(2)).toBe(2 * 6);
   });
 
@@ -338,14 +339,46 @@ describe("車線ごとの道路", () => {
   };
 
   test("中くらいの道路 1 本は、両端の四角、植え込み 2、歩道と外の縁の線 4、行き止まりの 3 辺ずつ、車道、縁石の線 2、両端の車道の四角と、線 3 本になる", () => {
-    const segments = new Float64Array([0, 0, 4, 0, 2]);
+    const segments = new Float64Array([0, 0, 4, 0, 2, 0]);
     const nodes = nodesOf([0, 0], [4, 0]);
     expect(roadLaneGeometry(segments, nodes).vertexCount).toBe(6 * (2 + 2 + 4 + 2 * 3 + 1 + 2 + 2));
     expect(roadMarkingGeometry(segments, nodes).vertexCount).toBe(6 * 3);
   });
 
+  test("一方通行の道路には、車の通る向きの矢印を並べ、中央線を車線の区切りの色にする", () => {
+    const nodes = nodesOf([0, 0], [12, 0]);
+    // 矢印の先は、形の座標の右の端にある
+    const tips = (flow: number) => {
+      const data = oneWayGeometry(new Float64Array([0, 0, 12, 0, 2, flow]), nodes).build();
+      const out: [number, number][] = [];
+      for (let i = 0; i < data.length; i += VERTEX_FLOATS) {
+        if (Math.abs(data[i + 2] ?? 0) === 1 && data[i + 3] === 0) {
+          out.push([data[i] ?? 0, data[i + 2] ?? 0]);
+        }
+      }
+      return out;
+    };
+    expect(tips(0)).toEqual([]);
+    expect(tips(1)).toEqual([
+      [3.5, 1],
+      [9.5, 1],
+    ]);
+    expect(tips(-1)).toEqual([
+      [3.5, -1],
+      [9.5, -1],
+    ]);
+    const colors = (flow: number) => {
+      const data = roadMarkingGeometry(new Float64Array([0, 0, 12, 0, 3, flow]), nodes).build();
+      return new Set(
+        Array.from({ length: data.length / VERTEX_FLOATS }, (_, i) => data[i * VERTEX_FLOATS + 8]),
+      );
+    };
+    expect(colors(0).size).toBe(2);
+    expect(colors(1).size).toBe(1);
+  });
+
   test("歩道は車道の外に 0.08 マス、植え込みは歩道の外からマスの縁まで埋め、線は中心線の左右へ車線の幅ごとに並ぶ", () => {
-    const segments = new Float64Array([0, 0, 4, 0, 2]);
+    const segments = new Float64Array([0, 0, 4, 0, 2, 0]);
     const nodes = nodesOf([0, 0], [4, 0]);
     const lanes = roadLaneGeometry(segments, nodes);
     // 両端の四角のあとが植え込み。中くらいの道路の車道の端は 0.32 で、歩道は 0.32〜0.40、植え込みは 0.40〜0.5 にある
@@ -367,7 +400,7 @@ describe("車線ごとの道路", () => {
   });
 
   test("車道は実際の幅で描き、線は細くても画面で消えない", () => {
-    const segments = new Float64Array([0, 0, 4, 0, 3]);
+    const segments = new Float64Array([0, 0, 4, 0, 3, 0]);
     const nodes = nodesOf([0, 0], [4, 0]);
     const lanes = roadLaneGeometry(segments, nodes);
     // 四角 2、植え込み 2、歩道と縁の線 4、行き止まりの縁の線 6 のあとが車道で、半分の太さは車線 3 本分（0.14 × 3）
@@ -379,7 +412,7 @@ describe("車線ごとの道路", () => {
 
   test("3 本以上が集まる交差点では、線を交差点の中を横切らないよう縮める", () => {
     // (4, 0) に 3 本が集まる
-    const segments = new Float64Array([0, 0, 4, 0, 1, 4, 0, 8, 0, 1, 4, 0, 4, 4, 1]);
+    const segments = new Float64Array([0, 0, 4, 0, 1, 0, 4, 0, 8, 0, 1, 0, 4, 0, 4, 4, 1, 0]);
     const nodes = nodesOf([0, 0], [4, 0], [8, 0], [4, 4]);
     const lanes = roadLaneGeometry(segments, nodes);
     // 四角 4、植え込み 6、歩道と縁の線 12、交差点の腕のない北の辺 1 と行き止まり 3 つの 3 辺ずつ、車道 3、縁石の線 6、車道の四角 4
@@ -393,7 +426,7 @@ describe("車線ごとの道路", () => {
     // 小の道路には中央線がなく、交差点の 3 つの腕の横断歩道の縞（3 本ずつ）だけが描かれる
     expect(roadMarkingGeometry(segments, nodes).vertexCount).toBe(6 * 3 * 3);
     // 中くらいの道路なら、中央線と区切り 2 本が、終点側で交差点の道路の半分の幅（0.4）だけ手前で終わる
-    const medium = new Float64Array([0, 0, 4, 0, 2, 4, 0, 8, 0, 2, 4, 0, 4, 4, 2]);
+    const medium = new Float64Array([0, 0, 4, 0, 2, 0, 4, 0, 8, 0, 2, 0, 4, 0, 4, 4, 2, 0]);
     const markings = roadMarkingGeometry(medium, nodes);
     // 区間ごとに中央線と区切り 2 本、交差点の 3 つの腕の横断歩道の縞（4 本ずつ）
     expect(markings.vertexCount).toBe(6 * (3 * 3 + 3 * 4));
@@ -402,7 +435,7 @@ describe("車線ごとの道路", () => {
 
   test("直角の曲がり角のマスは歩道の色で埋め、帯はそのマスの縁で止まる", () => {
     // 東へ行って、(4, 0) で南へ折れる
-    const segments = new Float64Array([0, 0, 4, 0, 1, 4, 0, 4, 4, 1]);
+    const segments = new Float64Array([0, 0, 4, 0, 1, 0, 4, 0, 4, 4, 1, 0]);
     const g = roadLaneGeometry(segments, nodesOf([0, 0], [4, 0], [4, 4]));
     // 角のノードには、マスいっぱいの歩道の色の四角がある
     expect(at(g, 1, 0).x).toBeCloseTo(4.5);
@@ -418,7 +451,7 @@ describe("車線ごとの道路", () => {
 
   test("まっすぐ通り抜けるノードのマスは埋めず、帯をつなげる", () => {
     // (4, 0) で種類が変わるだけの道路
-    const segments = new Float64Array([0, 0, 4, 0, 1, 4, 0, 8, 0, 2]);
+    const segments = new Float64Array([0, 0, 4, 0, 1, 0, 4, 0, 8, 0, 2, 0]);
     const g = roadLaneGeometry(segments, nodesOf([0, 0], [4, 0], [8, 0]));
     // 四角は両端の 2 つだけ（通り抜けるノードの四角は描かない）
     expect(at(g, 0, 0).x).toBeCloseTo(0.5);
@@ -428,13 +461,13 @@ describe("車線ごとの道路", () => {
   });
 
   test("縮小用と拡大用と路面の線の頂点を作る", () => {
-    const meshes = roadMeshes(new Float64Array([0, 0, 4, 0, 1]), nodesOf([0, 0], [4, 0]));
+    const meshes = roadMeshes(new Float64Array([0, 0, 4, 0, 1, 0]), nodesOf([0, 0], [4, 0]));
     // 小の道路は、縮小用の小の道路の側にだけ入る
     expect(meshes.minor.vertexCount).toBe(36);
     expect(meshes.major.vertexCount).toBe(0);
     // 小と中が集まるノードは、中の側に入れ、薄い小の道路の上に濃く描く
     const mixed = roadMeshes(
-      new Float64Array([0, 0, 4, 0, 1, 4, 0, 8, 0, 2]),
+      new Float64Array([0, 0, 4, 0, 1, 0, 4, 0, 8, 0, 2, 0]),
       nodesOf([0, 0], [4, 0], [8, 0]),
     );
     // 小：縁と塗りの帯 2、ノード (0, 0) の四角 2。中：帯 2、ノード (4, 0) と (8, 0) の四角 4
@@ -444,7 +477,8 @@ describe("車線ごとの道路", () => {
     // 小の道路には路面の線がない
     expect(meshes.markings.vertexCount).toBe(0);
     expect(
-      roadMeshes(new Float64Array([0, 0, 4, 0, 2]), nodesOf([0, 0], [4, 0])).markings.vertexCount,
+      roadMeshes(new Float64Array([0, 0, 4, 0, 2, 0]), nodesOf([0, 0], [4, 0])).markings
+        .vertexCount,
     ).toBe(18);
   });
 });
@@ -515,7 +549,7 @@ describe("横断歩道", () => {
   });
 
   test("縞は路面の線と同じく、拡大したときだけ描く", () => {
-    const segments = new Float64Array([0, 0, 4, 0, 1, 4, 0, 8, 0, 1, 4, 0, 4, 4, 1]);
+    const segments = new Float64Array([0, 0, 4, 0, 1, 0, 4, 0, 8, 0, 1, 0, 4, 0, 4, 4, 1, 0]);
     const nodes = new Float64Array([0, 0, 1, 0, 0, 4, 0, 1, 0, 0, 8, 0, 1, 0, 0, 4, 4, 1, 0, 0]);
     // 車線ごとの道路には縞を入れず、路面の線の頂点に入れる
     expect(roadLaneGeometry(segments, nodes).vertexCount).toBe(
@@ -527,7 +561,7 @@ describe("横断歩道", () => {
   });
 
   // (4, 0) に西、東、南の 3 本が集まる
-  const tee = new Float64Array([0, 0, 4, 0, 1, 4, 0, 8, 0, 1, 4, 0, 4, 4, 1]);
+  const tee = new Float64Array([0, 0, 4, 0, 1, 0, 4, 0, 8, 0, 1, 0, 4, 0, 4, 4, 1, 0]);
   const teeNodes = (mask: number) =>
     new Float64Array([0, 0, 1, 0, 0, 4, 0, 3, 0, mask, 8, 0, 1, 0, 0, 4, 4, 1, 0, 0]);
   // 南の腕（Heading の S は 2）
@@ -563,7 +597,7 @@ describe("横断歩道", () => {
 });
 
 describe("斜めの道路", () => {
-  const segments = new Float64Array([0, 0, 4, 4, 3]);
+  const segments = new Float64Array([0, 0, 4, 4, 3, 0]);
   const nodes = new Float64Array([0, 0, 1, 0, 0, 4, 4, 1, 0, 0]);
   // 頂点を広げたあとの位置（マス）
   const corners = (g: Geometry) => {
