@@ -551,6 +551,8 @@ impl Trip {
                     mm(self.shift_at(net, stop_line::stop_line(net, link))),
                 )),
                 lane_shift: mm(lane_shift::target(net, next, step, index)),
+                merge: None,
+                curb: None,
             });
         }
         let prev = (self.leg as usize)
@@ -570,6 +572,14 @@ impl Trip {
             len: self.link_len,
             prev,
             lane_shift: mm(self.lane_target(net, link)),
+            merge: self
+                .blend
+                .filter(|b| self.leg == 0 || b.start > 0)
+                .map(|b| (mm(b.from), LaneOffset(b.start))),
+            curb: self.curb_end(net).map(|at| Shoulder {
+                at,
+                shift: mm(lane_shift::curb(net, link, self.step)),
+            }),
         })
     }
 
@@ -975,7 +985,7 @@ pub struct Mover {
     pub mode: LaneMode,
     /// 車の形。歩く人では使わない。
     pub vehicle: VehicleKind,
-    /// 路肩に停まっている車か。道筋（`path`）はなく、`pos` と `shift` の所に描く。
+    /// 路肩に停まっている車か。
     pub stopped: bool,
     /// 描くときに `pos` へ足す、車線や歩道に寄せるずれ（mm）。進む向きの左へずれる。
     /// 描画のためだけの値で、状態にも状態ハッシュにも入らない。
@@ -1047,6 +1057,19 @@ pub struct CarPath {
     pub prev: Option<(LinkId, (Mm, Mm))>,
     /// `link` の車線のずれ。車線を移る前のずれからの移り変わりは含まない。
     pub lane_shift: (Mm, Mm),
+    /// `link` の途中で、路肩や駐車場から出たか、車線を移ったなら、その前のずれと、移り始めた所。移り終えたあとも残る。
+    pub merge: Option<((Mm, Mm), LaneOffset)>,
+    /// `link` の路肩に停まる車と停まっている車の、停まる所。
+    pub curb: Option<Shoulder>,
+}
+
+/// 車が路肩に停まる所。描画のためだけの値である。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shoulder {
+    /// 路肩に寄せ終わって止まる所の、リンクの始まりからの距離。
+    pub at: LaneOffset,
+    /// 路肩に停まった車のずれ。
+    pub shift: (Mm, Mm),
 }
 
 /// リンクと、その始まりからの距離。

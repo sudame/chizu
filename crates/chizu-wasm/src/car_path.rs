@@ -25,6 +25,8 @@
 //! 経路を探し直すと、中核は抜けてきたリンクを忘れる。曲線の途中の車が飛ばないよう、
 //! 描いた曲線の始まりを [`Entry`] として呼ぶ側に覚えさせ、次の回に渡してもらう。
 
+mod shoulder;
+
 use crate::turn_zones::TurnZones;
 use chizu_core::movement::stop_line::{self, DRAWN_CAR_HALF_MM, ZEBRA_MM};
 use chizu_core::network::TILE_MM;
@@ -1226,12 +1228,14 @@ pub struct Placed {
 /// 車を描く位置と向き。`shift` は中核が求めた、車線に寄せるずれである。`remembered` は、前の回に
 /// この車について返した曲線の始まりで、中核が抜けてきたリンクを忘れたときに代わりに使う。`before` は、
 /// 前の tick にこの車を描いた道筋で、そこからいまの道筋までのあいだに通り抜けた道筋を求めるのに使う。
+/// `rear` は、描く位置から後ろの車輪までの長さ（mm）で、路肩や駐車場に出入りする車の向きに効く。
 /// 網から道筋を求められなければ `None`。
 pub fn draw(
     net: &Network,
     paths: &mut Paths,
     path: &CarPath,
     shift: (Mm, Mm),
+    rear: f64,
     remembered: Option<&Entry>,
     before: Option<&Last>,
 ) -> Option<Placed> {
@@ -1258,6 +1262,15 @@ pub fn draw(
         })
     };
     let kept = if on_arc { entry() } else { None };
+    if kept.is_none()
+        && let Some(drawn) = shoulder::draw(net, path, &lay, start, g.dir, rear)
+    {
+        return Some(Placed {
+            drawn,
+            entry: None,
+            route: None,
+        });
+    }
     // 曲線の上の車は車線のずれによらず道筋の上にいる。ほかの車は、車線を移り終えていれば道筋の上にいる。
     // 中核は、ノードを越えた車を越えた先の所に置き、そこから前の車線のずれを今の車線のずれへ移す。
     // 曲線を通る道筋は前の車線から今の車線へつながっているので、その移り変わりのあいだも道筋の上に描く。

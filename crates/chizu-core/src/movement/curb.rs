@@ -8,8 +8,8 @@
 
 use super::pos::{self, SidewalkPos};
 use super::{
-    Finished, LaneMode, Mover, RailCrossings, TripId, Trips, VehicleKind, Via, car, crossing, flip,
-    lane_shift, make_trip, parking, plan, stop_line,
+    CarPath, Finished, LaneMode, Mover, RailCrossings, Shoulder, Trip, TripId, Trips, VehicleKind,
+    Via, car, crossing, flip, lane_shift, make_trip, parking, plan, stop_line,
 };
 use crate::network::{LinkId, Network, TILE_MM};
 use crate::routing::AstarRouter;
@@ -27,8 +27,8 @@ const CURB_WALK_MM: u32 = 32_000;
 /// 車線を外れてから路肩に寄せ終わるまでに進む距離（mm）。描くのに使う。
 const PULL_IN_MM: u32 = 6_000;
 
-/// 路肩に寄せ終わるまでの時間（tick）。
-const PULL_IN_TICKS: u64 = 3;
+/// 路肩に寄せ終わるまでの時間（tick）。描くのに使う。
+const PULL_IN_TICKS: u64 = 4;
 
 /// 路肩から出るときに、停まっている位置から後ろへ下がって車線に入ってよい距離（mm）。路肩の車は見えているので、
 /// 駐車場から出る車のように、列の後ろまで下げて置くことはしない。
@@ -112,6 +112,23 @@ pub fn may_stop(net: &Network, at: SidewalkPos) -> bool {
         .is_some_and(|(at, (from, to))| (from..=to).contains(&at))
 }
 
+/// リンク `link` の `offset` で車線を外れた車が、路肩に寄せ終わって止まる所。停まれる範囲に収める。
+fn pull_in_end(net: &Network, link: LinkId, offset: u32) -> u32 {
+    let limit = curb_range(net, link).map_or(offset, |(_, to)| to);
+    (offset + PULL_IN_MM).min(limit)
+}
+
+impl Trip {
+    /// いまのリンクの路肩に停まりに行く車の、寄せ終わって止まる所。描画のためだけに使う。
+    pub(super) fn curb_end(&self, net: &Network) -> Option<LaneOffset> {
+        use parking::Then;
+        let stops = matches!(self.then, Then::Curb | Then::SchoolCurb | Then::Bus);
+        let from = self.offset.0.max(self.dest_offset.0);
+        (stops && self.last_leg())
+            .then(|| LaneOffset(pull_in_end(net, self.link(), from).max(from)))
+    }
+}
+
 impl Trips {
     /// 路肩に停まっている移動。ID の順に並ぶ。
     pub fn curb_stops(&self) -> impl Iterator<Item = (TripId, CurbStop)> + '_ {
@@ -169,8 +186,7 @@ impl Trips {
             return;
         }
         // 着いた位置から少し先まで寄せる。1 tick で行き先を通り越した車も、停まれる範囲に収める。
-        let limit = curb_range(net, t.link()).map_or(t.offset.0, |(_, to)| to);
-        let at = (t.offset.0 + PULL_IN_MM).min(limit);
+        let at = pull_in_end(net, t.link(), t.offset.0);
         let stop = CurbStop {
             at: SidewalkPos::along(t.start, t.step, LaneOffset(at)),
             since: now,
@@ -298,9 +314,10 @@ impl Trips {
                     (from * left + to * (n * n - left)) / (n * n)
                 };
                 let back = u32::try_from(mix(i64::from(s.pulled), 0)).ok()?;
-                let at =
-                    SidewalkPos::on_any_link(net, link, LaneOffset(offset.0.saturating_sub(back)))?;
-                let step = pos::link_geometry(net, link)?.1;
+                let along = LaneOffset(offset.0.saturating_sub(back));
+                let at = SidewalkPos::on_any_link(net, link, along)?;
+                let (_, step, len) = pos::link_geometry(net, link)?;
+                let mm = |(x, y): (i64, i64)| (Mm(x), Mm(y));
                 let lane = lane_shift::target(net, link, step, 0);
                 let curb = lane_shift::curb(net, link, step);
                 Some(Mover {
@@ -315,7 +332,18 @@ impl Trips {
                     },
                     stopped: true,
                     shift: (Mm(mix(lane.0, curb.0)), Mm(mix(lane.1, curb.1))),
-                    path: None,
+                    path: Some(CarPath {
+                        link,
+                        along: i64::from(along.0),
+                        len,
+                        prev: None,
+                        lane_shift: mm(lane),
+                        merge: None,
+                        curb: Some(Shoulder {
+                            at: offset,
+                            shift: mm(curb),
+                        }),
+                    }),
                 })
             })
             .collect()
@@ -381,6 +409,28 @@ mod tests {
             ended.extend(trips.step(&net, &mut router, Tick(now.0 + k)));
         }
         assert_eq!(ended, [id]);
+    }
+
+    /// 走っているあいだに描く止まる所と、着いてから止まる所が合う。合わないと、着いたときに車が跳ぶ。
+    #[test]
+    fn a_van_heads_for_the_place_where_it_stops() {
+        let (net, mut router) = street();
+        let mut trips = Trips::default();
+        let id = trips.spawn_vans(&net, &mut router, &[(at(5), at(30))], Tick(0))[0].unwrap();
+        let mut aimed = None;
+        for k in 0..200 {
+            if let Some(t) = trips.get(id) {
+                aimed = t.car_path(&net).unwrap().curb;
+            }
+            trips.step(&net, &mut router, Tick(k));
+        }
+        let stopped = trips.curb_movers(&net, Tick(200)).pop().unwrap();
+        let path = stopped.path.unwrap();
+        let (aimed, curb) = (aimed.unwrap(), path.curb.unwrap());
+        // 最後の tick に行き先をわずかに通り越す分だけは、止まる所も先へずれる。
+        assert!(curb.at.0.abs_diff(aimed.at.0) < 500, "{aimed:?} {curb:?}");
+        assert_eq!(path.along, i64::from(curb.at.0));
+        assert_eq!((curb.shift, stopped.shift), (aimed.shift, aimed.shift));
     }
 
     /// 横が車列で埋まっているあいだは、列の後ろへ回らずに、停まったまま待つ。

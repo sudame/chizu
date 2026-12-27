@@ -10,8 +10,11 @@
 // 列車は、路線の進路 1 周を 1 つの道筋にする（TrainPaths）。終わりは始まりにつながり、道筋の長さには中核の
 // 道のりを使う。車両は、前後の台車が道筋の上に乗るように置くので、曲線では少しずつ向きを変える。
 //
-// 道筋に沿えないときは、位置をまっすぐ移し、向きも前の tick の向きから今の tick の向きへ近いほうに
-// 回して補間する。
+// 道筋に沿えない車（路肩に寄る車、車線を移る車など）は、前の tick の向きに出て、今の tick の向きで着く曲線の上を
+// 動かし、向きも曲線に沿わせる。まっすぐ移すと、前を向いたまま横へ滑って見える。
+//
+// 歩く人と、曲線でつなぐと不自然になる車は、位置をまっすぐ移し、向きも前の tick の向きから今の tick の向きへ
+// 近いほうに回して補間する。
 //
 // 補間の区間の長さは、速度の値からではなく、tick が届いた時刻の差から測る。
 // 重くて公称の速さで進めないときも、実際の間隔に追いつく。
@@ -40,6 +43,10 @@ const POINT_STRIDE = 4;
 const RELATCH_FRACTION = 0.9;
 /** 前の道筋の終わりと次の道筋の始まりがこれより近ければ（マス）、つながっているとみなす。40mm。 */
 const JOIN_TILES = 0.005;
+/** 動いた向きと車の向きのずれの余弦がこれより小さければ（約 70 度より大きいずれ）、曲線でつながない。 */
+const MIN_ALONG = 0.34;
+/** 歩く人の種類の番号。movers.ts の KIND_WALK と同じ。 */
+const WALK = 1;
 /** 1 tick に動いた距離がこれより短ければ（マス）、止まっているとみなす。80mm。 */
 const STILL_TILES = 0.01;
 
@@ -54,6 +61,40 @@ export function turnHeading(from: number, to: number, t: number): number {
   }
   const h = Math.round(from + diff * t) % FULL_TURN;
   return h < 0 ? h + FULL_TURN : h;
+}
+
+/**
+ * `from` の向きに出て、`to` の向きで着く曲線の上で、割合 `t` の所の位置と向き（ラジアン）を `out` に書く。
+ * ほとんど動いていないか、動いた向きが車の向きとかけ離れているときは、何も書かずに false を返す。
+ */
+export function curveBetween(from: PathPoint, to: PathPoint, t: number, out: PathPoint): boolean {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const d = Math.hypot(dx, dy);
+  if (d < STILL_TILES) {
+    return false;
+  }
+  const ax = Math.cos(from.angle) * d;
+  const ay = Math.sin(from.angle) * d;
+  const bx = Math.cos(to.angle) * d;
+  const by = Math.sin(to.angle) * d;
+  const least = MIN_ALONG * d * d;
+  if (ax * dx + ay * dy < least || bx * dx + by * dy < least) {
+    return false;
+  }
+  const ease = t * t * (3 - 2 * t);
+  const out0 = t * (1 - t) * (1 - t);
+  const in1 = t * t * (t - 1);
+  out.x = from.x + dx * ease + ax * out0 + bx * in1;
+  out.y = from.y + dy * ease + ay * out0 + by * in1;
+  const slope = 6 * t * (1 - t);
+  const slope0 = (1 - t) * (1 - 3 * t);
+  const slope1 = t * (3 * t - 2);
+  out.angle = Math.atan2(
+    dy * slope + ay * slope0 + by * slope1,
+    dx * slope + ax * slope0 + bx * slope1,
+  );
+  return true;
 }
 
 /** 角度（ラジアン）を、1 周を 65536 とした向きの値に直す。chizu-wasm の car_path::angle_code と同じ。 */
@@ -300,6 +341,8 @@ export class MoverInterpolator {
   #fromS = new Float64Array(0);
   // 前の tick から動いていないか（1 なら動いていない）。前の位置が分からないものは 0
   #still = new Uint8Array(0);
+  // 車なら 1。道筋に沿えないときに曲線でつなぐ
+  #steers = new Uint8Array(0);
   #aligned = false;
   // 今の tick に着いた時刻と、補間にかける時間（ミリ秒）
   #since = 0;
@@ -374,6 +417,8 @@ export class MoverInterpolator {
       this.#x[i] = ox + (frame.floats[at + layout.mover.x] ?? 0);
       this.#y[i] = oy + (frame.floats[at + layout.mover.y] ?? 0);
       this.#h[i] = (frame.words[at + layout.mover.headingKind] ?? 0) & 0xffff;
+      const kind = (frame.words[at + layout.mover.headingKind] ?? 0) >>> 16;
+      this.#steers[i] = kind !== WALK && paths instanceof MoverPaths ? 1 : 0;
       this.#path[i] = frame.words[at + layout.mover.path] ?? 0;
       this.#via[i] = frame.words[at + layout.mover.via] ?? 0;
       this.#frac[i] = frame.floats[at + layout.mover.frac] ?? 0;
@@ -432,7 +477,7 @@ export class MoverInterpolator {
   /**
    * 移動体 `i` の、補間の割合 `t` の所に見える位置を `seen` に書く。前の tick と今の tick が同じ道筋か、
    * つながった道筋（あいだに通り抜けた道筋があればそれも）の上にあれば、道筋に沿って動かす。
-   * そうでなければ、まっすぐ動かす。
+   * そうでなければ、車は前後の向きに合わせた曲線の上を、ほかはまっすぐ動かす。
    */
   #visible(i: number, t: number, seen: Seen): void {
     if (this.#along(i, t, seen)) {
@@ -443,11 +488,29 @@ export class MoverInterpolator {
     const h = this.#h[i] ?? 0;
     const fx = this.#fromX[i] ?? x;
     const fy = this.#fromY[i] ?? y;
-    seen.x = fx + (x - fx) * t;
-    seen.y = fy + (y - fy) * t;
-    seen.h = turnHeading(this.#fromH[i] ?? h, h, t);
+    const fh = this.#fromH[i] ?? h;
     seen.path = 0;
     seen.s = 0;
+    // 端では曲線を求めず、覚えている値をそのまま使う
+    if (this.#steers[i] === 1 && t > 0 && t < 1 && turnHeading(fh, h, 0) === fh) {
+      const from = this.#from;
+      const to = this.#to;
+      from.x = fx;
+      from.y = fy;
+      from.angle = (fh / FULL_TURN) * 2 * Math.PI;
+      to.x = x;
+      to.y = y;
+      to.angle = (h / FULL_TURN) * 2 * Math.PI;
+      if (curveBetween(from, to, t, this.#point)) {
+        seen.x = this.#point.x;
+        seen.y = this.#point.y;
+        seen.h = angleCode(this.#point.angle);
+        return;
+      }
+    }
+    seen.x = fx + (x - fx) * t;
+    seen.y = fy + (y - fy) * t;
+    seen.h = turnHeading(fh, h, t);
   }
 
   #along(i: number, t: number, seen: Seen): boolean {
@@ -529,6 +592,8 @@ export class MoverInterpolator {
   }
 
   readonly #point: PathPoint = { x: 0, y: 0, angle: 0 };
+  readonly #from: PathPoint = { x: 0, y: 0, angle: 0 };
+  readonly #to: PathPoint = { x: 0, y: 0, angle: 0 };
 
   #put(seen: Seen, path: MoverPath, id: number, s: number): void {
     const p = pathAt(path, s, this.#point);
@@ -633,6 +698,10 @@ export class MoverInterpolator {
     this.#fromS = widen(this.#fromS);
     // 並びを合わせ直すときにすべて書き直すので、前の値は写さない
     this.#still = new Uint8Array(size);
+    // 次の tick へ進むときに前の並びのまま読むので、写す
+    const steers = new Uint8Array(size);
+    steers.set(this.#steers);
+    this.#steers = steers;
     this.#aligned = false;
   }
 }
