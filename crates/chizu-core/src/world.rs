@@ -153,14 +153,16 @@ pub enum DenyReason {
     NoBusStopSpace = 38,
     /// バスが停留所のあいだを走れる道がない。
     NoBusRoute = 39,
+    /// 抜くと、停留所が 1 つになる路線がある。
+    TooFewStops = 40,
     /// 直線が通る道路が、どれもすでにその向きの一方通行か、両方の向きに通れる道路である。
-    OneWayUnchanged = 40,
+    OneWayUnchanged = 41,
     /// 一方通行にすると、車が出られないか、入れない所ができる（行き止まりや、街でただ 1 本の高速道路への道など）。
-    OneWayTraps = 41,
+    OneWayTraps = 42,
 }
 
 impl DenyReason {
-    pub const ALL: [DenyReason; 42] = [
+    pub const ALL: [DenyReason; 43] = [
         DenyReason::NotOwned,
         DenyReason::Water,
         DenyReason::NotEnoughMoney,
@@ -201,6 +203,7 @@ impl DenyReason {
         DenyReason::NoBusRoad,
         DenyReason::NoBusStopSpace,
         DenyReason::NoBusRoute,
+        DenyReason::TooFewStops,
         DenyReason::OneWayUnchanged,
         DenyReason::OneWayTraps,
     ];
@@ -1149,6 +1152,9 @@ impl World {
             | Command::InsertLineStation { .. }
             | Command::CreateBusLine { .. }
             | Command::ExtendBusLine { .. }
+            | Command::MoveBusStop { .. }
+            | Command::InsertBusStop { .. }
+            | Command::RemoveBusStop { .. }
             | Command::RemoveLine { .. }
             | Command::Bulldoze { .. }
             | Command::PlaceBuilding { .. } => self.planner.forget(),
@@ -1208,6 +1214,13 @@ impl World {
             } => outcome(self.rail.insert_line_station(line, after_index, station)),
             Command::CreateBusLine { from, to } => outcome(self.create_bus_line(from, to)),
             Command::ExtendBusLine { line, at } => outcome(self.extend_bus_line(line, at)),
+            Command::MoveBusStop { stop, at } => outcome(self.move_bus_stop(stop, at)),
+            Command::InsertBusStop {
+                line,
+                after_index,
+                at,
+            } => outcome(self.insert_bus_stop(line, after_index, at)),
+            Command::RemoveBusStop { stop } => outcome(self.remove_bus_stop(stop)),
             Command::RemoveLine { line } if line.is_bus() => outcome(self.remove_bus_line(line)),
             Command::RemoveLine { line } => outcome(self.rail.remove_line(line)),
             Command::SetLineTrains { line, trains } if line.is_bus() => {
@@ -1587,11 +1600,12 @@ mod tests {
             | DenyReason::NoBusRoad
             | DenyReason::NoBusStopSpace
             | DenyReason::NoBusRoute
+            | DenyReason::TooFewStops
             | DenyReason::OneWayUnchanged
             | DenyReason::OneWayTraps => DenyReason::ALL.contains(&r),
         };
         assert!(DenyReason::ALL.into_iter().all(listed));
-        assert_eq!(DenyReason::ALL.len(), 42);
+        assert_eq!(DenyReason::ALL.len(), 43);
     }
     use crate::command::MAX_TAX_PERMILLE;
 

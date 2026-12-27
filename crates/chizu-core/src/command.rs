@@ -462,6 +462,22 @@ pub enum Command {
         line: LineId,
         at: TilePos,
     },
+    /// バスの停留所 `stop` を、道路のマス `at` のそばへ動かす。停まるバスの路線は、みな新しい所に停まる。`at` の近くに
+    /// ほかのバス停か駅があれば、そこにまとめる。`stop` が駅なら、バスだけがほかの所へ移る。
+    MoveBusStop {
+        stop: StationId,
+        at: TilePos,
+    },
+    /// バスの路線 `line` の `after_index` 番目（0 始まり）の停留所の次に、道路のマス `at` のそばのバス停か駅を挿す。
+    InsertBusStop {
+        line: LineId,
+        after_index: u8,
+        at: TilePos,
+    },
+    /// 停留所 `stop` を、停まるすべてのバスの路線から抜く。
+    RemoveBusStop {
+        stop: StationId,
+    },
     /// 路線をなくす。走っている列車も消える。鉄道とバスのどちらの路線も指せる。
     RemoveLine {
         line: LineId,
@@ -593,6 +609,8 @@ impl Command {
             Command::PlaceBuilding { at, .. }
             | Command::UpgradeFacility { at, .. }
             | Command::ExtendBusLine { at, .. }
+            | Command::MoveBusStop { at, .. }
+            | Command::InsertBusStop { at, .. }
             | Command::SetLotFee { at, .. } => at.in_world(),
             Command::BuyChunk { coord } => coord.in_world(),
             Command::SetSignal { .. }
@@ -603,6 +621,7 @@ impl Command {
             | Command::CreateLine { .. }
             | Command::ExtendLine { .. }
             | Command::InsertLineStation { .. }
+            | Command::RemoveBusStop { .. }
             | Command::RemoveLine { .. }
             | Command::SetLineTrains { .. }
             | Command::SetFare { .. }
@@ -689,6 +708,9 @@ impl Command {
             | Command::InsertLineStation { .. }
             | Command::CreateBusLine { .. }
             | Command::ExtendBusLine { .. }
+            | Command::MoveBusStop { .. }
+            | Command::InsertBusStop { .. }
+            | Command::RemoveBusStop { .. }
             | Command::RemoveLine { .. }
             | Command::SetPolicy { .. } => Ok(()),
         }

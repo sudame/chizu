@@ -8,7 +8,8 @@ import { BUS_ID } from "./lines.ts";
 const { lines } = parseBusNetwork([
   ...[0, 1],
   ...[BUS_ID, 0, 0, 2, 90, 180, 2, 2],
-  ...[5, 0, 40, 10],
+  ...[BUS_ID, 0, 5, 0, 27, 0],
+  ...[BUS_ID + 1, 0, 40, 10, Number.NaN, Number.NaN],
   ...[5, 0, 40, 0, 40, 0, 40, 10],
 ]);
 const SEGMENTS = [

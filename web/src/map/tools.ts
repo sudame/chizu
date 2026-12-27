@@ -114,7 +114,7 @@ export function toolHint(tool: Tool, touch = false): string {
     case "line":
       return "つなぐ駅を順に押す";
     case "bus":
-      return "バスを停める道路を順に押す";
+      return "道路を押してバスを停め、つまんで動かす";
     case "zone":
       return tool.zone === "Clear" ? "消したい区画を引きずって囲む" : "道路沿いを引きずって塗る";
     case "bulldoze":

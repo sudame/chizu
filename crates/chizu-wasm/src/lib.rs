@@ -342,8 +342,15 @@ impl Simulation {
     }
 
     /// マス (x, y) を指したときに決まる停留所を、`[置けない理由の文か null, 停留所の x, y, 既にあるか, 費用]` で返す。
-    pub fn bus_probe(&self, x: i32, y: i32) -> js_sys::Array {
-        let p = self.0.bus_probe(TilePos::new(x.into(), y.into()));
+    /// 停留所を動かしているときは、その添え字と世代を `moving` に並べる。
+    pub fn bus_probe(&self, x: i32, y: i32, moving: &[u32]) -> js_sys::Array {
+        let moving = match *moving {
+            [index, generation] => u16::try_from(generation)
+                .ok()
+                .map(|generation| chizu_core::StationId { index, generation }),
+            _ => None,
+        };
+        let p = self.0.bus_probe(TilePos::new(x.into(), y.into()), moving);
         [
             p.reason.map_or(JsValue::NULL, |r| JsValue::from_str(&r)),
             JsValue::from_f64(p.at.x as f64),
