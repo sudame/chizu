@@ -2858,6 +2858,22 @@
           font-size: 16px;
         }
       }
+      /* いちばん狭い画面では、右の金額がはみ出さないよう詰める */
+      @media (pointer: coarse) and (max-width: 340px) {
+        #finance .finance-row {
+          gap: 2px;
+        }
+        #finance .finance-row:not(.finance-policy) button {
+          flex: none;
+          width: 28px;
+        }
+        #finance .finance-rate {
+          min-width: 3em;
+        }
+        #finance .finance-amount {
+          min-width: 4.5em;
+        }
+      }
       #finance .finance-effect {
         margin: 0 0 2px;
       }
