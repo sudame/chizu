@@ -3,6 +3,7 @@
 
 import { resetUtilityTrends } from "../city-panel.ts";
 import { compactMoney } from "../finance.ts";
+import { shortcutText } from "../keys.ts";
 import type { LoadingScreen } from "../loading.ts";
 import { CityFileError, cityFileName, decodeCityFile, encodeCityFile } from "./file.ts";
 import {
@@ -85,7 +86,7 @@ export function setupSaves(
   currentLook: () => SaveLook,
   /** 街が変わったとき。view は保存したときに見ていた所で、新しい街と、覚えていない保存データでは null。 */
   onNewCity: (isNew: boolean, view: SavedView | null) => void,
-): void {
+): { openDialog: () => void } {
   const send = (message: SaveToWorker, transfer: Transferable[] = []) =>
     worker.postMessage(message, transfer);
   const storePromise = SaveStore.open();
@@ -149,6 +150,7 @@ export function setupSaves(
   });
 
   const saveButton = make("button", "保存", { type: "button", id: "save-open" });
+  saveButton.title = `街を保存する\n${shortcutText("S")}`;
   const saveDialog = make("dialog", "", { id: "save-dialog" });
   const saveList = make("div", "", { class: "save-cards" });
   const saveResult = make("p", "", { "aria-live": "polite" });
@@ -171,11 +173,16 @@ export function setupSaves(
     { capture: true },
   );
   saveButton.disabled = true;
-  saveButton.addEventListener("click", () => {
+  const openDialog = () => {
+    // 街が始まるまでは、保存するものがない
+    if (saveButton.disabled) {
+      return;
+    }
     renderSaveList();
     saveResult.textContent = "";
     saveDialog.showModal();
-  });
+  };
+  saveButton.addEventListener("click", openDialog);
   controls.append(saveButton);
   // うまくいったことの知らせ（読み込んだ）は、開いた街を見れば分かるので、地図には重ねず読み上げにだけ出す
   const noticeEl = make("p", "", {
@@ -693,4 +700,5 @@ export function setupSaves(
         break;
     }
   });
+  return { openDialog };
 }
