@@ -165,9 +165,10 @@ function commuteBand(d: InspectDetail, left: string, right: string): string {
   const time = d.commuteSeconds;
   const tone = d.happiness === null ? "" : toneOf(d.happiness.commute);
   const label = time === null ? "" : formatDuration(time);
+  const purpose = d.links.some((l) => l.role === "commute") ? "通勤" : "用事";
   return (
     `<button type="button" class="commute ${tone}" data-inspect-fit title="行き先をすべて見る" aria-label="行き先をすべて見る">` +
-    `<span class="ends">${left}</span><span class="way">${wordOf("通勤")}${time === null ? "" : `<b>${label}</b>`}<i></i></span><span class="ends">${right}</span></button>`
+    `<span class="ends">${left}</span><span class="way">${wordOf(purpose)}${time === null ? "" : `<b>${label}</b>`}<i></i></span><span class="ends">${right}</span></button>`
   );
 }
 
@@ -282,7 +283,7 @@ function facilityCard(view: FacilityView, d: InspectDetail | null): string {
   }
   if (d !== null && d.links.length > 0) {
     body.push(
-      `<button type="button" class="commute" data-inspect-fit title="つながる家をすべて見る" aria-label="つながる家をすべて見る"><span class="ends"><span class="chip-end zone-1" title="つながる家">${icon("home")}<b>${n(d.linkTotal)}</b></span></span><span class="way"><i></i></span><span class="ends">${facilityMark(view)}</span></button>`,
+      `<button type="button" class="commute" data-inspect-fit title="つながる家をすべて見る" aria-label="つながる家をすべて見る"><span class="ends"><span class="chip-end zone-1" title="つながる家">${icon("home")}<b>${n(d.linkTotal)}<small> 棟</small></b></span></span><span class="way"><i></i></span><span class="ends">${facilityMark(view)}</span></button>`,
     );
   }
   return head(facilityMark(view) + pips, upkeep) + body.join("");

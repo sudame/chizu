@@ -354,6 +354,9 @@
       }
       /* 狭い画面では、使わないボタンの場所を空けず、差し引きの数を切らさない */
       @media (max-width: 480px) {
+        .line-money {
+          flex-wrap: wrap;
+        }
         .line-money[data-own="false"] > .line-fare-reset {
           display: none;
         }
@@ -362,6 +365,7 @@
         }
         .line-money > .line-net {
           min-width: 0;
+          margin-left: auto;
         }
       }
       .line-money[data-net="plus"] > .line-net {
