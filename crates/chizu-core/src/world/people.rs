@@ -712,7 +712,7 @@ impl World {
     }
 
     /// 道路で「外の世界」とつながった住宅のうち、空きのあるものと空きの数。建物の ID の順に並ぶ。
-    /// CS2 にならい、電気や水道が届いていない家にも移り住む。届かないぶんは生活サービスの点数が下がる。
+    /// 手本のゲームにならい、電気や水道が届いていない家にも移り住む。届かないぶんは生活サービスの点数が下がる。
     pub(super) fn vacant_homes(&self) -> Vec<(BuildingId, u64)> {
         let mut comps = Components::of(&self.network);
         let outside: Vec<usize> = self

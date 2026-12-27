@@ -1,5 +1,5 @@
 // 路線を引く道具の操作をコマンドに直す部分。DOM に触らないので、Vitest で確かめられる。
-// CS2 の路線の道具と同じく、駅を 1 つずつ押して足していく。最初の 2 つで路線を作り、そのあとは作った路線を延ばす。
+// 手本のゲームの路線の道具と同じく、駅を 1 つずつ押して足していく。最初の 2 つで路線を作り、そのあとは作った路線を延ばす。
 
 import type { CommandMessage } from "../protocol/messages.ts";
 import { MAX_LINE_TRAINS, type RailLineInfo } from "./lines.ts";
