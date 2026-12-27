@@ -124,7 +124,7 @@ test("街の状態のない保存データは、記録を再生して同じ街�
   await expect(game.saveOpen).toHaveAttribute("data-rules-changed", "false");
 });
 
-test("再生した街の状態ハッシュが食い違っても読み込み、規則が変わったと示す", async ({ page, game }) => {
+test("再生した街のハッシュが違っても読み込み、規則が変わったと示す", async ({ page, game }) => {
   const saved = await saveToSlot1(page, game);
   await editSlot1(page, { dropState: true, stateHash: "0000000000000000" });
   await game.openSlot("manual-1");

@@ -29,7 +29,8 @@
 //! 添えてある形がいまの型の形と違えば、欄を名前で突き合わせて読む（[`read`]）。形が変わっただけなら版は上げない。
 //!
 //! - 欄を足す：`#[serde(default)]` か `#[serde(default = "...")]` を付け、前からある街での値を決める。
-//! - 欄を消す、並べ替える、整数の幅を広げる、`Option` で包む：何もしなくてよい。
+//! - 欄を消す：`tests/snapshot_compat.rs` の `REMOVED` に足す。
+//! - 並べ替える、整数の幅を広げる、`Option` で包む：何もしなくてよい。
 //! - 欄か変種の名前を変える：[`RENAMED`] に足す。serde の `alias` は使わない。
 //! - 種類の数だけ並ぶ配列を伸ばす：`#[serde(deserialize_with = "crate::snapshot::padded")]` を付ける。
 //! - 型を変える：`deserialize_with` で前の型も受ける。`is_human_readable()` が真のときだけ前の形がありうる。
@@ -342,6 +343,7 @@ mod tests {
 
     use serde::{Deserialize, Serialize};
 
+    use super::shape::Node;
     use super::*;
 
     #[derive(Serialize, Deserialize)]
@@ -490,6 +492,12 @@ mod tests {
         let read = |body: &[u8]| read_body::<Vec<(u8, i64)>>(&shape, true, body);
         assert_eq!(read(&[1, 5, 3]).unwrap(), [(5, -2)]);
         assert_eq!(read(&[1, 5, 3, 0]), Err(SnapshotError::TrailingBytes(1)));
+        // 細工した形でも、読むのが終わらなくなったり、スタックがあふれたりしない。
+        let decode = |nodes: Vec<Node>| Shape::decode(&postcard::to_allocvec(&nodes).unwrap());
+        assert_eq!(decode(vec![Node::Unit, Node::Array(u32::MAX, 0)]), None);
+        assert_eq!(decode(vec![Node::Option(0)]), None);
+        let deep = std::iter::once(Node::Bool).chain((0..300_000).map(Node::Newtype));
+        assert_eq!(decode(deep.collect()), None);
         for body in [&[][..], &[1, 5], &[0xff; 11], &[200, 1, 5, 3]] {
             assert!(matches!(read(body), Err(SnapshotError::Decode(_))));
         }

@@ -81,6 +81,10 @@ impl Input<'_, '_> {
 
     fn skip(&mut self, node: u32) -> Result<(), Error> {
         let shape = self.shape;
+        // 中身のない節の下を回らない。ほかの節は 1 バイト以上使うので、読み飛ばす回数は残りの長さで決まる。
+        if shape.is_empty(node) {
+            return Ok(());
+        }
         match shape.node(node) {
             Node::Unit => {}
             Node::Bool | Node::U8 | Node::I8 => {
@@ -140,7 +144,7 @@ impl Input<'_, '_> {
 }
 
 /// `owner` の欄か変種の、いまの名前。
-fn current_name<'s>(owner: &str, name: &'s str) -> &'s str {
+pub(super) fn current_name<'s>(owner: &str, name: &'s str) -> &'s str {
     RENAMED
         .iter()
         .find(|(o, old, _)| *o == owner && *old == name)

@@ -1,7 +1,9 @@
 //! 前の形で保存した街を、記録から作り直さずに開けることの確かめ。
 //!
-//! 落ちたら、足した欄に `#[serde(default)]` を付けるなど、前の形も読めるように直す。直し方は
-//! `src/snapshot.rs` の先頭にある。形の記録を消したり書き換えたりして通してはいけない。
+//! 落ちたら、前の形も読めるように直す。欄を足したなら `#[serde(default)]` を付け、名前を変えたなら
+//! `snapshot::RENAMED` に足す。ほかの直し方は `src/snapshot.rs` の先頭にある。
+//! 形の記録を消したり書き換えたりして通してはいけない。
+//! 整数の幅を狭める変更（`u32` から `u16` など）は、ここでは見つからない。
 
 use std::path::PathBuf;
 
@@ -23,6 +25,10 @@ fn files(name: &str) -> Vec<(String, Vec<u8>)> {
     files.sort();
     files
 }
+
+/// 値を捨ててよいと決めて消した欄（例：`.rail.fare`）。値を引き継ぐ欄は、ここでなく `snapshot::RENAMED` か
+/// `deserialize_with` で受ける。
+const REMOVED: &[&str] = &[];
 
 /// いまの形が、これまでの形の記録に入っている。入っていないまま main に入ると、次に形を変えたときに、
 /// この形で保存した街を読めるかを確かめられない。
@@ -50,6 +56,13 @@ fn every_past_shape_can_be_read() {
         if let Err(e) = samples::read_samples(&shape) {
             panic!("{name} の形で保存した街を開けない：{e}");
         }
+        let mut dropped = samples::dropped_fields(&shape).unwrap();
+        dropped.retain(|f| !REMOVED.contains(&f.as_str()));
+        assert!(
+            dropped.is_empty(),
+            "{name} の形で保存した街の {dropped:?} の値が消える。名前を変えたなら snapshot::RENAMED に、\
+             消してよいならこのファイルの REMOVED に足す"
+        );
     }
 }
 

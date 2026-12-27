@@ -33,9 +33,30 @@ pub(crate) enum Node {
     Enum(Vec<(String, u32)>),
 }
 
+impl Node {
+    fn children(&self) -> Vec<u32> {
+        match self {
+            Node::Option(a) | Node::Seq(a) | Node::Array(_, a) | Node::Newtype(a) => vec![*a],
+            Node::Map(k, v) => vec![*k, *v],
+            Node::Tuple(c) => c.clone(),
+            Node::Struct(c) | Node::Enum(c) => c.iter().map(|(_, t)| *t).collect(),
+            Node::Unit | Node::Bool | Node::U8 | Node::I8 | Node::Unsigned | Node::Signed => {
+                Vec::new()
+            }
+        }
+    }
+}
+
 /// 最後の節が全体の形である。
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Shape(Vec<Node>);
+pub(crate) struct Shape {
+    nodes: Vec<Node>,
+    /// 節の中身が、いつも 0 バイトか。
+    empty: Vec<bool>,
+}
+
+/// 形の深さの上限。読むときの再帰がスタックをあふれさせないように区切る。
+const MAX_DEPTH: u32 = 64;
 
 impl Shape {
     pub(crate) fn of<T: DeserializeOwned>() -> Shape {
@@ -45,37 +66,54 @@ impl Shape {
         }
         let mut shape = Interner::default();
         shape.add(&tree);
-        Shape(shape.nodes)
+        Shape::new(shape.nodes).expect("型の形が深すぎるか、中身のない要素が並んでいる")
     }
 
     pub(crate) fn encode(&self) -> Vec<u8> {
-        postcard::to_allocvec(&self.0).expect("形を書き出せない")
+        postcard::to_allocvec(&self.nodes).expect("形を書き出せない")
     }
 
-    /// 子が自分より前にあることまで確かめる。輪があると、読むのが終わらないためである。
     pub(crate) fn decode(bytes: &[u8]) -> Option<Shape> {
         let (nodes, left) = postcard::take_from_bytes::<Vec<Node>>(bytes).ok()?;
-        let ok = nodes.iter().enumerate().all(|(i, n)| {
-            let before = |c: &u32| (*c as usize) < i;
-            match n {
-                Node::Option(a) | Node::Seq(a) | Node::Array(_, a) | Node::Newtype(a) => before(a),
-                Node::Map(k, v) => before(k) && before(v),
-                Node::Tuple(c) => c.iter().all(before),
-                Node::Struct(c) | Node::Enum(c) => c.iter().all(|(_, c)| before(c)),
-                Node::Unit | Node::Bool | Node::U8 | Node::I8 | Node::Unsigned | Node::Signed => {
-                    true
-                }
+        left.is_empty().then(|| Shape::new(nodes)).flatten()
+    }
+
+    /// 読むのが必ず終わる形かを確かめる。子は自分より前にあって輪を作らず、深すぎない。0 バイトの要素が並ぶ
+    /// 配列は、バイト列を使い切らずにいくらでも長く読めるので断る。
+    fn new(nodes: Vec<Node>) -> Option<Shape> {
+        let mut depth: Vec<u32> = Vec::with_capacity(nodes.len());
+        let mut empty: Vec<bool> = Vec::with_capacity(nodes.len());
+        for node in &nodes {
+            let children = node.children();
+            let mut deepest = 0;
+            for c in &children {
+                deepest = deepest.max(*depth.get(*c as usize)? + 1);
             }
-        });
-        (ok && left.is_empty() && !nodes.is_empty()).then_some(Shape(nodes))
+            let all_empty = children.iter().all(|c| empty[*c as usize]);
+            if deepest > MAX_DEPTH || matches!(node, Node::Array(..)) && all_empty {
+                return None;
+            }
+            depth.push(deepest);
+            empty.push(match node {
+                Node::Unit => true,
+                Node::Array(n, _) => *n == 0,
+                Node::Tuple(_) | Node::Newtype(_) | Node::Struct(_) => all_empty,
+                _ => false,
+            });
+        }
+        (!nodes.is_empty()).then_some(Shape { nodes, empty })
+    }
+
+    pub(crate) fn is_empty(&self, i: u32) -> bool {
+        self.empty[i as usize]
     }
 
     pub(crate) fn root(&self) -> u32 {
-        self.0.len() as u32 - 1
+        self.nodes.len() as u32 - 1
     }
 
     pub(crate) fn node(&self, i: u32) -> &Node {
-        &self.0[i as usize]
+        &self.nodes[i as usize]
     }
 }
 
