@@ -5,6 +5,7 @@ import { VERTEX_FLOATS } from "./roads.ts";
 import type { RailStation } from "./station.ts";
 import { STATION_WALK_RADIUS } from "./tools.ts";
 import {
+  BUNDLE_HALF,
   CROWD_LEVELS,
   crowdLevel,
   householdsText,
@@ -205,13 +206,41 @@ describe("メッシュ", () => {
     const mixed = mesh([0, 1000]);
     expect(mixed.vertexCount).toBe(quiet.vertexCount);
     const [q, m] = [[...quiet.build()], [...mixed.build()]];
-    // 縁取り、白い隙間、線の順に、それぞれ線路の順に積む。変わるのは 2 本めの線路の縁取りだけである
+    // 縁取り、白い隙間、線の順に積む。縁取りは混んだ線路から積むので、空いた 1 本めの線路はその後ろに来る
     const piece = q.length / 6;
-    expect(m.slice(0, piece)).toEqual(q.slice(0, piece));
-    expect(m.slice(piece, 2 * piece)).not.toEqual(q.slice(piece, 2 * piece));
+    expect(m.slice(piece, 2 * piece)).toEqual(q.slice(0, piece));
+    expect(m.slice(0, piece)).not.toEqual(q.slice(piece, 2 * piece));
     expect(m.slice(2 * piece)).toEqual(q.slice(2 * piece));
-    // 半分の太さは 5 番めの数
-    expect(m[piece + 4]).toBeGreaterThan(q[piece + 4] ?? 0);
+    // 縁の中心線からの距離は 5 番めの数
+    expect(m[4]).toBeGreaterThan(q[4] ?? 0);
+  });
+
+  test("同じ線路を何本の路線が通っても、束は線路の真ん中に載り、隣と隙間なく並ぶ", () => {
+    for (const n of [1, 2, 3, 4, 6]) {
+      const lines = Array.from({ length: n }, (_, index) => info({ index }));
+      const mesh = transitMeshes(lines, sites, null).lines;
+      const words = mesh.build();
+      // 空いた縁取り n 本ぶんの、縁の位置。マスと、画面での下限の両方を見る
+      const edges = (word: 4 | 5) =>
+        Array.from({ length: n }, (_, k) =>
+          [1, 0].map((v) => {
+            const i = (k * 6 + v) * VERTEX_FLOATS;
+            return (words[i + 3] ?? 0) * (words[i + word] ?? 0);
+          }),
+        ).sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0));
+      for (const word of [4, 5] as const) {
+        const all = edges(word);
+        const flat = all.flat();
+        expect(Math.min(...flat) + Math.max(...flat)).toBeCloseTo(0, 5);
+        for (const [k, [low]] of all.entries()) {
+          const before = all[k - 1];
+          if (before !== undefined && n <= 4) {
+            expect(low).toBeCloseTo(before[1] ?? 0, 5);
+          }
+        }
+      }
+      expect(Math.max(...edges(4).flat())).toBeLessThanOrEqual(BUNDLE_HALF + 1e-6);
+    }
   });
 
   test("高架と坂を通る路線は、床版の上に描くメッシュに分ける", () => {

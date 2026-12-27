@@ -338,6 +338,10 @@ function clipCell(cell: CellEdge[], disc: Disc, other: Disc, first: boolean): Ce
 }
 
 /** 頂点を三角形の列として積む。座標は基準のマスからの相対のマスの単位で、マスの中心は +0.5 にある。 */
+/** 帯の縁の、中心線からの符号つきの距離（マス）と、画面での下限（ピクセル）。 */
+export type BandEdge = { at: number; px: number };
+export type BandEdges = readonly [BandEdge, BandEdge];
+
 export class Geometry {
   readonly #data: number[] = [];
   readonly origin: Tile;
@@ -477,6 +481,34 @@ export class Geometry {
       v(q, 1);
       v(p, -1);
       v(q, -1);
+    }
+  }
+
+  /**
+   * 点を順に結ぶ中心線の横に、2 本の縁で挟んだ帯。縁は、中心線から `nx`、`ny` の側を正とした距離で、マス（`at`）と
+   * 画面のピクセルの下限（`px`）で持つ。引いても、並べた帯どうしの順と隙間のなさが保たれる。
+   */
+  band(
+    points: readonly { x: number; y: number; nx: number; ny: number; edges: BandEdges }[],
+    color: Color,
+  ): void {
+    for (let k = 0; k + 1 < points.length; k++) {
+      const p = points[k];
+      const q = points[k + 1];
+      if (p === undefined || q === undefined) {
+        continue;
+      }
+      const v = (c: typeof p, side: 0 | 1) => {
+        const { at, px } = c.edges[side];
+        const s = at < 0 ? -1 : 1;
+        this.#vertex(c.x, c.y, c.nx * s, c.ny * s, at * s, Math.max(px * s, 0), color);
+      };
+      v(p, 1);
+      v(p, 0);
+      v(q, 1);
+      v(q, 1);
+      v(p, 0);
+      v(q, 0);
     }
   }
 
