@@ -181,6 +181,14 @@ impl World {
     pub(crate) fn exit_walks(&mut self, from: ExitFrom, goals: &[SidewalkPos]) -> ExitWalks {
         let (id, doors) = match from {
             ExitFrom::Door(p) => (None, smallvec![p]),
+            // 入ってきた側の道路がなくなっていても、もう一方の出入口から出られる。
+            ExitFrom::Waiting(p, s) => {
+                let mut doors = self.rail.stop_doors(&self.network, s);
+                if !doors.contains(&p) {
+                    doors.push(p);
+                }
+                (Some(s), doors)
+            }
             ExitFrom::Station(s) => (Some(s), self.rail.stop_doors(&self.network, s)),
             ExitFrom::Site(site) => (None, station_doors(&self.network, &site)),
             ExitFrom::Nowhere => return ExitWalks::new(),

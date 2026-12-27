@@ -374,6 +374,37 @@ fn riders_use_the_door_on_their_side() {
     }
 }
 
+/// 待っているあいだに、入ってきた側の道路が消えても、待つのをやめた人はもう一方の出入口から歩き出す。
+#[test]
+fn a_waiting_rider_leaves_by_the_other_door_when_theirs_is_gone() {
+    let (mut w, line, west, _) = rail_town(5, 1);
+    build_behind_west(&mut w);
+    let back = w.rail().stop_doors(w.network(), west)[1];
+    let mut trip = None;
+    for _ in 0..3 * crate::clock::TICKS_PER_DAY {
+        w.step();
+        let waiting = |r: &&Rider| r.train.is_none() && r.leg == 0 && r.door == back;
+        trip = w
+            .rail()
+            .riders()
+            .map(|(_, r)| r)
+            .find(waiting)
+            .map(|r| r.trip);
+        if trip.is_some() {
+            break;
+        }
+    }
+    let trip = trip.expect("裏から入って待つ人がいない");
+    ok(w.apply(&Command::Bulldoze {
+        area: TileRect::from_corners(at(-145, 4), at(-125, 4)),
+    }));
+    assert_eq!(w.station_doors(west).len(), 1);
+    assert!(w.rail().rider_of(trip).is_some());
+    ok(w.apply(&Command::RemoveLine { line }));
+    assert_eq!(w.rail().rider_of(trip), None);
+    assert!(w.trips().get(trip).is_some(), "移動が消えた");
+}
+
 /// 出入口が 2 つある駅の徒歩圏は、どちらかの出入口に近い家を 1 回だけ数える。
 #[test]
 fn catchment_counts_a_household_once_per_station() {
