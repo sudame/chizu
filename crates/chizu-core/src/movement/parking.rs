@@ -57,8 +57,9 @@ pub(super) enum Then {
     },
     /// 車を駐車場 `lot` に停めて、`to` まで歩く。`lot` が `None` のときは [`Then::Drive`] と同じ。
     Walk { lot: Option<LotId>, to: SidewalkPos },
-    /// 駅の出入口に着いたら、移動を休ませて駅の待ち行列に入る（[`crate::rail::rider`]）。
-    Ride(RidePlan),
+    /// 駅の出入口に着いたら、移動を休ませて、`leg` 回目（0 から数える）の乗車のために駅の待ち行列に入る
+    /// （[`crate::rail::rider`]）。
+    Ride { plan: RidePlan, leg: u8 },
     /// 物流のトラック。着いたら車のまま敷地に入り、移動を終える。
     Unload,
     /// 宅配の車。着いたら車線を外れて路肩に停まる（[`super::curb`]）。
@@ -78,7 +79,7 @@ impl Then {
     pub(super) fn lot(&self) -> Option<LotId> {
         match self {
             Then::Arrive
-            | Then::Ride(_)
+            | Then::Ride { .. }
             | Then::Unload
             | Then::Curb
             | Then::Base
@@ -99,7 +100,7 @@ impl Then {
         };
         match self {
             Then::Arrive
-            | Then::Ride(_)
+            | Then::Ride { .. }
             | Then::Unload
             | Then::Curb
             | Then::Base
@@ -144,9 +145,10 @@ impl StateHash for Then {
                 h.write(&4_u8);
                 h.write(to);
             }
-            Then::Ride(plan) => {
+            Then::Ride { plan, leg } => {
                 h.write(&5_u8);
                 h.write(plan);
+                h.write(leg);
             }
             Then::Unload => h.write(&6_u8),
             Then::Curb => h.write(&7_u8),
@@ -1252,7 +1254,7 @@ impl Trips {
                 Then::Drive { park_at, .. } => (LaneMode::Car, park_at),
                 Then::Walk { to, .. } => (LaneMode::Sidewalk, to),
                 Then::Arrive
-                | Then::Ride(_)
+                | Then::Ride { .. }
                 | Then::Unload
                 | Then::Curb
                 | Then::Base
@@ -1495,13 +1497,14 @@ impl Trips {
             match t.then {
                 Then::Arrive | Then::Unload | Then::Base | Then::SchoolHome => ended.push(i),
                 Then::Curb | Then::SchoolCurb | Then::Bus => self.stop_at_curb(net, i, now),
-                Then::Ride(plan) => {
+                Then::Ride { plan, leg } => {
                     // 駅の出入口に着いた。移動を休ませ、駅の待ち行列に入れてもらう。ID はそのまま持ち続ける。
                     let (index, generation) = self.slots.current(i).expect("着いた主体がない");
                     let t = self.rows[i].take().expect("着いた主体がない");
                     self.boarding.push(super::Boarding {
                         trip: TripId { index, generation },
                         plan,
+                        leg,
                         started: t.departed,
                         door: t.dest,
                     });

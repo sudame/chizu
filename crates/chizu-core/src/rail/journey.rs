@@ -20,7 +20,8 @@ struct Journey {
     at: u64,
     origin: BuildingId,
     board: StationId,
-    change: Option<StationId>,
+    /// 乗り換えた人の、降りた駅と、次に乗った駅。歩いて乗り換えなければ同じ駅である。
+    change: Option<(StationId, StationId)>,
     alight: StationId,
     goal: BuildingId,
 }
@@ -43,12 +44,12 @@ impl JourneyLog {
             at: now,
             origin: plan.origin,
             board: plan.board,
-            change: plan.transfer.map(|_| plan.alight),
+            change: plan.transfer.map(|t| (plan.alight, t.board)),
             alight: plan.transfer.map_or(plan.alight, |t| t.alight),
             goal: plan.goal,
         };
-        let stops = [Some(j.board), j.change, Some(j.alight)];
-        if stops.into_iter().flatten().any(|s| !s.is_bus()) {
+        let (off, on) = j.change.unwrap_or((j.board, j.alight));
+        if [j.board, off, on, j.alight].iter().any(|s| !s.is_bus()) {
             self.0.push_back(j);
         }
     }
@@ -60,7 +61,7 @@ pub struct StationFlow {
     pub people: u64,
     /// 乗った人では出てきた建物、降りた人では行き先の建物。
     pub places: BTreeMap<BuildingId, u64>,
-    /// 建物とのあいだを歩かず、この駅で乗り換えた人。`people` は、`places` の和とこの数を足したものになる。
+    /// 建物とのあいだを歩かず、この駅か、歩いて行ける別の駅で乗り換えた人。`people` は、`places` の和とこの数を足したものになる。
     pub changed: u64,
     /// 乗った人では最後に降りた駅、降りた人では最初に乗った駅。その先がバス停なら、バスと乗り換えた駅にする。
     /// 駅に停まるバスで直接来たか行った人では、バス停になる。
@@ -80,7 +81,7 @@ impl StationFlow {
 }
 
 /// 駅を通った人の流れ。最後の駅に着いた人だけを数えるので、いま乗っている人は入らない。この駅で乗り換えた人は、
-/// 降りて乗ったので両方に入る。
+/// 降りて乗ったので両方に入る。別の駅まで歩いて乗り換えた人は、降りた駅と乗った駅に分けて入る。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StationFlows {
     /// この駅で乗った人。
@@ -98,16 +99,21 @@ impl Rail {
                 continue;
             }
             // 乗り換えた先がバス停なら、乗り換えた駅までを駅の流れとする。
-            let rail_end = |end: StationId| j.change.filter(|_| end.is_bus()).unwrap_or(end);
+            let last = j.change.map(|(off, _)| off).filter(|_| j.alight.is_bus());
+            let first = j.change.map(|(_, on)| on).filter(|_| j.board.is_bus());
             if j.board == id {
-                out.boarded.add(Some(j.origin), rail_end(j.alight));
+                out.boarded.add(Some(j.origin), last.unwrap_or(j.alight));
             }
             if j.alight == id {
-                out.alighted.add(Some(j.goal), rail_end(j.board));
+                out.alighted.add(Some(j.goal), first.unwrap_or(j.board));
             }
-            if j.change == Some(id) {
-                out.boarded.add(None, j.alight);
-                out.alighted.add(None, j.board);
+            if let Some((off, on)) = j.change {
+                if on == id {
+                    out.boarded.add(None, j.alight);
+                }
+                if off == id {
+                    out.alighted.add(None, j.board);
+                }
             }
         }
         out
@@ -142,7 +148,7 @@ mod tests {
             at: 0,
             origin: building(3),
             board: bus,
-            change: Some(middle),
+            change: Some((middle, middle)),
             alight: end,
             goal: building(4),
         });
