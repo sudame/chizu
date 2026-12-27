@@ -39,6 +39,9 @@ const LATE_AT = SCHOOLED_AT + 1;
 /** 借りている額の位置。借りられる上限と、1 日の利子が続く。 */
 const LOAN_AT = LATE_AT + 1;
 
+/** 街の外へ売った電気の収入の位置。 */
+const SOLD_AT = LOAN_AT + 3;
+
 /** 借りる額のボタン 1 回で動かす額は、借りられる上限のこの分の 1 である。 */
 const LOAN_STEPS = 10;
 
@@ -86,6 +89,8 @@ export type Finance = {
   maxFare: number;
   /** 直近 24 時間の運賃の収入。 */
   fares: number;
+  /** 余った電気を街の外へ売った収入。 */
+  soldPower: number;
   /** 街の政策。並びは POLICIES と同じ。 */
   policies: PolicyState[];
   /** 街が借りている額。 */
@@ -106,7 +111,7 @@ export function parseFinance(values: ArrayLike<number>): Finance | null {
   }
   const at = (i: number) => values[i] ?? 0;
   const taxes = [at(5), at(6), at(7), at(8)];
-  const income = taxes.reduce((a, b) => a + b, 0) + at(15) + at(19);
+  const income = taxes.reduce((a, b) => a + b, 0) + at(15) + at(19) + at(SOLD_AT);
   const policies = POLICIES.map((_, i) => {
     const from = POLICIES_AT + 3 * i;
     return { on: at(from) === 1, needs: at(from + 1), cost: at(from + 2) };
@@ -143,6 +148,7 @@ export function parseFinance(values: ArrayLike<number>): Finance | null {
     fare: at(17),
     maxFare: at(18),
     fares: at(19),
+    soldPower: at(SOLD_AT),
     policies,
     loan: at(LOAN_AT),
     loanLimit: at(LOAN_AT + 1),
@@ -567,6 +573,13 @@ export function breakdown(finance: Finance): { income: Slice[]; expenses: Slice[
         amount: finance.parkingFees,
       },
       { id: "fare", label: "運賃", icon: "i-rail", color: COLORS.transit, amount: finance.fares },
+      {
+        id: "sold-power",
+        label: "売った電気",
+        icon: "i-bolt",
+        color: COLORS.utility,
+        amount: finance.soldPower,
+      },
     ],
     expenses: [
       ...EXPENSE_GROUPS.map(({ id, label, icon, rows }) => ({
@@ -760,6 +773,15 @@ export function setupFinance(
     fareAmount,
   );
   taxList.append(fareRow);
+  // 余りがない街では何も売れないので、行を出さない
+  const soldRow = make("div", "", "finance-row");
+  soldRow.dataset.soldPower = "";
+  soldRow.style.setProperty("--c", COLORS.utility);
+  soldRow.title =
+    "発電所の余った電気を、街の外へ 1 あたり 1 日 0.5 で売った収入。街の外につながった道路網の余りだけが、街で使う量と同じ量まで売れる。";
+  const soldAmount = make("span", "", "finance-amount");
+  soldRow.append(icon("i-bolt"), make("span", "売った電気", "finance-name"), soldAmount);
+  taxList.append(soldRow);
 
   const expenseRow = (tag: "div" | "summary", id: string, label: string, className: string) => {
     const row = make(tag, "", className);
@@ -942,6 +964,8 @@ export function setupFinance(
     showAmount(fareAmount, rows.fares.value, finance.fares, most);
     fareRow.dataset.fare = String(finance.fare);
     fareRow.dataset.income = String(finance.fares);
+    soldRow.hidden = finance.soldPower === 0;
+    showAmount(soldAmount, formatSigned(finance.soldPower), finance.soldPower, most);
     groupValues.forEach((value, i) => {
       const amount = -(parts.expenses[i]?.amount ?? 0);
       showAmount(value, formatSigned(amount), amount, most);

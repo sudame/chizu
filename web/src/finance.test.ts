@@ -39,17 +39,17 @@ import { FINANCE_LENGTH, isWorkerToMain } from "./protocol/messages.ts";
 import { POLICY_ICONS } from "./unlocks.ts";
 
 // 税率の上限、税率 4 つ、税収 4 つ、道路、発電所、浄水場、駐車場の維持費、駐車場の料金、料金の上限、料金の収入、公共交通の維持費、
-// 運賃、運賃の上限、運賃の収入、公園の維持費。続けて政策ごとに、入れているか、使えるようになる人口、費用。最後に医療、ゴミ処理、教育、消防、警察の維持費、学校で増えた住宅の税、荷の遅れで減った税、借りている額、借りられる上限、利子
+// 運賃、運賃の上限、運賃の収入、公園の維持費。続けて政策ごとに、入れているか、使えるようになる人口、費用。最後に医療、ゴミ処理、教育、消防、警察の維持費、学校で増えた住宅の税、荷の遅れで減った税、借りている額、借りられる上限、利子、街の外へ売った電気の収入
 const SAMPLE = [
   300, 100, 120, 100, 0, 1_000, 400, 300, 0, 180, 1_200, 0, 96, 10, 50, 120, 24, 5, 20, 60, 150, 0,
   0, 40, 0, 0, 60, 0, 10_000, 60, 0, 2_500, 0, 0, 5_000, 30, 70, 20, 5, 3, 2, 250, 80, 40_000,
-  100_000, 90,
+  100_000, 90, 35,
 ];
 /** 切っている政策と、公共サービスの維持費。 */
-const NO_POLICIES = Array.from({ length: 25 }, () => 0);
+const NO_POLICIES = Array.from({ length: 26 }, () => 0);
 const DEFICIT = [
   300, 100, 100, 100, 100, 0, 0, 0, 0, 180, 1_200, 0, 96, 10, 50, 0, 0, 5, 20, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
 
 describe("parseFinance", () => {
@@ -79,6 +79,7 @@ describe("parseFinance", () => {
       fare: 5,
       maxFare: 20,
       fares: 60,
+      soldPower: 35,
       policies: [
         { on: false, needs: 0, cost: 40 },
         { on: false, needs: 0, cost: 60 },
@@ -89,10 +90,10 @@ describe("parseFinance", () => {
       loan: 40_000,
       loanLimit: 100_000,
       loanInterest: 90,
-      income: 1_880,
+      income: 1_915,
       // 切っている政策の費用は入れない
       expenses: 1_840,
-      net: 40,
+      net: 75,
     });
   });
 
@@ -100,7 +101,7 @@ describe("parseFinance", () => {
     const on = [...SAMPLE];
     on[21] = 1;
     expect(parseFinance(on)?.expenses).toBe(1_880);
-    expect(parseFinance(on)?.net).toBe(0);
+    expect(parseFinance(on)?.net).toBe(35);
   });
 
   it("支出が収入を上回れば赤字", () => {
@@ -193,14 +194,14 @@ describe("文言と数字の整形", () => {
   it("見出しと所持金の横の文は、赤字のときだけそれを示す", () => {
     expect(summaryText(null)).toBe("収支");
     const surplus = parseFinance(SAMPLE);
-    expect(summaryText(surplus)).toBe("収支 +40 / 日");
+    expect(summaryText(surplus)).toBe("収支 +75 / 日");
     expect(deficitNote(surplus)).toBe("");
     expect(deficitNote(null)).toBe("");
     const deficit = parseFinance(DEFICIT);
     expect(summaryText(deficit)).toBe("収支 -1,476 / 日（赤字）");
     expect(deficitNote(deficit)).toBe("赤字 -1,476 / 日");
     // 上の帯には、黒字でも 1 日あたりの収支を出す
-    expect(balanceNote(surplus)).toBe("+40 / 日");
+    expect(balanceNote(surplus)).toBe("+75 / 日");
     expect(balanceNote(deficit)).toBe("赤字 -1,476 / 日");
     expect(balanceNote(null)).toBe("");
   });

@@ -1486,8 +1486,8 @@ impl Sim {
     /// 鉄道の運賃、運賃の上限、直近 24 時間の運賃の収入、公園の維持費。そのあとに、街の政策（[`Policy::ALL`] の順）ごとに、
     /// 入れていれば 1、入れられるようになる人口（もう入れられるなら 0）、入れたときの 1 日の費用の 3 つを並べる。
     /// 次に、公共サービス（医療、ゴミ処理、教育、消防、警察）ごとの施設の維持費を置く。
-    /// 最後の 5 つは、住宅の税収のうち学校で増えた分、荷の遅れで減った税収、借りている額、借りられる上限、借りた額の
-    /// 利子である（ほかの要素の位置を変えないよう末尾にした）。
+    /// 最後の 6 つは、住宅の税収のうち学校で増えた分、荷の遅れで減った税収、借りている額、借りられる上限、借りた額の
+    /// 利子、街の外へ売った電気の収入である（ほかの要素の位置を変えないよう末尾にした）。
     /// 区画の種類の順は住宅、商業、工業、オフィス。金額はどれも 1 日あたりである。
     pub fn finance(&self) -> Vec<f64> {
         let f = self.world.finances();
@@ -1522,6 +1522,7 @@ impl Sim {
         out.push(f64::from(self.world.loan()));
         out.push(f64::from(self.world.loan_limit()));
         out.push(f.loan_interest.0 as f64);
+        out.push(f.sold_power.0 as f64);
         out
     }
 
@@ -2661,7 +2662,7 @@ mod tests {
         );
         // 線路の維持費が収支の運賃の手前に出る
         let finance = sim.finance();
-        assert_eq!(finance.len(), 46);
+        assert_eq!(finance.len(), 47);
         assert_eq!(finance[16], sim.world().finances().rail_upkeep.0 as f64);
         assert!(finance[16] > 0.0);
     }
@@ -2898,7 +2899,7 @@ mod tests {
     fn finance_follows_tax_rate_commands_and_the_log() {
         let mut sim = Sim::new(0);
         let before = sim.finance();
-        assert_eq!(before.len(), 46);
+        assert_eq!(before.len(), 47);
         assert_eq!(before[0], f64::from(MAX_TAX_PERMILLE));
         // 住宅、商業、工業、オフィスの順の税率
         assert_eq!(&before[1..5], &[100.0; 4]);
@@ -3289,6 +3290,9 @@ mod tests {
     #[test]
     fn finance_ends_with_the_public_services_and_the_school_taxes() {
         let (mut sim, _guard) = crate::test_town::carless_town(0);
+        let sold = sim.world().finances().sold_power.0 as f64;
+        assert!(sold > 0.0);
+        assert_eq!(sim.finance()[46], sold);
         assert_eq!(sim.finance()[36..43], [0.0; 7]);
         crate::test_town::place_lot(&mut sim, ServiceKind::Clinic, 28);
         let clinic = ServiceKind::Clinic.upkeep_per_day().0 as f64;
@@ -3306,7 +3310,10 @@ mod tests {
         let f = sim.finance();
         let world = sim.world();
         let interest = world.loan_interest().0 as f64;
-        assert_eq!(f[43..], [25_000.0, f64::from(world.loan_limit()), interest]);
+        assert_eq!(
+            f[43..46],
+            [25_000.0, f64::from(world.loan_limit()), interest]
+        );
         assert!(interest > 0.0);
     }
 
@@ -3314,7 +3321,7 @@ mod tests {
     fn finance_includes_the_parking_fee_and_its_income() {
         let (mut sim, _guard) = crate::test_town::carless_town(1);
         let f = sim.finance();
-        assert_eq!(f.len(), 46);
+        assert_eq!(f.len(), 47);
         assert_eq!(f[13], f64::from(chizu_core::world::INITIAL_PARKING_FEE));
         assert_eq!(f[14], f64::from(chizu_core::command::MAX_PARKING_FEE));
         assert_eq!(f[15], 0.0);
