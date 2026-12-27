@@ -2487,3 +2487,56 @@ fn upgrading_a_busy_street_keeps_buildings_and_moving_cars() {
         .collect();
     assert!(stuck.is_empty(), "止まったままの車 {stuck:?}");
 }
+
+/// 右折レーンに車がいるあいだに、レーンのある腕の先を取り壊すか、腕に道をつないだら、直後の街を書き出して
+/// 読み戻せて、続きも同じになる。
+#[test]
+fn changing_roads_around_a_busy_turn_lane_survives_a_snapshot() {
+    let mut w = World::new(42);
+    replay(&mut w, &turn_lanes(), 1_500);
+    let area = |x, y| TileRect::from_corners(TilePos::new(x, y), TilePos::new(x, y));
+    let side = |x| Command::BuildRoad {
+        from: TilePos::new(x, 0),
+        to: TilePos::new(x, 3),
+        kind: RoadKind::Small,
+    };
+    let changes = [
+        Command::Bulldoze { area: area(45, 0) },
+        Command::Bulldoze { area: area(40, 10) },
+        Command::Bulldoze { area: area(40, -5) },
+        side(20),
+        side(30),
+        side(43),
+    ];
+    let mut busy = 0;
+    for _ in 0..590 {
+        w.step();
+        let net = w.network();
+        let on = w
+            .trips()
+            .iter()
+            .filter(|(_, t)| net.turn_lane(t.link()) == Some(t.lane()))
+            .count();
+        if on == 0 {
+            continue;
+        }
+        busy += 1;
+        for c in &changes {
+            // 読み戻した街は停止線の控えが空だが、変更の結果は同じになる。
+            let mut live = w.clone();
+            live.step();
+            let mut fresh = World::from_snapshot(&live.to_snapshot()).expect("読み戻せる");
+            for v in [&mut live, &mut fresh] {
+                v.apply_recorded(9_999, c);
+            }
+            let mut back = World::from_snapshot(&live.to_snapshot())
+                .unwrap_or_else(|e| panic!("{c:?} のあとの街が読み戻せない: {e:?}"));
+            live.step();
+            fresh.step();
+            back.step();
+            assert_eq!(live.state_hash(), fresh.state_hash(), "{c:?}");
+            assert_eq!(live.state_hash(), back.state_hash(), "{c:?}");
+        }
+    }
+    assert!(busy > 5, "右折レーンに車のいる tick が少ない：{busy}");
+}

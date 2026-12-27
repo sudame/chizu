@@ -1989,7 +1989,7 @@ impl Trips {
                         .any(|l| segments.contains(&l.segment))
             })
             .map(|(id, t)| {
-                let lane = net.link_lanes(t.link()).position(|l| l == t.lane);
+                let lane = turn_lane::index_of(net, t);
                 let noted = Noted {
                     lane: lane.map(|k| u32::try_from(k).expect("車線の番号があふれた")),
                     shift: t.shift_on_leg(net, t.leg as usize),
@@ -2065,12 +2065,11 @@ impl Trips {
                 let (index, shown) = match noted.get(&id) {
                     Some(n) => (n.lane.unwrap_or(0) as usize, n.shift),
                     None => (
-                        net.link_lanes(old.link())
-                            .position(|l| l == old.lane)
-                            .unwrap_or(0),
+                        turn_lane::index_of(net, old).unwrap_or(0),
                         old.shift_on_leg(net, old.leg as usize),
                     ),
                 };
+                let old_lane = old.lane;
                 let old_far = old.walk.far;
                 let start = old.walk_start();
                 let mut t = make_trip(net, route, ends, dest, departed, jay);
@@ -2102,7 +2101,11 @@ impl Trips {
                     self.schedule(net, id.slot());
                 } else if let Some(ix) = &mut ix {
                     ix.remove(net, &old.expect("探し直す主体がない"));
-                    if !waiting {
+                    let t = self.rows[id.slot()].as_mut().expect("置いた車がない");
+                    if !waiting && turn_lane::wanted(net, t) == Some(old_lane) {
+                        // いまのリンクが変わらず、次も右へ曲がるなら、右折レーンに残る。
+                        t.lane = old_lane;
+                    } else if !waiting {
                         car::keep_lane(&mut self.rows, net, ix, id.slot(), index);
                     }
                     ix.add(net, self.rows[id.slot()].as_ref().expect("置いた車がない"));

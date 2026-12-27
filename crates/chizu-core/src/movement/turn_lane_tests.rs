@@ -284,3 +284,75 @@ fn a_turn_lane_raises_what_the_coarse_steps_let_through() {
     let after = stats.link_waits(link)[0];
     assert!(0 < after && after < wait, "{wait} から {after}");
 }
+
+/// 停止線は、変わる前の網で控えた値を使わずに求め直す。
+#[test]
+fn a_side_road_onto_the_arm_measures_the_shorter_arm_anew() {
+    for (x, stays) in [(20, true), (37, false)] {
+        let (mut n, node) = cross(RoadKind::Small);
+        add(&mut n, node, Heading::W);
+        for l in n.links().filter(|l| l.mode == LaneMode::Car) {
+            stop_line::stop_line(&n, l);
+        }
+        road(&mut n, (x, 40), (x, 50), RoadKind::Small);
+        assert_eq!(n.turn_lane_of(node, Heading::W).is_some(), stays, "x={x}");
+        assert!(n.is_consistent());
+    }
+}
+
+/// 横断歩道を戻して車の並ぶ長さがなくなるなら、あとの工事を待たずに、その場でなくす。
+#[test]
+fn putting_a_crosswalk_back_drops_a_lane_that_no_longer_fits() {
+    let mut n = Network::new();
+    road(&mut n, (35, 40), (60, 40), RoadKind::Medium);
+    road(&mut n, (40, 20), (40, 60), RoadKind::Medium);
+    road(&mut n, (35, 40), (35, 60), RoadKind::Small);
+    let node = n.node_at(TilePos::new(40, 40)).unwrap();
+    assert!(!n.fits_turn_lane(node, Heading::W));
+    n.set_crosswalk(node, Heading::W, false).unwrap();
+    add(&mut n, node, Heading::W);
+    n.set_crosswalk(node, Heading::W, true).unwrap();
+    assert!(n.turn_lane_of(node, Heading::W).is_none() && n.is_consistent());
+}
+
+#[test]
+fn cars_stay_in_the_lane_when_a_road_far_ahead_is_split() {
+    for kind in [RoadKind::Small, RoadKind::Medium] {
+        let mut t = Traffic::new(kind, true, true, 1);
+        while t.turning().len() < 4 {
+            t.step();
+        }
+        let before = t.turning();
+        for y in [23, 57] {
+            let line = Line::between(TilePos::new(40, y), TilePos::new(45, y)).unwrap();
+            t.trips
+                .note_before_change(&t.net, &t.net.split_targets(&line));
+            t.net.build_road(&line, RoadKind::Small).unwrap();
+        }
+        assert!(t.trips.reroute(&t.net, &mut t.router).is_empty());
+        assert_eq!(t.turning(), before, "{kind:?}");
+        assert!(t.trips.is_consistent(&t.net, true));
+        for _ in 0..200 {
+            t.step();
+            assert!(t.trips.is_consistent(&t.net, true));
+        }
+    }
+}
+
+/// 向かいの腕がなければ、右折を待たせる直進もないので、左折の車を止めてまで矢印を出さない。
+#[test]
+fn an_arm_facing_nothing_gets_no_arrow() {
+    let mut n = Network::new();
+    road(&mut n, (0, 40), (80, 40), RoadKind::Small);
+    road(&mut n, (40, 40), (40, 80), RoadKind::Small);
+    let node = n.node_at(TilePos::new(40, 40)).unwrap();
+    n.set_signal(node, true).unwrap();
+    let arrow = |axis: u8| {
+        let mut d = signal::Demand::default();
+        d.note(node, axis, |a| (a.cars, a.turning) = (true, 4));
+        (0..signal::PHASE * 2)
+            .any(|t| signal::state(&n, node, Tick(t), &d).unwrap().arrow == Some(axis))
+    };
+    assert!(arrow(0));
+    assert!(!arrow(2));
+}

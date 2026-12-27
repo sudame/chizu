@@ -305,9 +305,9 @@ pub(super) fn holds(
             same.iter()
                 .map(|c| (*c, Move::into_lane(net, c.from, c.to, c.to_lane))),
         );
-        let mut patience = PATIENCE;
+        let mut red = 0;
         if let Some(st) = signal::state(net, node, now, signals) {
-            patience = patience.saturating_add(st.red_ticks);
+            red = st.red_ticks;
             // 青でない腕の候補は、止まりきれるかぎり停止線で止め、動きも置かない。
             group.retain(|(c, mv)| {
                 // 右折の矢印のあいだは、右折レーンの車だけを通す。
@@ -339,17 +339,16 @@ pub(super) fn holds(
             }
             continue;
         }
+        // 赤のあいだに待った分は、右折レーンが埋まりかけていても割らない。
+        let patience = |c: &Approach| {
+            let full = c.turning.is_some_and(|n| n >= FULL as usize);
+            red + if full { PATIENCE / FULL } else { PATIENCE }
+        };
         group.sort_unstable_by_key(|(c, mv)| {
             (
                 !c.committed,
                 !c.in_box,
-                c.waited
-                    < patience
-                        / if c.turning.is_some_and(|n| n >= FULL as usize) {
-                            FULL
-                        } else {
-                            1
-                        },
+                c.waited < patience(c),
                 Reverse(c.class),
                 mv.turn(),
                 Reverse(c.waited),

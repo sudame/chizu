@@ -54,13 +54,13 @@ pub const ALL_RED: u64 = 2;
 /// 1 つの軸の段階の長さ。
 pub const PHASE: u64 = GREEN + YELLOW + ALL_RED;
 
-/// 右折の矢印を出す、段階の青に入ってからの tick と、そのときに右折レーンで待っていなければならない台数。
-/// 青の終わり際に、対向の直進を止めて、右折レーンの車だけを通す。矢印は状態を持たずに tick ごとに決めるので、
-/// 右折の車が抜けて減っていっても続くよう、要る台数を後ろほど少なくする。
-const ARROW: [(u64, u8); 3] = [(18, 3), (22, 2), (26, 2)];
+/// 段階の青に入ってからこの tick 数がたったら、対向の直進を止めて、右折レーンの車だけを通す矢印を出せる。
+/// 矢印は青の終わりまで続きうる。
+const ARROW_FROM: u64 = 18;
 
-/// [`ARROW`] の 1 段の tick 数。
-const ARROW_STEP: u64 = 4;
+/// 矢印を出すのに、右折レーンで待っていなければならない台数。矢印は状態を持たずに tick ごとに決めるので、
+/// 右折の車が抜けて減っていくあいだに消えてまた出ることがないよう、どの tick でも同じ台数にする。
+const ARROW_CARS: u8 = 2;
 
 /// 歩く人は、渡る腕と交わる軸の青が終わるこの tick 数前からは、新しく渡り始めない。渡っている人が
 /// 黄と全方向の赤のうちに渡り終えるようにする。
@@ -205,6 +205,14 @@ pub fn arm_axis(net: &Network, node: NodeId, segment: crate::network::SegmentId)
     arm_step(net, node, segment).map(axis)
 }
 
+/// 交差点 `node` の軸 `own` の腕が向き合っているか。向かいの腕がなければ、右折を待たせる対向の直進もない。
+fn faced(net: &Network, node: NodeId, own: u8) -> bool {
+    let arms = net.node(node).into_iter().flat_map(|n| &n.segments);
+    arms.filter(|s| arm_axis(net, node, **s) == Some(own))
+        .count()
+        > 1
+}
+
 /// ノード `node` の信号が順に青にする軸。信号がないか、3 本以上の区間が集まる交差点でなければ `None`。
 fn signal_axes(net: &Network, node: NodeId) -> Option<Vec<u8>> {
     if net.node(node)?.control != NodeControl::Signal {
@@ -272,11 +280,10 @@ pub fn state(net: &Network, node: NodeId, now: Tick, demand: &Demand) -> Option<
     let d = demand.at(node);
     let lights = actuate(&order, phase, fixed, &d);
     let own = order[phase];
-    let arrow = ARROW
-        .iter()
-        .find(|(from, _)| (*from..from + ARROW_STEP).contains(&within))
-        .is_some_and(|(_, need)| d[usize::from(own)].turning >= *need)
-        && lights[usize::from(own)] == Light::Green;
+    let arrow = (ARROW_FROM..GREEN).contains(&within)
+        && d[usize::from(own)].turning >= ARROW_CARS
+        && lights[usize::from(own)] == Light::Green
+        && faced(net, node, own);
     Some(SignalState {
         lights,
         arrow: arrow.then_some(own),

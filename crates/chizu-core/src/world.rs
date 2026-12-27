@@ -730,6 +730,7 @@ impl World {
         self.network
             .build_road(&line, kind)
             .expect("引けると確かめた道路が引けない");
+        self.trips.leave_turn_lanes(&self.network);
         self.money = self.money - cost;
         for c in crossings {
             self.rail.split_for_crossing(c);
@@ -842,6 +843,7 @@ impl World {
             Err(_) if cleared > 0 || !rail.is_empty() => Vec::new(),
             Err(reason) => return ApplyOutcome::Denied(reason),
         };
+        self.trips.leave_turn_lanes(&self.network);
         self.sync_road_tiles(
             removed
                 .iter()
@@ -1211,7 +1213,10 @@ impl World {
             },
             Command::SetCrosswalk { node, arm, on } => {
                 match self.network.set_crosswalk(node, arm, on) {
-                    Ok(()) => ApplyOutcome::Applied,
+                    Ok(()) => {
+                        self.trips.leave_turn_lanes(&self.network);
+                        ApplyOutcome::Applied
+                    }
                     Err(reason) => ApplyOutcome::Denied(reason),
                 }
             }

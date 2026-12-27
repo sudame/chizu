@@ -1027,8 +1027,12 @@ pub(super) fn gate(
         let axis = net
             .segment_line(link.segment)
             .map_or(0, |l| signal::axis(l.step));
-        let light = signal::state(net, node, now, &g.signals).map(|st| st.light_for(axis));
-        if light.is_some_and(|l| l != signal::Light::Green) {
+        let state = signal::state(net, node, now, &g.signals);
+        let light = state.map(|st| st.light_for(axis));
+        // 右折の矢印のあいだは、右折レーンの車だけが入る。
+        let held =
+            state.is_some_and(|st| st.arrow_for(axis)) && net.turn_lane(link) != Some(t.lane);
+        if held || light.is_some_and(|l| l != signal::Light::Green) {
             continue;
         }
         // 信号のある交差点では、先の車線の最後尾が止まっていて、交差点を抜けきるだけの空きがない車も数えない。

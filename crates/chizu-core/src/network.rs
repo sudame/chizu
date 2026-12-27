@@ -1143,7 +1143,6 @@ impl Network {
             })
             .collect();
         // 幅が変わると停止線が動き、短い腕では右折レーンが収まらなくなることがある。
-        self.passages = Passages::default();
         self.settle_turn_lanes();
         self.bump_version();
         ids
@@ -1223,6 +1222,8 @@ impl Network {
             return Err(DenyReason::CrosswalkUnchanged);
         }
         n.no_crosswalk ^= 1 << arm as u8;
+        // 横断歩道を戻すと停止線が交差点から離れ、右折レーンに車が並べなくなることがある。
+        self.settle_turn_lanes();
         self.bump_version();
         Ok(())
     }
@@ -1329,8 +1330,11 @@ impl Network {
         }
     }
 
-    /// 網の形が変わって、右折レーンを作れなくなった腕の右折レーンをなくす。
+    /// 網の形が変わって、右折レーンを作れなくなった腕の右折レーンをなくす。控えてある停止線は変わる前の網の
+    /// ものなので、先に捨てる。呼んだあとは [`crate::movement::Trips::leave_turn_lanes`] で、なくなった
+    /// 右折レーンにいた車を元の車線へ戻す。
     fn settle_turn_lanes(&mut self) {
+        self.passages = Passages::default();
         let gone: Vec<(NodeId, Heading)> = self
             .nodes()
             .filter(|(_, n)| n.turn_lanes != 0)

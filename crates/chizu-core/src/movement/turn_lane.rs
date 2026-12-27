@@ -34,6 +34,15 @@ pub(crate) fn is_right(net: &Network, from: LinkId, to: LinkId) -> bool {
     matches!(junction::Move::new(net, from, to).bend(), 5..=7)
 }
 
+/// 主体 `t` がいる車線の、リンクの中の番号。右折レーンの車は、移る前にいた中央寄りの車線にいるとみなす。
+pub(super) fn index_of(net: &Network, t: &Trip) -> Option<usize> {
+    let mut lanes = net.link_lanes(t.link());
+    if t.mode == LaneMode::Car && net.turn_lane(t.link()) == Some(t.lane) {
+        return lanes.count().checked_sub(1);
+    }
+    lanes.position(|l| l == t.lane)
+}
+
 /// 車 `t` が、いまのリンクの右折レーンへ移ろうとしているなら、その車線。
 pub(super) fn wanted(net: &Network, t: &Trip) -> Option<LaneId> {
     if t.mode != LaneMode::Car || t.bound.is_some() {
