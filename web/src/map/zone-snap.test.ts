@@ -7,7 +7,7 @@ import {
 } from "../protocol/messages.ts";
 import type { TileBox } from "./pressable.ts";
 import { buildRoadIndex, isRoadTile, zoneDepthFrom } from "./snap.ts";
-import { snapZoneToRoad, type ZoneGround } from "./zone-snap.ts";
+import { paintableRuns, snapZoneToRoad, type ZoneGround } from "./zone-snap.ts";
 
 const HOME = 5;
 const SHOP = 2;
@@ -107,5 +107,28 @@ describe("区画を道路の際まで伸ばす", () => {
   test("伸ばすと 1 辺の上限を超えるときは変えない", () => {
     const b = box(2, 0, 5, 3);
     expect(snap(b, ground([STREET]), 4)).toBe(b);
+  });
+});
+
+describe("引きずった範囲のうち、塗れるマス", () => {
+  const runs = (b: TileBox, g: ZoneGround) => paintableRuns(b, HOME, g);
+
+  test("道路から 6 マスまでを、道路をよけて返す", () => {
+    expect(runs(box(-9, 0, 9, 0), ground([STREET]))).toEqual([box(-6, 0, -1, 0), box(1, 0, 6, 0)]);
+  });
+
+  test("建物のマスと、その奥の、道路から切れたマスは返さない", () => {
+    const built = ground([STREET], [[box(2, 0, 3, 0), HOMES | TILE_BUILDING]]);
+    expect(runs(box(1, 0, 6, 1), built)).toEqual([box(1, 0, 1, 0), box(1, 1, 6, 1)]);
+  });
+
+  test("道路に届かない範囲では、何も返さない", () => {
+    expect(runs(box(3, 0, 6, 2), ground([STREET]))).toEqual([]);
+  });
+
+  test("塗った区画の奥には続き、別の区画の奥には続かない", () => {
+    const front = (byte: number) => ground([STREET], [[box(1, 0, 2, 0), byte]]);
+    expect(runs(box(3, 0, 9, 0), front(HOMES))).toEqual([box(3, 0, 6, 0)]);
+    expect(runs(box(3, 0, 9, 0), front(SHOPS))).toEqual([]);
   });
 });
