@@ -2058,6 +2058,8 @@
         display: none;
       }
       .ghost-button {
+        /* 続けて回しても、ページのほうを拡大させない */
+        touch-action: manipulation;
         display: grid;
         place-items: center;
         width: 48px;
@@ -4140,6 +4142,12 @@
     <div id="fire-marks" aria-hidden="true"></div>
     <div id="land-marks" aria-hidden="true"></div>
     <div id="first-marker" aria-hidden="true" hidden></div>
+    <!-- 欄を開いたら、その下に隠れるように、overlay より前に置く -->
+    <div id="ghost-bar" role="toolbar" aria-label="仮に置いた施設" hidden>
+      <button type="button" class="ghost-button" id="ghost-cancel" aria-label="やめる" title="やめる"><svg class="icon" aria-hidden="true"><use href="#i-close" /></svg></button>
+      <button type="button" class="ghost-button" id="ghost-rotate" aria-label="回す" title="回す"><svg class="icon" aria-hidden="true"><use href="#i-rotate" /></svg></button>
+      <button type="button" class="ghost-button" id="ghost-place" aria-label="ここに建てる" title="ここに建てる"><svg class="icon" aria-hidden="true"><use href="#i-check" /></svg></button>
+    </div>
     <div id="overlay">
       <div id="hudbar" data-map-panel>
         <!-- お金や日数の文字が伸びてもボタンが動かないように、ボタンを先に置く。押すあいだに動くと、押したことにならない -->
@@ -4275,11 +4283,6 @@
       <div id="milestone-notice" data-map-panel role="status" hidden></div>
     </div>
     <div id="cursor-tag" aria-hidden="true" data-refused="" hidden></div>
-    <div id="ghost-bar" role="toolbar" aria-label="仮に置いた施設" hidden>
-      <button type="button" class="ghost-button" id="ghost-cancel" aria-label="やめる" title="やめる"><svg class="icon" aria-hidden="true"><use href="#i-close" /></svg></button>
-      <button type="button" class="ghost-button" id="ghost-rotate" aria-label="回す" title="回す"><svg class="icon" aria-hidden="true"><use href="#i-rotate" /></svg></button>
-      <button type="button" class="ghost-button" id="ghost-place" aria-label="ここに建てる" title="ここに建てる"><svg class="icon" aria-hidden="true"><use href="#i-check" /></svg></button>
-    </div>
     <div id="toolstack" data-map-panel>
       <div id="tool-status" class="panel">
         <span id="tool-info"></span>

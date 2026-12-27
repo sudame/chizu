@@ -2,7 +2,7 @@
 
 import { pickTool } from "../scripts/ui.ts";
 import { ROAD } from "./cities.ts";
-import { expect, type Game, test } from "./fixtures.ts";
+import { afterFrames, expect, type Game, test } from "./fixtures.ts";
 
 test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
@@ -63,7 +63,39 @@ test("仮に置いた施設は、ボタンで回り、地図を引きずって�
     .poll(async () => ((await bar.boundingBox())?.y ?? 0) - (at?.y ?? 0))
     .toBeCloseTo(60, 0);
 
-  await page.locator("#ghost-cancel").tap();
-  await expect(bar).toBeHidden();
+  // 地図を引きずった直後に押したぶんを、Chrome が勢いを止める操作とみなして、押したことにしないことがある
+  await expect(async () => {
+    await page.locator("#ghost-cancel").tap();
+    await expect(bar).toBeHidden({ timeout: 500 });
+  }).toPass();
   await expect(game.map).toHaveAttribute("data-tool", "service-WaterPump");
+});
+
+test("置けない所で決めると、理由を示して仮の施設を残す", async ({ page, game }) => {
+  await holdPump(game);
+  await tapTile(game, 32, 22);
+  await expect(page.locator("#ghost-place")).toHaveClass(/refused/);
+  const result = await game.outcomeOf(() => page.locator("#ghost-place").tap());
+  expect(result.outcome).toBe("Denied");
+  await expect(page.locator("#ghost-bar")).toBeVisible();
+  await expect(page.locator("#cursor-tag")).toHaveAttribute("data-refused", "i-road");
+});
+
+test("前の道具で触った所に、施設の仮の表示を出さない", async ({ page, game }) => {
+  await holdPump(game);
+  const drag = async () => {
+    const cdp = await page.context().newCDPSession(page);
+    const at = (y: number) => [{ x: 60, y, id: 0 }];
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(400) });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(430) });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(460) });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+  await pickTool(page, "road-Small");
+  await drag();
+  await pickTool(page, "service-WaterPump");
+  await drag();
+  await afterFrames(page);
+  await expect(page.locator("#cursor-tag")).toBeHidden();
+  await expect(page.locator("#tool-info")).not.toContainText("費用");
 });

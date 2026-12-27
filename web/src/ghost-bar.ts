@@ -29,9 +29,23 @@ export function ghostBarPlace(
   };
 }
 
+/** 札の左上は、渡した点の右下に出る。ボタンの下に続くよう、点の高さを決める。 */
+function tagPoint(site: { min: Point; max: Point }, bar: Point, size: Size): Point {
+  return {
+    x: (site.min.x + site.max.x) / 2,
+    y: Math.max((site.min.y + site.max.y) / 2, bar.y + size.height),
+  };
+}
+
 export type GhostBar = {
-  /** 敷地の画面での範囲に合わせて動かす。仮に置いたものがなければ null。 */
-  frame(site: { min: Point; max: Point } | null, placeable: boolean): void;
+  /**
+   * 仮に置いた敷地の、画面での範囲に合わせて出す。key が前と同じなら動かさない。
+   * 動かしたら札を出す点を返す（敷地が画面の外なら null）。動かさなければ undefined を返す。
+   */
+  show(key: string, placeable: boolean, site: { min: Point; max: Point }): Point | null | undefined;
+  hide(): void;
+  /** ボタンが見えているか。 */
+  visible(): boolean;
 };
 
 export function setupGhostBar(
@@ -43,25 +57,37 @@ export function setupGhostBar(
   button("ghost-cancel")?.addEventListener("click", act.cancel);
   button("ghost-rotate")?.addEventListener("click", act.rotate);
   place?.addEventListener("click", act.place);
+  let shown: string | null = null;
+  let inView = false;
   return {
-    frame(site, placeable) {
-      if (bar.hidden !== (site === null)) {
-        bar.hidden = site === null;
-      }
-      if (site === null) {
-        return;
-      }
+    show(key, placeable, site) {
       // 置けないあいだも押せる。理由は中核に答えさせ、札で見せる
       place?.classList.toggle("refused", !placeable);
-      const at = ghostBarPlace(
-        site,
-        { width: bar.offsetWidth, height: bar.offsetHeight },
-        { width: window.innerWidth, height: window.innerHeight },
-      );
-      bar.style.visibility = at === null ? "hidden" : "visible";
-      if (at !== null) {
-        bar.style.translate = `${at.x}px ${at.y}px`;
+      if (key === shown) {
+        return undefined;
+      }
+      shown = key;
+      bar.hidden = false;
+      const size = { width: bar.offsetWidth, height: bar.offsetHeight };
+      const at = ghostBarPlace(site, size, {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+      inView = at !== null;
+      bar.style.visibility = inView ? "visible" : "hidden";
+      if (at === null) {
+        return null;
+      }
+      bar.style.translate = `${at.x}px ${at.y}px`;
+      return tagPoint(site, at, size);
+    },
+    hide() {
+      if (shown !== null) {
+        shown = null;
+        inView = false;
+        bar.hidden = true;
       }
     },
+    visible: () => inView,
   };
 }
