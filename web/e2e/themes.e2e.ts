@@ -9,7 +9,7 @@ import {
   WITHOUT_UTILITIES,
 } from "./cities.ts";
 import { TICKS_PER_DAY } from "./city.ts";
-import { colorDistance, mixHex, type Rgba } from "./colors.ts";
+import { colorDistance, GROUND, mixHex, type Rgba } from "./colors.ts";
 import { expect, type Game, test } from "./fixtures.ts";
 
 async function showTheme(page: Page, theme: string): Promise<void> {
@@ -159,4 +159,11 @@ test("交通の主題図は、寄りの段で、車道の両端に緑の帯を�
   }
   await expect.poll(async () => isGreen(await roadAt(game, 0))).toBe(false);
   await expect(page.locator("#theme-legend")).toHaveAttribute("data-theme", "traffic");
+});
+
+test("地価の主題図では、何もない土地にも、いちばん安い色が付く", async ({ page, game }) => {
+  await game.open([ROAD]);
+  await showTheme(page, "land");
+  // 白で薄めた地面に、「安い」の色を 62% の濃さで重ねる。
+  await game.expectColor(30.5, 50.5, mixHex(mixHex(GROUND, "#ffffff", 0.5), "#fde7a9", 0.62), 6);
 });

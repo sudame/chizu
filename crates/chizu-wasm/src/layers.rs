@@ -699,7 +699,7 @@ mod tests {
     fn untouched_land_has_a_value_but_no_noise() {
         let sim = Sim::new(0);
         let of = |code| {
-            let layer = DATA_LAYERS.iter().find(|l| l.code == code).unwrap();
+            let layer = LAYERS.iter().find(|l| l.code == code).unwrap();
             value_at(&mut LayerCache::default(), &sim, layer, TilePos::new(5, 5))
         };
         assert_eq!(of(14), 1);
