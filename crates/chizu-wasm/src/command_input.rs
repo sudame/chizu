@@ -238,6 +238,7 @@ pub fn parse(
                     "QuietRoads" => Policy::QuietRoads,
                     "CleanIndustry" => Policy::CleanIndustry,
                     "BuyPower" => Policy::BuyPower,
+                    "HousingAid" => Policy::HousingAid,
                     _ => return Err(InputError::BadPolicy),
                 },
                 _ => return Err(InputError::BadPolicy),

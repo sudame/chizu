@@ -338,7 +338,9 @@ impl World {
             let savings = p.household_money(h).unwrap_or(Money::ZERO);
             let shared = self.household_losses(h, home, savings);
             let small = u8::from(cramped(p, h, home)) * CRAMPED_PENALTY;
+            let small = self.policies.housing_loss(small);
             let rent = rent_penalty(home.zone, self.environment.at(home.front), savings);
+            let rent = self.policies.housing_loss(rent);
             for id in p.members(h).unwrap_or_default() {
                 let row = p.citizen(*id).expect("いる住民の行がない");
                 let work = row.workplace.and_then(|b| self.buildings.get(b));
@@ -479,8 +481,7 @@ mod tests {
     }
 
     /// 動いている街でも、理由の和が、住民ごとに点数を出し直した幸福度の平均と合う。
-    #[test]
-    fn causes_explain_the_happiness_of_a_running_city() {
+    fn causes_explain_the_happiness(aid: bool) {
         let mut w = city(&[
             ZoneKind::Residential,
             ZoneKind::Commercial,
@@ -488,6 +489,7 @@ mod tests {
         ]);
         run_days(&mut w, 3);
         w.tax_permille[ZoneKind::Residential.index()] = 130;
+        w.policies.set(crate::policy::Policy::HousingAid, aid);
         let ctx = CitizenContext {
             seed: w.seed,
             tick: w.tick,
@@ -499,6 +501,7 @@ mod tests {
             lot_fees: &w.lot_fees,
             environment: &w.environment,
             public_need: w.public.need,
+            policies: w.policies,
         };
         let p = &w.population;
         let (mut points, mut housed, mut jobless, mut dark) = ([0_i64; 5], 0, 0, 0);
@@ -572,6 +575,16 @@ mod tests {
             }
             assert!((got - want).abs() <= 4, "{part} {got} {want}");
         }
+    }
+
+    #[test]
+    fn causes_explain_the_happiness_of_a_running_city() {
+        causes_explain_the_happiness(false);
+    }
+
+    #[test]
+    fn causes_explain_the_happiness_with_housing_aid() {
+        causes_explain_the_happiness(true);
     }
 
     #[test]

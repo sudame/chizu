@@ -1359,6 +1359,7 @@ impl World {
         let (car_places, facilities, lot_fees) =
             (&self.car_places, &self.facilities[..], &self.lot_fees);
         let environment = &self.environment;
+        let policies = self.policies;
         let public_need = self.public.need;
         // 点数は 1 日に少しずつしか動かないので、粗い計算では住民 1 人を見直す間を空ける。
         let bucket = if !coarse {
@@ -1381,6 +1382,7 @@ impl World {
                         lot_fees,
                         environment,
                         public_need,
+                        policies,
                     };
                     update(&ctx, id, row)
                 });
@@ -1566,10 +1568,16 @@ impl StateHash for World {
         // 政策を入れていない街も同じである。
         if self.policies.any() {
             h.write(&3_u8);
-            // 電気の買い足しは後から足したので、入れている街でだけ書く。前からある街のハッシュを変えない。
+            // 電気の買い足しと住まいの支援は後から足したので、入れている街でだけ書く。前からある街のハッシュを変えない。
             for p in Policy::ALL {
-                if p != Policy::BuyPower || self.policies.is_on(p) {
-                    h.write(&self.policies.is_on(p));
+                match p {
+                    Policy::ParkCare | Policy::QuietRoads | Policy::CleanIndustry => {
+                        h.write(&self.policies.is_on(p));
+                    }
+                    Policy::BuyPower if self.policies.is_on(p) => h.write(&true),
+                    // 番号で書き、電気の買い足しだけの街と区別する。
+                    Policy::HousingAid if self.policies.is_on(p) => h.write(&(p as u8)),
+                    Policy::BuyPower | Policy::HousingAid => {}
                 }
             }
         }

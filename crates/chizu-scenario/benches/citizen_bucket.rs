@@ -22,6 +22,7 @@ fn citizen_bucket(c: &mut Criterion) {
         (city.car_places(), city.facilities(), city.lot_fees());
     let environment = city.environment();
     let public_need = city.public_state().need;
+    let policies = city.policies();
     let mut tick = city.tick();
     group.bench_function(BenchmarkId::new("standard", "city_100k"), |b| {
         b.iter(|| {
@@ -37,6 +38,7 @@ fn citizen_bucket(c: &mut Criterion) {
                     lot_fees,
                     environment,
                     public_need,
+                    policies,
                 };
                 update_citizen(&ctx, id, row)
             });

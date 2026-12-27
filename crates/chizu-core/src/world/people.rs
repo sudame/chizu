@@ -462,6 +462,7 @@ impl World {
             lot_fees: &self.lot_fees,
             environment: &self.environment,
             public_need: self.public.need,
+            policies: self.policies,
         };
         let [sum, housed] = p.sum_households(|h| {
             let home = p.home(h).flatten().and_then(|b| self.buildings.get(b));
@@ -501,7 +502,10 @@ impl World {
                 let savings = p.household_money(h).unwrap_or(Money::ZERO);
                 let at = self.environment.at(home.front);
                 [
-                    u64::from(happiness::rent_penalty(home.zone, at, savings)),
+                    u64::from(
+                        self.policies
+                            .housing_loss(happiness::rent_penalty(home.zone, at, savings)),
+                    ),
                     1,
                 ]
             })
@@ -586,6 +590,7 @@ impl World {
             lot_fees: &self.lot_fees,
             environment: &self.environment,
             public_need: self.public.need,
+            policies: self.policies,
         };
         let leaves = |h: &HouseholdId| {
             let members = p.members(*h).expect("世帯がない");

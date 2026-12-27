@@ -41,6 +41,6 @@ describe("unlocksBetween", () => {
     expect(unlocksBetween(1, 2)).toEqual(["発電所と浄水場を段 2 に改良できる"]);
     expect(unlocksBetween(3, 4)).toEqual(["政策「電気の買い足し」を収支のパネルで入れられる"]);
     expect(unlocksBetween(4, 4)).toEqual([]);
-    expect(unlocksBetween(0, 5)).toHaveLength(5);
+    expect(unlocksBetween(0, 5)).toHaveLength(6);
   });
 });

@@ -45,7 +45,8 @@ mirror_enum!(
         ParkCare,
         QuietRoads,
         CleanIndustry,
-        BuyPower
+        BuyPower,
+        HousingAid
     }
 );
 

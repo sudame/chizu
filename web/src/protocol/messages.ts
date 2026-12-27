@@ -62,10 +62,10 @@ export const isPark = (
 /** 施設の種類の値（ServiceKind の値）。 */
 export const serviceCode = (service: ServiceName): number => SERVICE_NAMES.indexOf(service) + 1;
 /** 街の政策。chizu-core の Policy の名前で、並びも同じである。 */
-export type PolicyName = "ParkCare" | "QuietRoads" | "CleanIndustry" | "BuyPower";
+export type PolicyName = "ParkCare" | "QuietRoads" | "CleanIndustry" | "BuyPower" | "HousingAid";
 
 /** chizu-wasm の finance の数の個数。 */
-export const FINANCE_LENGTH = 39;
+export const FINANCE_LENGTH = 42;
 
 /** chizu-wasm の carless の、固定の並びの個数。そのあとに世帯の多い区切りの `[x, y, 世帯の数]` が続く。 */
 export const CARLESS_FIXED = 6;
