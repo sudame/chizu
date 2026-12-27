@@ -37,13 +37,14 @@ impl World {
             .filter_map(|id| self.commute_request(id))
             .collect();
         let trucks = self.hauls_before(until);
+        let buses = self.bus_legs_before(until);
         let sites = (&self.buildings, self.facilities.as_slice());
         self.trips.look_ahead(
             &self.network,
             &mut self.router.router,
             sites,
             &requests,
-            &trucks,
+            [&trucks, &buses],
             until,
         );
     }

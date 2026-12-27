@@ -393,6 +393,12 @@ impl Trips {
             .collect()
     }
 
+    /// 移動 `id` が、いまの区切りの終わりに `until` より前に着く予定か。
+    pub(crate) fn arrives_before(&self, id: super::TripId, until: Tick) -> bool {
+        let schedule = self.get(id).and_then(|t| t.schedule.as_ref());
+        schedule.is_some_and(|s| s.queue.is_none_or(|q| q.1) && s.arrival() < until)
+    }
+
     /// 読み戻した主体が、粗い計算のときだけ予定を持ち、予定が残りのリンクと、列がその車と合うか。
     pub(super) fn schedules_are_consistent(&self, net: &Network) -> bool {
         let good = |(i, t): (usize, &Trip)| match &t.schedule {

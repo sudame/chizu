@@ -1205,7 +1205,7 @@ impl Trips {
         id
     }
 
-    /// 一括の計算で、tick `until` より前に始まる見込みの移動 `requests`、次の区切り、物流のトラック `trucks` の経路を、
+    /// 一括の計算で、tick `until` より前に始まる見込みの移動 `requests`、次の区切り、物流のトラック `trucks`、停留所を出るバス `buses` の経路を、
     /// まとめて探して `router` に覚えさせる。車を取りに行く駐車場と停める駐車場は、空きの変わらない見込みで選ぶ。
     pub(crate) fn look_ahead(
         &self,
@@ -1213,7 +1213,7 @@ impl Trips {
         router: &mut AstarRouter,
         (buildings, facilities): (&Buildings, &[Facility]),
         requests: &[super::CommuteRequest],
-        trucks: &[(SidewalkPos, SidewalkPos)],
+        [trucks, buses]: [&[(SidewalkPos, SidewalkPos)]; 2],
         until: Tick,
     ) {
         router.sync(net);
@@ -1269,14 +1269,23 @@ impl Trips {
         };
         let first = super::map_many(requests, legs);
         let later = super::map_many(&self.due_before(until), next);
-        let truck = |(a, b): &(SidewalkPos, SidewalkPos)| {
+        let drive = |(a, b): &(SidewalkPos, SidewalkPos)| {
             let mode = LaneMode::Car;
             Some((mode, a.resolve_on(net, mode).zip(b.resolve_on(net, mode))?))
         };
-        let trucks = super::map_many(trucks, truck);
+        let trucks = super::map_many(trucks, drive);
+        let mut buses = super::map_many(buses, drive);
+        // バスだけの車線がある街では、バスの経路は別の費用で探す。
+        if router.has_bus_lanes() {
+            let router = router.for_buses();
+            let ends: Vec<Ends> = buses.drain(..).flatten().map(|(_, e)| e).collect();
+            let found = super::plan_now(router, net, LaneMode::Car, &ends, false);
+            let keys = ends.into_iter().map(|e| (LaneMode::Car, e));
+            router.ahead.replace(keys.zip(found).collect());
+        }
         let all = || {
             let first = first.iter().flatten().flatten().flatten();
-            first.chain(later.iter().chain(&trucks).flatten())
+            first.chain(later.iter().chain(&trucks).chain(&buses).flatten())
         };
         let mut ahead = Vec::new();
         for mode in [LaneMode::Sidewalk, LaneMode::Car] {
