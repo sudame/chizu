@@ -4036,18 +4036,26 @@
           clip-path: inset(50%);
         }
       }
-      /* 名前を添えた 10 個の道具が 1 段に収まらない幅では、帯を絵だけにする */
+      /* 帯が画面からはみ出す幅では、すき間と文字を詰めて、10 個の道具を名前ごと 1 段に並べる */
       @media (min-width: 561px) and (max-width: 740px) {
-        #toolbar .tool {
-          width: 44px;
+        #toolstack {
+          width: min(100%, 640px);
         }
-        #toolbar .tool span {
-          position: absolute;
-          width: 1px;
-          height: 1px;
-          overflow: hidden;
-          clip-path: inset(50%);
+        #toolbar {
+          gap: 0;
+          justify-content: center;
+          width: 100%;
+          padding: 8px 6px;
+        }
+        #toolbar .tool {
+          flex: 1 1 0;
+          width: auto;
+          min-width: 0;
+          font-size: 10px;
           white-space: nowrap;
+        }
+        #toolbar .vsep {
+          display: none;
         }
       }
       /* 幅 560px 以下では、道具を 5 つずつ 2 段に並べ、指で押せる大きさと名前を残す */
