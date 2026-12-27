@@ -153,10 +153,12 @@ pub enum DenyReason {
     NoBusStopSpace = 38,
     /// バスが停留所のあいだを走れる道がない。
     NoBusRoute = 39,
+    /// 抜くと、停留所が 1 つになる路線がある。
+    TooFewStops = 40,
 }
 
 impl DenyReason {
-    pub const ALL: [DenyReason; 40] = [
+    pub const ALL: [DenyReason; 41] = [
         DenyReason::NotOwned,
         DenyReason::Water,
         DenyReason::NotEnoughMoney,
@@ -197,6 +199,7 @@ impl DenyReason {
         DenyReason::NoBusRoad,
         DenyReason::NoBusStopSpace,
         DenyReason::NoBusRoute,
+        DenyReason::TooFewStops,
     ];
 
     pub fn index(self) -> usize {
@@ -1114,6 +1117,9 @@ impl World {
             | Command::InsertLineStation { .. }
             | Command::CreateBusLine { .. }
             | Command::ExtendBusLine { .. }
+            | Command::MoveBusStop { .. }
+            | Command::InsertBusStop { .. }
+            | Command::RemoveBusStop { .. }
             | Command::RemoveLine { .. }
             | Command::Bulldoze { .. }
             | Command::PlaceBuilding { .. } => self.planner.forget(),
@@ -1169,6 +1175,13 @@ impl World {
             } => outcome(self.rail.insert_line_station(line, after_index, station)),
             Command::CreateBusLine { from, to } => outcome(self.create_bus_line(from, to)),
             Command::ExtendBusLine { line, at } => outcome(self.extend_bus_line(line, at)),
+            Command::MoveBusStop { stop, at } => outcome(self.move_bus_stop(stop, at)),
+            Command::InsertBusStop {
+                line,
+                after_index,
+                at,
+            } => outcome(self.insert_bus_stop(line, after_index, at)),
+            Command::RemoveBusStop { stop } => outcome(self.remove_bus_stop(stop)),
             Command::RemoveLine { line } if line.is_bus() => outcome(self.remove_bus_line(line)),
             Command::RemoveLine { line } => outcome(self.rail.remove_line(line)),
             Command::SetLineTrains { line, trains } if line.is_bus() => {
@@ -1547,10 +1560,11 @@ mod tests {
             | DenyReason::AlreadyBuilt
             | DenyReason::NoBusRoad
             | DenyReason::NoBusStopSpace
-            | DenyReason::NoBusRoute => DenyReason::ALL.contains(&r),
+            | DenyReason::NoBusRoute
+            | DenyReason::TooFewStops => DenyReason::ALL.contains(&r),
         };
         assert!(DenyReason::ALL.into_iter().all(listed));
-        assert_eq!(DenyReason::ALL.len(), 40);
+        assert_eq!(DenyReason::ALL.len(), 41);
     }
     use crate::command::MAX_TAX_PERMILLE;
 

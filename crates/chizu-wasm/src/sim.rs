@@ -235,6 +235,9 @@ impl Sim {
                 | Command::SetLineTrains { .. }
                 | Command::CreateBusLine { .. }
                 | Command::ExtendBusLine { .. }
+                | Command::MoveBusStop { .. }
+                | Command::InsertBusStop { .. }
+                | Command::RemoveBusStop { .. }
         ) || follows_roads
             && matches!(
                 command,
@@ -1182,8 +1185,12 @@ impl Sim {
     }
 
     /// マス `at` を指したときに決まる停留所。
-    pub fn bus_probe(&self, at: TilePos) -> crate::buses::Probe {
-        crate::buses::probe(&self.world, at)
+    pub fn bus_probe(
+        &self,
+        at: TilePos,
+        moving: Option<chizu_core::StationId>,
+    ) -> crate::buses::Probe {
+        crate::buses::probe(&self.world, at, moving)
     }
 
     /// 線路を `from` から `to` に引けるかを、状態を変えずに調べる。引けないときは理由の文を、
@@ -1659,6 +1666,7 @@ pub fn deny_text(reason: DenyReason) -> &'static str {
         DenyReason::NoBusRoad => "バスは道路に停まる",
         DenyReason::NoBusStopSpace => "交差点か踏切に近く、バスが停まれない",
         DenyReason::NoBusRoute => "バスが走れる道がない",
+        DenyReason::TooFewStops => "バスの停留所が 2 つ要る",
     }
 }
 

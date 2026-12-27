@@ -23,7 +23,8 @@ const NETWORK = [
   ...[2, 1],
   ...STOPS.flat(),
   ...LINE,
-  ...[8, 0, 40, 24],
+  ...[BUS_ID, 0, 8, 0, 36, 0],
+  ...[BUS_ID + 1, 0, 40, 24, Number.NaN, Number.NaN],
   ...[8, 0, 40, 0, 40, 0, 40, 24],
 ];
 const STATS = [
@@ -43,7 +44,11 @@ describe("届いた数の読み方", () => {
     ]);
     const [line] = net.lines;
     expect(line).toMatchObject({ generation: 3, trains: 2, allowed: 2, headway: 90 });
-    expect(line?.stations).toHaveLength(2);
+    expect(line?.stations).toEqual([
+      { x: 8, y: 0 },
+      { x: 40, y: 24 },
+    ]);
+    expect(line?.calls.map((c) => c.middle)).toEqual([{ x: 36, y: 0 }, null]);
     expect(line?.tracks[1]).toEqual({ a: { x: 40, y: 0 }, b: { x: 40, y: 24 } });
     expect(busStopMesh(net).vertexCount).toBeGreaterThan(0);
   });
