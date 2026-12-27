@@ -32,6 +32,7 @@ pub enum SiteBlock {
     Crossing,
     Facility,
     Station,
+    Viaduct,
 }
 
 impl World {
@@ -58,6 +59,7 @@ impl World {
                     Some(TileUse::Crossing) => Some(SiteBlock::Crossing),
                     Some(TileUse::Facility) => Some(SiteBlock::Facility),
                     Some(TileUse::Station) => Some(SiteBlock::Station),
+                    Some(TileUse::Viaduct) => Some(SiteBlock::Viaduct),
                 },
             };
             blocked.extend(block.map(|b| (t, b)));

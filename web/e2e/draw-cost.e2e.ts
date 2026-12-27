@@ -3,7 +3,12 @@
 
 import { chooseLayer } from "../scripts/ui.ts";
 import { test } from "./fixtures.ts";
-import { TRAIN_RUNNING, TRAIN_WITH_CROSSING, TWO_STATIONS } from "./rail-cities.ts";
+import {
+  TRAIN_RUNNING,
+  TRAIN_WITH_CROSSING,
+  TWO_STATIONS,
+  VIADUCT_OVER_ROADS,
+} from "./rail-cities.ts";
 
 test.skip(process.env.CHIZU_DRAW_COST === undefined, "CHIZU_DRAW_COST を立てたときだけ測る");
 
@@ -12,6 +17,7 @@ for (const [label, commands, layer] of [
   ["列車 1 本", TRAIN_RUNNING, "traffic"],
   ["公共交通の主題図", TRAIN_RUNNING, "transit"],
   ["踏切", TRAIN_WITH_CROSSING, "traffic"],
+  ["高架", VIADUCT_OVER_ROADS, "traffic"],
 ] as const) {
   test(`描画の重さ（${label}）`, async ({ page, game }) => {
     await game.open(commands, 1);

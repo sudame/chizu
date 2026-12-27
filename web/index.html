@@ -178,6 +178,12 @@
         align-items: center;
         font-size: 12px;
       }
+      /* 絵の横に添える短い言葉 */
+      .word {
+        font-size: 11px;
+        font-weight: 500;
+        white-space: nowrap;
+      }
       /* 路線の色の丸に、乗り物の絵 */
       .line-badge {
         display: grid;
@@ -345,6 +351,22 @@
         font-weight: 700;
         font-variant-numeric: tabular-nums;
         text-align: right;
+      }
+      /* 狭い画面では、使わないボタンの場所を空けず、差し引きの数を切らさない */
+      @media (max-width: 480px) {
+        .line-money {
+          flex-wrap: wrap;
+        }
+        .line-money[data-own="false"] > .line-fare-reset {
+          display: none;
+        }
+        .line-money > .line-bars {
+          min-width: 16px;
+        }
+        .line-money > .line-net {
+          min-width: 0;
+          margin-left: auto;
+        }
       }
       .line-money[data-net="plus"] > .line-net {
         color: var(--good);
@@ -1984,6 +2006,9 @@
         text-align: center;
         white-space: nowrap;
       }
+      #inspector .way .word {
+        display: block;
+      }
       #inspector .way i {
         display: block;
         height: 0;
@@ -2148,6 +2173,10 @@
         align-items: center;
         color: var(--tone);
       }
+      #inspector .part .word {
+        font-size: 10px;
+        color: var(--ink-sub);
+      }
       #inspector .part .slot {
         display: flex;
         align-items: flex-end;
@@ -2189,15 +2218,16 @@
         color: var(--accent);
       }
       #inspector .supply {
-        display: grid;
-        place-items: center;
-        width: 26px;
+        display: flex;
+        gap: 2px;
+        align-items: center;
         height: 26px;
       }
       #inspector .supply.missing {
+        padding: 0 8px 0 4px;
         color: #fff;
         background: var(--bad);
-        border-radius: 50%;
+        border-radius: 13px;
       }
       /* 駅の欄。どの数にも言葉を添え、直近 24 時間の人の流れを棒で比べる */
       #inspector .station-head > :last-child {
@@ -2578,10 +2608,6 @@
         display: flex;
         gap: 3px;
         align-items: center;
-      }
-      #cursor-tag .word {
-        font-size: 11px;
-        font-weight: 500;
       }
       #cursor-tag .tag-item[data-tone="bad"] {
         color: var(--bad);
@@ -3975,11 +4001,14 @@
         #hud-time {
           display: none;
         }
-        /* 公共交通の 4 枚を 1 段に、信号と横断歩道と右折レーンの 6 枚を 2 段に収める。長い名前は 2 行に折る */
+        /* 公共交通の 5 枚を 1 段に、信号と横断歩道と右折レーンの 6 枚を 2 段に収める。長い名前は 2 行に折る */
         #menu-rail .row,
         #menu-signal .row {
           display: grid;
           grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+        #menu-rail .row {
+          grid-template-columns: repeat(5, minmax(0, 1fr));
         }
         #menu-signal .row {
           grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -4744,6 +4773,7 @@
         <symbol id="i-care" viewBox="0 0 20 20"><path d="M10 2.500l6.500 2.300v5c0 3.700-2.700 6.300-6.500 7.700-3.800-1.400-6.500-4-6.500-7.700v-5zM10 7v6M7 10h6" /></symbol>
         <symbol id="i-tree" viewBox="0 0 20 20"><path d="M10 17.500v-7M10 13.500l2.500-2M6.500 13.500a3.500 3.500 0 01-1.300-6.700 4.900 4.900 0 019.600 0 3.500 3.500 0 01-1.300 6.700z" /></symbol>
         <symbol id="i-rail" viewBox="0 0 20 20"><path d="M7 3l-2.5 14M13 3l2.5 14M5.8 7h8.4M5 11h10M4.3 15h11.4" /></symbol>
+        <symbol id="i-ramp" viewBox="0 0 20 20"><path d="M2.5 16h4l7-9h4M2.5 16h15M13.5 7v9" /></symbol>
         <symbol id="i-rail-gap" viewBox="0 0 20 20"><path d="M7 2v4.5M13 2v4.5M5 4h10M7 13.5V18M13 13.5V18M5 16h10M4.5 10h1M9.5 10h1M14.5 10h1" /></symbol>
         <symbol id="i-rail-turn" viewBox="0 0 20 20"><path d="M6 17V7.5a4 4 0 018 0V14M10.8 11.2L14 14.4l3.2-3.2" /></symbol>
         <symbol id="i-train" viewBox="0 0 20 20"><path d="M5 4.5A1.5 1.5 0 016.5 3h7A1.5 1.5 0 0115 4.5v9H5zM5 9h10M7 13.5L5 17M13 13.5l2 3.5" /><circle cx="7.6" cy="11.2" r=".6" /><circle cx="12.4" cy="11.2" r=".6" /></symbol>
@@ -4889,7 +4919,7 @@
               <div class="utility-body">
                 <span class="meter"></span>
                 <div class="figures">
-                  <span class="figure"><svg class="icon small" aria-hidden="true"><use href="#i-people" /></svg><span data-people></span></span>
+                  <span class="figure"><svg class="icon small" aria-hidden="true"><use href="#i-people" /></svg><span data-people></span> 人分</span>
                   <span class="figure" data-until hidden><svg class="icon small" aria-hidden="true"><use href="#i-clock" /></svg><span></span></span>
                   <span class="figure" data-others hidden><svg class="icon small" aria-hidden="true"><use href="#i-road" /></svg><span></span></span>
                 </div>
@@ -4900,7 +4930,7 @@
               <div class="utility-body">
                 <span class="meter"></span>
                 <div class="figures">
-                  <span class="figure"><svg class="icon small" aria-hidden="true"><use href="#i-people" /></svg><span data-people></span></span>
+                  <span class="figure"><svg class="icon small" aria-hidden="true"><use href="#i-people" /></svg><span data-people></span> 人分</span>
                   <span class="figure" data-until hidden><svg class="icon small" aria-hidden="true"><use href="#i-clock" /></svg><span></span></span>
                   <span class="figure" data-others hidden><svg class="icon small" aria-hidden="true"><use href="#i-road" /></svg><span></span></span>
                 </div>
@@ -4913,21 +4943,21 @@
           <div class="paints"><button type="button" id="demand-paint"><span class="tile"><svg class="icon" aria-hidden="true"><use /></svg></span><span data-paint-text>塗る</span></button><button type="button" id="demand-paint-more" hidden><span class="tile"><svg class="icon" aria-hidden="true"><use /></svg></span><span data-paint-text>塗る</span></button></div>
         </div>
         <p id="city-numbers" class="figures" role="img">
-          <span class="figure" title="建物の数"><svg class="icon small" aria-hidden="true"><use href="#i-office" /></svg><span data-number="buildings">0</span></span>
-          <span class="figure" title="住める世帯の数"><svg class="icon small" aria-hidden="true"><use href="#i-home" /></svg><span data-number="households">0</span></span>
-          <span class="figure" title="職場の枠の数"><svg class="icon small" aria-hidden="true"><use href="#i-briefcase" /></svg><span data-number="workplaces">0</span></span>
+          <span class="figure" title="建物の数"><svg class="icon small" aria-hidden="true"><use href="#i-office" /></svg>建物 <span data-number="buildings">0</span></span>
+          <span class="figure" title="住める世帯の数"><svg class="icon small" aria-hidden="true"><use href="#i-home" /></svg>世帯の枠 <span data-number="households">0</span></span>
+          <span class="figure" title="職場の枠の数"><svg class="icon small" aria-hidden="true"><use href="#i-briefcase" /></svg>仕事の枠 <span data-number="workplaces">0</span></span>
         </p>
         <div id="overview">
           <details id="overview-goal">
-            <summary class="headline"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-people" /></svg></span><strong id="overview-population">0</strong><span class="meter"></span><svg class="icon" aria-hidden="true"><use href="#i-flag" /></svg><span id="overview-target"></span></summary>
+            <summary class="headline"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-people" /></svg></span><span class="word">人口</span><strong id="overview-population">0</strong><span class="meter"></span><svg class="icon" aria-hidden="true"><use href="#i-flag" /></svg><span class="word">次は</span><span id="overview-target"></span></summary>
             <p id="overview-next"></p>
           </details>
           <p id="overview-ages" class="figures" role="img" hidden>
-            <span class="figure"><svg class="icon small" aria-hidden="true"><use href="#i-child" /></svg><span></span></span>
-            <span class="figure"><svg class="icon small" aria-hidden="true"><use href="#i-adult" /></svg><span></span></span>
-            <span class="figure"><svg class="icon small" aria-hidden="true"><use href="#i-elder" /></svg><span></span></span>
+            <span class="figure"><svg class="icon small" aria-hidden="true"><use href="#i-child" /></svg>子ども <span></span></span>
+            <span class="figure"><svg class="icon small" aria-hidden="true"><use href="#i-adult" /></svg>大人 <span></span></span>
+            <span class="figure"><svg class="icon small" aria-hidden="true"><use href="#i-elder" /></svg>高齢 <span></span></span>
           </p>
-          <div id="overview-happiness" class="headline" role="img" data-level="none"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-face-mid" /></svg></span><strong>0</strong><span class="meter"></span></div>
+          <div id="overview-happiness" class="headline" role="img" data-level="none"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-face-mid" /></svg></span><span class="word">幸福度</span><strong>0</strong><span class="meter"></span></div>
           <fieldset id="overview-parts" aria-label="幸福度の内訳">
             <button type="button" data-part="commute" data-level="none" aria-pressed="false"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-car" /></svg></span><span class="meter"></span><span>通勤</span></button>
             <button type="button" data-part="services" data-level="none" aria-pressed="false"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-plug" /></svg></span><span class="meter"></span><span>電気・水</span></button>
@@ -5053,6 +5083,7 @@
         <div class="row">
           <button type="button" class="tool-card" data-tool="service-Station" aria-pressed="false">駅</button>
           <button type="button" class="tool-card" data-tool="rail" aria-pressed="false">線路を引く</button>
+          <button type="button" class="tool-card" data-tool="rail-high" aria-pressed="false">高架を引く</button>
           <button type="button" class="tool-card" data-tool="line" aria-pressed="false">路線を引く</button>
           <button type="button" class="tool-card" data-tool="bus" aria-pressed="false">バスを走らせる</button>
         </div>

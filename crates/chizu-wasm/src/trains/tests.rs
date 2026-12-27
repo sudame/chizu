@@ -217,6 +217,58 @@ fn the_kind_carries_the_line_color_and_the_load_level() {
     assert_eq!(kind >> LOAD_SHIFT, 0);
 }
 
+/// 高架か坂の上にいる車両にだけ印が付く。
+#[test]
+fn cars_on_a_viaduct_are_marked() {
+    let world = World::new_with_money(0, Money(1_000_000_000)).with_unlimited_land();
+    let mut sim = Sim::from_parts(world, CommandLog::new());
+    sim.submit(Command::BuildRoad {
+        from: at(0, 10),
+        to: at(70, 10),
+        kind: RoadKind::Small,
+    })
+    .unwrap();
+    for x in [12, 62] {
+        sim.submit(Command::PlaceBuilding {
+            kind: ServiceKind::Station,
+            at: at(x, 9),
+            rotation: 2,
+        })
+        .unwrap();
+    }
+    sim.submit(Command::BuildElevatedRail {
+        from: at(12, 8),
+        to: at(53, 8),
+    })
+    .unwrap();
+    let ids: Vec<_> = sim.world().rail().stations().map(|(id, _)| id).collect();
+    sim.submit(Command::CreateLine {
+        from: ids[0],
+        to: ids[1],
+    })
+    .unwrap();
+    let (line, _) = sim.world().rail().lines().next().unwrap();
+    sim.submit(Command::SetLineTrains { line, trains: 1 })
+        .unwrap();
+    let course = RailCourse::of(sim.world());
+    let mut seen = [false; 2];
+    for _ in 0..600 {
+        sim.advance(1);
+        let mut cars = Vec::new();
+        let base = collect_cars(sim.world(), &course, &mut cars);
+        for car in &cars {
+            let x = f64::from(car.x) + f64::from(base.cx) * CHUNK_SIDE as f64;
+            let high = car.kind & HIGH_TRAIN != 0;
+            seen[usize::from(high)] = true;
+            // ノード（x = 12 と 53）の真ん中から車両の半分より離れた所では、印は高架の上かどうかと同じ
+            if (x - 12.5).abs() > 1.3 && (x - 53.5).abs() > 1.3 {
+                assert_eq!(high, 12.5 < x && x < 53.5, "x = {x}");
+            }
+        }
+    }
+    assert_eq!(seen, [true; 2]);
+}
+
 #[test]
 fn rail_stats_lists_stations_and_lines_in_the_documented_strides() {
     use crate::sim::{RAIL_STATS_HEADER, RAIL_STATS_LINE, RAIL_STATS_STATION};

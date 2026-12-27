@@ -205,6 +205,10 @@ enum CommandJson {
         from: [i64; 2],
         to: [i64; 2],
     },
+    BuildElevatedRail {
+        from: [i64; 2],
+        to: [i64; 2],
+    },
     CreateLine {
         from: NodeJson,
         to: NodeJson,
@@ -385,6 +389,10 @@ impl From<Command> for CommandJson {
                 from: tile_json(from),
                 to: tile_json(to),
             },
+            Command::BuildElevatedRail { from, to } => CommandJson::BuildElevatedRail {
+                from: tile_json(from),
+                to: tile_json(to),
+            },
             Command::CreateLine { from, to } => CommandJson::CreateLine {
                 from: station_json(from),
                 to: station_json(to),
@@ -526,6 +534,10 @@ impl CommandJson {
                 on,
             },
             CommandJson::BuildRail { from, to } => Command::BuildRail {
+                from: tile(from),
+                to: tile(to),
+            },
+            CommandJson::BuildElevatedRail { from, to } => Command::BuildElevatedRail {
                 from: tile(from),
                 to: tile(to),
             },
@@ -698,6 +710,7 @@ mod tests {
             json!({"type":"SetCrosswalk","node":{"index":3,"generation":1},"arm":"SW","on":false}),
             json!({"type":"SetTurnLane","node":{"index":3,"generation":1},"arm":"W","on":true}),
             json!({"type":"BuildRail","from":[0,1],"to":[5,6]}),
+            json!({"type":"BuildElevatedRail","from":[0,1],"to":[50,1]}),
             json!({"type":"PlaceBuilding","kind":"Station","at":[4,4],"rotation":2}),
             json!({"type":"CreateLine","from":{"index":0,"generation":0},"to":{"index":1,"generation":0}}),
             json!({"type":"ExtendLine","line":{"index":0,"generation":0},"station":{"index":2,"generation":1}}),
@@ -835,6 +848,10 @@ mod tests {
             Command::BuildRail {
                 from: t(-5, 1),
                 to: t(5, -9),
+            },
+            Command::BuildElevatedRail {
+                from: t(-5, 1),
+                to: t(35, 1),
             },
             Command::PlaceBuilding {
                 kind: ServiceKind::Station,
@@ -982,9 +999,10 @@ mod tests {
                 Command::SetLineFare { .. } => 26,
                 Command::SetOneWay { .. } => 27,
                 Command::SetTurnLane { .. } => 28,
+                Command::BuildElevatedRail { .. } => 29,
             }
         }
-        let mut seen = [false; 29];
+        let mut seen = [false; 30];
         for c in commands {
             seen[kind(&c)] = true;
             let json = to_json(c);

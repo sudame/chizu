@@ -440,6 +440,11 @@ pub enum Command {
         from: TilePos,
         to: TilePos,
     },
+    /// `from` から `to` へ、複線の線路を高架で引く。端が地上の線路や駅に重なれば、そこを坂にしてつなぐ。
+    BuildElevatedRail {
+        from: TilePos,
+        to: TilePos,
+    },
     /// 駅 `from` から駅 `to` への路線を作る。列車の本数は 0 で始める。
     CreateLine {
         from: StationId,
@@ -617,6 +622,7 @@ impl Command {
             | Command::UpgradeRoad { from, to, .. }
             | Command::SetOneWay { from, to, .. }
             | Command::BuildRail { from, to }
+            | Command::BuildElevatedRail { from, to }
             | Command::CreateBusLine { from, to } => from.in_world() && to.in_world(),
             Command::Bulldoze { area } | Command::PaintZone { area, .. } => area.in_world(),
             Command::PlaceBuilding { at, .. }
@@ -684,7 +690,8 @@ impl Command {
             Command::BuildRoad { from, to, .. }
             | Command::UpgradeRoad { from, to, .. }
             | Command::SetOneWay { from, to, .. }
-            | Command::BuildRail { from, to } => Line::between(from, to).map(|_| ()),
+            | Command::BuildRail { from, to }
+            | Command::BuildElevatedRail { from, to } => Line::between(from, to).map(|_| ()),
             Command::PlaceBuilding { rotation, .. } => {
                 if rotation <= 3 {
                     Ok(())
