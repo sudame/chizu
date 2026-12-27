@@ -1,5 +1,5 @@
 // キーボードの操作。どのキーが何をするかと、押し続けて地図を動かす量を決める。
-// Ctrl、⌘、Alt を押しているときは、ブラウザやほかの操作のものとして何もしない。
+// 保存のほかは、Ctrl、⌘、Alt を押しているときは、ブラウザやほかの操作のものとして何もしない。
 
 import { BAR_SPEEDS, EXTRA_SPEEDS } from "./speed.ts";
 
@@ -14,9 +14,25 @@ type KeyInput = {
   ctrlKey: boolean;
   metaKey: boolean;
   altKey: boolean;
+  shiftKey: boolean;
 };
 
 const modified = (e: KeyInput) => e.ctrlKey || e.metaKey || e.altKey;
+
+/** 街を保存する画面を開くキー（Ctrl か ⌘ と S）。 */
+export function isSaveKey(event: KeyInput): boolean {
+  return (
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.key.toLowerCase() === "s"
+  );
+}
+
+/** 遊んでいる機種に合わせた、「Ctrl S」か「⌘ S」のようなキーの書き方。 */
+export function shortcutText(letter: string, userAgent = navigator.userAgent): string {
+  return `${/Mac|iPhone|iPad/.test(userAgent) ? "⌘" : "Ctrl"} ${letter}`;
+}
 
 /** 押したときに 1 回だけ働くキー。関わりのないキーは null。 */
 export function keyAction(event: KeyInput): KeyAction | null {
