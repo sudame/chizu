@@ -320,6 +320,11 @@ impl Simulation {
         self.0.bus_network()
     }
 
+    /// 歩いて乗り換えられるバス停と駅の組。並びは `buses::changes` のとおりである。
+    pub fn change_walks(&mut self) -> Vec<f64> {
+        self.0.change_walks()
+    }
+
     /// バス停とバスの路線の読み取り用の数。並びは `buses::stats` のとおりである。
     pub fn bus_stats(&self) -> Vec<f64> {
         self.0.bus_stats()

@@ -411,6 +411,8 @@ export type WorkerToMain =
       crossovers: Float64Array;
       /** バス停とバスの路線（chizu-wasm の bus_network）。 */
       buses: Float64Array;
+      /** 歩いて乗り換えられるバス停と駅の組（chizu-wasm の change_walks）。 */
+      changes: Float64Array;
     }
   /**
    * inspect の答え。query は問い合わせの写しで、info は chizu-wasm の inspect の数。何もなければ空。
@@ -709,6 +711,7 @@ export function isWorkerToMain(value: unknown): value is WorkerToMain {
         v.crossings.length % RAIL_CROSSING_STRIDE === 0 &&
         v.trainPaths instanceof Float64Array &&
         v.crossovers instanceof Float64Array &&
+        v.changes instanceof Float64Array &&
         v.buses instanceof Float64Array
       );
     case "bus-probe":

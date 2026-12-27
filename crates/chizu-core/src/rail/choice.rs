@@ -632,6 +632,32 @@ impl RailPlanner {
         }
     }
 
+    /// 歩いて乗り換えられる駅の組。走っている路線が同じでない組だけを、ID の小さいほうを
+    /// 先にして 1 度ずつ返す。
+    pub fn change_pairs(&self) -> Vec<(StationId, StationId)> {
+        let lines = |id: StationId| {
+            let i = self.doors.binary_search_by_key(&id, |(s, _, _)| *s);
+            let on = &self.serves[i.expect("出入口のない駅")];
+            on.iter()
+                .map(|(l, _)| *l)
+                .filter(|l| self.lines.iter().any(|s| s.line == *l && s.trains > 0))
+                .collect::<SmallVec<[LineId; 2]>>()
+        };
+        let mut pairs: Vec<(StationId, StationId)> = self
+            .walks
+            .iter()
+            .flat_map(|w| &w.changes)
+            .map(|c| (c.from.min(c.to), c.from.max(c.to)))
+            .filter(|(a, b)| {
+                let (a, b) = (lines(*a), lines(*b));
+                a != b && !a.is_empty() && !b.is_empty()
+            })
+            .collect();
+        pairs.sort_unstable();
+        pairs.dedup();
+        pairs
+    }
+
     /// 駅の組の表の、組の数。
     pub fn pairs(&self) -> usize {
         self.table.len()

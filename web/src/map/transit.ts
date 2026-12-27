@@ -1,7 +1,13 @@
 // 主題図「公共交通」（docs/map-style.md の「主題図」）。駅まで歩く範囲の円、路線、駅を、薄めた地図の上に重ねる。
 // 値は chizu-wasm の rail_stats が、1 秒ほどごとに送る。列車ごとの混み具合は、列車の描き方（trains.ts）が屋根の濃さで見せる。
 
-import { BUS_WALK_RADIUS, type BusStats, type BusStop } from "./bus.ts";
+import {
+  BUS_WALK_RADIUS,
+  type BusStats,
+  type BusStop,
+  type ChangeWalk,
+  changeSteps,
+} from "./bus.ts";
 import { laneLayout, lineColorCode, MAX_LANES, type RailLineInfo } from "./lines.ts";
 import { type Color, hex } from "./palette.ts";
 import type { RailStation } from "./rail.ts";
@@ -206,6 +212,7 @@ const center = (st: RailStation): { x: number; y: number } => ({
  * - 円：出入口のマスの真ん中から、駅まで歩く範囲（中核が駅を探す物差しと同じ）
  * - 路線：路線の色の線を、駅のあいだごとの混み具合の色で縁取る。混んだ段ほど縁を太くする。上りと下りで同じ線路を
  *   通るなら、混んだほうの色にする。止まっている路線は灰色の細い線にし、列車のいない路線は縁を付けない
+ * - 歩いて乗り換えられる所：2 つの停留所か駅を、歩く人の色の点でつなぐ
  * - バス停：歩く範囲の小さい円と、駅より小さい丸。乗り降りの数と乗りきれない印は駅と同じ
  * - 駅：灰青の丸。大きさは直近 24 時間の乗り降りの数で変え、乗りきれない人がいる駅は赤の輪を重ねる
  */
@@ -215,6 +222,7 @@ export function transitMeshes(
   stats: RailStats | null,
   buses: { stops: readonly BusStop[]; stats: BusStats | null } = { stops: [], stats: null },
   cuts: NodeCuts = new Map(),
+  changes: readonly ChangeWalk[] = [],
 ): TransitMeshes {
   const origin = stations[0]?.min ?? buses.stops[0]?.at ?? lines[0]?.tracks[0]?.a ?? { x: 0, y: 0 };
   const meshes: TransitMeshes = {
@@ -248,6 +256,9 @@ export function transitMeshes(
   }
   const loads = [...(stats?.lines ?? []), ...(buses.stats?.lines ?? [])];
   addLines(meshes.lines, lines, new Map(loads.map((l) => [stationKey(l), l])), cuts);
+  for (const change of changes) {
+    changeSteps(meshes.stations, change);
+  }
   for (const stop of buses.stops) {
     const s = busStat.get(stationKey(stop));
     const [x, y] = [stop.at.x + 0.5, stop.at.y + 0.5];
