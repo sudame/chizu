@@ -251,8 +251,15 @@ export function facilityMark(view: FacilityView | StationView): string {
 
 /** 改良の説明とボタン。いまの値から改良したあとの値へ、矢印でつなぐ。 */
 export function upgradeMarkup(offer: UpgradeOffer): { note: string; button: string } {
-  const change = (name: string, word: string, before: string, after: string, tone: string) =>
-    `<span class="change ${tone}">${icon(name)}${wordOf(word)}<span>${before}</span>${icon("next")}<b>${after}</b></span>`;
+  const change = (
+    name: string,
+    word: string,
+    before: string,
+    after: string,
+    tone: string,
+    unit = "",
+  ) =>
+    `<span class="change ${tone}" role="img" aria-label="${word} ${before} から ${after}${unit} へ">${icon(name)}${wordOf(word)}<span>${before}</span>${icon("next")}<b>${after}${unit === "" ? "" : `<small>${unit}</small>`}</b></span>`;
   const [capacity, nextCapacity] = offer.capacity;
   const [upkeep, nextUpkeep] = offer.upkeepPerDay;
   const note = [
@@ -263,10 +270,10 @@ export function upgradeMarkup(offer: UpgradeOffer): { note: string; button: stri
       n(nextCapacity),
       "good",
     ),
-    change("coin", "維持費", `−${n(upkeep)}`, `−${n(nextUpkeep)}`, ""),
+    change("coin", "維持費", `−${n(upkeep)}`, `−${n(nextUpkeep)}`, "", "/日"),
     ...(offer.cleaner > 0
       ? [
-          `<span class="change good">${icon("smoke")}${wordOf("騒音・汚染")}<b>−${offer.cleaner}%</b></span>`,
+          `<span class="change good" role="img" aria-label="騒音と汚染が ${offer.cleaner}% 減る">${icon("smoke")}${wordOf("騒音・汚染")}<b>−${offer.cleaner}%</b></span>`,
         ]
       : []),
   ].join("");

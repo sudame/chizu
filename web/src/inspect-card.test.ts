@@ -133,6 +133,7 @@ describe("upgradeMarkup", () => {
     const { note, button } = upgradeMarkup(offer);
     expect(note).toMatch(/供給量.*3,600.*#i-next.*10,800/);
     expect(note).toMatch(/維持費.*−1,200.*#i-next.*−3,600/);
+    expect(note).toContain('aria-label="維持費 −1,200 から −3,600/日 へ"');
     expect(note).not.toContain("汚染");
     expect(button).toMatch(/段 2 に改良.*120,000/);
   });

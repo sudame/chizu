@@ -570,7 +570,7 @@ export function describeInspect(view: InspectView): InspectText {
 
 /** 施設の欄の下に出す、改良の説明とボタン。command が null なら押せない。 */
 export type UpgradeOffer = {
-  /** 読み上げとボタンの説明に使う文。 */
+  /** 絵に添える説明の文と、ボタンの読み上げの文。 */
   note: string;
   button: string;
   service: FacilityView["service"];
