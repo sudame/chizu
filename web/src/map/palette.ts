@@ -80,7 +80,7 @@ export type FacilityGlyph =
   | "parking"
   | "train"
   | "tree"
-  | "cross"
+  | "heart"
   | "bin"
   | "school"
   | "flame"
@@ -116,8 +116,8 @@ export const FACILITY_STYLES: Readonly<Record<number, FacilityStyle>> = {
   6: { circle: "#188038", glyph: "tree", site: "#c8e6c0", siteEdge: "#a9d3a0", name: "#137333" },
   7: { circle: "#188038", glyph: "tree", site: "#c8e6c0", siteEdge: "#a9d3a0", name: "#137333" },
   // 診療所と病院。丸は「安全」の系統の赤
-  8: { circle: "#d93025", glyph: "cross", site: "#fbe3e0", siteEdge: "#eeb4ae", name: "#b3261e" },
-  9: { circle: "#d93025", glyph: "cross", site: "#fbe3e0", siteEdge: "#eeb4ae", name: "#b3261e" },
+  8: { circle: "#d93025", glyph: "heart", site: "#fbe3e0", siteEdge: "#eeb4ae", name: "#b3261e" },
+  9: { circle: "#d93025", glyph: "heart", site: "#fbe3e0", siteEdge: "#eeb4ae", name: "#b3261e" },
   // 埋立地と清掃工場。埋立地の敷地は、土の色にする
   10: { circle: "#795548", glyph: "bin", site: "#d9c8b4", siteEdge: "#b79f86", name: "#5d4037" },
   11: { circle: "#795548", glyph: "bin", site: "#e6dfd8", siteEdge: "#bfb1a4", name: "#5d4037" },
