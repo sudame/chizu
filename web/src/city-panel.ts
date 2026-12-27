@@ -1,4 +1,4 @@
-// 街の数字の表示。建物の数、世帯と職場の上限、区画の種類ごとの需要（CS2 の RCI のような棒）を出す。
+// 街の数字の表示。建物の数、世帯と職場の上限、区画の種類ごとの需要（手本のゲームの RCI のような棒）を出す。
 
 import { effectRow } from "./effect-row.ts";
 import type { Notice } from "./notice-center.ts";

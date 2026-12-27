@@ -666,7 +666,7 @@ export function halfWidthOf(kindCode: number): number {
   return roadHalfWidth(kindCode);
 }
 
-/** 区画の色。住宅は緑、商業は青、工業は黄、オフィスは水色（CS2 にならう）。凡例と道具の仮の表示も同じ値を使う。 */
+/** 区画の色。住宅は緑、商業は青、工業は黄、オフィスは水色（手本のゲームにならう）。凡例と道具の仮の表示も同じ値を使う。 */
 type ZoneColors = {
   /** 区画の地面（標準と寄り）。 */
   ground: Color;
