@@ -3,7 +3,10 @@ import { ROAD } from "./cities.ts";
 import type { Command } from "./city.ts";
 import { expect, test } from "./fixtures.ts";
 
-const BUS_RUNNING: Command[] = [ROAD, { type: "CreateBusLine", from: [16, 32], to: [48, 32] }];
+const BUS_LINE: Command[] = [{ type: "CreateBusLine", from: [16, 32], to: [48, 32] }];
+const BUS_RUNNING: Command[] = [ROAD, ...BUS_LINE];
+// ROAD と並ぶ、バスの通らない道
+const OTHER_ROAD: Command = { type: "BuildRoad", from: [16, 24], to: [48, 24], kind: "Small" };
 
 test("道路を 2 か所押すとバスの路線ができ、続けて押すと延びる", async ({ page, game }) => {
   await game.open([ROAD], 16);
@@ -51,4 +54,19 @@ test("路線のバスが走り、＋で増える", async ({ page, game }) => {
   await pickTool(page, "bus");
   await page.getByRole("button", { name: /の本数を増やす$/ }).click();
   await expect(game.map).toHaveAttribute("data-bus-running", "3");
+});
+
+test("バス通りの道具を持つと、バスの通る道が地図に出て、効かない道は札で示す", async ({
+  page,
+  game,
+}) => {
+  await game.open([ROAD, OTHER_ROAD, ...BUS_LINE], 16);
+  await pickTool(page, "upgrade-Bus");
+  // 車のいない街なので、バスの通る道はあっても、混む道はない
+  await expect(game.map).toHaveAttribute("data-bus-streets", "0/1");
+  await game.hoverTile(30, 32);
+  const tag = page.locator("#cursor-tag");
+  await expect(tag.locator('.tag-item[data-tone="soft"] use')).toHaveAttribute("href", "#i-clock");
+  await game.hoverTile(30, 24);
+  await expect(tag.locator('.tag-item[data-tone="bad"] use')).toHaveAttribute("href", "#i-bus");
 });

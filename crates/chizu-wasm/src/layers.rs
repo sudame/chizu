@@ -443,6 +443,41 @@ pub fn traffic_segment_values(world: &World) -> Vec<u8> {
         .collect()
 }
 
+/// 時間帯の交通量が流せる台数に対してこの割合（千分率）以上なら、混む、詰まるとみなす。
+/// 検査の欄の棒の色（web/src/inspect-road.ts の BUSY と JAMMED）と同じ境目である。
+const DAY_BUSY_PERMILLE: u64 = 500;
+const DAY_JAMMED_PERMILLE: u64 = 800;
+
+/// 区間ごとの、1 日のうちいちばん混むときの段階。1 は空いている、2 は混む、3 は詰まる、0 は高速道路である。
+/// 並びは `Sim::road_segments` と同じである。いまの混み具合だけで見ると、夜には混む道が分からないので、
+/// 直近 24 時間の交通量で決める。いま列ができて流れない道は、台数が少なくても混んでいるほうに数える。
+pub fn day_crowding(world: &World) -> Vec<u8> {
+    let now = world.road_congestion();
+    world
+        .network()
+        .segments()
+        .map(|(id, s)| {
+            if s.kind == SegmentKind::Highway {
+                return 0;
+            }
+            let peak = world
+                .road_hours(id)
+                .and_then(|h| h.busy.into_iter().max())
+                .unwrap_or(0);
+            let day = match peak {
+                DAY_JAMMED_PERMILLE.. => 3,
+                DAY_BUSY_PERMILLE.. => 2,
+                _ => 1,
+            };
+            day.max(match now.get(&id).copied().unwrap_or_default() {
+                Congestion::Free | Congestion::Busy => 1,
+                Congestion::Heavy => 2,
+                Congestion::Jammed => 3,
+            })
+        })
+        .collect()
+}
+
 fn traffic_value(level: Option<Congestion>) -> u8 {
     match level.unwrap_or_default() {
         Congestion::Free => TRAFFIC_FREE,
@@ -631,6 +666,11 @@ impl Simulation {
         traffic_segment_values(self.0.world())
     }
 
+    /// 区間ごとの、1 日のうちいちばん混むときの段階。並びは `road_segments` と同じである。
+    pub fn day_crowding(&self) -> Vec<u8> {
+        day_crowding(self.0.world())
+    }
+
     /// データレイヤーの、チャンクの 64×64 の値。
     pub fn layer_chunk(&mut self, code: u8, cx: i32, cy: i32) -> Result<Vec<u8>, JsError> {
         let layer = layer(code)?;
@@ -744,6 +784,8 @@ mod tests {
             values.iter().filter(|v| **v == TRAFFIC_FREE).count(),
             values.len() - highways
         );
+        // 1 日の混み具合も同じ並びで、車の通ったことのない道は空いている
+        assert_eq!(day_crowding(sim.world()), values);
     }
 
     #[test]

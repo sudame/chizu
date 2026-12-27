@@ -6,8 +6,8 @@ export type Chip = {
   /** index.html の symbol の id */
   icon: string;
   text?: string;
-  /** bad は足りない、消える。soft は添え物 */
-  tone?: "bad" | "soft";
+  /** bad は足りない、消える。good は効く。soft は添え物 */
+  tone?: "bad" | "good" | "soft";
 };
 
 export type CursorTag = {
