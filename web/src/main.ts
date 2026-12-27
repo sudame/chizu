@@ -137,6 +137,7 @@ import {
   PREVIEW_OK_COLOR,
   PREVIEW_OK_EDGE_COLOR,
   PREVIEW_ROAD_FILL_ALPHA,
+  UNPAINTABLE_COLOR,
 } from "./map/palette.ts";
 import { ParkedCache, parseIndoorParked, parseParked } from "./map/parked.ts";
 import { Fingers } from "./map/pinch.ts";
@@ -190,6 +191,7 @@ import { demolishText, parseServiceSite } from "./map/service-site.ts";
 import {
   buildRoadIndex,
   DISCONNECTED_NOTICE,
+  diagonalFront,
   EMPTY_ROAD_INDEX,
   type FacilitySpot,
   facilitySpot,
@@ -269,7 +271,7 @@ import {
   transitMeshes,
   transitTexts,
 } from "./map/transit.ts";
-import { snapZoneToRoad, type ZoneGround } from "./map/zone-snap.ts";
+import { paintableRuns, snapZoneToRoad, type ZoneGround } from "./map/zone-snap.ts";
 import { setupNoticeCenter } from "./notice-center.ts";
 import { BUY_POWER_FIX } from "./notice-look.ts";
 import {
@@ -1432,6 +1434,7 @@ const tileByteAt = ({ x, y }: Tile): number | null => {
 const zoneGround: ZoneGround = {
   byteAt: tileByteAt,
   depthFrom: (road, toward) => zoneDepthFrom(roadIndex, road, toward),
+  diagonalFront: (front) => diagonalFront(roadIndex, front),
 };
 /** 引きずった 2 つの角から、区画を塗る長方形を作る。Alt を押していなければ、すぐそばの道路の際まで伸ばす。 */
 function zoneBox(zone: ZoneName, start: Tile, cursor: Tile): TileBox {
@@ -2077,7 +2080,21 @@ function updatePreview(): void {
         }
       }
     }
-    geometry.rect(min, max, area?.fill ?? BULLDOZE_FILL_COLOR);
+    const code = tool.kind === "zone" ? ZONE_CODE[tool.zone] : undefined;
+    if (area !== null && code !== undefined) {
+      // 範囲の全体は灰色にし、実際に塗れるマスだけを区画の色で塗る
+      const runs = paintableRuns({ min, max }, code, zoneGround);
+      geometry.rect(min, max, UNPAINTABLE_COLOR);
+      let tiles = 0;
+      for (const run of runs) {
+        geometry.rect(run.min, run.max, area.fill);
+        tiles += run.max.x - run.min.x + 1;
+      }
+      // test:wasm が読む
+      mapCanvas.dataset.previewZoneTiles = String(tiles);
+    } else {
+      geometry.rect(min, max, area?.fill ?? BULLDOZE_FILL_COLOR);
+    }
     geometry.outline(
       min.x,
       min.y,
@@ -3461,7 +3478,8 @@ const MAP_COMMANDS: ReadonlySet<CommandMessage["kind"]> = new Set([
 function showOutcome(command: CommandMessage["kind"], outcome: Outcome, reason?: string): void {
   const text: Record<Outcome, string> = {
     Applied: reason === undefined ? DONE[command] : `${DONE[command]}（${reason}）`,
-    AppliedPartly: `${DONE[command]}（塗れないマスは塗らなかった。奥行きの外、買っていない土地、道路に面していない、建物のあるマスなど）`,
+    // 塗れなかった所は、引きずっているあいだの灰色で見えている
+    AppliedPartly: DONE[command],
     Denied: `できなかった：${reason ?? ""}`,
     Rejected: `受け付けなかった：${reason ?? ""}`,
     NotImplemented: "まだ使えない",
