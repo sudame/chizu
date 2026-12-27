@@ -18,6 +18,7 @@ const HOME: BuildingView = {
   publicQuality: null,
   nextLevelHappiness: null,
   land: { value: 25, earnings: 95 },
+  rent: 0,
   lot: { surface: 3, indoor: 0, surfaceParked: 1, indoorParked: 0 },
 };
 

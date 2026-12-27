@@ -13,7 +13,8 @@ use crate::environment::{ENV_MAX, GREEN_BONUS, NOISE_PENALTY, Reading};
 use crate::happiness::{
     CRAMPED_PENALTY, PARKING_CARLESS, SAVINGS_BONUS_MAX, SAVINGS_FOR_FULL_BONUS, SERVICELESS_CAP,
     WEALTH_EMPLOYED, WEALTH_JOBLESS, WEALTH_NOT_WORKING_AGE, WEIGHTS, commute_score, commute_time,
-    cramped, harsh_environment, parking_far_penalty, parking_fee_penalty, wealth_score,
+    cramped, harsh_environment, parking_far_penalty, parking_fee_penalty, rent_penalty,
+    wealth_score,
 };
 use crate::id::HouseholdId;
 use crate::public_service::{PublicLevels, PublicService, shortfall};
@@ -61,10 +62,12 @@ pub enum HappinessCause {
     LittlePolice = 17,
     /// 子どものいる世帯が、集合住宅を手狭に感じている。
     CrampedHome = 18,
+    /// 家が店、オフィス、駅に近く、家賃が重い。
+    HighRent = 19,
 }
 
 /// [`HappinessCause`] の数。
-pub const CAUSES: usize = 19;
+pub const CAUSES: usize = 20;
 
 /// [`HappinessCause::part`] の、公共サービスの番号。
 const PUBLIC_PART: usize = WEIGHTS.len();
@@ -94,6 +97,7 @@ impl HappinessCause {
         Self::LittleFire,
         Self::LittlePolice,
         Self::CrampedHome,
+        Self::HighRent,
     ];
 
     /// 画面と chizu-cli に出す名前。
@@ -118,6 +122,7 @@ impl HappinessCause {
             Self::LittleFire => "littleFire",
             Self::LittlePolice => "littlePolice",
             Self::CrampedHome => "crampedHome",
+            Self::HighRent => "highRent",
         }
     }
 
@@ -131,7 +136,8 @@ impl HappinessCause {
             | Self::NotWorkingAge
             | Self::LowSavings
             | Self::Tax
-            | Self::CrampedHome => 3,
+            | Self::CrampedHome
+            | Self::HighRent => 3,
             Self::LittleGreen | Self::Noise | Self::Pollution => 4,
             Self::LittleHealthcare
             | Self::LittleGarbage
@@ -331,7 +337,8 @@ impl World {
             };
             let savings = p.household_money(h).unwrap_or(Money::ZERO);
             let shared = self.household_losses(h, home, savings);
-            let small = cramped(p, h, home);
+            let small = u8::from(cramped(p, h, home)) * CRAMPED_PENALTY;
+            let rent = rent_penalty(home.zone, self.environment.at(home.front), savings);
             for id in p.members(h).unwrap_or_default() {
                 let row = p.citizen(*id).expect("いる住民の行がない");
                 let work = row.workplace.and_then(|b| self.buildings.get(b));
@@ -346,11 +353,12 @@ impl World {
                     set(&mut l, HappinessCause::LongCommute, down);
                 }
                 wealth_losses(&mut l, row.age, work.is_some(), savings, tax);
-                if small {
-                    let left = wealth_score(row.age, work.is_some(), savings, tax);
-                    let down = i64::from(CRAMPED_PENALTY.min(left));
-                    set(&mut l, HappinessCause::CrampedHome, down);
-                }
+                // 点は 0 で止まるので、手狭と家賃の分は、残っている点までにする。
+                let left = wealth_score(row.age, work.is_some(), savings, tax);
+                let small = small.min(left);
+                let rent = rent.min(left - small);
+                set(&mut l, HappinessCause::CrampedHome, i64::from(small));
+                set(&mut l, HappinessCause::HighRent, i64::from(rent));
                 for ((sum, effect), v) in sums.iter_mut().zip(&mut out.effects).zip(weigh(&l)) {
                     *sum += v;
                     effect.citizens += u64::from(v != 0);
@@ -473,7 +481,11 @@ mod tests {
     /// 動いている街でも、理由の和が、住民ごとに点数を出し直した幸福度の平均と合う。
     #[test]
     fn causes_explain_the_happiness_of_a_running_city() {
-        let mut w = city(&[ZoneKind::Residential, ZoneKind::Industrial]);
+        let mut w = city(&[
+            ZoneKind::Residential,
+            ZoneKind::Commercial,
+            ZoneKind::Industrial,
+        ]);
         run_days(&mut w, 3);
         w.tax_permille[ZoneKind::Residential.index()] = 130;
         let ctx = CitizenContext {
@@ -520,6 +532,8 @@ mod tests {
         assert_eq!(causes.of(HappinessCause::Jobless).citizens, jobless);
         assert_eq!(causes.of(HappinessCause::NoPower).citizens, dark);
         assert!(causes.of(HappinessCause::Tax).centi > 0);
+        // 店のそばの家は家賃が重い
+        assert!(causes.of(HappinessCause::HighRent).centi > 0);
         // この街の住宅はみな集合住宅なので、子どものいる世帯の全員が手狭に感じる。暮らし向きの点がもとから 0 の人は、
         // それより下がらないので数えない。
         let families = p.citizen_ids().filter(|id| {
