@@ -14,7 +14,7 @@ CHIZU_WASM_TEST_PROFILE = "{% if get_env(name='CI', default='') == '' %}{{ get_e
 [tools]
 # test:rust でテストを回す
 "aqua:nextest-rs/nextest/cargo-nextest" = "0.9.149"
-arbitre = "3.1.0"
+arbitre = "3.2.0"
 biome = "2.6.4"
 node = "26.15.1"
 pnpm = "12.31.0"
